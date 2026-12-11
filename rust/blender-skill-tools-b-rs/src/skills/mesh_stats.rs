@@ -1,6 +1,3 @@
-//! Budget report: triangles/vertices per object, materials (draw calls), textures and VRAM, checked
-//! against a platform budget. Blender emits raw per-object facts; the budget arithmetic is Rust.
-
 use std::collections::BTreeSet;
 
 use anyhow::Result;
@@ -12,7 +9,6 @@ use crate::helpers;
 use crate::py::{Block, call, comp, dict, int, list, name, pos, s, ternary};
 use crate::pyrepr::list_repr;
 
-/// Per-asset guidance, not hard engine limits.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub char_tris: u64,
@@ -22,7 +18,6 @@ pub struct Limits {
     pub bones: Option<u64>,
 }
 
-/// Platform budgets, by `--budget` name.
 pub fn budget(name: &str) -> Option<Limits> {
     Some(match name {
         "mobile" => Limits {
@@ -73,7 +68,6 @@ pub fn budget(name: &str) -> Option<Limits> {
 
 pub const BUDGET_NAMES: [&str; 6] = ["mobile", "roblox", "console", "pc", "vr", "web"];
 
-/// Raw facts emitted by the Blender program, one entry per object.
 #[derive(Deserialize)]
 pub struct ObjectFacts {
     pub name: String,
@@ -83,7 +77,6 @@ pub struct ObjectFacts {
     pub modifiers: Vec<String>,
     pub uv_maps: u64,
     pub shape_keys: u64,
-    /// Bone count of every armature modifier that has an object.
     pub arm_bones: Vec<u64>,
 }
 
@@ -100,7 +93,6 @@ pub struct Facts {
     pub images: Vec<ImageFacts>,
 }
 
-/// Blender program: gather per-object and per-image facts into `_rows` / `_imgs`.
 pub fn program(objects: &[String]) -> Block {
     let mut b = Block::new();
     helpers::object_mode(&mut b);
@@ -229,18 +221,15 @@ pub fn program(objects: &[String]) -> Block {
     b
 }
 
-/// VRAM of an uncompressed image: w*h*bytes-per-pixel*4/3 (mip chain upper bound).
 fn vram_bytes(size: [u64; 2], float: bool) -> f64 {
     let bpp = if float { 16.0 } else { 4.0 };
     (size[0] * size[1]) as f64 * bpp * 4.0 / 3.0
 }
 
-/// Python `round(x, 1)` for report values.
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
-/// Builds the report from the emitted facts. `budget` is the optional `--budget` name.
 pub fn report(facts: &Facts, budget_name: Option<&str>) -> Result<Value> {
     let mut per = Map::new();
     let mut mats: BTreeSet<&str> = BTreeSet::new();
@@ -339,7 +328,6 @@ pub fn report(facts: &Facts, budget_name: Option<&str>) -> Result<Value> {
     Ok(rep)
 }
 
-/// `mesh-stats` entry: run the Blender program and build the report.
 pub fn run(
     objects: &[String],
     budget_name: Option<&str>,
@@ -393,7 +381,6 @@ mod tests {
         };
         let rep = report(&facts, Some("mobile"))?;
         assert_eq!(rep["budget"]["over"][0], "textures > 1024px: ['wood']");
-        // 2048*2048*4*4/3 bytes = 21.33 MiB
         assert_eq!(rep["texture_vram_mb_uncompressed"], 21.3);
         Ok(())
     }

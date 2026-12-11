@@ -1,25 +1,12 @@
-//! The generate body of a tool-calling run: the steps the loop took, projected
-//! into the shape the original's `generate` returns.
-//!
-//! A call the tool loop could not run (unknown tool) appears as a DB/UI
-//! `tool-invocation` part in the `output-error` state, a `tool-call` plus
-//! `tool-result` pair in the step content, and an assistant/tool message pair
-//! in the aggregated `messages`. Consecutive steps are joined by `step-start`.
-//! Per step, the UI parts and the step messages are the prefix up to that step;
-//! the step's DB message carries the whole run's parts.
-
 use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::responses_tool_loop::{Step, Steps, ToolCall};
 
-/// Identifiers and text shared by every message of one run.
 pub struct Context<'a> {
     pub model_id: &'a str,
     pub user_text: &'a str,
-    /// ISO timestamp for `createdAt` values.
     pub created_at: &'a str,
-    /// Epoch milliseconds for UI `metadata.createdAt`.
     pub timestamp: i64,
     pub run_id: &'a str,
     pub message_id: &'a str,
@@ -66,7 +53,6 @@ fn sum_usage(usages: &[Value]) -> Value {
     total
 }
 
-/// The `tool-call` and `tool-result` parts for one call.
 fn call_and_result(call: &ToolCall) -> Result<(Value, Value), FactoryError> {
     let call_part = json!({
         "input": arguments_input(call)?,
@@ -85,7 +71,6 @@ fn call_and_result(call: &ToolCall) -> Result<(Value, Value), FactoryError> {
     Ok((call_part, result_part))
 }
 
-/// The DB `tool-invocation` part for one call.
 fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
     Ok(json!({
         "createdAt": created_at,
@@ -102,7 +87,6 @@ fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
     }))
 }
 
-/// The UI `tool-<name>` part for one call.
 fn ui_part(call: &ToolCall) -> Result<Value, FactoryError> {
     Ok(json!({
         "callProviderMetadata": {"openai": {"itemId": call.item_id}},
@@ -118,10 +102,6 @@ fn step_start(created_at: &str) -> Value {
     json!({"createdAt": created_at, "type": "step-start"})
 }
 
-/// The assistant parts of every step, in DB and UI form. A `step-start` sits
-/// between consecutive steps. Returns (DB parts, UI parts, UI prefix length per
-/// step) so per-step UI prefixes can be sliced without rebuilding them.
-/// DB parts, UI parts, and the UI length after each step.
 type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>);
 
 fn assistant_parts(steps: &Steps, created_at: &str) -> Result<AssistantParts, FactoryError> {
@@ -142,8 +122,6 @@ fn assistant_parts(steps: &Steps, created_at: &str) -> Result<AssistantParts, Fa
     Ok((db, ui, ends))
 }
 
-/// The DB assistant parts of a tool run: each call's invocation and result,
-/// with a `step-start` between consecutive steps.
 pub fn assistant_db_parts(steps: &Steps, created_at: &str) -> Result<Vec<Value>, FactoryError> {
     assistant_parts(steps, created_at).map(|(db, _, _)| db)
 }
@@ -174,8 +152,6 @@ fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
     })
 }
 
-/// One step as the original reports it. `messages` is the aggregated pair
-/// prefix up to and including this step; `ui_parts` is the matching UI prefix.
 fn step_value(
     index: usize,
     step: &Step,
@@ -238,7 +214,6 @@ fn step_value(
     Ok((value, usage))
 }
 
-/// Projects the steps of a tool-calling run into the generate body.
 pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> {
     let last = steps.terminal();
     let (db_all, ui_all, ui_ends) = assistant_parts(steps, ctx.created_at)?;

@@ -1,10 +1,3 @@
-//! Native catalogs and observed missing-editor errors for Mastra's provider APIs.
-//! Factory authenticates before route dispatch (`@mastra/factory/dist/factory.js:1654-1660`;
-//! `auth.js:657-684`). Provider definitions are in server/handlers/processors.js:94-203,
-//! server/handlers/processor-providers.js:10-61, and server/handlers/tool-providers.js:69-456.
-//! Tool-provider handlers call `requireEditor` before adapter I/O; the shipped registry's
-//! missing-editor response is native (`server/handlers/tool-providers.js:30-32`).
-
 use axum::{
     body::to_bytes,
     extract::Request,
@@ -317,7 +310,6 @@ fn tool_provider_route_matches(method: &Method, path: &str) -> bool {
         _ => false,
     }
 }
-// The processor registry exposes only its collection and ID lookup (processor-providers.js:10-61).
 fn processor_provider_route_matches(method: &Method, path: &str) -> bool {
     method == Method::GET
         && (path == "/api/processor-providers"

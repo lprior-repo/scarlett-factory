@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Repeatable disconnected model-catalog parity against the shipped Factory.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -52,7 +51,6 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
     "$candidate" >"$root/run-native"
 chmod +x "$root/run-native"
 
-# Full native replay of a recorded profile: every case, with the same launch env the original recorded under.
 replay_native() {
     local profile=$1 expected=$2
     shift 2
@@ -64,7 +62,6 @@ replay_native() {
     printf 'PASS: %s catalog, %s/%s exact native responses without the cold switch or fallback\n' "$profile" "$expected" "$expected"
 }
 
-# Empty-state requests include valid scopes, malformed scopes, invalid session addresses and missing projects.
 record empty "$inputs" "$count"
 empty=$root/empty/rust/app-cases/http
 for name in catalog-empty-scope catalog-case-sensitive-scope catalog-first-invalid-scope; do
@@ -85,7 +82,6 @@ jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-org-scope.body" >/
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body" >/dev/null
 replay_native empty "$count"
 
-# Save only synthetic check:false credentials through the original; no provider is contacted.
 server=
 stop_original() { if [[ -n ${server:-} ]]; then kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=; fi; }
 ready_original() {
@@ -122,7 +118,6 @@ for name in catalog-unscoped catalog-user-scope catalog-org-scope catalog-first-
 done
 replay_native populated "$count"
 
-# Every runtime-state and launch-state branch is recorded from the original, then replayed natively with the same env.
 single_profile() {
     local profile=$1 case_name=$2
     shift 2
@@ -226,7 +221,6 @@ for prefix in 'MASTRA_GATEWAY_VERSION=v2' 'MASTRA_GATEWAY_API_KEY=synthetic-plac
     single_profile "launch-${name,,}" catalog-unscoped "$prefix"
 done
 
-# These paths must be relative to the original repo, not the Rust process's working directory.
 for dotenv_file in .env .env.local .env.development; do
     (set -o noclobber; printf 'MASTRA_GATEWAY_VERSION=v2\n' >"$lab/$dotenv_file")
     fixture=$lab/$dotenv_file

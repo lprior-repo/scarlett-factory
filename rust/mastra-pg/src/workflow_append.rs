@@ -1,5 +1,3 @@
-//! Number and compact workflow journal entries under the run row lock.
-
 use mastra_contracts::{
     workflow_checkpoint::{StateColumnsWrite, StoredStateColumns, state_columns_write_json},
     workflow_write_inputs::{JournalWriteEntry, WorkflowWriteState, journal_entries},
@@ -14,7 +12,6 @@ use crate::{
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
 
-/// Supplying a header allows a new run to be created. An existing run keeps its token.
 #[derive(Clone, Copy, Debug)]
 pub struct AppendHeader<'a> {
     pub header: &'a Map<String, Value>,
@@ -71,9 +68,6 @@ pub(crate) struct AppendWrite {
     pub(crate) state_columns: StoredStateColumns,
 }
 
-/// Append changes atomically and return the new sequence, before any post-commit compaction.
-/// Missing header-less runs or status mismatches return `None` without writing.
-/// Header upserts check status only on conflicts; their optional `request_context` is ignored.
 pub async fn append_workflow_run_entries(
     pool: &PgPool,
     request: WorkflowAppendRequest<'_>,
@@ -128,7 +122,6 @@ pub async fn append_workflow_run_entries(
     }))
 }
 
-/// The caller handles fencing and any guarded read before this append.
 pub(crate) async fn append_without_header_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     append: HeaderlessAppend<'_>,
@@ -204,9 +197,6 @@ async fn execute_append<'e>(
     .transpose()
 }
 
-// Both statements depend on the run-row write before touching entries. Old rows are visible
-// to compaction in the statement snapshot; concurrent writes that commit while we wait keep
-// their (now superseded) rows until the next replacement.
 macro_rules! append_sql {
     ($run_write:literal, $seq:literal) => {
         concat!(r#"WITH h AS ("#, $run_write, r#",

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Record the incident.io, Vanta and audit-portal routes against the original lab
-# (where none of those integrations is installed) and replay them natively.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)

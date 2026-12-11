@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Run a Rust crate's Postgres-backed tests against a private, throwaway Postgres cluster.
-#
-# Usage: pg-lab-test.sh CRATE_DIR [cargo test args...]
-#   pg-lab-test.sh rust/mastra-pg --test thread_state -- --ignored
-#
-# The cluster lives in a fresh /tmp directory, listens on a unix socket only (listen_addresses=''),
-# and is stopped and deleted on every exit path. The whole run is wrapped in netns-run.sh, so the
-# host's Postgres servers and loopback are unreachable. Tests read SCARLETT_PG_TEST_URL.
-#
-# Environment overrides:
-#   PG_LAB_NETNS     path to netns-run.sh (default: ~/src/scarlett-port-lab/netns-run.sh)
-#   PG_LAB_TOOLCHAIN bin dir of the Rust toolchain (default: ~/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/bin)
-#   PG_LAB_TIMEOUT   seconds for cargo (default: 240)
 set -euo pipefail
 
 if (($# < 1)); then
@@ -55,7 +42,6 @@ pg_ctl -D "$data" -l "$work/pg.log" -w \
   exit 1
 }
 
-# The sandbox has a read-only ~/.rustup, so rustup shims fail. Call the toolchain directly.
 export PATH="$toolchain:$PATH"
 export CARGO_BUILD_RUSTC="$toolchain/rustc" CARGO_BUILD_RUSTDOC="$toolchain/rustdoc"
 export RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=

@@ -176,7 +176,6 @@ button:disabled { opacity: .55; }
   .sidebar nav { display: flex; flex-wrap: wrap; }
 }
 
-/* Sessions sidebar: compact filter panel and grouped rows. */
 .session-sidebar { font-size: .9rem; min-width: 0; }
 .session-sidebar h2 { font-size: .96rem; margin: 0 0 .5rem; }
 .session-sidebar > p { margin: .5rem 0; }
@@ -216,7 +215,6 @@ button:disabled { opacity: .55; }
 .session-pinned { color: var(--accent); font-weight: 600; }
 .session-updated { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 
-/* Repository inventory: one bordered card per linked repository. */
 .repository-inventory {
   list-style: none;
   display: grid;

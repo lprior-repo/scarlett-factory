@@ -1,8 +1,3 @@
-//! Replays `fixtures/memory_settings.json`, captured from
-//! `hydrateSessionMemorySettings`, `hasResolvedOrg` and the default thresholds in
-//! `memory-settings-hydration.js` and `org-seed.js`. Each case's final state and
-//! count of writes must match the capture exactly.
-
 use std::error::Error;
 
 use factory_turn::FactoryError;
@@ -17,7 +12,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/memory_settings.json");
 
-/// A session whose state records how many merges it received.
 struct State {
     values: Map<String, Value>,
     merges: usize,
@@ -40,8 +34,6 @@ impl SessionState for State {
     }
 }
 
-/// Source control with a canned row (`None` for no row, `Some(None)` for a row
-/// whose org is null) or a failing lookup.
 struct Sessions {
     row: Option<Option<String>>,
     throws: bool,

@@ -1,10 +1,3 @@
-//! Observer attachment filter. Port of `resolveObserverAttachmentMimeType`,
-//! `matchObserverMimePattern` and `shouldIncludeObserverAttachment` (`@mastra/memory`
-//! `dist/src-CHDmfrJu.js:26899-26968`), and of `resolveAttachmentFilter` (`:28111-28117`).
-//!
-//! Scope: the config is a string (`"auto"`, `"true"`, `"false"`, or a JSON array of MIME patterns),
-//! and data is a string only. The original's `URL`-object data is not modelled.
-
 use serde_json::Value;
 use thiserror::Error;
 
@@ -14,32 +7,25 @@ const IMAGE_FILE_EXTENSIONS: [&str; 11] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartKind {
-    /// `type: "image"`.
     Image,
-    /// `type: "file"`.
     File,
     Other,
 }
 
-/// An attachment part as the observer filter reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObserverFilePart<'a> {
     pub kind: PartKind,
     pub mime_type: Option<&'a str>,
-    /// String `data` only; a `data:`, `http:` or `https:` value is inspected for image-ness.
     pub data: Option<&'a str>,
     pub filename: Option<&'a str>,
 }
 
-/// The raw `observeAttachments` config value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ObserveAttachments {
-    /// Resolved per model via `model_supports_attachments`.
     Auto,
     Fixed(AttachmentFilter),
 }
 
-/// The resolved filter. `Mimes` with no patterns excludes everything, as `[]` does in the original.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttachmentFilter {
     All,
@@ -55,7 +41,6 @@ pub enum AttachmentConfigError {
     Invalid(String),
 }
 
-/// Parses the config string: `"auto"`, `"true"`, `"false"`, or a JSON array of strings.
 pub fn parse_observe_attachments(raw: &str) -> Result<ObserveAttachments, AttachmentConfigError> {
     match raw {
         "auto" => Ok(ObserveAttachments::Auto),
@@ -75,9 +60,6 @@ pub fn parse_observe_attachments(raw: &str) -> Result<ObserveAttachments, Attach
     }
 }
 
-/// `resolveAttachmentFilter`. `model_supports_attachments` is the answer for the model's router id
-/// (`modelSupportsAttachments(routerId)`), or `None` when there is no router id or the answer is
-/// unknown. Both resolve to including attachments, as the original's `?? true` does.
 pub fn resolve_attachment_filter(
     config: &ObserveAttachments,
     model_supports_attachments: Option<bool>,
@@ -94,8 +76,6 @@ pub fn resolve_attachment_filter(
     }
 }
 
-/// `getObserverPathExtension`: the lowercased extension of a path, ignoring any `#` fragment and
-/// `?` query. The extension must be a non-empty ASCII alphanumeric run after the last dot.
 fn path_extension(value: &str) -> Option<String> {
     let without_fragment = value.split('#').next().unwrap_or(value);
     let path = without_fragment
@@ -113,8 +93,6 @@ fn has_image_extension(value: &str) -> bool {
         .is_some_and(|extension| IMAGE_FILE_EXTENSIONS.contains(&extension.as_str()))
 }
 
-/// `isImageLikeObserverFilePart`: an image MIME type, an image data URL, an http(s) URL or a
-/// filename with an image extension. Only file parts qualify.
 pub fn is_image_like(part: &ObserverFilePart<'_>) -> bool {
     if part.kind != PartKind::File {
         return false;
@@ -139,7 +117,6 @@ pub fn is_image_like(part: &ObserverFilePart<'_>) -> bool {
     part.filename.is_some_and(has_image_extension)
 }
 
-/// `resolveObserverAttachmentMimeType`: the lowercased MIME type, or a wildcard or fallback when absent.
 pub fn resolve_mime_type(part: &ObserverFilePart<'_>) -> String {
     if let Some(mime) = part.mime_type.filter(|mime| !mime.is_empty()) {
         return mime.to_lowercase();
@@ -150,8 +127,6 @@ pub fn resolve_mime_type(part: &ObserverFilePart<'_>) -> String {
     "application/octet-stream".to_owned()
 }
 
-/// `matchObserverMimePattern`: `*` and `*/*` match all; `type/*` matches a type prefix; otherwise
-/// exact match. Blank patterns match nothing.
 fn matches_pattern(mime_type: &str, pattern: &str) -> bool {
     let normalized = pattern.trim().to_lowercase();
     if normalized.is_empty() {
@@ -169,7 +144,6 @@ fn matches_pattern(mime_type: &str, pattern: &str) -> bool {
     mime_type == normalized
 }
 
-/// `shouldIncludeObserverAttachment`.
 pub fn should_include_attachment(part: &ObserverFilePart<'_>, filter: &AttachmentFilter) -> bool {
     match filter {
         AttachmentFilter::All => true,

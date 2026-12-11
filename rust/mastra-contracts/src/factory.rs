@@ -1,10 +1,7 @@
-//! Value contracts from Mastra's Factory package and Factory contract library.
-
 pub fn feed_topic(org_id: &str, project_id: &str) -> String {
     format!("factory.feed.{org_id}.{project_id}")
 }
 
-/// The older GitHub branch name corresponding to a branch with a collision suffix.
 pub fn legacy_github_work_item_branch(branch: &str) -> Option<&str> {
     let (prefix, suffix) = branch.rsplit_once('-')?;
     let digits = prefix
@@ -46,7 +43,6 @@ fn positive_safe_integer(digits: &str) -> Option<u64> {
         return None;
     }
     let integer = digits.parse().ok()?;
-    // Larger integers did not round-trip through Mastra's Number API.
     (integer <= 9_007_199_254_740_991).then_some(integer)
 }
 

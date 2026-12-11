@@ -1,7 +1,3 @@
-//! Port of `blender-pbr-materials`: a metal/rough Principled material from texture files or a
-//! measured preset. Filename classification and texture discovery run natively; Blender receives
-//! only the node-building statements for the maps that were found.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +8,6 @@ use crate::blender;
 use crate::helpers;
 use crate::py::{Block, Expr, boolean, call, dict, float, int, kw, list, name, pos, s, tuple};
 
-/// Filename token -> map kind (Poly Haven, ambientCG, Substance, Quixel, UE-style suffixes).
 fn token_map(tok: &str) -> Option<&'static str> {
     Some(match tok {
         "orm" | "arm" => "orm",
@@ -34,7 +29,6 @@ const IMG_EXT: &[&str] = &[
     ".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".exr", ".webp", ".bmp",
 ];
 
-/// Map kind from filename tokens, scanning from the end so suffixes win.
 pub fn classify(file_name: &str) -> Option<&'static str> {
     let stem = file_name
         .rsplit_once('.')
@@ -57,15 +51,12 @@ pub fn classify(file_name: &str) -> Option<&'static str> {
     None
 }
 
-/// Discovered maps keyed by kind, plus whether the normal map is DirectX (green flipped).
 #[derive(Debug, Default)]
 pub struct Maps {
     pub files: BTreeMap<&'static str, PathBuf>,
     pub dx: bool,
 }
 
-/// Mirrors `_find_textures`: directories contribute their sorted image files; the first file of
-/// each kind wins; a DirectX normal stands in for a missing OpenGL normal.
 pub fn find_textures(textures: &[String], blend: Option<&Path>) -> Result<Maps> {
     let mut files: Vec<PathBuf> = Vec::new();
     for raw in textures {
@@ -149,7 +140,6 @@ impl Preset {
         }
     }
 
-    /// Linear base color (F0 for metals), roughness, metallic (Unreal / physicallybased.info data).
     fn spec(self) -> ([f64; 3], f64, i64) {
         match self {
             Self::Gold => ([1.0, 0.766, 0.336], 0.25, 1),
@@ -190,7 +180,6 @@ pub struct Options {
     pub name: String,
     pub textures: Vec<String>,
     pub preset: Option<Preset>,
-    /// sRGB 0-1 override of the preset base color.
     pub color: Option<[f64; 3]>,
     pub objects: Vec<String>,
     pub tile: f64,
@@ -222,7 +211,6 @@ fn dx(o: &Options, maps: &Maps) -> bool {
     o.dx_normal || maps.dx
 }
 
-/// `_tex(path, y, colorspace, label)`: loads an image and wires it to the mapping node.
 fn def_tex(b: &mut Block) {
     b.def("_tex", &["path", "y", "cs", "label"], |d| {
         d.set(
@@ -259,7 +247,6 @@ fn def_tex(b: &mut Block) {
     });
 }
 
-/// `_gltf_group()`: the "glTF Material Output" group that carries AO into glTF export.
 fn def_gltf_group(b: &mut Block) {
     b.def("_gltf_group", &[], |d| {
         d.set(
@@ -336,7 +323,6 @@ fn link(b: &mut Block, from: Expr, to: Expr) {
     );
 }
 
-/// `_tex(...)` call for a discovered map, or `None` when the kind was not found.
 fn tex_call(maps: &Maps, key: &str, y: i64, cs: &str) -> Option<Expr> {
     maps.files.get(key).map(|p| {
         call(
@@ -383,7 +369,6 @@ fn preset_block(b: &mut Block, o: &Options, p: Preset) {
     }
 }
 
-/// Filename-discovered maps wired into the node tree, in the same node order as the Python original.
 fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
     new_node(b, "coord", "ShaderNodeTexCoord");
     set_loc(b, "coord", -1300, 0);
@@ -430,7 +415,6 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
             ao_out = Some(c.attr("outputs").at(s("Color")));
         }
     }
-    // Principled has no AO input: the glTF group carries it to export.
     if let Some(ao) = ao_out {
         def_gltf_group(b);
         b.set(
@@ -450,7 +434,6 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
         set_loc(b, "nm", -200, -350);
         b.set("src", out("n", "Color"));
         if dx(o, maps) {
-            // DirectX (Y-) -> OpenGL (Y+): invert green.
             new_node(b, "fsep", "ShaderNodeSeparateColor");
             new_node(b, "inv", "ShaderNodeMath");
             b.assign(name("inv").attr("operation"), s("SUBTRACT"));
@@ -505,7 +488,6 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
     }
 }
 
-/// Result fields: the preset, each map kind with its file name (DirectX flip flagged).
 fn found_entries(o: &Options, maps: &Maps) -> Vec<(&'static str, Expr)> {
     let mut v = Vec::new();
     if let Some(p) = o.preset {

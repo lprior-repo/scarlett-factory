@@ -1,5 +1,3 @@
-//! Run checks without a database lock; publish only against the tested row.
-
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::Request;
@@ -59,7 +57,6 @@ impl CheckError {
     }
 }
 
-/// Hono matches the decoded path, so `ch%65ck` is the check route; an undecodable segment is not.
 fn is_check_path(path: &str) -> bool {
     let mut segments = path.split('/');
     ["", "web", "config", "custom-providers", "check"]

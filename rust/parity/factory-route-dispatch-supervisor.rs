@@ -1,8 +1,3 @@
-//! Supervision for one bounded Factory claim/dispatch lane.
-//!
-//! The caller supplies the operation that claims and settles at most one item. This module owns
-//! only wake, idle, retry, and shutdown policy; it does not own persistence or dispatch semantics.
-
 use std::{fmt::Display, future::Future, time::Duration};
 use tokio::sync::{Notify, watch};
 
@@ -11,15 +6,9 @@ const MAX_IDLE_RECHECK: Duration = Duration::from_secs(60 * 60);
 
 pub(super) enum PumpOutcome {
     Settled,
-    /// Delay until the next eligible row, if the store can determine it.
     Idle(Option<Duration>),
 }
 
-/// Run a single-flight claim/dispatch loop until shutdown is requested.
-///
-/// `attempt` is called serially, and its future is never raced against shutdown: once it has begun,
-/// its claimed dispatch is allowed to settle. On shutdown, no subsequent attempt is accepted.
-/// A wake received while `attempt` is running is retained and causes the next check immediately.
 pub(super) async fn run<F, Fut, E>(
     wake: &Notify,
     mut shutdown: watch::Receiver<bool>,
@@ -36,8 +25,6 @@ where
             return settled;
         }
 
-        // Register before checking the store. A commit that races that check must wake
-        // the lane even if this attempt found a snapshot taken before the commit.
         let notified = wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();

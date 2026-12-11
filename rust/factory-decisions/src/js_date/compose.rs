@@ -1,6 +1,3 @@
-//! V8's `DayComposer`, `TimeComposer` and `TimeZoneComposer` (`src/date/dateparser.cc`): the fields
-//! a date string yields, and how each resolves into a date, a time of day and an offset.
-
 pub(super) fn is_month(x: i64) -> bool {
     (1..=12).contains(&x)
 }
@@ -21,7 +18,6 @@ pub(super) fn is_second(x: i64) -> bool {
     (0..=59).contains(&x)
 }
 
-/// Everything one parse reads: the date, the time of day and the zone.
 #[derive(Default)]
 pub(super) struct Fields {
     pub(super) day: Day,
@@ -29,7 +25,6 @@ pub(super) struct Fields {
     pub(super) zone: Zone,
 }
 
-/// Up to three date numbers, plus an optional named month.
 #[derive(Default)]
 pub(super) struct Day {
     comp: [i64; 3],
@@ -60,8 +55,6 @@ impl Day {
         self.iso = true;
     }
 
-    /// `(year, month, day)`. Missing numbers are 1, so a year-less `Jan 5` reads as 2001. Two-digit
-    /// years map to 2000-2049 and 1900-1999 unless the string was ISO.
     pub(super) fn write(mut self) -> Option<(i64, i64, i64)> {
         if self.len == 0 {
             return None;
@@ -86,7 +79,6 @@ impl Day {
     }
 }
 
-/// Hour, minute, second and millisecond, plus an AM/PM hour offset.
 #[derive(Default)]
 pub(super) struct Time {
     comp: [i64; 4],
@@ -99,7 +91,6 @@ impl Time {
         self.len == 0
     }
 
-    /// Whether `n` is the field the time is waiting for next.
     pub(super) fn is_expecting(&self, n: i64) -> bool {
         match self.len {
             1 => is_minute(n),
@@ -118,7 +109,6 @@ impl Time {
         true
     }
 
-    /// Adds the last given field, zeroing any field not yet set.
     pub(super) fn add_final(&mut self, n: i64) -> bool {
         if !self.add(n) {
             return false;
@@ -134,7 +124,6 @@ impl Time {
         self.hour_offset = Some(offset);
     }
 
-    /// `[hour, minute, second, millisecond]`; hour 24 is accepted only as the end of the day.
     pub(super) fn write(mut self) -> Option<[i64; 4]> {
         while self.len < 4 {
             self.comp[self.len] = 0;
@@ -154,7 +143,6 @@ impl Time {
     }
 }
 
-/// A sign, then an hour and a minute, each possibly still to come.
 #[derive(Default)]
 pub(super) struct Zone {
     sign: Option<i64>,
@@ -167,17 +155,14 @@ impl Zone {
         self.sign.is_none()
     }
 
-    /// Whether the zone is `+00:00`-like, which makes a following sign an offset.
     pub(super) fn is_utc(&self) -> bool {
         self.hour == Some(0) && self.minute == Some(0)
     }
 
-    /// Whether `n` is the minute of an hour already read.
     pub(super) fn is_expecting(&self, n: i64) -> bool {
         self.hour.is_some() && self.minute.is_none() && is_minute(n)
     }
 
-    /// A zone name such as `GMT` or `EST`, given as its offset in hours.
     pub(super) fn set(&mut self, hours: i64) {
         self.sign = Some(if hours < 0 { -1 } else { 1 });
         self.hour = Some(hours.abs());
@@ -196,13 +181,10 @@ impl Zone {
         self.minute = minute;
     }
 
-    /// `Some(None)` is local time; `Some(Some(s))` an offset of `s` seconds east of UTC; `None` an
-    /// offset beyond V8's range.
     pub(super) fn write(self) -> Option<Option<i64>> {
         let Some(sign) = self.sign else {
             return Some(None);
         };
-        // V8 adds in unsigned 32-bit arithmetic, reads the sum as int32, and rejects a negative sum.
         let hours = (self.hour.unwrap_or(0) as u32).wrapping_mul(3600);
         let minutes = (self.minute.unwrap_or(0) as u32).wrapping_mul(60);
         let total = hours.wrapping_add(minutes) as i32;

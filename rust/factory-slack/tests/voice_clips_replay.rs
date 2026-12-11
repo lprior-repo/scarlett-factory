@@ -4,11 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_voice_clips.jsonl`, captured from the original JS
-//! (`integrations/slack/voice-clips.js`: `voiceClipFailureCard`, with the
-//! clip report produced by `transcribeVoiceClips`). Capture method:
-//! rust/MAP.md ("factory-slack"). The batch-decision table below is derived
-//! from `slack.js` (`acknowledgeReceipt`, `transcribeBatch`), not captured.
 
 use factory_slack::voice_clips::{
     BatchDecision, CardChild, ClipFailure, ClipReport, FailureCard, Fix, batch_decision,

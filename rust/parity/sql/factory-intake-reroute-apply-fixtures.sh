@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-intake-reroute-apply-fixtures.sql. Usage: . sql/factory-intake-reroute-apply-fixtures.sh; factory_intake_reroute_apply_fixtures_sql | psql ...
 factory_intake_reroute_apply_fixtures_sql() {
   cat <<'SQL'
 -- Load after the reroute preview fixture, in the disposable database only.

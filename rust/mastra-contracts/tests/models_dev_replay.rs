@@ -1,7 +1,3 @@
-//! Replays `ModelsDevGateway.fetchProviders` from `@mastra/core` against `models_dev_catalog`.
-//! Fixture: `models_dev_api.json` (the body `fetch` returns). Golden: `models_dev_golden.json`,
-//! recorded from the original gateway with the same body.
-
 use mastra_contracts::models_dev::models_dev_catalog;
 use serde_json::Value;
 
@@ -31,7 +27,6 @@ fn catalog_matches_original_models_dev_gateway() -> TestResult {
     ];
     for (key, actual) in pairs {
         let expected = golden_field(&golden, key)?;
-        // Compact serialization is order-sensitive: JS key order is the observable contract.
         assert_eq!(
             serde_json::to_string(&actual)?,
             serde_json::to_string(expected)?,

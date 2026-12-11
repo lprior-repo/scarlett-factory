@@ -1,5 +1,3 @@
--- Synthetic visibility thread-move fixtures; load after session-title and session-mutation fixtures.
--- The guarded replay is the only intended caller. Fixed rows are safely replaceable.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$
@@ -26,14 +24,11 @@ INSERT INTO source_control_sessions (
 UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at
 WHERE session_id IN ('parity-move-main', 'parity-move-org');
 
--- Org -> private: own and stamped threads on the project move to the owner; the peer-owned stamp
--- and the unstamped project thread stay put.
 INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('parity-move-main','a1000000-0000-4000-8000-000000000012','Own project thread','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'),
   ('parity-move-main-stamp','a1000000-0000-4000-8000-000000000012','Stamped project thread','{"factorySessionId":"parity-move-main","keep":"stamp-metadata"}','2026-01-01T00:00:00Z','2026-01-01T00:00:02Z'),
   ('parity-move-main-peer','peer-user','Stamped peer decoy','{"factorySessionId":"parity-move-main"}','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z'),
   ('parity-move-main-unstamped','a1000000-0000-4000-8000-000000000012','Unstamped decoy','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:04Z'),
-  -- Private -> org: own and stamped threads on the owner move to the project.
   ('parity-move-org','local','Own owner thread','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:05Z'),
   ('parity-move-org-stamp','local','Stamped owner thread','{"factorySessionId":"parity-move-org"}','2026-01-01T00:00:00Z','2026-01-01T00:00:06Z'),
   ('parity-move-org-peer','peer-user','Stamped peer decoy','{"factorySessionId":"parity-move-org"}','2026-01-01T00:00:00Z','2026-01-01T00:00:07Z'),

@@ -1,11 +1,3 @@
-//! Replays reads and writes captured by executing the installed Factory `OpenRunsStorage`
-//! against synthetic low-level storage rows, then checks them against PostgreSQL.
-//!
-//! Tests require a disposable database over a private Unix socket. Set
-//! `SCARLETT_PG_TEST_DISPOSABLE=yes`, `SCARLETT_PG_TEST_SOCKET_DIR` to its
-//! absolute socket directory, and the `SCARLETT_PG_TEST_USER` and
-//! `SCARLETT_PG_TEST_PASSWORD` credentials. The database name is fixed below.
-
 use std::{
     collections::HashSet,
     error::Error,
@@ -54,11 +46,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
 async fn scenario_known_matches_unique_run_and_import_membership() -> TestResult {
-    // Given: run rows in every lifecycle state and legacy-import markers are in the fixture.
     let fixture = prepare_fixture().await?;
-    // When: known is called with empty, repeated, imported, closed, and missing IDs.
     let replay = replay_known(&fixture.pool, &fixture.corpus).await;
-    // Then: SQL results match the captured JavaScript Set membership.
     let cleanup = fixture.destroy().await;
     replay?;
     cleanup?;
@@ -68,11 +57,8 @@ async fn scenario_known_matches_unique_run_and_import_membership() -> TestResult
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
 async fn scenario_get_distinguishes_missing_open_ended_closed_and_partial_rows() -> TestResult {
-    // Given: imported-only, open, ended, closed, and partial-end rows are seeded.
     let fixture = prepare_fixture().await?;
-    // When: each kickoff is read independently, including missing and imported-only IDs.
     let replay = replay_get(&fixture.pool, &fixture.corpus).await;
-    // Then: row/end presence and nullable camelCase fields match the original adapter.
     let cleanup = fixture.destroy().await;
     replay?;
     cleanup?;
@@ -83,11 +69,8 @@ async fn scenario_get_distinguishes_missing_open_ended_closed_and_partial_rows()
 #[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
 async fn scenario_list_keeps_ended_rows_excludes_closed_and_sorts_by_created_then_kickoff()
 -> TestResult {
-    // Given: the same thread has open, ended, closed, and tie-timestamp rows.
     let fixture = prepare_fixture().await?;
-    // When: each captured thread is listed from the ledger.
     let replay = replay_lists(&fixture.pool, &fixture.corpus).await;
-    // Then: ended rows remain, closed/other-thread rows do not, and ties use kickoff order.
     let cleanup = fixture.destroy().await;
     replay?;
     cleanup?;
@@ -97,11 +80,8 @@ async fn scenario_list_keeps_ended_rows_excludes_closed_and_sorts_by_created_the
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
 async fn scenario_list_running_matches_captured_filter_and_order() -> TestResult {
-    // Given: open, ended, closed, partial-end, other-thread, and tied rows are seeded.
     let fixture = prepare_fixture().await?;
-    // When: listRunning reads the thread.
     let replay = replay_list_running(&fixture.pool, &fixture.corpus).await;
-    // Then: only ended_at-null, closed_at-null rows match the captured result in order.
     let cleanup = fixture.destroy().await;
     replay?;
     cleanup?;
@@ -111,11 +91,8 @@ async fn scenario_list_running_matches_captured_filter_and_order() -> TestResult
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
 async fn scenario_run_writes_match_factory_storage_mutations() -> TestResult {
-    // Given: duplicate, owner-guard, first-end, retention-boundary, and failed-prune states are seeded.
     let fixture = prepare_fixture_from(WRITE_CORPUS).await?;
-    // When: the PostgreSQL write functions replay the captured storage operations.
     let replay = replay_writes(&fixture.pool, &fixture.corpus).await;
-    // Then: results, final rows, and close's prior autocommit survive a prune failure.
     let cleanup = fixture.destroy().await;
     replay?;
     cleanup?;

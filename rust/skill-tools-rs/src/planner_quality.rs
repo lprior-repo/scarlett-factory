@@ -1,5 +1,3 @@
-//! `review-task` and `quality-gate`: print the three reviews of a planner task.
-
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 

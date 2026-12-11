@@ -1,32 +1,14 @@
-//! Schema-directed null conversion for validation inputs.
-//!
-//! Ported from `packages/schema-compat/src/null-to-undefined.ts` (upstream
-//! `null-to-undefined.ts`, lines 13-109): optional object-property nulls become
-//! explicit [`NullableInputValue::Undefined`] values; required properties and
-//! null array elements remain null. This enum is the native validation boundary:
-//! `serde_json::Value` cannot represent JavaScript `undefined`, and converting
-//! back to JSON must omit undefined object properties (the input was JSON, so
-//! undefined array entries cannot occur).
-
 use serde_json::{Map, Value};
 
-/// Transformed JSON input, with undefined object properties represented explicitly.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NullableInputValue {
-    /// A property whose optional null input was converted to undefined.
     Undefined,
-    /// An unmodified JSON scalar or null value.
     Json(Value),
-    /// A JSON array with its schema-directed nested values.
     Array(Vec<Self>),
-    /// An object preserving its original property order and undefined entries.
     Object(Vec<(String, Self)>),
 }
 
 impl NullableInputValue {
-    /// Converts the native validation value back to JSON, omitting undefined object fields.
-    ///
-    /// Undefined array entries serialize as null, matching JSON serialization semantics.
     pub fn into_json(self) -> Value {
         match self {
             Self::Undefined => Value::Null,
@@ -45,11 +27,6 @@ impl NullableInputValue {
     }
 }
 
-/// Converts optional null-valued object properties to explicit undefined values.
-///
-/// Branch selection follows object requirements and discriminator `const`/`enum`
-/// constraints before applying a branch. Parent `properties`, `required`, and
-/// `items` constraints are retained when a matching union branch is selected.
 pub fn transform_null_to_undefined(value: &Value, json_schema: &Value) -> NullableInputValue {
     if value.is_null() {
         return NullableInputValue::Json(Value::Null);

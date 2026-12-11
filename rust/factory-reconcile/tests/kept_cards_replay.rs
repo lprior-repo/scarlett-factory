@@ -1,6 +1,3 @@
-//! Replays the `kept-cards.js` scenarios captured from the installed JS (see `rust/MAP.md`) against
-//! [`KeptCards`], step for step, and compares every observed output exactly.
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -94,7 +91,6 @@ enum Outcome {
     Cards(Result<Arc<Vec<Card>>, String>),
 }
 
-/// A call's promise: running until first awaited, then its settled outcome, re-readable like a JS promise.
 enum Slot {
     Running(JoinHandle<Outcome>),
     Settled(Outcome),
@@ -148,8 +144,6 @@ fn scope_field(step: &Value) -> Result<Scope, String> {
     })
 }
 
-/// Whether two settled calls resolved to the same stored array, i.e. one was served from the cache
-/// or shared an in-flight read.
 fn same_settled(a: Option<&Slot>, b: Option<&Slot>) -> bool {
     match (a, b) {
         (

@@ -8,10 +8,6 @@
 
 #define __LONG_MAX __LONG_MAX__
 
-/*
- * Rather than define everything ourselves here in the musl layer, for
- * WASI, reference the definitions in the lower layers.
- */
 
 #if defined(__NEED_wchar_t) && !defined(__DEFINED_wchar_t)
 #define __need_wchar_t
@@ -105,7 +101,7 @@ typedef _Reg register_t;
 #define __DEFINED_register_t
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #if defined(__NEED_time_t) && !defined(__DEFINED_time_t)
 typedef _Int64 time_t;
 #define __DEFINED_time_t
@@ -256,7 +252,7 @@ typedef long clock_t;
 #define __DEFINED_clock_t
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #if defined(__NEED_struct_timeval) && !defined(__DEFINED_struct_timeval)
 struct timeval { time_t tv_sec; suseconds_t tv_usec; };
 #define __DEFINED_struct_timeval
@@ -352,7 +348,7 @@ typedef struct { unsigned __attr[2]; } pthread_rwlockattr_t;
 #endif
 
 
-#ifdef __wasilibc_unmodified_upstream /* WASI doesn't need to define FILE as a complete type */
+#ifdef __wasilibc_unmodified_upstream
 #if defined(__NEED_struct__IO_FILE) && !defined(__DEFINED_struct__IO_FILE)
 struct _IO_FILE { char __x; };
 #define __DEFINED_struct__IO_FILE
@@ -394,7 +390,7 @@ typedef struct __sigset_t { unsigned long __bits[128/sizeof(long)]; } sigset_t;
 #endif
 
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #if defined(__NEED_struct_iovec) && !defined(__DEFINED_struct_iovec)
 struct iovec { void *iov_base; size_t iov_len; };
 #define __DEFINED_struct_iovec

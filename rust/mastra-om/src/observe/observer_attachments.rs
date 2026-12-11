@@ -1,11 +1,3 @@
-//! Tool-result attachments as the observer sees them. Port of `mapToolResultBlockToAttachment`,
-//! `toObserverInputAttachmentPart`, `resolveObserverAttachmentLabel`,
-//! `formatObserverAttachmentPlaceholder` and `extractToolResultAttachments` (`@mastra/memory`
-//! `dist/src-CHDmfrJu.js:26969-27110`).
-//!
-//! Attachment blocks are replaced by a `[Image #n: label]` or `[File #n]` placeholder in the
-//! result, and the attachment itself is returned for the observer's multimodal input.
-
 use serde_json::{Value, json};
 
 use super::attachments::{
@@ -13,7 +5,6 @@ use super::attachments::{
 };
 use super::js_text::js_trim;
 
-/// `{ nextImageId, nextFileId }`: placeholder numbering, shared across one transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttachmentCounter {
     pub next_image_id: u64,
@@ -29,8 +20,6 @@ impl Default for AttachmentCounter {
     }
 }
 
-/// An attachment block mapped out of a tool result. `asset` is the image source for `Image` and
-/// the data or URL for `File`. `filename` is only set for files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolResultAttachment {
     pub kind: PartKind,
@@ -39,7 +28,6 @@ pub struct ToolResultAttachment {
     pub filename: Option<String>,
 }
 
-/// The attachment part handed to the observer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ObserverInputAttachment {
     Image {
@@ -53,8 +41,6 @@ pub enum ObserverInputAttachment {
     },
 }
 
-/// `extractToolResultAttachments`: the result with attachment blocks replaced by placeholders,
-/// and the attachments the filter admits.
 #[derive(Debug, PartialEq)]
 pub struct ExtractedToolResult {
     pub result_without_attachments: Value,
@@ -76,13 +62,10 @@ impl ToolResultAttachment {
     }
 }
 
-/// `mapToolResultBlockToAttachment`. Only the block types the observer can see are mapped; any
-/// other block, or one with a missing or mistyped field, is not an attachment.
 fn map_block(block: &Value) -> Option<ToolResultAttachment> {
     let block = block.as_object()?;
     let str_field = |key: &str| block.get(key).and_then(Value::as_str).map(str::to_owned);
     let media_type = str_field("mediaType");
-    // JavaScript truthiness: an empty media type counts as absent for data URIs and `media`.
     let truthy_media = media_type.as_deref().filter(|media| !media.is_empty());
     let data_uri = |data: &str| match truthy_media {
         Some(media) => format!("data:{media};base64,{data}"),
@@ -118,7 +101,6 @@ fn map_block(block: &Value) -> Option<ToolResultAttachment> {
     }
 }
 
-/// `toObserverInputAttachmentPart`: image-like files go to the observer as images.
 pub fn to_observer_input(part: &ToolResultAttachment) -> ObserverInputAttachment {
     if part.is_image() {
         ObserverInputAttachment::Image {
@@ -134,7 +116,6 @@ pub fn to_observer_input(part: &ToolResultAttachment) -> ObserverInputAttachment
     }
 }
 
-/// `decodeURIComponent`: every `%XX` escape decodes. A malformed escape or a non-UTF-8 result fails.
 fn decode_uri_component(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -153,8 +134,6 @@ fn decode_uri_component(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `resolveObserverAttachmentLabel`: the trimmed filename, else the decoded basename of a URL,
-/// else the MIME type. The result may be empty, which the placeholder treats as no label.
 fn attachment_label(part: &ToolResultAttachment) -> Option<String> {
     if let Some(filename) = part
         .filename
@@ -175,7 +154,6 @@ fn attachment_label(part: &ToolResultAttachment) -> Option<String> {
     }
 }
 
-/// `formatObserverAttachmentPlaceholder`: numbers images and files from separate counters.
 pub fn format_attachment_placeholder(
     part: &ToolResultAttachment,
     counter: &mut AttachmentCounter,
@@ -193,8 +171,6 @@ pub fn format_attachment_placeholder(
     }
 }
 
-/// `extractToolResultAttachments`. Only a `content` result with an array `value` is inspected.
-/// Blocks are replaced in place, so a result with no attachment blocks comes back unchanged.
 pub fn extract_tool_result_attachments(
     mut result: Value,
     counter: &mut AttachmentCounter,

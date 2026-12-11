@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Replay the pinned GitLab issue-read recording and store-error oracle against the native candidate.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -51,7 +50,6 @@ done
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/gitlab-issue-replay.XXXXXX")
 mkdir -p -- "$work/home" "$work/tmp" "$work/bin"
-# Only curl is whitelisted on the replay PATH; the candidate runs with PATH=/nonexistent.
 ln -s -- "$(command -v curl)" "$work/bin/curl"
 if "$work/bin/curl" --version >/dev/null 2>&1; then :; else
     printf 'Could not prepare the Node-free replay PATH.\n' >&2
@@ -122,7 +120,6 @@ jq -e --argjson n "$expected_cases" '.total == $n and .passed == $n and .fallbac
 }
 [[ -s $fixture_log ]] || { printf 'Native issue replay made no loopback GitLab requests.\n' >&2; exit 1; }
 
-# Store error: the candidate runs with the binding table hidden, as the original did when recorded.
 store_path=$(cat "$store_dir/path")
 expected_store_status=$(cat "$store_dir/status")
 sql() { psql "$expected_db" -XAtq -v ON_ERROR_STOP=1 "$@"; }

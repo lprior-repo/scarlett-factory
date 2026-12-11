@@ -1,5 +1,3 @@
-//! Native projection of a project's per-phase board view.
-
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -338,8 +336,6 @@ fn card_matches_source(
 }
 
 fn card_board_source(card: &Value) -> &str {
-    // The shipped provider source names collapse to these board filter names,
-    // including incidentio-follow-up and Slack's board-only slack-thread.
     match card["externalSource"]["integrationId"].as_str() {
         Some(
             source @ ("github" | "gitlab" | "linear" | "jira" | "incidentio" | "vanta" | "detail"

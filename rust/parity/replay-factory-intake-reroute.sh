@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare Factory's preview and direct placement effects against the original.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -143,8 +142,6 @@ run_preview forced-route-list route-list
 run_preview forced-intake-order intake-order
 
 mkdir -- "$proof/apply"
-# Stateful successful POSTs are compared directly below; a second recording pass would see
-# the moved cards and wildcard their counts. Record only repeatable results here.
 jq -c 'select(.name | IN("cold","retired-empty","foreign","missing")) |
     .method="POST" | .name=("apply-"+.name)' "$proof/preview.jsonl" > "$proof/apply.jsonl"
 prepare_apply
@@ -157,7 +154,6 @@ prepare_apply
 jq -e '.total == 4 and .passed == .total and .fallback.names == []' "$proof/apply/native.json" >/dev/null
 printf 'PASS 4 empty and refused reroute applies, zero fallback\n'
 
-# Write requests in comparison mode still belong to the oracle; use a missing project.
 mkdir -- "$proof/comparison"
 grep -F '"name":"apply-missing"' "$proof/apply.jsonl" > "$proof/comparison.jsonl"
 record "$proof/comparison" "$proof/comparison.jsonl"
@@ -217,7 +213,6 @@ late_conflict() {
         fi
         sleep .1
     done
-    # The competing write must also touch the delta watermark the original's list cache reads.
     printf "UPDATE factory_board_items SET revision=revision+1,stages='[\"done\"]',updated_at=clock_timestamp(),changed_at=clock_timestamp() WHERE id='%s'; COMMIT;\n%s\n" \
         "$stale" '\q' >&"$fd"
     exec {fd}>&-

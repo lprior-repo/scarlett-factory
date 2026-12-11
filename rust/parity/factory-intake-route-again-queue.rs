@@ -1,5 +1,3 @@
-//! Route Again uses the same ingress, evaluation, and deferred decision tables as Factory.
-
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
@@ -66,8 +64,6 @@ pub(super) async fn ready(
     after: Option<&Receipt>,
     now: DateTime<Utc>,
 ) -> Result<Vec<Receipt>, sqlx::Error> {
-    // Require the accepted ingress/evaluation link and actor, not just a prefix shared by
-    // storage selectors. Keep other dispatcher lanes out of this worker.
     sqlx::query_as(
         "SELECT d.id::text, d.factory_project_id AS project, d.idempotency_key AS attempt,
                  d.decision, d.created_at AS created FROM factory_deferred_decisions d
@@ -94,8 +90,6 @@ pub(super) async fn ready(
     .await
 }
 
-/// Hold the selected row for the full materialization. With no external calls inside the claim,
-/// dropping the transaction rolls back the attempt as well as its writes.
 pub(super) async fn claim(
     connection: &mut PgConnection,
     receipt: &Receipt,

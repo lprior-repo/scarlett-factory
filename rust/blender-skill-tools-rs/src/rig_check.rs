@@ -1,7 +1,3 @@
-//! `rig-check`: validate a skeleton and its skinned meshes for animation and engine export, with
-//! optional safe fixes. Blender measures (transforms, bones, weights, KD-tree symmetry samples);
-//! Rust judges every error and warning against the profile and limits.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Map, Value, json};
@@ -15,22 +11,16 @@ pub const PROFILES: [&str; 4] = ["game", "roblox", "unity", "unreal"];
 
 #[derive(Debug, Clone, Args)]
 pub struct RigCheckArgs {
-    /// Armature object name.
     #[arg(long)]
     pub armature: String,
-    /// Skinned mesh names (default: meshes with an armature modifier pointing at the armature).
     #[arg(long, num_args = 1..)]
     pub meshes: Vec<String>,
-    /// Naming profile: game, roblox (R15), unity (Humanoid map), unreal (mannequin).
     #[arg(long, default_value = "game", value_parser = PROFILES)]
     pub profile: String,
-    /// Clean weights, limit influences and drop orphan groups before checking.
     #[arg(long)]
     pub fix: bool,
-    /// Maximum bone influences per vertex.
     #[arg(long, default_value_t = 4)]
     pub limit: u32,
-    /// Save the .blend here after checking (default: not saved).
     #[arg(long)]
     pub save: Option<PathBuf>,
 }
@@ -69,7 +59,6 @@ pub fn run(
     Ok(assemble(&facts, args))
 }
 
-/// Mirror a bone or group name to its L/R partner (first matching affix pair), or None.
 pub fn mirror(name: &str) -> Option<String> {
     const PAIRS: [(&str, &str); 6] = [
         (".L", ".R"),
@@ -112,7 +101,6 @@ fn vec3(v: &Value) -> [f64; 3] {
     [g(0), g(1), g(2)]
 }
 
-/// Judge the measured facts. Errors fail the check; warnings are advisory.
 pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -314,7 +302,6 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
     })
 }
 
-/// Blender-side measurement. Emits raw facts; the thresholds and messages are judged in Rust.
 const BODY: &str = r##"
 import re
 from mathutils.kdtree import KDTree

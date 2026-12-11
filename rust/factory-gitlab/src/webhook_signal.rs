@@ -1,13 +1,8 @@
-//! Signal and target-URL construction from `integrations/gitlab/webhook-dispatch.js`:
-//! `notificationTargetUrl` and the `sendNotificationSignal` payload the dispatch
-//! loop hands to a session.
-
 use serde_json::{Value, json};
 
 use crate::subscriptions::{GitLabId, Subscription, merge_request_url};
 use crate::webhook_classify::{GitLabNotification, NotificationKind, js_number_value, js_text};
 
-/// The kebab-case wire name of a notification kind (`notification.kind`).
 pub fn kind_wire(kind: NotificationKind) -> &'static str {
     match kind {
         NotificationKind::ReviewApproved => "review-approved",
@@ -22,8 +17,6 @@ pub fn kind_wire(kind: NotificationKind) -> &'static str {
     }
 }
 
-/// `notificationTargetUrl`: the payload's `object_attributes.url` when it is a
-/// non-empty string, otherwise the merge request's web URL.
 pub fn notification_target_url(notification: &GitLabNotification) -> String {
     let url = notification
         .payload
@@ -41,8 +34,6 @@ pub fn notification_target_url(notification: &GitLabNotification) -> String {
     }
 }
 
-/// The `sendNotificationSignal` input for one subscription. `dedupeKey` renders
-/// a missing session id as the JavaScript `null`.
 pub fn build_signal(
     notification: &GitLabNotification,
     delivery_id: &str,

@@ -1,10 +1,3 @@
-//! Replays `fixtures/github_stale_reviews_capture.jsonl` (captured from the original JS under
-//! Node 24.14.0 by the disposable capture script over the installed `@mastra/factory`) against
-//! the `github_stale_reviews` port. Verdict rows run the predicates over each captured body;
-//! select rows run `select_stale_factory_reviews` over the captured review list with a recording
-//! author fake and check the selected review ids and the fake's call order — the ordered side
-//! effect of the call.
-
 use factory_reconcile::github_stale_reviews::{
     Approving, Review, ReviewState, is_factory_approve_verdict, is_factory_request_changes_verdict,
     select_stale_factory_reviews,
@@ -18,8 +11,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/github_stale_reviews_capture.jsonl");
 
-/// The row counts the capture script produced: 15 approve bodies, 12 request-changes bodies,
-/// and 16 selection scenarios.
 const VERDICT_ROWS: usize = 27;
 const SELECT_ROWS: usize = 16;
 

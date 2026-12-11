@@ -14,13 +14,11 @@ pub mod fixtures;
 #[allow(dead_code)]
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
 
-/// Builds a URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
     Ok(format!("postgres://factory@127.0.0.1:{port}/{database}"))
 }
 
-/// The maintenance database used to create and drop scratch databases.
 fn pg_test_url() -> Result<String, Box<dyn Error>> {
     lab_url("postgres")
 }
@@ -42,8 +40,6 @@ pub async fn pool() -> Result<PgPool, Box<dyn Error>> {
         .await?)
 }
 
-/// Runs `body` against a fresh database with `schema` applied, then drops it. The database is
-/// UTC, as the dist's clock is in the recordings.
 #[allow(dead_code)]
 pub async fn with_scratch_database<F, Fut>(schema: &str, body: F) -> Result<(), Box<dyn Error>>
 where

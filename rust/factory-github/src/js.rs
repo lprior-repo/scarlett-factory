@@ -1,6 +1,3 @@
-//! JavaScript string and number semantics the original webhook relies on.
-
-/// Characters matched by the JavaScript `\s` class and by `String.prototype.trim`.
 pub fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -15,7 +12,6 @@ pub fn is_js_whitespace(c: char) -> bool {
     )
 }
 
-/// `String.prototype.trim`.
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace)
 }
@@ -24,7 +20,6 @@ pub fn js_number_string(value: f64) -> String {
     ryu_js::Buffer::new().format(value).to_owned()
 }
 
-/// JSON number for a JavaScript number: integral values serialize without a fraction.
 pub fn json_number(value: f64) -> serde_json::Value {
     const SAFE: f64 = 9_007_199_254_740_991.0;
     if value.fract() == 0.0 && value.abs() <= SAFE {

@@ -1,9 +1,3 @@
-//! Replays `fixtures/rig_boundary_oracle.jsonl`, the 21 provider requests the
-//! shipped Mastra original sent (captured from its outbound HTTP). Each line's
-//! body is taken apart into the conversation it carries, rebuilt through the
-//! rig-backed `rig_boundary` bodies, and must encode to exactly the captured
-//! body and path.
-
 use std::error::Error;
 
 use factory_turn::rig_boundary::{Exchange, Speaker, Turn, anthropic_body, responses_body};
@@ -14,14 +8,10 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/rig_boundary_oracle.jsonl");
 const CAPTURED_KEY: &str = "test-key";
-/// The Messages body's `max_tokens` on every captured line.
 const CAPTURED_MAX_TOKENS: u64 = 64_000;
 
-/// A conversation as (speaker, the text of each part of its turn).
 type TurnList = Vec<(Speaker, Vec<String>)>;
 
-/// The conversation a captured Messages body carries: its system array, then
-/// its messages in order. Each content block is one part of its turn.
 fn messages_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     let mut turns = Vec::new();
     for part in body["system"].as_array().ok_or("system is not an array")? {
@@ -37,8 +27,6 @@ fn messages_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     Ok(turns)
 }
 
-/// The conversation a captured Responses body carries. System and assistant
-/// items hold a plain string; user items hold `input_text` parts.
 fn responses_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     let mut turns = Vec::new();
     for item in body["input"].as_array().ok_or("input is not an array")? {
@@ -57,7 +45,6 @@ fn speaker_of(role: Option<&str>) -> Result<Speaker, Box<dyn Error>> {
     }
 }
 
-/// A string content is one part; a content array holds one part per block.
 fn parts_of(content: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     if let Some(text) = content.as_str() {
         return Ok(vec![text.to_owned()]);
@@ -115,9 +102,6 @@ fn replay_line(line: &str) -> TestResult {
         _ => responses_body(CAPTURED_KEY, &exchange, mode)?,
     };
     assert_eq!(request.path, path, "path");
-    // Value equality. This capture stores every object's keys sorted, so it
-    // cannot pin wire key order; the byte-order oracles are `turn_loop.json`
-    // and `anthropic_wire.json`.
     assert_eq!(request.body, *expected, "body for {path}");
     Ok(())
 }
@@ -132,9 +116,6 @@ fn every_captured_request_is_reproduced() -> TestResult {
     Ok(())
 }
 
-/// The marker for a blank-only conversation is the first candidate, `U+E000 0
-/// U+E000`. A model id holding that text is not user text: restoring the
-/// marker must leave it alone, on both wires.
 #[test]
 fn marker_text_in_model_id_is_left_alone() -> TestResult {
     let marker = "\u{E000}0\u{E000}";
@@ -166,8 +147,6 @@ fn marker_text_in_model_id_is_left_alone() -> TestResult {
     Ok(())
 }
 
-/// A whitespace-only prompt after history: rig drops its text block, so the
-/// boundary must put the prompt back byte-exact, last, after the history.
 #[test]
 fn blank_prompt_after_history_is_sent_exact() -> TestResult {
     let turns = [
@@ -220,8 +199,6 @@ fn blank_prompt_after_history_is_sent_exact() -> TestResult {
     Ok(())
 }
 
-/// A whitespace-only prompt with no history: both bodies still carry it, so
-/// the Responses `input` is never empty.
 #[test]
 fn blank_only_prompt_is_sent_exact() -> TestResult {
     let turns = [Turn {
@@ -248,9 +225,6 @@ fn blank_only_prompt_is_sent_exact() -> TestResult {
     Ok(())
 }
 
-/// A lifted system turn between two user turns: the Messages body takes the
-/// system text out of `messages`, so the two user texts sit side by side and
-/// go out as one user message with both text parts.
 #[test]
 fn system_between_users_merges_on_mid_conversation_model() -> TestResult {
     let turns = [
@@ -291,8 +265,6 @@ fn system_between_users_merges_on_mid_conversation_model() -> TestResult {
     Ok(())
 }
 
-/// A whitespace-only user turn is sent byte-exact in any position, not only as
-/// the prompt: here it is the first conversation turn, after a system turn.
 #[test]
 fn blank_user_turn_before_history_is_sent_exact() -> TestResult {
     let turns = [
@@ -336,8 +308,6 @@ fn blank_user_turn_before_history_is_sent_exact() -> TestResult {
     Ok(())
 }
 
-/// Adjacent user turns are separate turns: the Responses input keeps one user
-/// item per turn, while the Messages converter joins them into one message.
 #[test]
 fn adjacent_user_turns_stay_apart_on_responses() -> TestResult {
     let turns = [

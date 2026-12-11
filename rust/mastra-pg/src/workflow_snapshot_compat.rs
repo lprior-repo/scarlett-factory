@@ -49,10 +49,6 @@ async fn legacy_columns(
     .await
 }
 
-/// Reconstructs a storage-v2 workflow snapshot inside the caller's transaction.
-///
-/// # Errors
-/// Returns database failures or errors materializing the journal and referenced state.
 pub(crate) async fn load_v2_snapshot_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     workflow_name: &str,
@@ -61,12 +57,6 @@ pub(crate) async fn load_v2_snapshot_in_transaction(
     Ok(load_materialized_snapshot(tx, workflow_name, run_id, None).await?)
 }
 
-/// Loads a snapshot using v2-first automatic lookup, or the requested storage version only.
-///
-/// Omit `storage_version` for automatic v2-then-v1 lookup.
-///
-/// # Errors
-/// Returns database failures, schema errors, or snapshot reconstruction/decoding failures.
 pub async fn load_workflow_snapshot(
     pool: &PgPool,
     schema: &str,
@@ -119,12 +109,6 @@ async fn load_v1_snapshot_in_transaction(
     .map(Option::flatten)
 }
 
-/// Returns the newest matching run across enabled storage versions.
-///
-/// The combined query sorts by `createdAt`; v2 results include `storageVersion: 2`.
-///
-/// # Errors
-/// Returns database failures, schema errors, or failures materializing the selected v2 run.
 pub async fn get_workflow_run_by_id(
     pool: &PgPool,
     schema_name: &str,

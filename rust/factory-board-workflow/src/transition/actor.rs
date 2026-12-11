@@ -1,6 +1,3 @@
-//! Who asked for a transition, and how the card and the audit trail name them.
-
-/// The actor a transition request names (`request.actor`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransitionActor {
     Human { id: String },
@@ -11,7 +8,6 @@ pub enum TransitionActor {
 }
 
 impl TransitionActor {
-    /// The id the card records for this actor (`actorId`).
     pub fn id(&self) -> String {
         match self {
             Self::Human { id } | Self::System { id } => id.clone(),
@@ -21,7 +17,6 @@ impl TransitionActor {
         }
     }
 
-    /// The actor's type as the request names it.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Human { .. } => "human",
@@ -33,25 +28,20 @@ impl TransitionActor {
     }
 }
 
-/// How an audit record names its actor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditActor {
     pub actor_id: String,
     pub actor_type: &'static str,
 }
 
-/// Whether a stored actor id belongs to an agent (`isAgentActor`).
 pub fn is_agent_actor(id: &str) -> bool {
     id.starts_with("agent:") || id == "factory-tool-result-rule"
 }
 
-/// Whether a user id is the factory's own project principal (`isFactoryPrincipalId`).
 pub fn is_factory_principal_id(id: &str) -> bool {
     id.starts_with("factory-project:")
 }
 
-/// The actor an audit record names (`auditActorOf`): a forge user is recorded as a
-/// human, and a human id is reclassified by its prefix.
 pub fn audit_actor_of(actor: &TransitionActor) -> AuditActor {
     let actor_id = actor.id();
     let actor_type = match actor {

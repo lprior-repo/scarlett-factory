@@ -62,10 +62,10 @@ static void cfunctions(void)
     JSValue cfunc = JS_NewCFunction(ctx, cfunc_callback, "cfunc", 42);
     JSValue cfuncdata =
         JS_NewCFunctionData2(ctx, cfuncdata_callback, "cfuncdata",
-                             /*length*/1337, /*magic*/0, /*data_len*/0, NULL);
+                              1337,  0,  0, NULL);
     JSValue cclosure =
         JS_NewCClosure(ctx, cclosure_callback, "cclosure", cclosure_opaque_finalize,
-                       /*length*/0xC0DE, /*magic*/11, /*opaque*/(void*)12);
+                        0xC0DE,  11,  (void*)12);
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "cfunc", cfunc);
     JS_SetPropertyStr(ctx, global, "cfuncdata", cfuncdata);
@@ -254,15 +254,14 @@ static void std_eval_interrupt_handler(void)
     assert(JS_IsException(ret));
     ret = JS_GetException(ctx);
     assert(JS_IsError(ret));
-    // uncatchable "interrupted" exception is turned into a regular exception
     assert(!JS_IsUncatchableError(ret));
     const char *str = JS_ToCString(ctx, ret);
     assert(str != NULL);
     assert(strstr(str, "InternalError: interrupted"));
     JS_FreeCString(ctx, str);
     JS_FreeValue(ctx, ret);
-    uintptr_t interrupt_handler = js_std_cmd(/*GetInterruptHandler*/5, rt);
-    uintptr_t interrupt_opaque = js_std_cmd(/*GetInterruptOpaque*/6, rt);
+    uintptr_t interrupt_handler = js_std_cmd( 5, rt);
+    uintptr_t interrupt_opaque = js_std_cmd( 6, rt);
     assert(interrupt_handler == (uintptr_t)timeout_interrupt_handler);
     assert(interrupt_opaque == (uintptr_t)&time);
     JS_FreeContext(ctx);
@@ -308,13 +307,12 @@ static void async_call_stack_overflow(void)
     }
     assert(r == 1);
     assert(!JS_HasException(ctx));
-    assert(JS_IsError(value)); // stack overflow should be caught
+    assert(JS_IsError(value));
     JS_FreeValue(ctx, value);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 }
 
-// https://github.com/quickjs-ng/quickjs/issues/914
 static void raw_context_global_var(void)
 {
     JSRuntime *rt = new_runtime();
@@ -389,7 +387,6 @@ static JSModuleDef *loader(JSContext *ctx, const char *name, void *opaque)
 static void module_serde(void)
 {
     JSRuntime *rt = new_runtime();
-    //JS_SetDumpFlags(rt, JS_DUMP_MODULE_RESOLVE);
     JS_SetModuleLoaderFunc(rt, NULL, loader, NULL);
     JSContext *ctx = JS_NewContext(rt);
     static const char code[] = "import {f} from 'b'; f()";
@@ -408,7 +405,7 @@ static void module_serde(void)
     assert(loader_calls == 1);
     mod = JS_ReadObject(ctx, buf, len, JS_READ_OBJ_BYTECODE);
     js_free(ctx, buf);
-    assert(loader_calls == 1); // 'b' is returned from cache
+    assert(loader_calls == 1);
     assert(!JS_IsException(mod));
     JSValue ret = JS_EvalFunction(ctx, mod);
     assert(!JS_IsException(ret));
@@ -438,7 +435,6 @@ static void rejection_counter(JSContext *ctx, JSValueConst promise,
         c->reject_count++;
 }
 
-// A synchronous module that throws at top level must surface exactly one unhandled rejection
 static void module_unhandled_rejection(void)
 {
     struct rejection_counts c = {0, 0};
@@ -454,7 +450,6 @@ static void module_unhandled_rejection(void)
     while (JS_ExecutePendingJob(rt, &c1) > 0)
         ;
 
-    // net unhandled rejections == (2 rejects - 1 handled)
     assert(c.reject_count == 2);
     assert(c.handle_count == 1);
 
@@ -470,7 +465,6 @@ static void promise_mark_as_handled(void)
     JSContext *ctx = JS_NewContext(rt);
     JSContext *c1;
 
-    // marking an already-rejected promise notifies the tracker exactly once
     static const char code[] = "Promise.reject('kaboom')";
     JSValue promise = JS_Eval(ctx, code, strlen(code), "<t>", JS_EVAL_TYPE_GLOBAL);
     assert(JS_IsPromise(promise));
@@ -484,7 +478,6 @@ static void promise_mark_as_handled(void)
     assert(c.handle_count == 1);
     JS_FreeValue(ctx, promise);
 
-    // marking a pending promise suppresses the report when it later rejects
     JSValue resolving_funcs[2];
     JSValue promise2 = JS_NewPromiseCapability(ctx, resolving_funcs);
     JS_PromiseMarkAsHandled(ctx, promise2);
@@ -514,8 +507,6 @@ static void promise_then(void)
     JSValue got = JS_UNDEFINED;
     JS_SetContextOpaque(ctx, &got);
 
-    // the result promise is intrinsic: neither an overridden then() nor
-    // Symbol.species is consulted
     static const char code[] =
         "class P extends Promise {"
         "  static get [Symbol.species]() { throw new Error('species'); }"
@@ -539,7 +530,6 @@ static void promise_then(void)
     JS_FreeValue(ctx, on_fulfilled);
     JS_FreeValue(ctx, promise);
 
-    // rejection handler receives the reason when the promise rejects later
     JSValue resolving_funcs[2];
     JSValue promise2 = JS_NewPromiseCapability(ctx, resolving_funcs);
     JSValue on_rejected = JS_NewCFunction(ctx, save_value, "onRejected", 1);
@@ -565,7 +555,6 @@ static void promise_then(void)
     JS_FreeValue(ctx, resolving_funcs[1]);
     JS_FreeValue(ctx, promise2);
 
-    // a non-promise argument is a TypeError
     JSValue bad = JS_PromiseThen(ctx, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED);
     assert(JS_IsException(bad));
     JSValue exc = JS_GetException(ctx);
@@ -579,7 +568,6 @@ static void runtime_cstring_free(void)
 {
     JSRuntime *rt = new_runtime();
     JSContext *ctx = JS_NewContext(rt);
-    // string -> cstring + JS_FreeCStringRT
     {
         JSValue ret = eval(ctx, "\"testStringPleaseIgnore\"");
         assert(JS_IsString(ret));
@@ -589,7 +577,6 @@ static void runtime_cstring_free(void)
         JS_FreeCStringRT(rt, s);
         JS_FreeValue(ctx, ret);
     }
-    // string -> cstring + JS_FreeCStringRT, destroying the source value first
     {
         JSValue ret = eval(ctx, "\"testStringPleaseIgnore\"");
         assert(JS_IsString(ret));
@@ -599,7 +586,6 @@ static void runtime_cstring_free(void)
         assert(strcmp(s, "testStringPleaseIgnore") == 0);
         JS_FreeCStringRT(rt, s);
     }
-    // number -> cstring + JS_FreeCStringRT
     {
         JSValue ret = eval(ctx, "123987");
         assert(JS_IsNumber(ret));
@@ -647,7 +633,6 @@ static void utf16_string(void)
         assert(!JS_IsException(v));
         const char *s = JS_ToCString(ctx, v);
         assert(s);
-        // questionable but surrogates don't map to UTF-8 without WTF-8
         assert(!strcmp(s, "\xED\xA0\x80"));
         JS_FreeCString(ctx, s);
         size_t n;
@@ -659,7 +644,7 @@ static void utf16_string(void)
         JS_FreeValue(ctx, v);
     }
     {
-        JSValue v = JS_NewStringLen(ctx, "ok", 2); // ascii -> ucs
+        JSValue v = JS_NewStringLen(ctx, "ok", 2);
         assert(!JS_IsException(v));
         size_t n;
         const uint16_t *u = JS_ToCStringLenUTF16(ctx, &n, v);
@@ -682,7 +667,6 @@ static void utf16_string(void)
         JS_FreeValue(ctx, e);
     }
     {
-        // create wide char slice string, see JS_STRING_SLICE_LEN_MAX
         JSValue v = eval(ctx, "`\\uD800\\uDC00`.repeat(8192).slice(0, -1)");
         assert(!JS_IsException(v));
         size_t n;
@@ -767,13 +751,10 @@ static void promise_hook(void)
     int *cc = promise_hook_state.hook_type_call_count;
     JSContext *unused;
     JSRuntime *rt = new_runtime();
-    //JS_SetDumpFlags(rt, JS_DUMP_PROMISE);
     JS_SetPromiseHook(rt, promise_hook_cb, &promise_hook_state);
     JSContext *ctx = JS_NewContext(rt);
     JSValue global_object = JS_GetGlobalObject(ctx);
     {
-        // empty module; creates an outer and inner module promise;
-        // JS_Eval returns the outer promise
         JSValue ret = JS_Eval(ctx, "", 0, "<input>", JS_EVAL_TYPE_MODULE);
         assert(!JS_IsException(ret));
         assert(JS_IsPromise(ret));
@@ -787,43 +768,11 @@ static void promise_hook(void)
     }
     memset(&promise_hook_state, 0, sizeof(promise_hook_state));
     {
-        // module with unresolved promise; the outer and inner module promises
-        // are resolved but not the user's promise
         static const char code[] = "new Promise(() => {})";
         JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
         assert(!JS_IsException(ret));
         assert(JS_IsPromise(ret));
-        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret)); // outer module promise
-        JS_FreeValue(ctx, ret);
-        assert(3 == cc[JS_PROMISE_HOOK_INIT]);
-        assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
-        assert(0 == cc[JS_PROMISE_HOOK_AFTER]);
-        assert(2 == cc[JS_PROMISE_HOOK_RESOLVE]); // outer and inner module promise
-        assert(!JS_IsJobPending(rt));
-    }
-    memset(&promise_hook_state, 0, sizeof(promise_hook_state));
-    {
-        // module with resolved promise
-        static const char code[] = "new Promise((resolve,reject) => resolve())";
-        JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
-        assert(!JS_IsException(ret));
-        assert(JS_IsPromise(ret));
-        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret)); // outer module promise
-        JS_FreeValue(ctx, ret);
-        assert(3 == cc[JS_PROMISE_HOOK_INIT]);
-        assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
-        assert(0 == cc[JS_PROMISE_HOOK_AFTER]);
-        assert(3 == cc[JS_PROMISE_HOOK_RESOLVE]);
-        assert(!JS_IsJobPending(rt));
-    }
-    memset(&promise_hook_state, 0, sizeof(promise_hook_state));
-    {
-        // module with rejected promise
-        static const char code[] = "new Promise((resolve,reject) => reject())";
-        JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
-        assert(!JS_IsException(ret));
-        assert(JS_IsPromise(ret));
-        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret)); // outer module promise
+        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret));
         JS_FreeValue(ctx, ret);
         assert(3 == cc[JS_PROMISE_HOOK_INIT]);
         assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
@@ -833,16 +782,43 @@ static void promise_hook(void)
     }
     memset(&promise_hook_state, 0, sizeof(promise_hook_state));
     {
-        // module with promise chain
+        static const char code[] = "new Promise((resolve,reject) => resolve())";
+        JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
+        assert(!JS_IsException(ret));
+        assert(JS_IsPromise(ret));
+        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret));
+        JS_FreeValue(ctx, ret);
+        assert(3 == cc[JS_PROMISE_HOOK_INIT]);
+        assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
+        assert(0 == cc[JS_PROMISE_HOOK_AFTER]);
+        assert(3 == cc[JS_PROMISE_HOOK_RESOLVE]);
+        assert(!JS_IsJobPending(rt));
+    }
+    memset(&promise_hook_state, 0, sizeof(promise_hook_state));
+    {
+        static const char code[] = "new Promise((resolve,reject) => reject())";
+        JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
+        assert(!JS_IsException(ret));
+        assert(JS_IsPromise(ret));
+        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret));
+        JS_FreeValue(ctx, ret);
+        assert(3 == cc[JS_PROMISE_HOOK_INIT]);
+        assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
+        assert(0 == cc[JS_PROMISE_HOOK_AFTER]);
+        assert(2 == cc[JS_PROMISE_HOOK_RESOLVE]);
+        assert(!JS_IsJobPending(rt));
+    }
+    memset(&promise_hook_state, 0, sizeof(promise_hook_state));
+    {
         static const char code[] =
             "globalThis.count = 0;"
-            "globalThis.actual = undefined;" // set by promise_hook_cb
+            "globalThis.actual = undefined;"
             "globalThis.expected = new Promise(resolve => resolve());"
             "expected.then(_ => count++)";
         JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
         assert(!JS_IsException(ret));
         assert(JS_IsPromise(ret));
-        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret)); // outer module promise
+        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret));
         JS_FreeValue(ctx, ret);
         assert(4 == cc[JS_PROMISE_HOOK_INIT]);
         assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
@@ -877,13 +853,12 @@ static void promise_hook(void)
     }
     memset(&promise_hook_state, 0, sizeof(promise_hook_state));
     {
-        // module with thenable; fires before and after hooks
         static const char code[] =
             "new Promise(resolve => resolve({then(resolve){ resolve() }}))";
         JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_MODULE);
         assert(!JS_IsException(ret));
         assert(JS_IsPromise(ret));
-        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret)); // outer module promise
+        assert(JS_PROMISE_FULFILLED == JS_PromiseState(ctx, ret));
         JS_FreeValue(ctx, ret);
         assert(3 == cc[JS_PROMISE_HOOK_INIT]);
         assert(0 == cc[JS_PROMISE_HOOK_BEFORE]);
@@ -913,11 +888,10 @@ static void dump_memory_usage(void)
     rt = new_runtime();
     ctx = JS_NewContext(rt);
 
-    //JS_SetDumpFlags(rt, JS_DUMP_PROMISE);
 
     static const char code[] =
     "globalThis.count = 0;"
-    "globalThis.actual = undefined;" // set by promise_hook_cb
+    "globalThis.actual = undefined;"
     "globalThis.expected = new Promise(resolve => resolve());"
     "expected.then(_ => count++)";
 
@@ -928,7 +902,6 @@ static void dump_memory_usage(void)
     assert(temp != NULL);
     JS_ComputeMemoryUsage(rt, &stats);
     JS_DumpMemoryUsage(temp, &stats, rt);
-    // JS_DumpMemoryUsage(stdout, &stats, rt);
     fclose(temp);
 
     JS_FreeContext(ctx);
@@ -973,11 +946,6 @@ static void new_errors(void)
     JS_FreeRuntime(rt);
 }
 
-// JS_NewContext() already installs DOMException by way of
-// JS_AddIntrinsicAToB(), so a host that also calls JS_AddIntrinsicDOMException()
-// explicitly installs it twice. The second install must release the prototype
-// the first one left in ctx->class_proto[] instead of overwriting the slot;
-// new_runtime() aborts at JS_FreeRuntime() if it does not.
 static void dom_exception_added_twice(void)
 {
     JSValue ret;
@@ -987,18 +955,14 @@ static void dom_exception_added_twice(void)
     JSRuntime *rt = new_runtime();
     JSContext *ctx = JS_NewContext(rt);
 
-    // the implicit install left a working DOMException behind
     ret = eval(ctx, "DOMException.prototype === "
                     "Object.getPrototypeOf(new DOMException)");
     assert(JS_ToBool(ctx, ret) == true);
     JS_FreeValue(ctx, ret);
 
-    // installing it again, repeatedly, must not leak the previous prototype
     for (i = 0; i < 3; i++)
         assert(JS_AddIntrinsicDOMException(ctx) == 0);
 
-    // and the class prototype still matches the global constructor, i.e. the
-    // slot tracks the newest install rather than a freed or stale object
     ret = eval(ctx, "DOMException.prototype === "
                     "Object.getPrototypeOf(new DOMException)");
     assert(JS_ToBool(ctx, ret) == true);
@@ -1012,7 +976,6 @@ static void dom_exception_added_twice(void)
     JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, ret);
 
-    // the internally thrown DOMExceptions pick up the current prototype too
     ret = eval(ctx, "try { atob('a') } catch (e) { "
                     "  e instanceof DOMException && e.name } ");
     assert(!JS_IsException(ret));
@@ -1163,7 +1126,6 @@ static void proxy_own_keys_huge_length(void)
     exception = JS_GetException(ctx);
     str = JS_ToCString(ctx, exception);
     assert(str);
-    /* the trap result has no index 0, so the first key must be rejected */
     assert(!strcmp(str, "TypeError: proxy: properties must be strings or symbols"));
     JS_FreeCString(ctx, str);
     JS_FreeValue(ctx, exception);
@@ -1259,7 +1221,6 @@ static void global_object_prototype(void)
     }
 }
 
-// https://github.com/quickjs-ng/quickjs/issues/1178
 static void slice_string_tocstring(void)
 {
     JSRuntime *rt = new_runtime();
@@ -1448,7 +1409,6 @@ static void new_symbol(void)
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue sym, ret;
 
-    /* Local symbol with NULL description -> Symbol() */
     sym = JS_NewSymbol(ctx, NULL, false);
     assert(!JS_IsException(sym));
     assert(JS_IsSymbol(sym));
@@ -1459,7 +1419,6 @@ static void new_symbol(void)
     assert(JS_VALUE_GET_BOOL(ret));
     JS_FreeValue(ctx, ret);
 
-    /* Global symbol with NULL description -> Symbol.for() -> Symbol.for('undefined') */
     sym = JS_NewSymbol(ctx, NULL, true);
     assert(!JS_IsException(sym));
     assert(JS_IsSymbol(sym));
@@ -1470,7 +1429,6 @@ static void new_symbol(void)
     assert(JS_VALUE_GET_BOOL(ret));
     JS_FreeValue(ctx, ret);
 
-    /* Local symbol with description -> Symbol('test_local') */
     sym = JS_NewSymbol(ctx, "test_local", false);
     assert(!JS_IsException(sym));
     assert(JS_IsSymbol(sym));
@@ -1481,7 +1439,6 @@ static void new_symbol(void)
     assert(JS_VALUE_GET_BOOL(ret));
     JS_FreeValue(ctx, ret);
 
-    /* Global symbol with description -> Symbol.for('test_global') */
     sym = JS_NewSymbol(ctx, "test_global", true);
     assert(!JS_IsException(sym));
     assert(JS_IsSymbol(sym));
@@ -1504,7 +1461,7 @@ static void bulk_free_macros(void) {
     JSValue val0 = JS_NewObject(ctx);
     JSValue val1 = JS_NewArray(ctx);
     JSValue val2 = JS_NewDate(ctx, 0.0);
-    
+
     JSMemoryUsage mem_usage;
     JS_ComputeMemoryUsage(rt, &mem_usage);
     int obj_count = mem_usage.obj_count;
@@ -1512,7 +1469,6 @@ static void bulk_free_macros(void) {
     JS_FreeValues(ctx, val0, val1);
     JS_FreeValuesRT(rt, val2);
 
-    // silly atoms to ensure qjs doesn't find built-ins that match
     JSAtom atom0 = JS_NewAtom(ctx, "ALL!!");
     JSAtom atom1 = JS_NewAtom(ctx, "YOUR!!");
     JSAtom atom2 = JS_NewAtom(ctx, "ATOMS!!");
@@ -1557,15 +1513,13 @@ static void detach_array_buffer_free_once(void)
 
     detach_free_count = 0;
     buf = malloc(8);
-    obj = JS_NewArrayBuffer(ctx, buf, 8, /*max_len*/0, detach_realloc_func,
+    obj = JS_NewArrayBuffer(ctx, buf, 8,  0, detach_realloc_func,
                             NULL, false);
     assert(JS_IsArrayBuffer(obj));
 
-    /* detaching releases the backing store exactly once */
     JS_DetachArrayBuffer(ctx, obj);
     assert(detach_free_count == 1);
 
-    /* finalizing the detached buffer must not release it a second time */
     JS_FreeValue(ctx, obj);
     assert(detach_free_count == 1);
 
@@ -1585,29 +1539,24 @@ static void *realloc_array_buffer_data(JSRuntime *rt, void *opaque, void *ptr,
 
 static void typed_array_sort_index_overflow(void)
 {
-    const size_t len = 0x40000010; /* 2**30 + 16 */
+    const size_t len = 0x40000010;
     JSMemoryUsage stats;
     JSValue global, buffer, ret;
     JSRuntime *rt;
     JSContext *ctx;
     uint8_t *buf;
 
-    /* the data is never read, but keep it real memory so a regression
-       corrupts the heap in a way ASan can see rather than segfaulting */
     buf = calloc(1, len);
     rt = new_runtime();
     ctx = JS_NewContext(rt);
 
-    buffer = JS_NewArrayBuffer(ctx, buf, len, /*max_len*/0,
+    buffer = JS_NewArrayBuffer(ctx, buf, len,  0,
                                realloc_array_buffer_data, NULL, false);
     assert(JS_IsArrayBuffer(buffer));
     global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "buf", buffer);
     JS_FreeValue(ctx, global);
 
-    /* Cap memory so that the correctly computed 4 GB index array also
-       fails to allocate on 64 bit platforms; the undersized allocation a
-       32 bit platform computes fits well within the cap. */
     JS_ComputeMemoryUsage(rt, &stats);
     JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + 1024 * 1024);
 
@@ -1635,7 +1584,6 @@ static void *transfer_realloc_func(JSRuntime *rt, void *opaque, void *ptr,
     return realloc(ptr, size);
 }
 
-/* a realloc function that can only free, never resize */
 static void *failing_realloc_func(JSRuntime *rt, void *opaque, void *ptr,
                                   size_t size)
 {
@@ -1653,7 +1601,7 @@ static JSValue make_external_ab(JSContext *ctx, uint8_t **pbuf, size_t len,
     uint8_t *buf = malloc(max_len > len ? max_len : len);
     memset(buf, 0xAB, len);
     JSValue obj = JS_NewArrayBuffer(ctx, buf, len, max_len, realloc_func, NULL,
-                                    /*is_shared*/false);
+                                     false);
     assert(JS_IsArrayBuffer(obj));
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "ab", JS_DupValue(ctx, obj));
@@ -1672,8 +1620,6 @@ static void transfer_external_array_buffer(void)
     JSRuntime *rt = new_runtime();
     JSContext *ctx = JS_NewContext(rt);
 
-    // same-length transfer succeeds and reuses the backing store; each variant
-    // detaches the source, so use a fresh buffer per iteration
     {
         static const char *const exprs[] = {
             "ab.transfer()", "ab.transfer(8)", "ab.transferToFixedLength()",
@@ -1682,7 +1628,7 @@ static void transfer_external_array_buffer(void)
         for (i = 0; i < countof(exprs); i++) {
             transfer_free_count = 0;
             transfer_realloc_count = 0;
-            obj = make_external_ab(ctx, &buf, 8, /*max_len*/0,
+            obj = make_external_ab(ctx, &buf, 8,  0,
                                    transfer_realloc_func);
 
             ret = eval(ctx, exprs[i]);
@@ -1708,8 +1654,6 @@ static void transfer_external_array_buffer(void)
         }
     }
 
-    // a length-changing transfer resizes the external store through the
-    // realloc function and hands it over to the new ArrayBuffer
     {
         static const struct {
             const char *code;
@@ -1723,7 +1667,7 @@ static void transfer_external_array_buffer(void)
         for (i = 0; i < countof(cases); i++) {
             transfer_free_count = 0;
             transfer_realloc_count = 0;
-            obj = make_external_ab(ctx, &buf, 8, /*max_len*/0,
+            obj = make_external_ab(ctx, &buf, 8,  0,
                                    transfer_realloc_func);
 
             ret = eval(ctx, cases[i].code);
@@ -1735,13 +1679,12 @@ static void transfer_external_array_buffer(void)
             assert(size == cases[i].len);
             assert(p[0] == 0xAB && p[3] == 0xAB);
             if (cases[i].len > 8)
-                assert(p[8] == 0 && p[15] == 0); // the grown tail is zeroed
+                assert(p[8] == 0 && p[15] == 0);
             det = eval(ctx, "ab.detached");
             assert(JS_IsBool(det));
             assert(JS_VALUE_GET_BOOL(det));
             JS_FreeValue(ctx, det);
 
-            // the source handed the store over; releasing the new AB frees it
             JS_FreeValue(ctx, ret);
             assert(transfer_free_count == 1);
 
@@ -1752,10 +1695,9 @@ static void transfer_external_array_buffer(void)
         }
     }
 
-    // a transfer that fails to realloc throws and leaves the source alone
     {
         transfer_free_count = 0;
-        obj = make_external_ab(ctx, &buf, 8, /*max_len*/0,
+        obj = make_external_ab(ctx, &buf, 8,  0,
                                failing_realloc_func);
 
         ret = eval(ctx, "ab.transfer(16)");
@@ -1783,12 +1725,10 @@ static void transfer_external_array_buffer(void)
         assert(transfer_free_count == 1);
     }
 
-    // transfer(0) changes the length but doesn't realloc: it detaches the
-    // source (freeing the external store) and yields a fresh empty AB
     {
         transfer_free_count = 0;
         transfer_realloc_count = 0;
-        obj = make_external_ab(ctx, &buf, 8, /*max_len*/0,
+        obj = make_external_ab(ctx, &buf, 8,  0,
                                transfer_realloc_func);
 
         ret = eval(ctx, "ab.transfer(0)");
@@ -1826,14 +1766,13 @@ static void resize_external_array_buffer(void)
 
     transfer_free_count = 0;
     transfer_realloc_count = 0;
-    obj = make_external_ab(ctx, &buf, 8, /*max_len*/16, transfer_realloc_func);
+    obj = make_external_ab(ctx, &buf, 8,  16, transfer_realloc_func);
 
     ret = eval(ctx, "ab.resizable && ab.maxByteLength === 16");
     assert(JS_IsBool(ret));
     assert(JS_VALUE_GET_BOOL(ret));
     JS_FreeValue(ctx, ret);
 
-    // growing reallocs through the callback and zeroes the new tail
     ret = eval(ctx, "ab.resize(16), ab.byteLength");
     assert(!JS_IsException(ret));
     assert(JS_VALUE_GET_INT(ret) == 16);
@@ -1844,7 +1783,6 @@ static void resize_external_array_buffer(void)
     assert(p[0] == 0xAB && p[7] == 0xAB);
     assert(p[8] == 0 && p[15] == 0);
 
-    // and so does shrinking
     ret = eval(ctx, "ab.resize(4), ab.byteLength");
     assert(!JS_IsException(ret));
     assert(JS_VALUE_GET_INT(ret) == 4);
@@ -1854,7 +1792,6 @@ static void resize_external_array_buffer(void)
     assert(size == 4);
     assert(p[0] == 0xAB && p[3] == 0xAB);
 
-    // resizing past maxByteLength still throws, without calling the callback
     ret = eval(ctx, "ab.resize(17)");
     assert(JS_IsException(ret));
     JS_FreeValue(ctx, ret);
@@ -1866,7 +1803,6 @@ static void resize_external_array_buffer(void)
     JS_FreeValue(ctx, exc);
     assert(transfer_realloc_count == 2);
 
-    // a resizable external AB carries its maxByteLength across a transfer
     ret = eval(ctx, "ab.transfer(8)");
     assert(!JS_IsException(ret));
     assert(transfer_realloc_count == 3);
@@ -1897,8 +1833,6 @@ static void resize_external_array_buffer(void)
     JS_FreeRuntime(rt);
 }
 
-/* hands the buffer over to the runtime allocator, the way quickjs manages the
-   memory of ArrayBuffers it allocates itself */
 static void *runtime_realloc_func(JSRuntime *rt, void *opaque, void *ptr,
                                   size_t size)
 {
@@ -1916,7 +1850,7 @@ static void transfer_default_managed_array_buffer(void)
 
     buf = js_malloc(ctx, 8);
     memset(buf, 0xAB, 8);
-    obj = JS_NewArrayBuffer(ctx, buf, 8, /*max_len*/0,
+    obj = JS_NewArrayBuffer(ctx, buf, 8,  0,
                             runtime_realloc_func, NULL, false);
     assert(JS_IsArrayBuffer(obj));
     global = JS_GetGlobalObject(ctx);
@@ -1941,7 +1875,7 @@ static void transfer_default_managed_array_buffer(void)
 
     buf = js_malloc(ctx, 8);
     memset(buf, 0xCD, 8);
-    obj = JS_NewArrayBuffer(ctx, buf, 8, /*max_len*/0,
+    obj = JS_NewArrayBuffer(ctx, buf, 8,  0,
                             runtime_realloc_func, NULL, false);
     global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "ab", JS_DupValue(ctx, obj));
@@ -1991,13 +1925,11 @@ static void get_class_name(void)
     JS_NewClassID(rt, &class_id);
     assert(0 == JS_NewClass(rt, class_id, &def));
 
-    /* handed out by JS_NewClassID() but never passed to JS_NewClass() */
     unregistered_class_id = 0;
     JS_NewClassID(rt, &unregistered_class_id);
 
     ctx = JS_NewContext(rt);
 
-    /* the name of a class registered from C, not its class id */
     expected = JS_NewAtom(ctx, "MyClass");
     atom = JS_GetClassName(rt, class_id);
     assert(atom == expected);
@@ -2008,7 +1940,6 @@ static void get_class_name(void)
     JS_FreeAtom(ctx, atom);
     JS_FreeAtom(ctx, expected);
 
-    /* the names of the built-in classes */
     for (i = 0; i < countof(builtins); i++) {
         obj = eval(ctx, builtins[i].code);
         assert(!JS_IsException(obj));
@@ -2022,13 +1953,10 @@ static void get_class_name(void)
         JS_FreeValue(ctx, obj);
     }
 
-    /* class ids without a registered class have no name */
     assert(JS_ATOM_NULL == JS_GetClassName(rt, JS_INVALID_CLASS_ID));
     assert(JS_ATOM_NULL == JS_GetClassName(rt, unregistered_class_id));
     assert(JS_ATOM_NULL == JS_GetClassName(rt, class_id + 4096));
 
-    /* the caller owns the returned atom; the class keeps its own reference,
-       so releasing it repeatedly doesn't free the name out from under it */
     for (i = 0; i < 64; i++)
         JS_FreeAtom(ctx, JS_GetClassName(rt, class_id));
     atom = JS_GetClassName(rt, class_id);
@@ -2038,11 +1966,6 @@ static void get_class_name(void)
     JS_FreeCString(ctx, s);
     JS_FreeAtom(ctx, atom);
 
-    /* every registered class has a name, and it is a name rather than a
-       number: returning the class id instead produced a valid-looking atom,
-       either an unrelated predefined one for a small id or the id spelled out
-       in decimal for a large one, so check the whole table rather than the
-       handful of classes spelled out above */
     {
         JSClassID id;
         int registered = 0;
@@ -2056,20 +1979,15 @@ static void get_class_name(void)
             assert(atom != JS_ATOM_NULL);
             s = JS_AtomToCString(ctx, atom);
             assert(s);
-            // a few internal classes are deliberately unnamed, but none is
-            // named after a number
             snprintf(decimal, sizeof(decimal), "%u", (unsigned)id);
             assert(strcmp(s, decimal));
             assert(s[0] < '0' || s[0] > '9');
             JS_FreeCString(ctx, s);
             JS_FreeAtom(ctx, atom);
         }
-        /* the built-ins alone are far more than this */
         assert(registered > 20);
     }
 
-    /* two classes sharing a name share the interned atom, and the name does
-       not depend on which context asks */
     {
         JSClassDef def2 = (JSClassDef){ .class_name = "MyClass" };
         JSClassID class_id2 = 0;
@@ -2112,11 +2030,11 @@ void object_from(void)
     JSValue t1 = JS_NewObjectFrom(ctx, 1, &prop, &val);
     assert(!JS_IsException(t1));
     assert(JS_IsObject(t1));
-    uint32_t old_shape_hash_count = js_std_cmd(/*GetShapeHashCount*/4, rt);
+    uint32_t old_shape_hash_count = js_std_cmd( 4, rt);
     JSValue t2 = JS_NewObjectFrom(ctx, 1, &prop, &val);
     assert(!JS_IsException(t2));
     assert(JS_IsObject(t2));
-    uint32_t new_shape_hash_count = js_std_cmd(/*GetShapeHashCount*/4, rt);
+    uint32_t new_shape_hash_count = js_std_cmd( 4, rt);
     assert(old_shape_hash_count == new_shape_hash_count);
     JS_FreeAtom(ctx, prop);
     JS_FreeValue(ctx, t2);
@@ -2143,7 +2061,7 @@ void new_typed_array(void)
     JSRuntime *rt = new_runtime();
     JSContext *ctx = JS_NewContext(rt);
     uint8_t *buf = js_malloc(ctx, 8);
-    JSValue ab = JS_NewArrayBuffer(ctx, buf, 8, /*max_len*/0, NULL, NULL, false);
+    JSValue ab = JS_NewArrayBuffer(ctx, buf, 8,  0, NULL, NULL, false);
     assert(JS_IsArrayBuffer(ab));
     for (int argc = 0; argc < (int)countof(argv); argc++) {
         JSValue ret = JS_NewTypedArray(ctx, argc, argv, JS_TYPED_ARRAY_UINT8);

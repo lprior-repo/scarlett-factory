@@ -1,8 +1,5 @@
-//! Python-compatible rendering of JSON values (`str()`, `repr()`, `json.dumps`).
-
 use serde_json::Value;
 
-/// Python `str(value)` for a JSON-decoded value.
 pub fn py_str(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -10,7 +7,6 @@ pub fn py_str(value: &Value) -> String {
     }
 }
 
-/// Python `repr(value)` for a JSON-decoded value.
 pub fn py_repr(value: &Value) -> String {
     match value {
         Value::Null => "None".to_string(),
@@ -70,8 +66,6 @@ fn py_string_repr(text: &str) -> String {
     out
 }
 
-/// Python `repr(float)`: shortest round-trip digits, exponent form outside
-/// `1e-4 <= |x| < 1e16`.
 pub fn py_float_repr(value: f64) -> String {
     if value.is_nan() {
         return "nan".to_string();
@@ -122,7 +116,6 @@ pub fn py_float_repr(value: f64) -> String {
     }
 }
 
-/// Recursively sort object keys, like `json.dumps(sort_keys=True)`.
 pub fn sort_keys(value: Value) -> Value {
     match value {
         Value::Object(map) => {
@@ -140,8 +133,6 @@ pub fn sort_keys(value: Value) -> Value {
     }
 }
 
-/// Escape every non-ASCII character as `\uXXXX`, like `json.dumps(ensure_ascii=True)`.
-/// Non-ASCII characters only occur inside string literals in serialized JSON.
 pub fn escape_non_ascii(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for ch in json.chars() {
@@ -157,12 +148,10 @@ pub fn escape_non_ascii(json: &str) -> String {
     out
 }
 
-/// `json.dumps(value, indent=2)`.
 pub fn dumps_pretty(value: &Value) -> String {
     escape_non_ascii(&serde_json::to_string_pretty(value).unwrap_or_default())
 }
 
-/// Python's default `json.dumps` separators: `", "` between items, `": "` after keys.
 struct PySeparators;
 
 impl serde_json::ser::Formatter for PySeparators {
@@ -198,7 +187,6 @@ impl serde_json::ser::Formatter for PySeparators {
     }
 }
 
-/// `json.dumps(value)` (ASCII-only, default separators).
 pub fn dumps_compact(value: &Value) -> String {
     use serde::Serialize;
     let mut buffer = Vec::new();
@@ -209,7 +197,6 @@ pub fn dumps_compact(value: &Value) -> String {
     escape_non_ascii(&String::from_utf8_lossy(&buffer))
 }
 
-/// Python `float(value)` for JSON-decoded values (numbers, numeric strings, booleans).
 pub fn to_float(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),

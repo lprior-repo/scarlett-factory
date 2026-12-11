@@ -1,6 +1,3 @@
--- Disposable-only fixture for the custom-provider HTTP oracle.
--- Inserts raw custom provider rows with plaintext API keys;
--- the Rust readiness migration encrypts them on startup.
 BEGIN;
 INSERT INTO custom_providers
   (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at)

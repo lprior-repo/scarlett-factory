@@ -1,5 +1,3 @@
-//! Loopback readers for the installed IntakeRouteRoutes exception lists.
-
 use std::borrow::Cow;
 
 use axum::Extension;
@@ -25,7 +23,6 @@ pub(super) async fn read(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Project not found"}),
@@ -45,7 +42,6 @@ pub(super) async fn read(
         Ok(true) => {}
         Err(error) => {
             eprintln!("Native intake project lookup error: {error}");
-            // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "Internal Server Error"}),
@@ -89,8 +85,6 @@ pub(super) async fn read(
     };
     match result {
         Ok(body) => native_json(StatusCode::OK, body, headers),
-        // PostgreSQL accepts several UUID spellings; let it parse the cursor key.
-        // Preserve Factory's error for a syntactically bad key without retrying the read.
         Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("22P02") => {
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -100,7 +94,6 @@ pub(super) async fn read(
         }
         Err(error) => {
             eprintln!("Native intake history read error: {error}");
-            // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "Internal Server Error"}),
@@ -127,8 +120,6 @@ fn query_fields(query: &str) -> (Option<Cow<'_, str>>, Option<Cow<'_, str>>) {
     (limit, cursor)
 }
 
-// Hono decodes valid adjacent %-byte groups together. A malformed group stays literal;
-// the '?' parser does not replace it with U+FFFD or reject an unrelated query field.
 fn query_component(value: &str) -> Cow<'_, str> {
     let Some(mut at) = value.find(['%', '+']) else {
         return Cow::Borrowed(value);

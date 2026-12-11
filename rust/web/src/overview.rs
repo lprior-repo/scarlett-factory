@@ -15,7 +15,6 @@ fn encode(value: &str) -> String {
     utf8_percent_encode(value, URI_COMPONENT).to_string()
 }
 
-/// Inclusive UTC calendar dates as `YYYY-MM-DD`. Empty means the server default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Range {
     from: String,
@@ -38,7 +37,6 @@ impl Range {
         }
     }
 
-    /// Both bounds present and reversed. Date strings compare lexically in order.
     fn is_reversed(&self) -> bool {
         !self.from.is_empty() && !self.to.is_empty() && self.from > self.to
     }
@@ -61,7 +59,6 @@ struct DayCount {
     count: u64,
 }
 
-/// Null medians and percentiles mean no completions were sampled; they are not zero.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct LeadTime {
@@ -113,7 +110,6 @@ async fn load_thresholds(project: &str) -> Result<Vec<f64>, ApiError> {
     Ok(api::get::<ThresholdsResponse>(&url).await?.thresholds)
 }
 
-/// Human duration from milliseconds. Non-finite input is shown as unavailable.
 fn duration_ms(ms: f64) -> String {
     if !ms.is_finite() || ms < 0.0 {
         return NOT_AVAILABLE.to_owned();
@@ -134,7 +130,6 @@ fn optional_duration(ms: Option<f64>) -> String {
     ms.map_or_else(|| NOT_AVAILABLE.to_owned(), duration_ms)
 }
 
-/// Share of passes an agent finished. No passes means no rate, not 0%.
 fn coverage(by_agent: u64, passes: u64) -> String {
     if passes == 0 {
         return NOT_AVAILABLE.to_owned();

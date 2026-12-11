@@ -1,5 +1,3 @@
-//! Request-boundary parser for `updateProjectEnvironmentBodySchema` in Factory routes.
-
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
@@ -70,7 +68,6 @@ pub(super) fn parse(value: Value) -> Option<Patch> {
     })
 }
 
-// Converts Option<Option<T>> with an inner parsing Option, preserving absent vs null.
 trait TransposeOption<T> {
     fn transpose_option(self) -> Option<Option<T>>;
 }
@@ -200,7 +197,6 @@ fn parse_position(value: &Value) -> Option<i32> {
     if !valid_integer(value, 1.0, 9_007_199_254_740_991.0) || number > f64::from(i32::MAX) {
         return None;
     }
-    // The permutation check then bounds every accepted position by its <=100 entries.
     Some(number as i32)
 }
 

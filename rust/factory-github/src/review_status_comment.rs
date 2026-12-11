@@ -1,68 +1,19 @@
-//! Factory's pull-request review status comment
-//! (`integrations/github/review-status-comment.js`).
-//!
-//! The one status comment Factory keeps on a pull request while it reviews it. The comment
-//! carries its own state in a hidden line; that state orders writes so a newer review run takes
-//! the comment over and a late write never rewinds it. This module ports the pure exports: the
-//! hidden-state reader ([`parse_review_status_state`]), the comment body renderer
-//! ([`render_review_status_comment`]), the supersession ordering ([`supersedes_review_status`]),
-//! the session-url predicate ([`is_session_url`]) and the animation alt text ([`gif_alt_text`]).
-//! `publishReviewStatus` (the GitHub write ordering and calls) stays adapter-owned and is not
-//! ported here.
-//!
-//! # Reuse, not re-port
-//!
-//! - `formatDuration` is the already-ported
-//!   [`mastra_contracts::github_review_duration::format_duration`] and is re-exported.
-//! - Date parsing reuses [`factory_decisions::js_date::parse_js_date`], the V8 `Date.parse`
-//!   port (`factory-gitlab` reuses it the same way).
-//!
-//! # Date parsing coverage
-//!
-//! [`is_timestamp`] only needs the valid-versus-`NaN` distinction, so it is exactly
-//! `parse_js_date(value).is_some()`. Residual differences from the original `Date.parse`:
-//!
-//! - The `js_date` corpus was validated against node 20; node-24-only `Date.parse` changes are
-//!   not represented. The captured fixtures use plain `Z`-suffixed ISO instants, which node 20,
-//!   node 24 and `parse_js_date` all parse identically.
-//! - V8's no-offset legacy branch depends on the process zone. The fixtures use `Z`-suffixed
-//!   instants, so that branch is never hit and the result is zone-independent.
-//!
-//! # JavaScript semantics kept exact
-//!
-//! - `SAFE_TOKEN` / `COMMIT_SHA` / `REPOSITORY_SLUG` are ASCII, so byte length equals code-unit
-//!   count and Rust's byte-ordered `String` comparison equals JS string `<`/`>`.
-//! - `inlineCode` truncates by UTF-16 code units. If it splits a surrogate pair, Rust
-//!   emits U+FFFD for the unpaired unit, rather than placing ill-formed UTF-8 in the body.
-//! - `isPhase` is membership in the six lifecycle phases. The original `value in PHASE_RANK`
-//!   would also admit `Object.prototype` names such as `toString`, but those break `PHASE_RANK`
-//!   rank lookups and the `statusLines` switch, so the six-phase domain is the intended set.
-//! - The state is serialized in the reporter's canonical field order. Counts in the
-//!   supported review domain are small integers.
-
 use factory_decisions::js_date::parse_js_date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::js::{is_js_whitespace, js_trim};
 
-/// The already-ported `formatDuration` (`mastra-contracts`); re-exported, not re-ported.
 pub use mastra_contracts::github_review_duration::format_duration;
 
-/// The hidden marker that identifies Factory's review status comment on a pull request.
 pub const REVIEW_STATUS_COMMENT_MARKER: &str = "<!-- mastra-factory-review-status -->";
 
-/// Hidden state line: `STATE_PREFIX` + `JSON.stringify(state)` + `STATE_SUFFIX`.
 const STATE_PREFIX: &str = "<!-- mastra-factory-review-status:state ";
 const STATE_SUFFIX: &str = " -->";
-/// Display width of the reviewing animation; GitHub keeps the aspect ratio when only width is set.
 const ANIMATION_WIDTH: u32 = 360;
-/// `inlineCode` default maximum (UTF-16 code units) before truncating with an ellipsis.
 const INLINE_CODE_MAX: usize = 300;
-/// Footer part separator: ` · ` (U+00B7).
 const FOOTER_SEPARATOR: &str = " \u{00B7} ";
 
-/// The review lifecycle phase recorded in the hidden state line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReviewStatusPhase {
@@ -75,7 +26,6 @@ pub enum ReviewStatusPhase {
 }
 
 impl ReviewStatusPhase {
-    /// The supersession rank from `PHASE_RANK`; the terminal phases share rank 3.
     fn rank(self) -> u8 {
         match self {
             Self::Queued => 0,
@@ -86,66 +36,49 @@ impl ReviewStatusPhase {
     }
 }
 
-/// What the hidden state line records; everything else in the comment derives from it.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStatusState {
-    /// The review run (the dispatcher decision that started it); retries keep it.
     pub run: String,
-    /// When the run was requested; orders runs against each other.
     pub requested_at: String,
-    /// The dispatcher delivery generation; grows on every retry, manual ones included.
     pub generation: u64,
-    /// The dispatcher attempt, shown to readers. A manual retry restarts it.
     pub attempt: u64,
     pub phase: ReviewStatusPhase,
-    /// When the agent was handed the review; absent until the run starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
-    /// The pull request head when the run started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
-    /// The Factory UI link to the session running the review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
 }
 
-/// What a finished run recorded; only present fields render.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStatusStats {
-    /// `approve` or `request changes`.
     #[serde(default)]
     pub verdict: Option<String>,
-    /// The commit the recorded verdict covers.
     #[serde(default)]
     pub reviewed_head_sha: Option<String>,
     #[serde(default)]
     pub duration_ms: Option<f64>,
 }
 
-/// The whole view a status comment is rendered from.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStatusView {
     pub state: ReviewStatusState,
     #[serde(default)]
     pub stats: Option<ReviewStatusStats>,
-    /// Why the run failed or will retry; already sanitized by the dispatcher.
     #[serde(default)]
     pub reason: Option<String>,
     pub reviewer_name: String,
-    /// `owner/name` of the pull request's repository, used to link the commit in the footer.
     #[serde(default)]
     pub repository: Option<String>,
-    /// The animation shown while reviewing; also the fallback for readers without a theme preference.
     pub gif_url: String,
-    /// The same animation drawn for GitHub's dark theme, swapped in with `prefers-color-scheme`.
     #[serde(default)]
     pub gif_dark_url: Option<String>,
 }
 
-/// `SAFE_TOKEN`: `[A-Za-z0-9:._-]{1,200}`. The class is ASCII, so byte length equals code-unit count.
 fn is_safe_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
@@ -154,7 +87,6 @@ fn is_safe_token(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
 }
 
-/// `COMMIT_SHA`: 40 or 64 lowercase hex digits.
 fn is_commit_sha(value: &str) -> bool {
     (value.len() == 40 || value.len() == 64)
         && value
@@ -162,12 +94,10 @@ fn is_commit_sha(value: &str) -> bool {
             .all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f'))
 }
 
-/// `isTimestamp`: a `SAFE_TOKEN` that `Date.parse` accepts (not `NaN`).
 fn is_timestamp(value: &str) -> bool {
     is_safe_token(value) && parse_js_date(value).is_some()
 }
 
-/// `isCount`: a JSON number that is an integer `>= 0`, returned as the integer it holds.
 fn as_count(value: &Value) -> Option<u64> {
     let number = value.as_f64()?;
     if number.fract() == 0.0 && number >= 0.0 {
@@ -177,7 +107,6 @@ fn as_count(value: &Value) -> Option<u64> {
     }
 }
 
-/// `isPhase`: membership in the six lifecycle phases (see the module note on `value in PHASE_RANK`).
 fn parse_phase(value: &str) -> Option<ReviewStatusPhase> {
     match value {
         "queued" => Some(ReviewStatusPhase::Queued),
@@ -190,7 +119,6 @@ fn parse_phase(value: &str) -> Option<ReviewStatusPhase> {
     }
 }
 
-/// `REPOSITORY_SLUG`: `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` (exactly one slash).
 fn is_repository_slug(repository: &str) -> bool {
     let Some((owner, name)) = repository.split_once('/') else {
         return false;
@@ -204,13 +132,10 @@ fn is_repository_slug(repository: &str) -> bool {
     segment(owner) && segment(name)
 }
 
-/// `sha.slice(0, 7)`. Call sites only pass validated hex SHAs, so chars equal code units.
 fn short_sha(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 
-/// `text.replace(/[\r\n\t]+/g, " ").replace(/`/g, "'").trim()`, then the ellipsis truncation.
-/// The length test and truncation are by UTF-16 code units, as `String.prototype.length`/`slice` are.
 fn inline_code(text: &str) -> String {
     let mut flattened = String::with_capacity(text.len());
     let mut in_run = false;
@@ -244,7 +169,6 @@ fn inline_code(text: &str) -> String {
     format!("`{flat}`")
 }
 
-/// `state.startedAt.replace(/\.\d+Z$/, "Z")`: strip a trailing milliseconds segment.
 fn strip_ms(started_at: &str) -> String {
     let Some(without_zulu) = started_at.strip_suffix('Z') else {
         return started_at.to_owned();
@@ -263,7 +187,6 @@ fn strip_ms(started_at: &str) -> String {
     }
 }
 
-/// `line.charAt(0).toUpperCase() + line.slice(1)`. Footer lines start with ASCII in practice.
 fn capitalize_first(line: &str) -> String {
     let mut characters = line.chars();
     match characters.next() {
@@ -276,8 +199,6 @@ fn capitalize_first(line: &str) -> String {
     }
 }
 
-/// `value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")`.
-/// The ampersand pass runs first, so the entities it introduces are not re-escaped.
 fn html_attribute(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -286,7 +207,6 @@ fn html_attribute(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// `` `shortSha(sha)` `` as a code span, linked to the commit when the repository is a valid slug.
 fn commit_link(sha: &str, repository: Option<&str>) -> String {
     let code = format!("`{}`", short_sha(sha));
     match repository {
@@ -297,14 +217,11 @@ fn commit_link(sha: &str, repository: Option<&str>) -> String {
     }
 }
 
-/// The hidden state line: `STATE_PREFIX` + `JSON.stringify(state)` + `STATE_SUFFIX`, rebuilt in the
-/// original key order with integral counts rendered as `JSON.stringify` renders them.
 fn state_line(state: &ReviewStatusState) -> String {
     let json = serde_json::to_string(state).unwrap_or_default();
     format!("{STATE_PREFIX}{json}{STATE_SUFFIX}")
 }
 
-/// The reviewing animation, matched to the reader's GitHub theme when a dark variant is configured.
 fn animation(view: &ReviewStatusView) -> Vec<String> {
     let image = format!(
         "<img src=\"{}\" alt=\"{}\" width=\"{ANIMATION_WIDTH}\">",
@@ -329,7 +246,6 @@ fn animation(view: &ReviewStatusView) -> Vec<String> {
     }
 }
 
-/// The GitHub alert that colors each status.
 fn alert_type(view: &ReviewStatusView) -> &'static str {
     match view.state.phase {
         ReviewStatusPhase::Queued | ReviewStatusPhase::Reviewing => "NOTE",
@@ -350,7 +266,6 @@ fn alert_type(view: &ReviewStatusView) -> &'static str {
     }
 }
 
-/// The heading for a terminal phase; the verdict picks the completed wording.
 fn final_heading(view: &ReviewStatusView) -> &'static str {
     match view.state.phase {
         ReviewStatusPhase::Failed => "### \u{274C} Review failed",
@@ -367,7 +282,6 @@ fn final_heading(view: &ReviewStatusView) -> &'static str {
     }
 }
 
-/// The quiet line under the status: the commit and duration of a finished run, and the session link.
 fn footer(view: &ReviewStatusView) -> Vec<String> {
     let state = &view.state;
     let stats = view.stats.as_ref();
@@ -419,7 +333,6 @@ fn footer(view: &ReviewStatusView) -> Vec<String> {
     ]
 }
 
-/// The status content for one lifecycle step, before it is wrapped in its alert.
 fn status_lines(view: &ReviewStatusView) -> Vec<String> {
     let state = &view.state;
     let reviewer = &view.reviewer_name;
@@ -513,7 +426,6 @@ fn status_lines(view: &ReviewStatusView) -> Vec<String> {
     }
 }
 
-/// Reads the hidden state line. Anything malformed reads as no state.
 #[must_use]
 pub fn parse_review_status_state(body: Option<&str>) -> Option<ReviewStatusState> {
     let body = body?;
@@ -525,9 +437,6 @@ pub fn parse_review_status_state(body: Option<&str>) -> Option<ReviewStatusState
     let after_prefix = body.get(json_start..)?;
     let suffix_offset = after_prefix.find(STATE_SUFFIX)?;
     let json_end = json_start + suffix_offset;
-    // `if (!raw || typeof raw !== "object") return void 0;` — an array is a JS object, but the
-    // field checks below reject it (and every non-object) because `run` is absent or not a
-    // safe-token string.
     let raw: Value = serde_json::from_str(body.get(json_start..json_end)?).ok()?;
     let run = raw
         .get("run")
@@ -570,7 +479,6 @@ pub fn parse_review_status_state(body: Option<&str>) -> Option<ReviewStatusState
     })
 }
 
-/// An http(s) URL that is safe inside a markdown link target.
 #[must_use]
 pub fn is_session_url(value: &str) -> bool {
     let rest = if let Some(rest) = value.strip_prefix("https://") {
@@ -589,7 +497,6 @@ pub fn is_session_url(value: &str) -> bool {
     markdown_safe && url::Url::parse(value).is_ok()
 }
 
-/// The animation's alt text.
 #[must_use]
 pub fn gif_alt_text(reviewer_name: &str) -> String {
     format!(
@@ -598,9 +505,6 @@ pub fn gif_alt_text(reviewer_name: &str) -> String {
     )
 }
 
-/// Whether `next` may overwrite a comment holding `existing`. A different run wins only when it
-/// was requested later (ties broken by the lexicographically greater run). Within one run, steps
-/// only move forward: a later delivery generation, a later attempt, or a later phase.
 #[must_use]
 pub fn supersedes_review_status(
     existing: Option<&ReviewStatusState>,
@@ -613,7 +517,6 @@ pub fn supersedes_review_status(
         let existing_at = parse_js_date(&existing.requested_at);
         let next_at = parse_js_date(&next.requested_at);
         return match (next_at, existing_at) {
-            // `NaN > x` and `NaN === x` are both false, so any unparsable instant drops the write.
             (Some(next_at), Some(existing_at)) => {
                 next_at > existing_at || (next_at == existing_at && next.run > existing.run)
             }
@@ -629,8 +532,6 @@ pub fn supersedes_review_status(
     next.phase.rank() > existing.phase.rank()
 }
 
-/// The whole comment body for one lifecycle step: the hidden markers, then the status inside a
-/// GitHub alert.
 #[must_use]
 pub fn render_review_status_comment(view: &ReviewStatusView) -> String {
     let mut body = format!(

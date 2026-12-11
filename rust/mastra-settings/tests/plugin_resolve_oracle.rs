@@ -1,7 +1,3 @@
-//! Replays `fixtures/resolve/vectors.jsonl`, recorded from Node 24.14.0, against
-//! `plugin_modules::resolve_specifier`. Each vector builds its files in a scratch tree and expects
-//! the same `file:` href, `node:path`, or error text Node produced.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -41,7 +37,6 @@ fn write_files(root: &Path, files: &Value) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Maps a resolved `file:` href to its filesystem path, the form the vectors record.
 fn observed(result: Result<String, String>) -> Result<String, String> {
     result.map(|module| {
         if module.starts_with("file://") {

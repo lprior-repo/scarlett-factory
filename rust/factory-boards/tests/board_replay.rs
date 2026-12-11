@@ -1,7 +1,3 @@
-//! Replays `tests/fixtures/board_original.json`, captured from the installed `dist/boards` under
-//! Node 20 (see `rust/MAP.md`, factory-boards): each declaration's compiled board and flow, and each
-//! refusal message, compared to the original's output.
-
 use std::collections::BTreeMap;
 use std::error::Error;
 
@@ -57,7 +53,6 @@ fn present<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|found| !found.is_null())
 }
 
-/// A declared boolean: `Bool` for a JSON boolean, `Other` for any other present value.
 fn flag_of(value: &Value, key: &str) -> Option<Flag> {
     present(value, key).map(|found| match found {
         Value::Bool(on) => Flag::Bool(*on),
@@ -65,7 +60,6 @@ fn flag_of(value: &Value, key: &str) -> Option<Flag> {
     })
 }
 
-/// A declared function. The capture encodes a JS function as `{ "__function": true }`.
 fn callable_of(value: &Value, key: &str) -> Option<Callable> {
     present(value, key).map(|found| match found.get("__function") {
         Some(Value::Bool(true)) => Callable::Function,
@@ -73,8 +67,6 @@ fn callable_of(value: &Value, key: &str) -> Option<Callable> {
     })
 }
 
-/// Reads one declaration as the original's `buildBoard` input. The board id is `id`, or `key` in
-/// the seed cases; phases are an object keyed by phase, or a list of objects carrying `key`.
 fn decl_from_json(value: &Value) -> Result<BoardDecl, Box<dyn Error>> {
     let id = value
         .get("id")
@@ -103,7 +95,6 @@ fn decl_from_json(value: &Value) -> Result<BoardDecl, Box<dyn Error>> {
     })
 }
 
-/// `tools`: each tool name maps to `{ onResult }`; any other key is kept as unknown.
 fn tools_of(value: &Value) -> Option<Vec<ToolRuleDecl>> {
     let map = value.get("tools")?.as_object()?;
     Some(
@@ -119,7 +110,6 @@ fn tools_of(value: &Value) -> Option<Vec<ToolRuleDecl>> {
     )
 }
 
-/// `events`: each integration maps event names to handlers; a non-object integration is `undefined`.
 fn events_of(value: &Value) -> Option<Vec<EventRulesDecl>> {
     let map = value.get("events")?.as_object()?;
     Some(
@@ -162,8 +152,6 @@ fn phases_of(value: &Value) -> Result<Vec<(String, PhaseDecl)>, Box<dyn Error>> 
     }
 }
 
-/// An `exitTool` as declared: a string is the tool name, an object is read field by field, and any
-/// other type is kept as unknown so the original's bad-form refusal applies.
 fn exit_tool_of(value: &Value) -> Result<Option<ExitToolDecl>, Box<dyn Error>> {
     let Some(exit) = present(value, "exitTool") else {
         return Ok(None);
@@ -247,7 +235,6 @@ fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
     })
 }
 
-/// `{ phase: title }`-free JSON of a flow, with the same keys the original omits.
 fn flow_json(flow: &BoardFlow) -> Value {
     let mut out = serde_json::Map::new();
     out.insert("initialPhase".into(), json!(flow.initial_phase));
@@ -469,7 +456,6 @@ fn phase_summary(phase: &Phase) -> Value {
     out
 }
 
-/// The original's output for a gap case, compared on the fields the port models.
 fn compare_gap_success(
     label: &str,
     expected: &Value,

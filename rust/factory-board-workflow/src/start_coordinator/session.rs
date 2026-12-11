@@ -1,12 +1,8 @@
-//! The session-side steps of a run start: the source session the run is
-//! filed under, the request context, the memory resource, and the thread.
-
 use serde_json::{Map, Value};
 
 use super::js::{field, get, object, strict_eq, template, truthy};
 use super::ports::{Failure, StartPorts, call_array};
 
-/// `resolveSourceSession`: the caller's own session on this project.
 pub fn resolve_source_session(ports: &dyn StartPorts, request: &Value) -> Result<Value, Failure> {
     let session = ports.call(
         "sourceControl.sessions.getBySessionId",
@@ -53,8 +49,6 @@ pub fn resolve_source_session(ports: &dyn StartPorts, request: &Value) -> Result
     Ok(session)
 }
 
-/// `request.requestContext ?? new RequestContext()`, with the `user` key
-/// filled in when it holds no object.
 pub fn request_context(request: &Value) -> Value {
     let mut entries = match get(request, "requestContext") {
         Value::Object(map) => map.clone(),
@@ -76,9 +70,6 @@ pub fn request_context(request: &Value) -> Value {
     Value::Object(entries)
 }
 
-/// `runMemoryResource`: trusted runs share the Factory's resource; a run on
-/// attacker-controllable content keeps its own and refuses a session that
-/// already shares memory.
 pub fn memory_resource(
     ports: &dyn StartPorts,
     request: &Value,
@@ -114,7 +105,6 @@ pub fn memory_resource(
     Ok(session_id.cloned())
 }
 
-/// `configureThread`: title and pin the thread, and record the session on it.
 pub fn configure_thread(ports: &dyn StartPorts, request: &Value) -> Result<Option<Value>, Failure> {
     let thread_id = call_array(ports, "session.thread.requireId", Vec::new())?;
     ports.call(

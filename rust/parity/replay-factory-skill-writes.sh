@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare shipped Factory skill mutations and their PostgreSQL effects in a private lab.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -67,8 +66,6 @@ native=$root/run-without-node
 printf '#!/bin/bash\ncd %q\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$lab" "$candidate" > "$native"
 chmod +x "$native"
 
-# The local project is a seeded, known fixture. Refusals are captured through the actual
-# shipped npm server before any direct mutation probes; replay is native-only and Node-free.
 mkdir "$root/recording"
 cd "$lab"
 "$recorder" app record "$root/recording" --name factory-skill-write-refusals --http --no-traps \
@@ -99,7 +96,6 @@ start() {
 }
 
 reset_case() {
-    # This fixed fixture project is isolated to the disposable parity database.
     sql <<SQL
 BEGIN;
 DELETE FROM audit_events WHERE factory_project_id = '$project' AND action LIKE 'factory.skill.%';
@@ -148,8 +144,6 @@ for mode in original native; do
     cd "$lab"
     start "$mode"
 
-    # An edit-only row with no shipped original is invisible; create must replace it as a
-    # project-created override instead of leaving a permanently orphaned edit.
     sql <<SQL
 INSERT INTO factory_skill_overrides (id, org_id, factory_project_id, skill_name, content, base_hash, kind, updated_by, updated_at)
 VALUES ('7b000000-0000-4000-8000-000000000001', 'local', '$project', 'parity-orphan-replace',
@@ -182,7 +176,6 @@ SQL
     [[ $(<"$root/$mode.replace-orphan.status") == 201 ]]
     jq -e '.skill.name == "parity-orphan-replace" and .skill.origin == "project"' "$root/$mode.replace-orphan.body" >/dev/null
 
-    # Simultaneous creates exercise uniqueness and transaction serialization on the DB.
     children=()
     for n in 1 2 3 4 5; do
         request "$mode" "race-create-$n" POST '' "$race_body" &
@@ -191,7 +184,6 @@ SQL
     for child in "${children[@]}"; do wait "$child"; done
     [[ $(for n in 1 2 3 4 5; do cat "$root/$mode.race-create-$n.status"; done | sort | tr '\n' ' ') == '201 409 409 409 409 ' ]]
 
-    # Concurrent edits to a second built-in in the same project must each commit serially.
     children=()
     for n in 1 2 3 4 5; do
         request "$mode" "serial-save-$n" PUT /factory-triage "$triage_body" &
@@ -200,7 +192,6 @@ SQL
     for child in "${children[@]}"; do wait "$child"; done
     for n in 1 2 3 4 5; do [[ $(<"$root/$mode.serial-save-$n.status") == 200 ]]; done
 
-    # The transaction must not retain the override when revision advancement fails.
     snapshot > "$root/$mode.before-rollback"
     sql <<'SQL'
 CREATE FUNCTION parity_reject_skill_revision() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -215,8 +206,6 @@ SQL
     snapshot > "$root/$mode.after-rollback"
     cmp "$root/$mode.before-rollback" "$root/$mode.after-rollback"
 
-    # Malformed YAML diagnostics still need the original decoder; the native
-    # path fails closed before even creating an override or bumping a revision.
     request "$mode" malformed-yaml POST '' "$malformed_yaml"
     if [[ $mode == original ]]; then
         [[ $(<"$root/$mode.malformed-yaml.status") == 400 ]]
@@ -230,7 +219,6 @@ SQL
     cmp "$root/$mode.before-rollback" "$root/$mode.after-yaml"
 
     snapshot > "$root/$mode.snapshot"
-    # Auditing is best-effort after commit, not part of the skill transaction.
     sql <<'SQL'
 CREATE FUNCTION parity_reject_skill_audit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'intentional skill audit failure'; END $$;
@@ -250,7 +238,6 @@ SQL
     sql -c 'DROP TRIGGER parity_reject_skill_audit ON audit_events; DROP FUNCTION parity_reject_skill_audit()'
     snapshot > "$root/$mode.after-audit-error"
     stop
-    # Normalize only server-generated response timestamps; compare returned projections too.
     for name in create save revert-created edit-original revert-original repeat-revert-original replace-orphan \
         race-create-1 race-create-2 race-create-3 race-create-4 race-create-5 \
         serial-save-1 serial-save-2 serial-save-3 serial-save-4 serial-save-5; do
@@ -259,7 +246,6 @@ SQL
     done
 done
 
-# Match each ordered response independent of request completion order for the race group.
 for name in create save revert-created edit-original revert-original repeat-revert-original replace-orphan; do
     cmp "$root/original.$name.normalized" "$root/native.$name.normalized"
 done

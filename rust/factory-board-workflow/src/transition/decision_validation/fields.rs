@@ -1,6 +1,3 @@
-//! Field-level checks shared by every decision shape. Each mirrors one `validation.js` helper,
-//! including its message text. `None` stands for a JavaScript `undefined` field.
-
 use serde_json::{Map, Value};
 
 use super::ValidationFailure;
@@ -15,7 +12,6 @@ pub(super) fn fail<T>(message: impl Into<String>) -> Result<T> {
     })
 }
 
-/// `isPlainObject` for a decoded JSON value: only objects qualify.
 pub(super) fn object<'a>(value: &'a Value, message: &str) -> Result<&'a Map<String, Value>> {
     match value {
         Value::Object(map) => Ok(map),
@@ -30,7 +26,6 @@ pub(super) fn exact_keys(map: &Map<String, Value>, allowed: &[&str], label: &str
     Ok(())
 }
 
-/// `boundedString`: a trimmed, non-empty, length-bounded string that matches `pattern`.
 pub(super) fn bounded(
     value: Option<&Value>,
     label: &str,
@@ -43,7 +38,6 @@ pub(super) fn bounded(
     check_bounded(raw, label, max, pattern)
 }
 
-/// `boundedString` on an already-decoded string.
 pub(super) fn check_bounded(
     raw: &str,
     label: &str,
@@ -57,7 +51,6 @@ pub(super) fn check_bounded(
     Ok(trimmed.to_owned())
 }
 
-/// `value === undefined ? undefined : boundedString(value, ...)`.
 pub(super) fn optional_bounded(
     value: Option<&Value>,
     label: &str,
@@ -69,7 +62,6 @@ pub(super) fn optional_bounded(
         .transpose()
 }
 
-/// `isBoardIdentifier`: untrimmed, at most 128 UTF-16 units, `^[a-z0-9][a-z0-9_-]*$`.
 pub(super) fn board_identifier(value: Option<&Value>, label: &str) -> Result<String> {
     match value {
         Some(Value::String(s)) if utf16_len(s) <= 128 && super::patterns::is_identifier(s) => {
@@ -79,7 +71,6 @@ pub(super) fn board_identifier(value: Option<&Value>, label: &str) -> Result<Str
     }
 }
 
-/// `enumValue`: a string that is one of `allowed`.
 pub(super) fn enum_value(value: Option<&Value>, allowed: &[&str], label: &str) -> Result<String> {
     match value {
         Some(Value::String(s)) if allowed.contains(&s.as_str()) => Ok(s.clone()),
@@ -87,7 +78,6 @@ pub(super) fn enum_value(value: Option<&Value>, allowed: &[&str], label: &str) -
     }
 }
 
-/// An optional `enumValue`: absent stays absent, present must be one of `allowed`.
 pub(super) fn optional_enum(
     value: Option<&Value>,
     allowed: &[&str],
@@ -98,7 +88,6 @@ pub(super) fn optional_enum(
         .transpose()
 }
 
-/// `value === undefined ? undefined : value`, rejecting anything but a boolean.
 pub(super) fn optional_bool(value: Option<&Value>, message: &str) -> Result<Option<bool>> {
     match value {
         None => Ok(None),
@@ -111,7 +100,6 @@ pub(super) fn required_bool(value: Option<&Value>, message: &str) -> Result<bool
     optional_bool(value, message)?.map_or_else(|| fail(message), Ok)
 }
 
-/// `Number.isInteger(x) && lo <= x <= hi` for a JSON number.
 pub(super) fn is_integer_in(value: &Value, lo: f64, hi: f64) -> bool {
     matches!(value, Value::Number(n) if n.as_f64().is_some_and(|x| x.fract() == 0.0 && (lo..=hi).contains(&x)))
 }
@@ -120,7 +108,6 @@ pub(super) fn put(out: &mut Map<String, Value>, key: &str, value: impl Into<Valu
     out.insert(key.to_owned(), value.into());
 }
 
-/// Inserts `value` under `key` only when present.
 pub(super) fn put_opt(out: &mut Map<String, Value>, key: &str, value: Option<impl Into<Value>>) {
     if let Some(value) = value {
         put(out, key, value);
@@ -133,7 +120,6 @@ pub(super) fn with_type(kind: &str) -> Map<String, Value> {
     out
 }
 
-/// `commonCommitFields`: the `idempotencyKey` shared by every committing decision.
 pub(super) fn idempotency_key(map: &Map<String, Value>) -> Result<String> {
     bounded(
         map.get("idempotencyKey"),

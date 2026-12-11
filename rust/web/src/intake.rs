@@ -1,8 +1,3 @@
-//! Board intake routing: a board's intake rules in evaluation order, with
-//! enable/disable, edits, creation, deletion and ordering controls.
-//!
-//! Contract: `node_modules/@mastra/factory/dist/routes/{contracts,intake-routes}.js`.
-
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -26,7 +21,6 @@ const PROJECTS: &str = "/web/factory/projects";
 const NAME_MAX: usize = 120;
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const LEGACY_EVENT: &str = "work_item.created";
-/// `STATUS_EVENTS`: the events a new rule may name.
 pub(super) const STATUS_EVENTS: [&str; 11] = [
     "work_item.opened",
     "work_item.reopened",
@@ -40,8 +34,6 @@ pub(super) const STATUS_EVENTS: [&str; 11] = [
     "pull_request.merged",
     "pull_request.closed",
 ];
-
-// ---- Wire shapes (contracts.js) ----
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +106,6 @@ struct NewTarget<'a> {
     board_key: &'a str,
 }
 
-/// Only the changed fields are sent, with the revision read; the server rejects an empty patch.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RoutePatch<'a> {
@@ -140,17 +131,12 @@ struct BoardOrderBody<'a> {
     board_keys: &'a [String],
 }
 
-// ---- Pure helpers ----
-
-/// Whether a rule takes an incoming event. A legacy `work_item.created` rule also
-/// takes the events that replaced it, as the server evaluates it.
 fn takes_event(route: &IntakeRoute, event: &str) -> bool {
     route.on.iter().any(|on| on == event)
         || (matches!(event, "work_item.opened" | "pull_request.opened")
             && route.on.iter().any(|on| on == LEGACY_EVENT))
 }
 
-/// A rule's place among the rules that take one event, and that group's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
     event: &'static str,
@@ -158,7 +144,6 @@ struct Placement {
     count: usize,
 }
 
-/// The groups of two or more rules a rule takes part in; a group of one has nothing to reorder.
 fn placements(ordered: &[&IntakeRoute], route: &IntakeRoute) -> Vec<Placement> {
     STATUS_EVENTS
         .iter()
@@ -181,8 +166,6 @@ fn placements(ordered: &[&IntakeRoute], route: &IntakeRoute) -> Vec<Placement> {
         .collect()
 }
 
-/// The board's full rule order after moving one rule within the group of rules that
-/// take `event` from index `from` to index `to`. Only that group's slots change.
 fn reorder_ids(ordered: &[&IntakeRoute], event: &str, from: usize, to: usize) -> Vec<String> {
     let slots: Vec<usize> = ordered
         .iter()
@@ -206,7 +189,6 @@ fn in_order(routes: &[IntakeRoute]) -> Vec<&IntakeRoute> {
     ordered
 }
 
-/// Client-side pre-check mirroring the server's rules; the server still decides.
 fn rule_problem(name: &str, on: &[&str]) -> Option<&'static str> {
     if name.is_empty() {
         return Some("Name the rule.");
@@ -244,7 +226,6 @@ fn route_url(project: &str, id: &str) -> String {
     format!("{}/{}", routes_url(project), encode(id))
 }
 
-/// The form values of a rule editor: name, enabled flag and the checked events.
 struct RuleFields {
     name: String,
     enabled: bool,
@@ -252,7 +233,6 @@ struct RuleFields {
 }
 
 impl RuleFields {
-    /// `events` lists the checkboxes on the form; a checkbox is only submitted when checked.
     fn read(event: &Event<FormData>, events: &[&'static str]) -> Self {
         let name = form_text(event, "name")
             .map(|value| value.trim().to_owned())
@@ -274,15 +254,12 @@ impl RuleFields {
     }
 }
 
-// ---- Transport ----
-
 #[derive(Deserialize)]
 struct Failure {
     message: Option<String>,
     error: Option<String>,
 }
 
-/// Sends a write, decoding a JSON error or returning the successful response as-is.
 async fn checked(request: Result<Request, gloo_net::Error>) -> Result<Response, ApiError> {
     let response = request?.send().await?;
     if response.ok() {
@@ -348,8 +325,6 @@ async fn save_board_order(project: &str, board_keys: &[String]) -> Result<(), Ap
     let request = json_request(Request::put(&url)).json(&BoardOrderBody { board_keys });
     send::<IgnoredAny>(request).await.map(drop)
 }
-
-// ---- Components ----
 
 #[component]
 pub(super) fn IntakePage(
@@ -774,7 +749,6 @@ fn RouteEditor(
     on_done: EventHandler<()>,
 ) -> Element {
     let mut error = use_signal(|| None::<String>);
-    // The legacy event is offered only when the rule already names it, so it stays editable as written.
     let events: Vec<&'static str> = STATUS_EVENTS
         .into_iter()
         .chain(

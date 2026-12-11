@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Bundled provider registries come from the locked @mastra/core package, never from an
-# installed copy: an online original rewrites node_modules/@mastra/core/dist/provider-registry.json
-# with a live models.dev refresh, which drifts with the network and the clock.
-#
-#   --check            bundled snapshots match the locked package
-#   --write            regenerate bundled snapshots from the locked package
-#   --check-lab APP    APP's installed provider registry is still the locked package's
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,5 +1,3 @@
-//! Database-only preflight and mutations for user-session lifecycle routes.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -88,11 +86,6 @@ enum OwnerTransfer {
     Conflict,
 }
 
-/// Records the owner-change signal in every thread `listFactorySessionThreads` returns, in the
-/// transfer's transaction. The original writes it after the transfer commits and logs a failure
-/// without undoing the transfer; the savepoint gives the same result here. SHARE mode conflicts
-/// with the ROW EXCLUSIVE lock every thread write takes, so no thread can appear between the
-/// listing and the commit.
 async fn transfer_owner(
     pool: &PgPool,
     integrations: &[&str],
@@ -172,8 +165,6 @@ async fn record_owner_transfer_audit(
         .unwrap_or(&audit.session_branch);
     let targets = json!([{"type": "session", "id": audit.session_db_id, "name": target_name}]);
     let metadata = json!({"toOwnerId": audit.new_owner_id, "fromOwnerId": audit.expected_owner_id});
-    // The original passes no actor profile or request context for this event, so the store
-    // writes them as absent/empty (storage/domains/audit/base.js:163-177).
     sqlx::query(
         "INSERT INTO audit_events (id, org_id, actor_id, actor_type, action, targets, metadata, \
          factory_project_id, project_repository_id, context, occurred_at) \
@@ -291,14 +282,6 @@ async fn read_json(
     Ok((parts, value))
 }
 
-// Retirement of a local session: clear the board cards' references (revision bumped, as the
-// original's clearSessionReferences does) and delete the session row, in one transaction.
-// No sandbox is torn down here. Warm sandboxes (spawned processes, mounts) are created only by
-// the sandbox start and conversation-open paths, which the original still serves (see
-// `sandbox/start` in the route registry). Native-only mode has no original, so no warm sandbox
-// can exist there and this retirement is complete. Once sandbox start is ported natively, this
-// path must also destroy the session's tracked process group and directories, as the original's
-// reclaimDeletedSessionSandbox does; until then, comparison mode can leave an original-held VM.
 pub(super) async fn retire_session(
     pool: &PgPool,
     org_id: &str,
@@ -588,10 +571,6 @@ async fn visibility_preflight(
     Ok(session)
 }
 
-/// The threads `listFactorySessionThreads` (session-threads.js:91-104) returns for a session just
-/// transferred to `LOCAL`. Its owner is `LOCAL` after the transfer (base.js:1268-1290, the row
-/// returned is the updated one), and visibility is `org`, so the Factory's resource is allowed.
-/// Slack, side-session and run-bound sessions never reach this path (refused before the transfer).
 async fn session_signal_threads(
     connection: &mut sqlx::PgConnection,
     session: &Session,
@@ -604,7 +583,6 @@ async fn session_signal_threads(
     .fetch_optional(&mut *connection)
     .await?;
     let project = session.factory_project_id.as_deref();
-    // session-threads.js:55-63 (memoryResourceOf): own thread's resource when allowed, else the Factory's.
     let resource_id = match own.as_ref().map(|(_, resource)| resource.as_str()) {
         Some(resource)
             if !resource.is_empty()
@@ -642,7 +620,6 @@ async fn session_signal_threads(
         .collect())
 }
 
-/// Collects the messages `mark_owner_change` builds so they can be written with sqlx.
 #[derive(Default)]
 struct CollectedMessages(std::cell::RefCell<Vec<Value>>);
 
@@ -653,8 +630,6 @@ impl MessageStore for CollectedMessages {
     }
 }
 
-/// Writes the owner-change signals as `saveMessages` does (@mastra/pg saveMessages): one
-/// `mastra_messages` row per signal, then `updatedAt` on each thread it touched.
 async fn write_owner_signals(
     connection: &mut sqlx::PgConnection,
     threads: &[SignalThread],
@@ -864,11 +839,6 @@ pub(super) async fn visibility(
 
 const RECREATE_UNAVAILABLE: &str = "Recreating sandboxes is not available on this server.";
 
-/// source-control-sessions.js (`POST .../sandbox/recreate`). `sessionManagePermission` answers
-/// 404 across organizations and for another user's private session. Everything else is allowed:
-/// the owner, or an organization admin, and `LocalFactoryAuth.isOrganizationAdmin` is true for
-/// the local user in the local organization. Scarlett's sandbox provider is `local`, so
-/// `sandboxRecreateSupported` is false and the original then answers 503 without changing state.
 pub(super) async fn sandbox_recreate(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,

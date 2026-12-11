@@ -27,12 +27,10 @@ import * as os from "qjs:os";
 import * as bjson from "qjs:bjson";
 
 (function(g) {
-    /* add 'bjson', 'os' and 'std' bindings */
     g.bjson = bjson;
     g.os = os;
     g.std = std;
 
-    /* close global objects */
     var Object = g.Object;
     var String = g.String;
     var Number = g.Number;
@@ -51,7 +49,6 @@ import * as bjson from "qjs:bjson";
     var Infinity = g.Infinity;
     var console = g.console;
 
-    // auto-completion keywords
     var keywords = [
         "await ", "catch (", "class ", "const ", "else ", "export ", "for ",
         "function ", "if (", "import ", "instanceof ", "let ", "new ",
@@ -156,14 +153,12 @@ import * as bjson from "qjs:bjson";
     var term_fd;
     var term_read_buf;
     var term_width;
-    /* current X position of the cursor in the terminal */
     var term_cursor_x = 0;
 
     function termInit() {
         var tab;
         term_fd = std.in.fileno();
 
-        /* get the terminal size */
         term_width = 80;
         if (os.isatty(term_fd)) {
             if (os.ttyGetWinSize) {
@@ -172,21 +167,17 @@ import * as bjson from "qjs:bjson";
                     term_width = tab[0];
             }
             if (os.ttySetRaw) {
-                /* set the TTY to raw mode */
                 os.ttySetRaw(term_fd);
             }
         }
 
-        /* install a Ctrl-C signal handler */
         os.signal(os.SIGINT, sigint_handler);
 
-        /* install a handler to read stdin */
         term_read_buf = new Uint8Array(64);
         os.setReadHandler(term_fd, term_read_handler);
     }
 
     function sigint_handler() {
-        /* send Ctrl-C to readline */
         handle_byte(3);
     }
 
@@ -236,10 +227,6 @@ import * as bjson from "qjs:bjson";
     function ucs_length(str) {
         var len, c, i, str_len = str.length;
         len = 0;
-        /* we never count the trailing surrogate to have the
-         following property: ucs_length(str) =
-         ucs_length(str.substring(0, a)) + ucs_length(str.substring(a,
-         str.length)) for 0 <= a <= str.length */
         for(i = 0; i < str_len; i++) {
             c = str.charCodeAt(i);
             if (c < 0xdc00 || c >= 0xe000)
@@ -252,7 +239,7 @@ import * as bjson from "qjs:bjson";
         var d;
         if (typeof c !== "string")
             return false;
-        d = c.codePointAt(0); /* can be NaN if empty string */
+        d = c.codePointAt(0);
         return d >= 0xdc00 && d < 0xe000;
     }
 
@@ -282,18 +269,17 @@ import * as bjson from "qjs:bjson";
         std.puts("\x1b[" + ((n != 1) ? n : "") + code);
     }
 
-    /* XXX: handle double-width characters */
     function move_cursor(delta) {
         var i, l;
         if (delta > 0) {
             while (delta != 0) {
                 if (term_cursor_x == (term_width - 1)) {
-                    std.puts("\n"); /* translated to CRLF */
+                    std.puts("\n");
                     term_cursor_x = 0;
                     delta--;
                 } else {
                     l = Math.min(term_width - 1 - term_cursor_x, delta);
-                    print_csi(l, "C"); /* right */
+                    print_csi(l, "C");
                     delta -= l;
                     term_cursor_x += l;
                 }
@@ -302,13 +288,13 @@ import * as bjson from "qjs:bjson";
             delta = -delta;
             while (delta != 0) {
                 if (term_cursor_x == 0) {
-                    print_csi(1, "A"); /* up */
-                    print_csi(term_width - 1, "C"); /* right */
+                    print_csi(1, "A");
+                    print_csi(term_width - 1, "C");
                     delta--;
                     term_cursor_x = term_width - 1;
                 } else {
                     l = Math.min(delta, term_cursor_x);
-                    print_csi(l, "D"); /* left */
+                    print_csi(l, "D");
                     delta -= l;
                     term_cursor_x -= l;
                 }
@@ -318,14 +304,10 @@ import * as bjson from "qjs:bjson";
 
     function update() {
         var i, cmd_len;
-        /* cursor_pos is the position in 16 bit characters inside the
-           UTF-16 string 'cmd' */
         if (cmd != last_cmd) {
             if (!show_colors && last_cmd.substring(0, last_cursor_pos) == cmd.substring(0, last_cursor_pos)) {
-                /* optimize common case */
                 std.puts(cmd.substring(last_cursor_pos));
             } else {
-                /* goto the start of the line */
                 move_cursor(-ucs_length(last_cmd.substring(0, last_cursor_pos)));
                 if (show_colors) {
                     var str = mexpr ? mexpr + '\n' + cmd : cmd;
@@ -338,10 +320,8 @@ import * as bjson from "qjs:bjson";
             }
             term_cursor_x = (term_cursor_x + ucs_length(cmd)) % term_width;
             if (term_cursor_x == 0) {
-                /* show the cursor on the next line */
                 std.puts(" \x08");
             }
-            /* remove the trailing characters */
             std.puts("\x1b[J");
             last_cmd = cmd;
             last_cursor_pos = cmd.length;
@@ -355,7 +335,6 @@ import * as bjson from "qjs:bjson";
         std.out.flush();
     }
 
-    /* editing commands */
     function insert(str) {
         if (str) {
             cmd = cmd.substring(0, cursor_pos) + str + cmd.substring(cursor_pos);
@@ -514,7 +493,7 @@ import * as bjson from "qjs:bjson";
     function control_d() {
         if (cmd.length == 0) {
             std.puts("\n");
-            return -3; /* exit read eval print loop */
+            return -3;
         } else {
             delete_char_dir(1);
         }
@@ -614,7 +593,6 @@ import * as bjson from "qjs:bjson";
         cursor_pos = 0;
     }
 
-    // returns true if |line| looks something like "object.prop"
     function is_named_property(line, end) {
         var pos = end;
         while (pos > 0 && is_word(line[pos - 1]))
@@ -647,7 +625,7 @@ import * as bjson from "qjs:bjson";
             case '`':
                 return "a";
             case ']':
-                return [];  // incorrect for a[b].<TAB>
+                return [];
             case '/':
                 return / /;
             default:
@@ -660,19 +638,15 @@ import * as bjson from "qjs:bjson";
                         return null;
                     if (base === 'this')
                         return g;
-                    if (!isNaN(+base))  // number literal, incorrect for 1.<TAB>
+                    if (!isNaN(+base))
                         return 0;
                     var obj = get_context_object(line, base_pos);
                     if (obj === null || obj === void 0)
                         return obj;
                     if (typeof obj[base] !== 'undefined')
                         return obj[base];
-                    // Check if `base` is a set of regexp flags
-                    // TODO(chqrlie): this is incorrect for a/i<TAB>...
-                    // Should use colorizer to determine the token type
                     if (base_pos >= 3 && line[base_pos - 1] === '/' && base.match(/^[dgimsuvy]+$/))
                         return RegExp();
-                    // base is a local identifier, complete as generic object
                 }
                 break;
             }
@@ -693,12 +667,8 @@ import * as bjson from "qjs:bjson";
                     r.push(kw);
             }
         }
-        /* enumerate properties from object and its prototype chain,
-           add non-numeric regular properties with s as e prefix
-         */
         for (i = 0, obj = ctx_obj; i < 10 && obj !== null && obj !== void 0; i++) {
             var props = Object.getOwnPropertyNames(obj);
-            /* add non-numeric regular properties */
             for (j = 0; j < props.length; j++) {
                 var prop = props[j];
                 if (typeof prop == "string" && ""+(+prop) != prop && prop.startsWith(s))
@@ -707,7 +677,6 @@ import * as bjson from "qjs:bjson";
             obj = Object.getPrototypeOf(obj);
         }
         if (r.length > 1) {
-            /* sort list with internal names last and remove duplicates */
             function symcmp(a, b) {
                 if (a[0] != b[0]) {
                     if (a[0] == '_')
@@ -728,8 +697,6 @@ import * as bjson from "qjs:bjson";
             }
             r.length = j;
         }
-        /* 'tab' = list of completions, 'pos' = cursor position inside
-           the completions */
         return { tab: r, pos: s.length, ctx: ctx_obj };
     }
 
@@ -741,7 +708,6 @@ import * as bjson from "qjs:bjson";
             return;
         s = tab[0];
         len = s.length;
-        /* add the chars which are identical in all the completions */
         for(i = 1; i < tab.length; i++) {
             t = tab[i];
             for(j = 0; j < len; j++) {
@@ -755,7 +721,6 @@ import * as bjson from "qjs:bjson";
             insert(s[i]);
         }
         if (last_fun === completion && tab.length == 1) {
-            /* append parentheses to function names */
             s = tab[0];
             var m = res.ctx[s];
             if (typeof m == "function") {
@@ -767,7 +732,6 @@ import * as bjson from "qjs:bjson";
                 insert('.');
             }
         }
-        /* show the possible completions */
         if (last_fun === completion && tab.length >= 2) {
             max_width = 0;
             for(i = 0; i < tab.length; i++)
@@ -776,7 +740,6 @@ import * as bjson from "qjs:bjson";
             n_cols = Math.max(1, Math.floor((term_width + 1) / max_width));
             n_rows = Math.ceil(tab.length / n_cols);
             std.puts("\n");
-            /* display the sorted list column-wise */
             for (row = 0; row < n_rows; row++) {
                 for (col = 0; col < n_cols; col++) {
                     i = col * n_rows + row;
@@ -789,62 +752,61 @@ import * as bjson from "qjs:bjson";
                 }
                 std.puts("\n");
             }
-            /* show a new prompt */
             readline_print_prompt();
         }
     }
 
-    var commands = {        /* command table */
-        "\x01":     beginning_of_line,      /* ^A - bol */
-        "\x02":     backward_char,          /* ^B - backward-char */
-        "\x03":     control_c,              /* ^C - abort */
-        "\x04":     control_d,              /* ^D - delete-char or exit */
-        "\x05":     end_of_line,            /* ^E - eol */
-        "\x06":     forward_char,           /* ^F - forward-char */
-        "\x07":     abort,                  /* ^G - bell */
-        "\x08":     backward_delete_char,   /* ^H - backspace */
-        "\x09":     completion,             /* ^I - history-search-backward */
-        "\x0a":     accept_line,            /* ^J - newline */
-        "\x0b":     kill_line,              /* ^K - delete to end of line */
-        "\x0c":     clear_screen,           /* ^L - clear screen */
-        "\x0d":     accept_line,            /* ^M - enter */
-        "\x0e":     next_history,           /* ^N - down */
-        "\x10":     previous_history,       /* ^P - up */
-        "\x11":     quoted_insert,          /* ^Q - quoted-insert */
-        "\x12":     alert,                  /* ^R - reverse-search */
-        "\x13":     alert,                  /* ^S - search */
-        "\x14":     transpose_chars,        /* ^T - transpose */
-        "\x17":     backward_kill_word,     /* ^W - backward_kill_word */
-        "\x18":     reset,                  /* ^X - cancel */
-        "\x19":     yank,                   /* ^Y - yank */
-        "\x1bOA":   previous_history,       /* ^[OA - up */
-        "\x1bOB":   next_history,           /* ^[OB - down */
-        "\x1bOC":   forward_char,           /* ^[OC - right */
-        "\x1bOD":   backward_char,          /* ^[OD - left */
-        "\x1bOF":   forward_word,           /* ^[OF - ctrl-right */
-        "\x1bOH":   backward_word,          /* ^[OH - ctrl-left */
-        "\x1b[1;5C": forward_word,          /* ^[[1;5C - ctrl-right */
-        "\x1b[1;5D": backward_word,         /* ^[[1;5D - ctrl-left */
-        "\x1b[1~":  beginning_of_line,      /* ^[[1~ - bol */
-        "\x1b[3~":  delete_char,            /* ^[[3~ - delete */
-        "\x1b[4~":  end_of_line,            /* ^[[4~ - eol */
-        "\x1b[5~":  history_search_backward,/* ^[[5~ - page up */
-        "\x1b[6~":  history_search_forward, /* ^[[5~ - page down */
-        "\x1b[A":   previous_history,       /* ^[[A - up */
-        "\x1b[B":   next_history,           /* ^[[B - down */
-        "\x1b[C":   forward_char,           /* ^[[C - right */
-        "\x1b[D":   backward_char,          /* ^[[D - left */
-        "\x1b[F":   end_of_line,            /* ^[[F - end */
-        "\x1b[H":   beginning_of_line,      /* ^[[H - home */
-        "\x1b\x7f": backward_kill_word,     /* M-C-? - backward_kill_word */
-        "\x1bb":    backward_word,          /* M-b - backward_word */
-        "\x1bd":    kill_word,              /* M-d - kill_word */
-        "\x1bf":    forward_word,           /* M-f - backward_word */
-        "\x1bk":    backward_kill_line,     /* M-k - backward_kill_line */
-        "\x1bl":    downcase_word,          /* M-l - downcase_word */
-        "\x1bt":    transpose_words,        /* M-t - transpose_words */
-        "\x1bu":    upcase_word,            /* M-u - upcase_word */
-        "\x7f":     backward_delete_char,   /* ^? - delete */
+    var commands = {
+        "\x01":     beginning_of_line,
+        "\x02":     backward_char,
+        "\x03":     control_c,
+        "\x04":     control_d,
+        "\x05":     end_of_line,
+        "\x06":     forward_char,
+        "\x07":     abort,
+        "\x08":     backward_delete_char,
+        "\x09":     completion,
+        "\x0a":     accept_line,
+        "\x0b":     kill_line,
+        "\x0c":     clear_screen,
+        "\x0d":     accept_line,
+        "\x0e":     next_history,
+        "\x10":     previous_history,
+        "\x11":     quoted_insert,
+        "\x12":     alert,
+        "\x13":     alert,
+        "\x14":     transpose_chars,
+        "\x17":     backward_kill_word,
+        "\x18":     reset,
+        "\x19":     yank,
+        "\x1bOA":   previous_history,
+        "\x1bOB":   next_history,
+        "\x1bOC":   forward_char,
+        "\x1bOD":   backward_char,
+        "\x1bOF":   forward_word,
+        "\x1bOH":   backward_word,
+        "\x1b[1;5C": forward_word,
+        "\x1b[1;5D": backward_word,
+        "\x1b[1~":  beginning_of_line,
+        "\x1b[3~":  delete_char,
+        "\x1b[4~":  end_of_line,
+        "\x1b[5~":  history_search_backward,
+        "\x1b[6~":  history_search_forward,
+        "\x1b[A":   previous_history,
+        "\x1b[B":   next_history,
+        "\x1b[C":   forward_char,
+        "\x1b[D":   backward_char,
+        "\x1b[F":   end_of_line,
+        "\x1b[H":   beginning_of_line,
+        "\x1b\x7f": backward_kill_word,
+        "\x1bb":    backward_word,
+        "\x1bd":    kill_word,
+        "\x1bf":    forward_word,
+        "\x1bk":    backward_kill_line,
+        "\x1bl":    downcase_word,
+        "\x1bt":    transpose_words,
+        "\x1bu":    upcase_word,
+        "\x7f":     backward_delete_char,
     };
 
     function dupstr(str, count) {
@@ -895,14 +857,14 @@ import * as bjson from "qjs:bjson";
         c = String.fromCodePoint(c1);
         switch(readline_state) {
         case 0:
-            if (c == '\x1b') {  /* '^[' - ESC */
+            if (c == '\x1b') {
                 readline_keys = c;
                 readline_state = 1;
             } else {
                 handle_key(c);
             }
             break;
-        case 1: /* '^[ */
+        case 1:
             readline_keys += c;
             if (c == '[') {
                 readline_state = 2;
@@ -913,14 +875,14 @@ import * as bjson from "qjs:bjson";
                 readline_state = 0;
             }
             break;
-        case 2: /* '^[[' - CSI */
+        case 2:
             readline_keys += c;
             if (!(c == ';' || (c >= '0' && c <= '9'))) {
                 handle_key(readline_keys);
                 readline_state = 0;
             }
             break;
-        case 3: /* '^[O' - ESC2 */
+        case 3:
             readline_keys += c;
             handle_key(readline_keys);
             readline_state = 0;
@@ -945,9 +907,7 @@ import * as bjson from "qjs:bjson";
                 readline_cb(null);
                 return;
             case -3:
-                /* uninstall a Ctrl-C signal handler */
                 os.signal(os.SIGINT, null);
-                /* uninstall the stdin read handler */
                 os.setReadHandler(term_fd, null);
                 save_history();
                 return;
@@ -957,7 +917,7 @@ import * as bjson from "qjs:bjson";
             insert(keys);
             last_fun = insert;
         } else {
-            alert(); /* beep! */
+            alert();
         }
 
         cursor_pos = (cursor_pos < 0) ? 0 :
@@ -968,7 +928,6 @@ import * as bjson from "qjs:bjson";
     function number_to_string(a, radix) {
         var s;
         if (!isFinite(a)) {
-            /* NaN, Infinite */
             return a.toString();
         } else {
             if (a == 0) {
@@ -1031,10 +990,10 @@ import * as bjson from "qjs:bjson";
         var maxArrayLength = set(options.maxArrayLength, 100);
         var maxObjectLength = set(options.maxObjectLength, maxArrayLength + 10);
         var maxStringLength = set(options.maxStringLength, 78);
-        var refs = [{}];    /* list of circular references */
-        var stack = [];     /* stack of pending objects */
-        var tokens = [];    /* list of generated tokens */
-        var output = [];    /* list of output fragments */
+        var refs = [{}];
+        var stack = [];
+        var tokens = [];
+        var output = [];
         var last_style = 'none';
 
         function quote_str(s) {
@@ -1050,8 +1009,6 @@ import * as bjson from "qjs:bjson";
             tokens[tokens.length - 1] += s;
         }
         function class_tag(o) {
-            // get the class id of an object
-            // works for boxed objects, Math, JSON, globalThis...
             return Object.prototype.toString.call(o).slice(8, -1);
         }
 
@@ -1095,7 +1052,6 @@ import * as bjson from "qjs:bjson";
                 var obj_index = tokens.length;
                 var tag = class_tag(a);
                 stack.push(a);
-                // XXX: should have Proxy instances
                 if (a instanceof Date) {
                     push_token(`Date ${JSON.stringify(a.toGMTString())}`);
                 } else if (a instanceof RegExp) {
@@ -1161,7 +1117,6 @@ import * as bjson from "qjs:bjson";
                         }
                     }
                     noindex = 1;
-                    /* avoid using Object.keys for large arrays */
                     if (i !== len && len > 1000)
                         nokeys = 1;
                 }
@@ -1170,7 +1125,6 @@ import * as bjson from "qjs:bjson";
                     n = keys.length;
                 }
                 if (noindex) {
-                    /* skip all index properties */
                     for (; n0 < n; n0++) {
                         i = +keys[n0];
                         if (i !== (i >>> 0) || i >= len)
@@ -1282,7 +1236,6 @@ import * as bjson from "qjs:bjson";
                         style = 'annotation';
                         break;
                     }
-                    /* fall thru */
                 case ']':
                 case '}':
                 case ',':
@@ -1396,7 +1349,6 @@ import * as bjson from "qjs:bjson";
             var first = from + 1;
             var i, w;
             if (tokens[from].endsWith('[')) {
-                /* array: try multiple columns for indexed values */
                 var k = 0, col, cols;
                 var tab = [];
                 for (i = first; i < last; i++) {
@@ -1461,7 +1413,6 @@ import * as bjson from "qjs:bjson";
         std.puts("\n");
     }
 
-    /* return true if the string was a directive */
     function handle_directive(a) {
         if (a === "?") {
             help();
@@ -1561,7 +1512,6 @@ import * as bjson from "qjs:bjson";
         }
     }
 
-    /* return true if async termination */
     function handle_cmd(expr) {
         if (!expr)
             return false;
@@ -1591,7 +1541,6 @@ import * as bjson from "qjs:bjson";
         if (use_strict)
             expr = '"use strict"; void 0;' + expr;
         eval_start_time = os.now();
-        /* eval as a script */
         result = Promise.try(std.evalScript, expr, { backtrace_barrier: true, async: true });
         result.then(print_eval_result, print_eval_error);
     }
@@ -1600,7 +1549,6 @@ import * as bjson from "qjs:bjson";
         result = result.value;
         eval_time = os.now() - eval_start_time;
         print(result);
-        /* set the last result */
         g._ = result;
 
         handle_cmd_end();
@@ -1632,7 +1580,6 @@ import * as bjson from "qjs:bjson";
     function handle_cmd_end() {
         level = 0;
 
-        /* run the garbage collector after each command */
         std.gc();
 
         cmd_readline_start();
@@ -1713,7 +1660,6 @@ import * as bjson from "qjs:bjson";
                     if (c == ']') {
                         pop_state()
                     }
-                    // ECMA 5: ignore '/' inside char classes
                     continue;
                 }
                 if (c == '[') {
@@ -1733,8 +1679,6 @@ import * as bjson from "qjs:bjson";
 
         function parse_number() {
             style = 'number';
-            // TODO(chqrlie) parse partial number syntax
-            // TODO(chqrlie) special case bignum
             while (i < n && (is_word(str[i]) || (str[i] == '.' && (i == n - 1 || str[i + 1] != '.')))) {
                 i++;
             }
@@ -1821,11 +1765,11 @@ import * as bjson from "qjs:bjson";
                 can_regex = 1;
                 continue;
             case '/':
-                if (i < n && str[i] == '*') { // block comment
+                if (i < n && str[i] == '*') {
                     parse_block_comment();
                     break;
                 }
-                if (i < n && str[i] == '/') { // line comment
+                if (i < n && str[i] == '/') {
                     parse_line_comment();
                     break;
                 }
@@ -1909,11 +1853,11 @@ import * as bjson from "qjs:bjson";
     function load_config() {
         var m, s = std.getenv("COLORFGBG");
         if (s && (m = s.match(/(\d+);(\d+)/))) {
-            if (+m[2] !== 0) { // light background
+            if (+m[2] !== 0) {
                 styles = themes.light;
             }
         }
-        s = std.getenv("NO_COLOR"); // https://no-color.org/
+        s = std.getenv("NO_COLOR");
         if (s && +s[0] !== 0) {
             show_colors = false;
         }

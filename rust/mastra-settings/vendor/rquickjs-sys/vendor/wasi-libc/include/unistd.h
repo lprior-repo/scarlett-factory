@@ -13,7 +13,7 @@ extern "C" {
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
@@ -23,7 +23,7 @@ extern "C" {
 #include <__header_unistd.h>
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* Use the compiler's definition of NULL */
+#ifdef __wasilibc_unmodified_upstream
 #if __cplusplus >= 201103L
 #define NULL nullptr
 #elif defined(__cplusplus)
@@ -47,32 +47,23 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no pipe */
+#ifdef __wasilibc_unmodified_upstream
 int pipe(int [2]);
 int pipe2(int [2], int);
 #endif
 int close(int);
 int posix_close(int, int);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no dup */
+#ifdef __wasilibc_unmodified_upstream
 int dup(int);
 int dup2(int, int);
 int dup3(int, int, int);
 #endif
 off_t lseek(int, off_t, int);
-#ifdef __wasilibc_unmodified_upstream /* Optimize the readonly case of lseek */
+#ifdef __wasilibc_unmodified_upstream
 #else
 off_t __wasilibc_tell(int);
 
 #ifndef __cplusplus
-/*
- * Optimize lseek in the case where it's just returning the current offset.
- * This avoids importing `__wasi_fd_seek` altogether in many common cases.
- *
- * But don't do this for C++ because a simple macro wouldn't handle namespaces
- * correctly:
- *  - User code could qualify the `lseek` call with `::`.
- *  - There may be another `lseek` in scope from a `using` declaration.
- */
 #define lseek(fd, offset, whence)      \
   ({                                   \
      off_t __f = (fd);                 \
@@ -95,7 +86,7 @@ ssize_t write(int, const void *, size_t);
 ssize_t pread(int, void *, size_t, off_t);
 ssize_t pwrite(int, const void *, size_t, off_t);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no chown */
+#ifdef __wasilibc_unmodified_upstream
 int chown(const char *, uid_t, gid_t);
 int fchown(int, uid_t, gid_t);
 int lchown(const char *, uid_t, gid_t);
@@ -114,7 +105,7 @@ int rmdir(const char *);
 int truncate(const char *, off_t);
 int ftruncate(int, off_t);
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #define F_OK 0
 #define R_OK 4
 #define W_OK 2
@@ -124,21 +115,21 @@ int ftruncate(int, off_t);
 int access(const char *, int);
 int faccessat(int, const char *, int, int);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no fchdir */
+#ifdef __wasilibc_unmodified_upstream
 int fchdir(int);
 #endif
 int chdir(const char *);
 char *getcwd(char *, size_t);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no signals */
+#ifdef __wasilibc_unmodified_upstream
 unsigned alarm(unsigned);
 #endif
 unsigned sleep(unsigned);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no pause */
+#ifdef __wasilibc_unmodified_upstream
 int pause(void);
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no fork/exec */
+#ifdef __wasilibc_unmodified_upstream
 pid_t fork(void);
 pid_t _Fork(void);
 int execve(const char *, char *const [], char *const []);
@@ -161,7 +152,7 @@ __attribute__((__deprecated__(
 )))
 pid_t getpid(void);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no getpid etc. */
+#ifdef __wasilibc_unmodified_upstream
 pid_t getppid(void);
 pid_t getpgrp(void);
 pid_t getpgid(pid_t);
@@ -169,17 +160,17 @@ int setpgid(pid_t, pid_t);
 pid_t setsid(void);
 pid_t getsid(pid_t);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no ttyname */
+#ifdef __wasilibc_unmodified_upstream
 char *ttyname(int);
 int ttyname_r(int, char *, size_t);
 #endif
 int isatty(int);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no process groups */
+#ifdef __wasilibc_unmodified_upstream
 pid_t tcgetpgrp(int);
 int tcsetpgrp(int, pid_t);
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no getuid etc. */
+#ifdef __wasilibc_unmodified_upstream
 uid_t getuid(void);
 uid_t geteuid(void);
 gid_t getgid(void);
@@ -210,15 +201,15 @@ size_t confstr(int, char *, size_t);
 #define F_LOCK  1
 #define F_TLOCK 2
 #define F_TEST  3
-#ifdef __wasilibc_unmodified_upstream /* WASI has no setreuid */
+#ifdef __wasilibc_unmodified_upstream
 int setreuid(uid_t, uid_t);
 int setregid(gid_t, gid_t);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no POSIX file locking */
+#ifdef __wasilibc_unmodified_upstream
 int lockf(int, int, off_t);
 #endif
 long gethostid(void);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no nice, sync, or setpgrp */
+#ifdef __wasilibc_unmodified_upstream
 int nice(int);
 void sync(void);
 pid_t setpgrp(void);
@@ -238,17 +229,17 @@ unsigned ualarm(unsigned, unsigned);
 #define L_SET 0
 #define L_INCR 1
 #define L_XTND 2
-#ifdef __wasilibc_unmodified_upstream /* WASI has no brk */
+#ifdef __wasilibc_unmodified_upstream
 int brk(void *);
 #endif
 void *sbrk(intptr_t);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
+#ifdef __wasilibc_unmodified_upstream
 pid_t vfork(void);
 int vhangup(void);
 int chroot(const char *);
 #endif
 int getpagesize(void);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
+#ifdef __wasilibc_unmodified_upstream
 int getdtablesize(void);
 int sethostname(const char *, size_t);
 int getdomainname(char *, size_t);
@@ -270,19 +261,19 @@ extern int optreset;
 
 #ifdef _GNU_SOURCE
 extern char **environ;
-#ifdef __wasilibc_unmodified_upstream /* WASI has no get/setresuid */
+#ifdef __wasilibc_unmodified_upstream
 int setresuid(uid_t, uid_t, uid_t);
 int setresgid(gid_t, gid_t, gid_t);
 int getresuid(uid_t *, uid_t *, uid_t *);
 int getresgid(gid_t *, gid_t *, gid_t *);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no cwd */
+#ifdef __wasilibc_unmodified_upstream
 char *get_current_dir_name(void);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no syncfs */
+#ifdef __wasilibc_unmodified_upstream
 int syncfs(int);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no eaccess */
+#ifdef __wasilibc_unmodified_upstream
 int euidaccess(const char *, int);
 int eaccess(const char *, int);
 ssize_t copy_file_range(int, off_t *, int, off_t *, size_t, unsigned);
@@ -294,11 +285,11 @@ pid_t gettid(void);
 #define lseek64 lseek
 #define pread64 pread
 #define pwrite64 pwrite
-#ifdef __wasilibc_unmodified_upstream /* WASI has no truncate */
+#ifdef __wasilibc_unmodified_upstream
 #define truncate64 truncate
 #endif
 #define ftruncate64 ftruncate
-#ifdef __wasilibc_unmodified_upstream /* WASI has no POSIX file locking */
+#ifdef __wasilibc_unmodified_upstream
 #define lockf64 lockf
 #endif
 #define off64_t off_t
@@ -316,7 +307,7 @@ pid_t gettid(void);
 #define _POSIX_ADVISORY_INFO    _POSIX_VERSION
 #define _POSIX_CHOWN_RESTRICTED 1
 #define _POSIX_IPV6             _POSIX_VERSION
-#ifdef __wasilibc_unmodified_upstream /* WASI has no processes, mmap, or mq */
+#ifdef __wasilibc_unmodified_upstream
 #define _POSIX_JOB_CONTROL      1
 #define _POSIX_MAPPED_FILES     _POSIX_VERSION
 #define _POSIX_MEMLOCK          _POSIX_VERSION
@@ -326,12 +317,12 @@ pid_t gettid(void);
 #endif
 #define _POSIX_FSYNC            _POSIX_VERSION
 #define _POSIX_NO_TRUNC         1
-#ifdef __wasilibc_unmodified_upstream /* WASI has no raw sockets */
+#ifdef __wasilibc_unmodified_upstream
 #define _POSIX_RAW_SOCKETS      _POSIX_VERSION
 #endif
 #define _POSIX_REALTIME_SIGNALS _POSIX_VERSION
 #define _POSIX_REGEXP           1
-#ifdef __wasilibc_unmodified_upstream /* WASI has no processes */
+#ifdef __wasilibc_unmodified_upstream
 #define _POSIX_SAVED_IDS        1
 #define _POSIX_SHELL            1
 #define _POSIX_SPAWN            _POSIX_VERSION
@@ -343,13 +334,13 @@ pid_t gettid(void);
 #define _POSIX_THREAD_PROCESS_SHARED _POSIX_VERSION
 #define _POSIX_THREAD_SAFE_FUNCTIONS _POSIX_VERSION
 #endif
-#if defined(__wasilibc_unmodified_upstream) /* wasi-libc doesn't provide pthread_attr_{get,set}stackaddr */
+#if defined(__wasilibc_unmodified_upstream)
 #define _POSIX_THREAD_ATTR_STACKADDR _POSIX_VERSION
 #endif
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 #define _POSIX_THREAD_ATTR_STACKSIZE _POSIX_VERSION
 #endif
-#if defined(__wasilibc_unmodified_upstream) /* WASI has no scheduling control, and wasi-libc doesn't provide pthread_getcpuclockid */
+#if defined(__wasilibc_unmodified_upstream)
 #define _POSIX_THREAD_PRIORITY_SCHEDULING _POSIX_VERSION
 #define _POSIX_THREAD_CPUTIME   _POSIX_VERSION
 #endif
@@ -361,7 +352,7 @@ pid_t gettid(void);
 #define _POSIX_BARRIERS         _POSIX_VERSION
 #define _POSIX_SPIN_LOCKS       _POSIX_VERSION
 #define _POSIX_READER_WRITER_LOCKS _POSIX_VERSION
-#ifdef __wasilibc_unmodified_upstream /* WASI has no POSIX async I/O, semaphores, or shared memory */
+#ifdef __wasilibc_unmodified_upstream
 #define _POSIX_ASYNCHRONOUS_IO  _POSIX_VERSION
 #define _POSIX_SEMAPHORES       _POSIX_VERSION
 #define _POSIX_SHARED_MEMORY_OBJECTS _POSIX_VERSION
@@ -426,7 +417,7 @@ pid_t gettid(void);
 #define _SC_MQ_PRIO_MAX	28
 #define _SC_VERSION	29
 #define _SC_PAGE_SIZE	30
-#define _SC_PAGESIZE	30 /* !! */
+#define _SC_PAGESIZE	30
 #define _SC_RTSIG_MAX	31
 #define _SC_SEM_NSEMS_MAX	32
 #define _SC_SEM_VALUE_MAX	33
@@ -447,7 +438,7 @@ pid_t gettid(void);
 #define _SC_2_FORT_RUN	50
 #define _SC_2_SW_DEV	51
 #define _SC_2_LOCALEDEF	52
-#define _SC_UIO_MAXIOV	60 /* !! */
+#define _SC_UIO_MAXIOV	60
 #define _SC_IOV_MAX	60
 #define _SC_THREADS	67
 #define _SC_THREAD_SAFE_FUNCTIONS	68

@@ -1,31 +1,8 @@
-//! PostgreSQL projection of `GET /web/intake/bindings` (`@mastra/factory` routes/intake.js).
-//!
-//! Mirrors the route's read path: `intake.listBindings({ orgId })` over
-//! `intake_source_subscriptions`, ordered by `inPrecedenceOrder` (createdAt in whole
-//! milliseconds ascending, then factoryProjectId), and serialized as
-//! `{"bindings":[{integrationId, sourceId, factoryProjectId, labels, createdAt}]}`.
-//!
-//! Source: storage/domains/intake/base.js (`toIntakeSourceBinding`, `inPrecedenceOrder`,
-//! `listBindings`) and the `intake_source_subscriptions` schema. Labels are returned exactly
-//! as stored: the read path neither trims nor de-duplicates them. Writes normalise them.
-//!
-//! Caller contract (the caller owns tenant resolution and the auth 401/403 responses):
-//! - `Ok(Some(body))`: serve `body` with status 200 and `content-type: application/json`.
-//! - `Ok(None)`: defer to the original Node handler. Returned for an unready schema, a legacy
-//!   `intake_source_bindings` table whose copy has not run (Node's `ensureReady` performs it),
-//!   and any row this module cannot reproduce exactly.
-//! - `Err(_)`: a database error. Defer to Node as well; Node reports it as its own failure.
-//!
-//! Never runs `ensureReady()` itself. The readiness gate keeps schema creation and
-//! unfinished legacy migrations with Node. Exact precedence ties also stay with
-//! Node because its storage query has no stable tie-breaker.
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 
-/// Columns `intake_source_subscriptions` must have before Node has finished `init()`.
 const SUBSCRIPTION_COLUMNS: [&str; 9] = [
     "id",
     "org_id",
@@ -38,7 +15,6 @@ const SUBSCRIPTION_COLUMNS: [&str; 9] = [
     "updated_at",
 ];
 
-/// Marker row name written by `#copyLegacyBindings` (storage/domains/intake/base.js).
 const COPY_LEGACY_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
 
 const READINESS_SQL: &str = "\
@@ -69,7 +45,6 @@ struct BindingRow {
     pub integration_id: String,
     pub source_id: String,
     pub factory_project_id: String,
-    /// The stored JSONB value: `None` (SQL NULL) or `Some(Value::Null)` both serialize as `null`.
     pub labels: Option<Value>,
     pub created_at: DateTime<Utc>,
 }
@@ -91,7 +66,6 @@ struct BindingsDto<'a> {
 
 static NULL: Value = Value::Null;
 
-/// `GET /web/intake/bindings` for one organization. See the module docs for the `Option` contract.
 pub async fn get(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Error> {
     if !schema_ready(pool).await? {
         return Ok(None);
@@ -99,8 +73,6 @@ pub async fn get(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Er
     read_subscriptions(pool, org_id).await
 }
 
-/// `get` once `ensure_intake_ready` has initialized this database: the schema is ready by
-/// construction, so the legacy-table gate in `schema_ready` does not apply.
 pub async fn get_initialized(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Error> {
     read_subscriptions(pool, org_id).await
 }
@@ -124,8 +96,6 @@ async fn read_subscriptions(pool: &PgPool, org_id: &str) -> Result<Option<String
     Ok(render(rows))
 }
 
-/// Set a single-source binding, moving it from any prior project. Mirrors `setBinding`
-/// (`storage/domains/intake/base.js:505-525`); shared-label binding is not configured locally.
 pub(super) async fn set_binding(
     pool: &PgPool,
     org_id: &str,
@@ -178,8 +148,6 @@ pub(super) async fn set_binding(
     Ok(true)
 }
 
-/// Remove the specified project binding, returning whether a row was removed.
-/// Mirrors `clearBinding` (`storage/domains/intake/base.js:477-489`).
 pub(super) async fn clear_binding(
     pool: &PgPool,
     org_id: &str,
@@ -205,9 +173,6 @@ pub(super) async fn clear_binding(
     Ok(removed.rows_affected() > 0)
 }
 
-/// Whether Node's intake `init()` has already run far enough that its read path is the
-/// same as a plain table read: all subscription columns exist, and a legacy table, if
-/// present, has been copied (its marker row exists).
 pub(super) async fn schema_ready(pool: &PgPool) -> Result<bool, sqlx::Error> {
     let row = sqlx::query(READINESS_SQL)
         .bind(SUBSCRIPTION_COLUMNS.as_slice())
@@ -238,8 +203,6 @@ fn render(mut rows: Vec<BindingRow>) -> Option<String> {
     }) {
         return None;
     }
-    // Node compares factoryProjectId with localeCompare. Canonical lowercase UUIDs
-    // (hex digits and '-') order the same by bytes, so a plain byte sort matches.
     rows.sort_by(|a, b| {
         precedence_millis(a.created_at)
             .cmp(&precedence_millis(b.created_at))
@@ -266,12 +229,10 @@ fn render(mut rows: Vec<BindingRow>) -> Option<String> {
     serde_json::to_string(&dto).ok()
 }
 
-/// JS `Date` keeps whole milliseconds, so the sort key drops the sub-millisecond part.
 fn precedence_millis(at: DateTime<Utc>) -> i64 {
     at.timestamp_millis()
 }
 
-/// `Date.prototype.toISOString()`: UTC with exactly three fractional digits.
 fn iso_millis(at: DateTime<Utc>) -> String {
     format!(
         "{}.{:03}Z",
@@ -280,8 +241,6 @@ fn iso_millis(at: DateTime<Utc>) -> String {
     )
 }
 
-/// Labels as Node returns them: SQL NULL or JSON null, or an array of strings. Anything else
-/// (an object, a number, a non-string element) is a row this module does not port.
 fn labels_are_reproducible(labels: Option<&Value>) -> bool {
     match labels {
         None | Some(Value::Null) => true,
@@ -290,8 +249,6 @@ fn labels_are_reproducible(labels: Option<&Value>) -> bool {
     }
 }
 
-/// `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`. Mixed case can order
-/// differently under localeCompare than under bytes, so it is deferred rather than guessed.
 fn is_canonical_lowercase_uuid(id: &str) -> bool {
     let bytes = id.as_bytes();
     if bytes.len() != 36 {

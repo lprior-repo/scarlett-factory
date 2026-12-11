@@ -1,11 +1,3 @@
-//! Replays `parity/project_routes.json`, captured from `@mastra/factory` `ProjectRoutes`
-//! (`routes/projects.js`, node 20, `/tmp/project-capture/capture.mjs`) with fake stores,
-//! integrations and a fake schedule runner.
-//!
-//! The fake host records every call in the fixture's format and each `console.warn` as
-//! `message|detail`, with `undefined` when the warning carried no error. Scenarios run in
-//! fixture order on one `ProjectRoutes`, because the JS warn-once flag persists across them.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
@@ -20,7 +12,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const PROJECT_ID: &str = "33333333-3333-4333-8333-333333333333";
 
-/// The fixture's `given`, read by the fake host.
 struct Fake<'a> {
     given: &'a Value,
     calls: RefCell<Vec<String>>,
@@ -250,7 +241,6 @@ fn tenant_of(value: &Value) -> Tenant {
     }
 }
 
-/// A `malformed` or absent body parses to nothing, which the route rejects with `invalid_project`.
 fn body_of(given: &Value) -> Option<Value> {
     match &given["body"] {
         Value::Null => None,

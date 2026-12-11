@@ -1,6 +1,3 @@
-// Records the ordered AgentController session event stream, thread messages and
-// provider requests from the shipped @mastra/core dist, driven by the Rust fake
-// provider with a scripted step list. Run: node record.mjs <fake-provider-binary> <out.json>
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,8 +13,6 @@ const { Memory } = await import(`${DIST}/../../memory/dist/index.js`);
 const PORT = Number(process.env.FAKE_PROVIDER_PORT ?? 4250);
 const SCENARIOS = JSON.parse(readFileSync(new URL("./scenarios.json", import.meta.url), "utf8"));
 
-// Ids and times: ids become ordinals and timestamps are fixed per position, so the
-// Rust replay can compare the stream byte for byte.
 const ID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const TS_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g;
 const EPOCH_MS_RE = /"(createdAt|updatedAt|timestamp)": \d{13}/g;
@@ -92,7 +87,6 @@ async function runScenario(scenario) {
 		const send = session.sendMessage({ content: scenario.prompt }).catch((error) => {
 			sendError = String(error?.message ?? error);
 		});
-		// A suspension (ask_user) never idles, so settle on agent_end or a parked suspension.
 		await settle(events, 15000);
 		void send;
 		const threadId = session.thread.getId() ?? undefined;
@@ -100,8 +94,6 @@ async function runScenario(scenario) {
 		const messages = threadId ? (await memory.listMessages({ threadId })).messages ?? [] : [];
 		const exchanges = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input);
 		await Promise.race([controller.destroy(), new Promise((r) => setTimeout(r, 2000))]);
-		// Stack traces name dist line numbers and the request body repeats every tool schema;
-		// both are checked elsewhere, so the replay compares the rest of the error verbatim.
 		const scrub = (e) => (e.type === "error" && e.error ? { ...e, error: { ...e.error, stack: "<stack>", requestBodyValues: "<request-body>" } } : e);
 		return normalize({
 			name: scenario.name,

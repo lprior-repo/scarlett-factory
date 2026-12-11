@@ -1,19 +1,7 @@
-//! Merge-request subscriptions: target keys, URLs, and storage-driven
-//! subscribe, unsubscribe, list, and retire operations.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/subscriptions.js`
-//! (`src/integrations/gitlab/subscriptions.ts`).
-//!
-//! The storage layer is the narrow [`SubscriptionStore`] trait. Its
-//! implementation (the integration storage's `subscriptions` table) is an open
-//! dependency; see `rust/MAP.md`.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// A GitLab numeric id as the original passes it through: a JSON number from
-/// the API, or a string. Renders identically to the JS template literal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum GitLabId {
@@ -30,7 +18,6 @@ impl fmt::Display for GitLabId {
     }
 }
 
-/// Identifies the thread that holds a subscription (`sameSession`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionKey {
@@ -40,7 +27,6 @@ pub struct SessionKey {
     pub thread_id: String,
 }
 
-/// Identifies a GitLab merge request (the target key inputs).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeRequestRef {
@@ -49,7 +35,6 @@ pub struct MergeRequestRef {
     pub change_request_id: GitLabId,
 }
 
-/// Merge-request fields stored in the subscription's `data` column.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeRequestDetails {
@@ -60,7 +45,6 @@ pub struct MergeRequestDetails {
     pub source: String,
 }
 
-/// Input to [`subscribe_to_merge_request`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscribeInput {
@@ -73,7 +57,6 @@ pub struct SubscribeInput {
     pub subscribed_by_user_id: Option<String>,
 }
 
-/// Input to [`list_merge_request_subscriptions`]: the org scope plus the MR.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetScope {
@@ -82,7 +65,6 @@ pub struct TargetScope {
     pub mr: MergeRequestRef,
 }
 
-/// Input to [`retire_merge_request_subscriptions`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetireAllInput {
@@ -91,11 +73,6 @@ pub struct RetireAllInput {
     pub merged: bool,
 }
 
-/// Lookup scope for [`list_merge_request_subscriptions_for_thread`].
-///
-/// The original branches on whether the input carries a `sessionId` key at all
-/// (`"sessionId" in input`), so a present-but-null session id still takes the
-/// session branch. Callers pick the variant explicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadScope {
     BySession {
@@ -110,7 +87,6 @@ pub enum ThreadScope {
     },
 }
 
-/// Row fields written on create (everything but the storage id).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionFields {
@@ -123,7 +99,6 @@ pub struct SubscriptionFields {
     pub data: SubscriptionData,
 }
 
-/// The `data` payload of a subscription row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionData {
@@ -138,7 +113,6 @@ pub struct SubscriptionData {
     pub subscribed_by_user_id: Option<String>,
 }
 
-/// A stored subscription row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subscription {
@@ -147,8 +121,6 @@ pub struct Subscription {
     pub fields: SubscriptionFields,
 }
 
-/// Narrow port for the subscription table. Methods mirror
-/// `integrationStorage.subscriptions` as the original calls it.
 pub trait SubscriptionStore {
     type Error;
 
@@ -164,13 +136,11 @@ pub trait SubscriptionStore {
     fn delete(&self, id: &str) -> Result<(), Self::Error>;
 }
 
-/// Lowercases, trims, and drops one trailing dot.
 pub fn normalize_subscription_host(host: &str) -> String {
     let lowered = host.trim().to_lowercase();
     lowered.strip_suffix('.').unwrap_or(&lowered).to_owned()
 }
 
-/// `change-request:gitlab:<host>:<projectId>:<changeRequestId>`.
 pub fn merge_request_target_key(mr: &MergeRequestRef) -> String {
     format!(
         "change-request:gitlab:{}:{}:{}",
@@ -180,8 +150,6 @@ pub fn merge_request_target_key(mr: &MergeRequestRef) -> String {
     )
 }
 
-/// `https://<host>/<projectPath>/-/merge_requests/<changeRequestId>`, with
-/// leading and trailing slashes stripped from the project path.
 pub fn merge_request_url(host: &str, project_path: &str, change_request_id: &GitLabId) -> String {
     format!(
         "https://{}/{}/-/merge_requests/{}",
@@ -198,9 +166,6 @@ fn same_session(row: &Subscription, session: &SessionKey) -> bool {
         && row.fields.thread_id == session.thread_id
 }
 
-/// Calls `f` for every item, even after a failure, and returns the first error.
-/// Mirrors `Promise.all`: every operation is started before the rejection is
-/// observed.
 fn settle_all<I, F, E>(items: I, mut f: F) -> Result<(), E>
 where
     I: IntoIterator,
@@ -215,8 +180,6 @@ where
     first.map_or(Ok(()), Err)
 }
 
-/// Subscribes a thread to a merge request. An existing row for the same thread
-/// is reopened (if not already open) instead of duplicated.
 pub fn subscribe_to_merge_request<S: SubscriptionStore>(
     input: &SubscribeInput,
     store: &S,
@@ -254,7 +217,6 @@ pub fn subscribe_to_merge_request<S: SubscriptionStore>(
     })
 }
 
-/// Deletes every row for this thread on the merge request.
 pub fn unsubscribe_from_merge_request<S: SubscriptionStore>(
     session: &SessionKey,
     mr: &MergeRequestRef,
@@ -267,9 +229,6 @@ pub fn unsubscribe_from_merge_request<S: SubscriptionStore>(
     )
 }
 
-/// Subscriptions for a thread: by session id when the scope carries one,
-/// otherwise by resource and thread, falling back to session-id matching on
-/// the resource id when no resource-thread row exists.
 pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
     scope: &ThreadScope,
     store: &S,
@@ -310,7 +269,6 @@ pub fn list_merge_request_subscriptions_for_thread<S: SubscriptionStore>(
     }
 }
 
-/// Open subscriptions for the merge request within the org.
 pub fn list_merge_request_subscriptions<S: SubscriptionStore>(
     scope: &TargetScope,
     store: &S,
@@ -322,7 +280,6 @@ pub fn list_merge_request_subscriptions<S: SubscriptionStore>(
         .collect())
 }
 
-/// Subscriptions for the merge request, open only unless `include_terminal`.
 pub fn list_merge_request_subscriptions_for_webhook<S: SubscriptionStore>(
     mr: &MergeRequestRef,
     include_terminal: bool,
@@ -338,7 +295,6 @@ pub fn list_merge_request_subscriptions_for_webhook<S: SubscriptionStore>(
         .collect())
 }
 
-/// Sets one subscription's status.
 pub fn retire_merge_request_subscription<S: SubscriptionStore>(
     id: &str,
     status: &str,
@@ -347,9 +303,6 @@ pub fn retire_merge_request_subscription<S: SubscriptionStore>(
     store.update_status(id, status)
 }
 
-/// Moves every open subscription for the merge request to `merged` or `closed`.
-/// Used by the reconcile sweep for merge requests that ended outside the
-/// webhook path.
 pub fn retire_merge_request_subscriptions<S: SubscriptionStore>(
     input: &RetireAllInput,
     store: &S,

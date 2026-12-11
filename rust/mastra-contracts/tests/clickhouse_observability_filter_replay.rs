@@ -6,7 +6,6 @@ use mastra_contracts::clickhouse_observability::{
 };
 use serde_json::{Map, Value, json};
 
-// Rust Anything sandbox recordings of Mastra f342fd8c, with Date markers in the tape only.
 const CASES: &str = include_str!("../parity/clickhouse_observability_filters.jsonl");
 const EDGES: &str = include_str!("../parity/clickhouse_observability_filter_edges.jsonl");
 
@@ -176,7 +175,6 @@ fn pinned_filter_replay_matches_the_native_domain() -> Result<(), Box<dyn Error>
             }
         }
     }
-    // Fields in trace, logs, metrics, scores, feedback order.
     assert_eq!(totals, [217, 220, 212, 212, 216]);
     assert_eq!(matched, [49, 53, 53, 51, 46]);
     assert_eq!(bad_alias, [167, 166, 159, 161, 170]);

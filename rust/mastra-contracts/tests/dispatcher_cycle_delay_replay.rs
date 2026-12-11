@@ -1,10 +1,3 @@
-//! Replays cycle delays captured from the original `rules/dispatcher.js` `#cycle` (via `#runLoop`'s
-//! `setTimeout` delay) in `dispatcher_cycle_delay_original.json`.
-//!
-//! Each scenario starts a tool-result reconcile at `startMs`, then runs one cycle at `nowMs`. The
-//! reconcile is owed when the capture says so; its due time comes from the same `ReconcileClock`
-//! throttle the dispatcher uses. The delay must equal the captured `delayMs`.
-
 use mastra_contracts::factory_dispatch_maintenance::ReconcileClock;
 use mastra_contracts::factory_dispatch_policy::next_cycle_delay_ms;
 use serde_json::Value;

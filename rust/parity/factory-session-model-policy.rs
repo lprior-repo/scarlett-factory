@@ -1,5 +1,3 @@
-//! Resolve the cold model picker from the local principal and persisted session bindings.
-
 use std::borrow::Cow;
 
 use mastra_contracts::model_selection::{
@@ -35,8 +33,6 @@ impl Policy<'_> {
     }
 
     pub(super) fn catalog(self, models: Vec<Value>) -> Value {
-        // No live controller in the native-only cold profile: neither its
-        // session model nor a live session's thread metadata can participate.
         let selection = self
             .packs
             .packs
@@ -175,8 +171,6 @@ async fn authority<'a>(
     .bind(integrations)
     .fetch_optional(pool)
     .await?;
-    // Historical bindings count for billing policy, even after revocation.
-    // Two distinct project IDs are enough to establish ambiguity.
     let bindings: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT factory_project_id FROM factory_run_bindings \
          WHERE org_id = $1 AND resource_id = $2 AND session_id = $3 AND thread_id = $4 LIMIT 2",

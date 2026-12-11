@@ -5,8 +5,6 @@ const SUPPORTED: &[&str] = &[
     "$exists", "$regex",
 ];
 
-/// Translates the provider's JSON filter into OpenSearch query DSL.
-/// `None` is JS undefined; `Some(Value::Null)` is explicitly passed null.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else { return Ok(None) };
     if is_empty(filter) {

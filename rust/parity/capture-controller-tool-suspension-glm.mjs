@@ -58,7 +58,6 @@ async function captureStream(name, path, { frames = 8, settleMs = 2500 } = {}) {
       }
     }
   } catch {
-    // aborted at settleMs
   }
   clearTimeout(timer);
   rows.push({ name, status, contentType, frames: collected });

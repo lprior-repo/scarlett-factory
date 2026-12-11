@@ -90,8 +90,6 @@ run_inner() {
     psql "$database_url" -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-mastra-api-memory-seed.sh"; factory_mastra_api_memory_seed_sql) >/dev/null
     replay "$ROOT/factory-mastra-api-memory-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
     if [[ $kind == native ]]; then
-      # The shipped store can reassign message IDs; the native store rejects
-      # collisions and rolls back the whole request rather than moving data.
       check_native_write_scope
     fi
     replay "$ROOT/factory-mastra-api-memory-mutation-inputs.jsonl" >"$LAB/$kind.mutations.raw.jsonl"
@@ -100,7 +98,6 @@ run_inner() {
       return 1
     fi
     if [[ $kind == original ]]; then printf 'memory mutation success-path cases: %s\n' "$(jq -s '[.[] | select(.status == 200)] | length' "$LAB/$kind.mutations.raw.jsonl")"; fi
-    # Normalize generated create-thread timestamps and update-thread timestamps; fixture IDs/message times remain exact.
     jq -cS 'if .name == "create-thread" or .name == "update-thread" then .body |= del(.createdAt,.updatedAt) else . end' "$LAB/$kind.mutations.raw.jsonl" >"$LAB/$kind.mutations.jsonl"
     if [[ $kind == original ]]; then printf 'Normalization: create-thread generated createdAt/updatedAt, and update-thread generated/inherited createdAt/updatedAt are omitted; fixture IDs and save-message createdAt remain exact.\n'; fi
     psql "$database_url" -At -v ON_ERROR_STOP=1 -c "

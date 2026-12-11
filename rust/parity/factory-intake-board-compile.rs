@@ -8,10 +8,6 @@ pub(super) struct CompiledBoard {
     pub build_phase: Option<String>,
 }
 
-/// Ports the stored-row compilation path: raw rows are projected by `storedBoardConfig`, then
-/// validated by `compileBoardDefinition`; the strict stored-input Zod schema is not applied here.
-/// `boardFlow` uses JavaScript Object.entries order, including UTF-16 string limits and numeric
-/// integer-index phase keys. Upstream storage normalizes the deprecated trust field.
 pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
     let object = board.as_object()?;
     let board_key = object.get("key")?.as_str()?;
@@ -115,7 +111,6 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
     })
 }
 
-/// API input is strict, unlike the stored-row compiler (which tolerates old wire shapes).
 pub(super) fn valid_create_input(board: &Value) -> bool {
     const FIELDS: &[&str] = &["key", "name", "description", "phases"];
     const PHASE_FIELDS: &[&str] = &[
@@ -534,7 +529,6 @@ fn js_object_order(phases: Vec<Phase>) -> Vec<Phase> {
     phases
 }
 
-/// JavaScript object enumeration puts array indices before other keys, which keep insertion order.
 pub(super) fn phase_order_key(key: &str) -> u32 {
     array_index(key).unwrap_or(u32::MAX)
 }

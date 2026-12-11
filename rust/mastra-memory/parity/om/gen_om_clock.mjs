@@ -1,12 +1,3 @@
-// Captures the two clock-dependent `lastObservedAt` sites of the pinned @mastra/memory dist as JSON
-// for the Rust replay test:
-//   - `AsyncBufferObservationStrategy.process` (empty observations: `new Date()`; otherwise the newest
-//     message `createdAt` plus one millisecond, `getMaxMessageTimestamp` falling back to `new Date()`);
-//   - `ObservationalMemory.wrapObservations` in resource scope (`lastObservedAt ?? new Date()`).
-// The bundle exports only `p` (ObservationalMemory). The strategy class is reached through a scratch
-// copy of the dist with one extra export line appended; the pinned dist is never written to.
-// The no-argument `Date` constructor is frozen so the fallback is reproducible.
-// Usage: node gen_om_clock.mjs <path-to-@mastra/memory/dist> <out-dir>
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -32,7 +23,6 @@ globalThis.Date = class extends RealDate {
 
 const scratch = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "om-clock-"));
 cpSync(dist, scratch, { recursive: true });
-// The bundle imports its packages by bare name; resolve them through the pinned tree's node_modules.
 symlinkSync(resolve(dist, "../../.."), join(scratch, "node_modules"), "dir");
 const entry = join(scratch, "src-CHDmfrJu.js");
 appendFileSync(entry, "\nexport { ObservationStrategy as __ObservationStrategy };\n");
@@ -45,7 +35,6 @@ const T1 = "2026-12-01T10:00:05.000Z";
 const T0_MS = Date.parse(T0);
 const T1_MS = Date.parse(T1);
 
-// Each case: the message `createdAt` values as the dist sees them (a Date, or undefined when absent).
 const processCases = [
 	{ name: "empty observations stamp now", observations: "", created: [T0_MS] },
 	{ name: "newest createdAt plus one ms", observations: "obs", created: [T0_MS, T1_MS] },
@@ -81,8 +70,6 @@ for (const c of processCases) {
 	});
 }
 
-// `wrapObservations` resource scope: the boundary before a new thread section is `lastObservedAt`, or
-// the frozen now when absent. The expected value is read back from the boundary text the dist writes.
 const resourceCases = [
 	{ name: "absent lastObservedAt uses now", lastObservedMs: null },
 	{ name: "given lastObservedAt is used", lastObservedMs: T1_MS },

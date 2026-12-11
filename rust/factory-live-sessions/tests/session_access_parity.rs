@@ -1,10 +1,3 @@
-//! Replays `parity/session_access.json`, captured from `routes/session-access.js` under node 20
-//! (`/tmp/access-capture/capture.mjs`): the access guard's outcome, the host calls it made in order,
-//! the memory request-context binding, and the pure visibility, read and model-switch helpers.
-//!
-//! A guard scenario matches when the decision (or rejection), the host call sequence, the request
-//! context and the active-runs body equal the capture. A pure scenario matches when its boolean does.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
@@ -19,8 +12,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The host the capture ran with, read from a scenario's `input`. Every host call is logged the way
-/// the capture logged it, so the sequence can be compared.
 struct Fake {
     input: Value,
     calls: RefCell<Vec<String>>,
@@ -124,7 +115,6 @@ fn query_pairs(input: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The response the capture's `next()` produced: the runs list, or the base body when none is set.
 fn next_body(input: &Value) -> Value {
     match input["runs"].as_array() {
         Some(runs) => json!({ "runs": runs }),

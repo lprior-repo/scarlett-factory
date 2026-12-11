@@ -1,7 +1,3 @@
-//! Replays the `issue-reconciler.js` scenarios captured from the installed JS (see `rust/MAP.md`)
-//! against [`IssueReconciler`], run by run, with fake storage, intake, policy and clock. Every
-//! summary, error and call log is compared exactly.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,7 +33,6 @@ impl Harness {
         lock(&self.log).push(entry);
     }
 
-    /// The scenario's table entry for `key` under `table`, or `None` when the key is absent.
     fn entry(&self, table: &str, key: &str) -> Option<&Value> {
         self.scenario.get(table)?.as_object()?.get(key)
     }
@@ -81,7 +76,6 @@ fn scope_key(org_id: &str, id: &str) -> String {
     format!("{org_id}|{id}")
 }
 
-/// `undefined` is how the capture records a removed key.
 fn metadata_json(metadata: &BTreeMap<String, Option<Value>>) -> Value {
     Value::Object(
         metadata
@@ -177,8 +171,6 @@ fn throw_of(value: &Value) -> Option<&str> {
     value.get("$throw").and_then(Value::as_str)
 }
 
-/// Resolves and fetches a card's dispatch from the scenario's tables. Absent keys stand for
-/// `undefined` in the capture; present ones (including `null`) are returned as they are.
 #[async_trait]
 impl IssueIntake for Handle {
     async fn resolve_intake_dispatch(

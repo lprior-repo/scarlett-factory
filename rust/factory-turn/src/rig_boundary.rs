@@ -1,11 +1,3 @@
-//! Provider bodies and SSE decoding through rig-core's wires.
-//!
-//! An exchange is a list of speaker turns. The last turn is the prompt and the
-//! earlier turns are the chat history before it. Each body is encoded by the
-//! rig wire for its provider. The Anthropic body reuses the seams in
-//! `turn_wire`; the Responses body restores the shapes the shipped original
-//! sends that rig's encoder does not.
-
 use std::borrow::Cow;
 
 use rig_core::completion::CompletionRequest;
@@ -33,8 +25,6 @@ pub enum Speaker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Turn<'a> {
     pub speaker: Speaker,
-    /// The turn's content parts in order. A user turn sends each part as one
-    /// text block of its message; a system or assistant turn is their concatenation.
     pub parts: &'a [&'a str],
 }
 
@@ -47,7 +37,6 @@ impl Turn<'_> {
     }
 }
 
-/// One model call: the model, its output cap if any, and the turns it sends.
 #[derive(Clone, Copy, Debug)]
 pub struct Exchange<'a> {
     pub model: &'a str,
@@ -55,10 +44,6 @@ pub struct Exchange<'a> {
     pub turns: &'a [Turn<'a>],
 }
 
-/// The Anthropic Messages body for `exchange`. Anthropic takes system text only
-/// in its top-level `system` array, so every system turn is lifted out in order
-/// and the rest is the conversation. Rig merges the user turns a lifted system
-/// turn leaves side by side.
 pub fn anthropic_body(
     api_key: &str,
     exchange: &Exchange<'_>,
@@ -78,8 +63,6 @@ pub fn anthropic_body(
         .filter(|turn| turn.speaker != Speaker::System)
         .collect();
     let marks = Marks::new(exchange.turns);
-    // Rig needs a prompt. A system-only exchange has no conversation, so its
-    // system turns are the prompt; rig then encodes `messages: []` as the original does.
     let messages = if conversation.is_empty() {
         exchange.turns.iter().map(to_rig).collect()
     } else {
@@ -99,7 +82,6 @@ pub fn anthropic_body(
     })
 }
 
-/// The unary Anthropic Messages request for `exchange`, the body the original sends for a whole reply.
 pub fn anthropic_unary(
     api_key: &str,
     exchange: &Exchange<'_>,
@@ -107,7 +89,6 @@ pub fn anthropic_unary(
     anthropic_body(api_key, exchange, Mode::Unary)
 }
 
-/// The streamed Anthropic Messages request for `exchange`.
 pub fn anthropic_stream(
     api_key: &str,
     exchange: &Exchange<'_>,
@@ -115,8 +96,6 @@ pub fn anthropic_stream(
     anthropic_body(api_key, exchange, Mode::Streaming)
 }
 
-/// The OpenAI Responses body for `exchange`, with system turns as `system`
-/// items in `input` and the original's `{role, content}` shapes.
 pub fn responses_body(
     api_key: &str,
     exchange: &Exchange<'_>,
@@ -139,13 +118,10 @@ pub fn responses_body(
     })
 }
 
-/// Decodes a Messages SSE reply into classified events.
 pub fn decode_anthropic_sse(bytes: &[u8]) -> Vec<WireEvent<MessagesEvent>> {
     decode_sse(&MessagesDecoder::new(Quirks::anthropic()), bytes)
 }
 
-/// The typed payloads of a Messages SSE reply, in order. `None` when a recognized frame is
-/// corrupt. Frames Rig does not model are skipped.
 pub fn anthropic_stream_frames(bytes: &[u8]) -> Option<Vec<Value>> {
     decode_anthropic_sse(bytes)
         .into_iter()
@@ -157,7 +133,6 @@ pub fn anthropic_stream_frames(bytes: &[u8]) -> Option<Vec<Value>> {
         .collect()
 }
 
-/// Decodes a Responses SSE reply into classified events.
 pub fn decode_responses_sse(bytes: &[u8]) -> Vec<WireEvent<ResponsesEvent>> {
     decode_sse(&ResponsesDecoder::new(), bytes)
 }
@@ -185,17 +160,12 @@ fn completion_request(
         .max_tokens(max_tokens))
 }
 
-/// How consecutive user turns are sent. Messages joins them, since its converter
-/// merges them into one user message; Responses keeps each user turn apart.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UserTurns {
     Join,
     Keep,
 }
 
-/// The conversation with consecutive turns of one speaker combined, as the
-/// shipped original sends. Rig sends each turn as its own message, so the merge
-/// is ours.
 fn merged_messages(
     turns: &[Turn<'_>],
     message: impl Fn(&Turn<'_>) -> RigMessage,
@@ -218,9 +188,6 @@ fn merged_messages(
     messages
 }
 
-/// Markers that keep rig's text intact. Rig drops a user text block whose
-/// `trim()` is empty, and its Responses encoder sends each user part as its own
-/// item. `tag` is a marker no turn's text contains.
 struct Marks {
     tag: String,
 }
@@ -241,8 +208,6 @@ impl Marks {
         Self { tag }
     }
 
-    /// Messages sends a user turn as one message with a text block per part.
-    /// A blank part gets the marker, so rig keeps it; `restore` strips it.
     fn message(&self, turn: &Turn<'_>) -> RigMessage {
         match turn.speaker {
             Speaker::User => RigMessage::User {
@@ -264,9 +229,6 @@ impl Marks {
         }
     }
 
-    /// Responses sends a user turn as one message. Its parts go in one text,
-    /// each behind the marker, so rig keeps the turn whole and never drops a blank
-    /// part; `split_user_items` turns them back into parts.
     fn delimited(&self, turn: &Turn<'_>) -> RigMessage {
         match turn.speaker {
             Speaker::User => {
@@ -283,9 +245,6 @@ impl Marks {
         }
     }
 
-    /// Strips the marker from user text in a conversation array (`messages`).
-    /// Only user text can carry a marker, so the rest of the body, such as the
-    /// model id or tool input, is left as it is.
     fn restore(&self, body: &mut Value) {
         let Some(items) = body.get_mut("messages").and_then(Value::as_array_mut) else {
             return;
@@ -314,8 +273,6 @@ impl Marks {
         }
     }
 
-    /// Each Responses user item holds one text: its parts, each behind the
-    /// marker. Splits that text into one `input_text` block per part.
     fn split_user_items(&self, body: &mut Value) {
         let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
             return;
@@ -359,8 +316,6 @@ fn to_rig(turn: &Turn<'_>) -> RigMessage {
     }
 }
 
-/// Rig adds `type`, `id` and `status` to items. The original sends a plain
-/// string for system and assistant content, and none of those three keys.
 fn restore_responses_items(body: &mut Value) {
     let Some(input) = body.get_mut("input") else {
         return;
@@ -395,7 +350,6 @@ fn restore_responses_items(body: &mut Value) {
     }
 }
 
-/// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
 pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
     const LIMITS: &[(&[&str], u64)] = &[
         (

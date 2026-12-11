@@ -24,7 +24,6 @@ const SUPPORTED: &[&str] = &[
 const ARRAY_OPERATORS: &[&str] = &["$in", "$nin", "$all", "$elemMatch"];
 const LOGICAL_OPERATORS: &[&str] = &["$and", "$or", "$not", "$nor"];
 
-/// Translate a PG vector filter. `None` is JavaScript `undefined`; `Some(null)` remains null.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else { return Ok(None) };
     if is_empty(filter) {
@@ -62,7 +61,6 @@ enum Action {
     Merge,
 }
 
-/// Evaluates a recursive JS transform with explicit work and result stacks.
 fn translate_node(root: &Value) -> Result<Value, String> {
     let mut tasks = vec![Task::Evaluate(root, String::new())];
     let mut values = Vec::new();

@@ -1,5 +1,3 @@
-//! Interpret mapping templates over JSON workflow inputs, state, and step results.
-
 use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter, Write as _};
@@ -38,7 +36,6 @@ pub struct TemplateContext<'a> {
     pub request_context: &'a Map<String, Value>,
 }
 
-/// Validates syntax in the mapping-template DSL without evaluating expressions.
 pub fn validate_template(template: &str) -> Result<(), TemplateError> {
     for (index, (_, _, expression)) in placeholders(template).enumerate() {
         let index = index + 1;
@@ -76,7 +73,6 @@ pub fn validate_template(template: &str) -> Result<(), TemplateError> {
     Ok(())
 }
 
-/// Returns step IDs in placeholder order, skipping malformed empty IDs as upstream does.
 pub fn collect_template_step_ids(template: &str) -> Vec<&str> {
     placeholders(template)
         .filter_map(|(_, _, expression)| {
@@ -89,12 +85,10 @@ pub fn collect_template_step_ids(template: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Whether a template contains a placeholder in the state namespace.
 pub fn template_reads_state(template: &str) -> bool {
     placeholders(template).any(|(_, _, expression)| split_scope(expression).0 == "state")
 }
 
-/// Resolves placeholders using only the mapping-template DSL's five data scopes.
 pub fn resolve_template(
     template: &str,
     context: TemplateContext<'_>,
@@ -119,7 +113,6 @@ pub fn resolve_template(
     Ok(output)
 }
 
-/// Traverses a dotted object/array path; empty and dot paths return the root.
 pub fn traverse_mapping_path<'a>(
     root: Option<&'a Value>,
     path: &str,

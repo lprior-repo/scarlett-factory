@@ -1,4 +1,3 @@
-# Verbatim SQL from attention-read-all-fixtures.sql. Usage: . sql/attention-read-all-fixtures.sh; attention_read_all_fixtures_sql | psql ...
 attention_read_all_fixtures_sql() {
   cat <<'SQL'
 -- Read-all population for the original POST /attention/read-all oracle.

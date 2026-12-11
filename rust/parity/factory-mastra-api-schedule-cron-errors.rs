@@ -1,10 +1,3 @@
-//! Croner 10 pattern validation for schedule cron expressions.
-//!
-//! Mirrors `CronPattern.parse` and its `handle*` helpers in `croner/dist/croner.js`
-//! (default options, mode `auto`). Checks run in croner's order, so the first failing check
-//! yields the exact message the original's `new Cron(cron)` throws. Only the validation
-//! path is ported; occurrence bitmaps are not built here.
-
 use super::schedule_cron::timezone_error;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,7 +24,6 @@ impl Part {
         }
     }
 
-    /// Length of croner's backing array for the part (`this[part].length`).
     fn len(self) -> f64 {
         match self {
             Self::Second | Self::Minute => 60.0,
@@ -43,7 +35,6 @@ impl Part {
         }
     }
 
-    /// Offset applied to parsed numbers (`r` in `partToArray`).
     fn offset(self) -> f64 {
         match self {
             Self::Day | Self::Month => -1.0,
@@ -52,14 +43,10 @@ impl Part {
     }
 }
 
-/// Returns croner's construction error for `expression`, or `None` when croner accepts it.
 pub(super) fn pattern_error(expression: &str) -> Option<String> {
     parse_pattern(expression).err()
 }
 
-/// Mirrors `validateCron(cron, timezone)` (schedules-Cc2ek_6p.js:12-23): the message the
-/// original throws for the first failing check, or `None` when it accepts the pair. The
-/// timezone check runs only after the pattern passes, as in the original.
 pub(super) fn validation_error(cron: &str, timezone: Option<&str>) -> Option<String> {
     if cron.trim().is_empty() {
         let received = serde_json::to_string(cron).ok()?;
@@ -274,7 +261,6 @@ fn part_to_array(part: Part, value: &str, flags: DayFlags) -> Result<(), String>
     }
 }
 
-/// `extractNth`: splits a `#n` nth-weekday or trailing `L` modifier off a token.
 fn extract_nth(token: &str, part: Part) -> Result<(&str, Option<&str>), String> {
     if token.contains('#') {
         if part != Part::DayOfWeek {
@@ -297,7 +283,6 @@ fn extract_nth(token: &str, part: Part) -> Result<(&str, Option<&str>), String> 
     }
 }
 
-/// JavaScript `parseInt(value, 10)`.
 fn js_parse_int(value: &str) -> f64 {
     let trimmed = value.trim_start();
     let (sign, digits) = match trimmed.strip_prefix('-') {
@@ -314,7 +299,6 @@ fn js_parse_int(value: &str) -> f64 {
     }
 }
 
-/// JavaScript `Number(value)` for the operands compared in `setNthWeekdayOfMonth`.
 fn js_number(value: &str) -> f64 {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -326,7 +310,6 @@ fn js_number(value: &str) -> f64 {
     }
 }
 
-/// `setPart`: range checks for a parsed value, plus the nth-weekday check for day-of-week.
 fn set_part(part: Part, name: &str, value: f64, nth: Option<&str>) -> Result<(), String> {
     if part == Part::DayOfWeek {
         let value = if value == 7.0 { 0.0 } else { value };
@@ -352,7 +335,6 @@ fn set_part(part: Part, name: &str, value: f64, nth: Option<&str>) -> Result<(),
     }
 }
 
-/// `setNthWeekdayOfMonth` validation; the default (no `#` suffix) is always accepted.
 fn set_nth_weekday(nth: Option<&str>) -> Result<(), String> {
     match nth {
         None => Ok(()),
@@ -464,7 +446,6 @@ fn handle_range_with_stepping(token: &str, part: Part) -> Result<(), String> {
     Ok(())
 }
 
-/// Matches `^(\d+)-(\d+)/(\d+)$`.
 fn parse_range_with_step(base: &str) -> Option<(f64, f64, f64)> {
     let (lower, rest) = base.split_once('-')?;
     let (upper, step) = rest.split_once('/')?;

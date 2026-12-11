@@ -1,5 +1,3 @@
-//! Compiling a project's stored rows into the boards it is served (`#compile` of the original).
-
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -12,7 +10,6 @@ use crate::review_board::REVIEW_BOARD_KEY;
 use crate::skill_problems::find_board_skill_problems;
 use crate::stored_board::{StoredBoard, compile_stored_board, merge_code_behaviour};
 
-/// The details of the boards being compiled, in the insertion order of a JS `Map`.
 struct DetailsMap(Vec<(String, BoardDetails)>);
 
 impl DetailsMap {
@@ -78,7 +75,6 @@ impl Inner {
 }
 
 impl Compiling<'_> {
-    /// The stored row of `key`; a later row of the same key wins, as in the original's map.
     fn row(&self, key: &str) -> Option<&StoredBoard> {
         self.rows.iter().rev().find(|row| row.key == key)
     }

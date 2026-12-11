@@ -1,11 +1,9 @@
 use url::{Position, Url};
 
-/// JavaScript `URL.host` includes a non-default port, but never credentials.
 pub(super) fn host(url: &Url) -> &str {
     &url[Position::BeforeHost..Position::AfterPort]
 }
 
-/// `decodeURIComponent` for already UTF-8 URL components; `+` stays literal.
 pub(super) fn decode_uri_component(value: &str) -> Option<String> {
     let Some((prefix, escapes)) = value.split_once('%') else {
         return Some(value.to_owned());

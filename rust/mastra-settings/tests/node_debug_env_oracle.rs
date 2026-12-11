@@ -1,7 +1,4 @@
 #![allow(clippy::expect_used)]
-//! `NODE_DEBUG` from the app's environment reaches Node's debuglog, which writes to stderr with Node's
-//! line format. The case runs in a child process whose environment sets `NODE_DEBUG=timer`, and the
-//! parent compares the child's stderr with what Node 24.14.0 prints for `setTimeout(() => {}, 1)`.
 
 use std::fs;
 use std::process::Command;
@@ -36,7 +33,6 @@ fn node_debug_env_matches_node_24_14() {
             "commandPaths": [],
         });
         let outcome = load_plugin(&input.to_string()).expect("load");
-        // The app keeps its plugin loop running after the load; the timer fires there.
         std::thread::sleep(Duration::from_millis(50));
         shutdown();
         let _ = fs::remove_dir_all(&dir);
@@ -63,8 +59,6 @@ fn node_debug_env_matches_node_24_14() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // Node 24.14.0 prints these four lines, `TIMER <pid>: <message>`, for the program above. The pid differs
-    // per run, and the `process timer lists` count is the loop's clock reading.
     let expected = [
         "no 1 list was found in insert, creating a new one",
         "process timer lists N",

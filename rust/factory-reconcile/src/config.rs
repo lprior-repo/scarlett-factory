@@ -1,9 +1,5 @@
-//! `reconciliation-config.js`: `optionalPositiveInteger`, with the JavaScript `Number(string)`
-//! conversion it relies on.
-
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// JavaScript `String.prototype.trim` whitespace and line-terminator set.
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -42,8 +38,6 @@ fn radix_value(digits: &str, radix: u32) -> Option<f64> {
     Some(value)
 }
 
-/// `Number(text)` for a string: whitespace-trimmed; empty is 0; `0x`/`0o`/`0b` prefixes (no sign);
-/// otherwise a StrDecimalLiteral. Anything else is NaN.
 pub fn js_to_number(text: &str) -> f64 {
     let trimmed = js_trim(text);
     if trimmed.is_empty() {
@@ -75,9 +69,6 @@ pub fn js_to_number(text: &str) -> f64 {
     }
 }
 
-/// `digits [. digits] [e|E [+|-] digits]` with at least one mantissa digit and, when an exponent
-/// marker is present, at least one exponent digit. Rejects `inf`, `nan`, and other forms Rust's
-/// `f64` parser accepts but JavaScript's `Number` does not.
 fn is_decimal_literal(text: &str) -> bool {
     let (mantissa, exponent) = match text.find(['e', 'E']) {
         Some(index) => (&text[..index], Some(&text[index + 1..])),
@@ -101,12 +92,9 @@ fn is_decimal_literal(text: &str) -> bool {
     mantissa_ok && exponent_ok
 }
 
-/// `optionalPositiveInteger(value)`: the value as a safe positive integer, else `None`.
-/// `None` stands for JavaScript `undefined` (an absent setting).
 pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
     let parsed = value.map_or(f64::NAN, js_to_number);
     if parsed.fract() == 0.0 && parsed.abs() <= MAX_SAFE_INTEGER && parsed > 0.0 {
-        // Integral, positive, and at most 2^53 - 1, so the cast is exact.
         Some(parsed as u64)
     } else {
         None

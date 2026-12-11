@@ -1,9 +1,3 @@
-//! JavaScript string semantics the observer-output parsers depend on. ECMAScript `trim()` and the
-//! `\s` class use the WhiteSpace and LineTerminator sets, which differ from Rust's
-//! `char::is_whitespace` (U+FEFF is trimmed in JS but not in Rust; U+0085 is the reverse).
-//! Lengths and slices count UTF-16 code units, as JS `String.length` and `slice` do.
-
-/// ECMAScript WhiteSpace and LineTerminator: the set `\s` and `String.prototype.trim` match.
 pub fn is_js_space(ch: char) -> bool {
     matches!(
         ch,
@@ -18,29 +12,22 @@ pub fn is_js_space(ch: char) -> bool {
     )
 }
 
-/// `String.prototype.trim`.
 pub fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
 }
 
-/// `String.prototype.trimStart`, the leading part of `^\s*`.
 pub fn js_trim_start(text: &str) -> &str {
     text.trim_start_matches(is_js_space)
 }
 
-/// `String.prototype.trimEnd`.
 pub fn js_trim_end(text: &str) -> &str {
     text.trim_end_matches(is_js_space)
 }
 
-/// `String.prototype.length`: UTF-16 code units.
 pub fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
 
-/// ECMAScript `Number::toString(10)`: `NaN`, `Infinity`, shortest round-trip digits in plain form
-/// for exponents up to 21 and below -6, `1e+21`-style exponent form otherwise. `-0` prints `0`,
-/// as `String(-0)` does; callers that need `JSON.stringify`-style `-0` check the sign first.
 pub fn js_number_text(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
@@ -52,7 +39,6 @@ pub fn js_number_text(value: f64) -> String {
         return "0".to_owned();
     }
     let sign = if value < 0.0 { "-" } else { "" };
-    // `{:e}` without precision prints the shortest digits that round-trip, as ECMAScript requires.
     let scientific = format!("{:e}", value.abs());
     let (mantissa, exponent) = scientific
         .split_once('e')
@@ -79,8 +65,6 @@ pub fn js_number_text(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// `safeSlice(str, end)` (`@mastra/memory` `dist/src-CHDmfrJu.js:25875`) on a UTF-8 string: the
-/// longest prefix of at most `max_units` UTF-16 code units that does not split a surrogate pair.
 pub fn safe_slice_units(text: &str, max_units: usize) -> &str {
     let mut units = 0usize;
     for (index, ch) in text.char_indices() {

@@ -1,13 +1,3 @@
-//! Disposable browser acceptance for the Dioxus board lifecycle.
-//!
-//! Drives headless Chromium through a loopback ChromeDriver W3C session.
-//! Mutations use browser controls except for fixtures created via HTTP and SQL.
-//!
-//! Usage: `browser-parity <port> [screenshot.png]` or `browser-parity <port> --repositories-fixture`.
-//! Native-only settings: `browser-parity <port> --native-settings-fixture`.
-//! Native endpoint settings: `browser-parity <port> --native-provider-settings-fixture`.
-//! Requires `SCARLETT_PARITY_DISPOSABLE_DB=yes` and the exact parity `DATABASE_URL`.
-
 mod model_settings;
 mod provider_settings;
 
@@ -60,7 +50,6 @@ fn guard() -> Res<(u16, Option<String>)> {
     Ok((port, args.next()))
 }
 
-/// One owned ChromeDriver process on an ephemeral loopback port; killed on drop.
 struct ChromeDriver {
     child: Child,
     url: String,
@@ -96,7 +85,6 @@ fn start_chromedriver(http: &Client) -> Res<ChromeDriver> {
     Ok(driver)
 }
 
-/// Retry `probe` until it yields `Some`, an `Err` persists, or the deadline passes.
 fn until<T>(what: &str, mut probe: impl FnMut() -> Res<Option<T>>) -> Res<T> {
     let deadline = Instant::now() + WAIT;
     let mut last = String::new();
@@ -137,7 +125,6 @@ struct Session<'a> {
     id: String,
 }
 
-/// XPath string literal. Callers pass fixed UI labels, which never contain quotes.
 fn lit(s: &str) -> String {
     assert!(!s.contains('\''), "label must not contain a quote");
     format!("'{s}'")
@@ -266,7 +253,6 @@ impl Session<'_> {
     }
 }
 
-/// Project id from `<base>/factories/<id>/work`, ignoring query and fragment.
 fn work_project(url: &str, base: &str) -> Option<String> {
     let rest = url.strip_prefix(base)?;
     let path = rest.split(['?', '#']).next()?.trim_end_matches('/');
@@ -284,7 +270,6 @@ fn is_wasm(url: &str) -> bool {
 }
 
 fn verify_wasm(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
-    // WASM asset: URL from the real performance entries, content type over HTTP.
     let wasm_url = until("WASM resource entry", || {
         let names = s.exec("return performance.getEntriesByType('resource').map(e => e.name);")?;
         Ok(names
@@ -319,7 +304,6 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.navigate(base)?;
     verify_wasm(http, s, base)?;
 
-    // Given a fresh Factory, the WASM client creates it and opens the Work board.
     s.fill(&field("Factory name"), "Browser parity factory")?;
     s.click(&button("Create factory"))?;
     let project = until("Work board route", || {
@@ -329,7 +313,6 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.wait_text("Live")?;
     let cards = format!("{base}/web/factory/projects/{project}/work-items");
 
-    // When a second client adds a card, the open board receives it over SSE.
     let external = http
         .post(&cards)
         .json(&json!({ "title": "External feed card", "board": "work" }))
@@ -340,7 +323,6 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     let intake = INTAKE;
     s.find(&link(intake, "External feed card"))?;
 
-    // When a human files and searches work, the board shows only matches.
     s.click(&button("New work item"))?;
     s.fill(&field("Title"), "Governed browser move")?;
     s.fill(&field("Description"), "Created by the WASM client.")?;
@@ -359,7 +341,6 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         "{history}/li[1][@data-stage='intake'][@data-state='current']"
     ))?;
 
-    // Editing keeps the card focused and updates the saved fields used by the board.
     s.fill(&field("Title"), "Governed browser edit")?;
     s.fill(&field("Description"), "Updated by the WASM client.")?;
     s.wait_text("Unsaved changes")?;
@@ -376,7 +357,6 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.wait_text("Governed browser edit")?;
     s.wait_text("Updated by the WASM client.")?;
 
-    // Then a governed move updates the saved stage; the deep link survives reload.
     s.click(&format!("{}//option[@value='canceled']", field("Move to")))?;
     s.click(&button("Move work item"))?;
     s.wait_text("Stage: canceled")?;
@@ -406,7 +386,6 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     let sidebar = "//aside";
     let refresh = || s.cmd(Method::POST, "/refresh", Some(json!({})));
 
-    // An empty session list is still loaded from the project's real API.
     s.wait_text("No sessions yet.")?;
     verify_session_filters(s)?;
 
@@ -654,7 +633,6 @@ fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     s.find(inbox)?;
     s.find(done)?;
 
-    // The already-used key is refused by Factory and leaves the saved board intact.
     s.click(&new_board)?;
     fill_first_phase("Duplicate board")?;
     s.click(&button("Create board"))?;
@@ -673,7 +651,6 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     let confirmation = "//*[@data-testid='board-delete-confirm']";
     let submit = "//*[@data-testid='board-delete-submit']";
 
-    // Code-defined Work cannot be removed by this editor.
     s.navigate(&work)?;
     s.find("//*[@data-testid='board-settings-page']")?;
     if s.count(delete)? != 0 {
@@ -687,7 +664,6 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
         Ok((s.count(confirmation)? == 0).then_some(()))
     })?;
 
-    // A separate editor saves after the page loaded. A stale delete must not remove it.
     let loaded: Value = http.get(&board).send()?.error_for_status()?.json()?;
     let saved = &loaded["board"];
     http.patch(&board)
@@ -706,7 +682,6 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
     s.click(&format!("{stale}//button"))?;
     s.find("//h1[normalize-space(.)='Updated outside the editor']")?;
 
-    // Once reviewed at the current revision, deletion removes the board and returns to Work.
     s.click(delete)?;
     s.click(submit)?;
     until("return to a remaining board", || {

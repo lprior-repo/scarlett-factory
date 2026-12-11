@@ -1,5 +1,3 @@
-//! Portable JSON projection of newly completed foreach progress into a prior step copy.
-
 use std::borrow::Cow;
 
 use serde::Serialize;
@@ -8,7 +6,6 @@ use serde_json::Value;
 use crate::workflow_checkpoint::json_length;
 use crate::workflow_state::{OwnedPatchOp, OwnedSegment};
 
-/// The result of projecting a running foreach's newly finished items.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForeachProgressPatch<'a> {
     NotApplicable,
@@ -21,18 +18,12 @@ pub enum ForeachProgressPatch<'a> {
     },
 }
 
-/// One newly completed entry, in the order visited by the foreach indices.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ForeachProgressEntry<'a> {
     pub key: String,
     pub value: Cow<'a, Value>,
 }
 
-/// Derive the ordered patch that adds completed foreach items to a stored step copy.
-///
-/// Repeated indices are preserved, and only keys already owned by the stored progress or absent
-/// from live progress are skipped. String indices follow JavaScript UTF-16 units. A selected lone
-/// surrogate is not representable as a Rust JSON string and makes the result not applicable.
 #[must_use]
 pub fn foreach_progress_patch<'a>(
     prior_json: &'a Value,

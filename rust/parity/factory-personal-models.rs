@@ -1,5 +1,3 @@
-//! Same-origin model defaults for the isolated local Factory.
-
 use serde_json::Value;
 use sqlx::PgPool;
 

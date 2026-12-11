@@ -1,8 +1,3 @@
-//! Replays the `github/issue-intake.js` scenarios captured from the installed JS (see
-//! `rust/MAP.md`) against the ported helpers, with fake GitHub intake selection,
-//! project-repository links and repository slugs. Every result, error and call log is
-//! compared exactly.
-
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -33,7 +28,6 @@ impl Harness {
         lock(&self.log).push(entry);
     }
 
-    /// A failure the fixture records under `key`, if any.
     fn check(&self, key: &str) -> Result<(), String> {
         match self.scenario.get(key) {
             None | Some(Value::Null) => Ok(()),
@@ -83,7 +77,6 @@ fn error_text(value: &Value) -> String {
     }
 }
 
-/// The installed `IntakeStorage` default for a requested integration with no entry.
 fn default_github_selection() -> Value {
     json!({"enabled": false, "sourceIds": null})
 }
@@ -133,9 +126,6 @@ impl GithubIntakeSelection for Handle {
         let entry = config.and_then(|org| org.get("github"));
         let selection = match intake.get("mode").and_then(Value::as_str) {
             Some("raw") => entry.map(selection_from).transpose()?,
-            // The installed IntakeStorage fills `{enabled: false, sourceIds: null}` for a
-            // requested integration with no entry; `??` treats null as absent, and both
-            // reduce to the disabled default.
             _ => Some(selection_from(
                 entry.unwrap_or(&default_github_selection()),
             )?),
@@ -173,7 +163,6 @@ impl ProjectRepositoryLinks for Handle {
             },
         }));
         self.0.check("targetsError")?;
-        // The capture fake serves the `targets` table by the key's position in `keys`.
         let index = self
             .0
             .array("keys")?

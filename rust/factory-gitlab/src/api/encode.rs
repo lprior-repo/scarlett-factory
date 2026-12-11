@@ -1,17 +1,13 @@
-//! `encodeURIComponent`, `URLSearchParams` serialization, and the project-path rewrite.
-
 use std::fmt::Write as _;
 
 use super::Query;
 
-/// `encodeURIComponent`: unreserved set is ALPHA DIGIT `-_.!~*'()`.
 pub(super) fn encode_uri_component(text: &str) -> String {
     percent_encode(text, |byte| {
         byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte)
     })
 }
 
-/// `URLSearchParams` serialization: ALPHA DIGIT `*-._` stay, space becomes `+`.
 fn form_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -39,11 +35,9 @@ fn percent_encode(text: &str, keep: impl Fn(u8) -> bool) -> String {
 }
 
 fn push_percent(out: &mut String, byte: u8) {
-    // Writing to a String cannot fail.
     let _ = write!(out, "%{byte:02X}");
 }
 
-/// `?k=v&...` for every `Some` pair in order, or `""` when none remain (`query.size > 0`).
 pub(super) fn query_suffix(query: Query<'_>) -> String {
     let pairs: Vec<String> = query
         .iter()
@@ -60,17 +54,11 @@ pub(super) fn query_suffix(query: Query<'_>) -> String {
     }
 }
 
-/// Builds `/api/v4/projects/<id>` for a project identifier.
-///
-/// The original encodes `projectId` and then rewrites the segment when the
-/// decoded value is `<digits>:<rest>`, keeping only `<digits>`. Here the same
-/// result is computed from the raw identifier, since decoding undoes encoding.
 pub(super) fn project_path(project_id: &str) -> String {
     let target = numeric_project_prefix(project_id).unwrap_or(project_id);
     format!("/api/v4/projects/{}", encode_uri_component(target))
 }
 
-/// `^(\d+):(.+)$` without the `m` flag: `.` excludes line terminators.
 fn numeric_project_prefix(project_id: &str) -> Option<&str> {
     let digits_end = project_id
         .bytes()

@@ -1,4 +1,3 @@
-//! End-to-end checks of `skill-tools planner` against the behavior of the retired `planner.nu`.
 #![allow(clippy::panic)]
 
 use std::fs;
@@ -31,7 +30,6 @@ struct Lab {
 }
 
 impl Lab {
-    /// A sandboxed HOME with a recording `bd` stub.
     fn new() -> Self {
         let lab = Self {
             home: TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}")),

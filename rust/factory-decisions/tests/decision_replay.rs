@@ -1,7 +1,3 @@
-//! Replays `decisions_original.json`, captured from the original JS (`@mastra/factory`
-//! `dist/work-items/decision-actions.js`, `dist/rules/decision-applicability.js`).
-//! Capture method: see rust/MAP.md ("factory-decisions").
-
 #[path = "common/board.rs"]
 mod board;
 mod common;
@@ -49,7 +45,6 @@ fn replay_decision_retryable() -> TestResult {
         let code = opt_text(case, "failureCode");
         let record = bare_record(status, code.as_deref());
         if case.get("error").is_some() {
-            // Original throws TypeError for a code outside the known failure set.
             let refused = decision_retryable(&record, false).is_err();
             check(&format!("{status}/{code:?} refuses"), refused, true)?;
             continue;

@@ -1,11 +1,3 @@
-//! Observer tool-argument formatting. Port of `formatToolArgumentsForObserver` and
-//! `formatObserverToolArguments` in `@mastra/memory` (`dist/src-CHDmfrJu.js:25975-26324`, `27189`).
-//!
-//! Lengths are UTF-16 code units, as in the dist. Two dist branches cannot be reached from a
-//! `serde_json::Value` tree and are not ported: `[circular]` (a tree has no cycles) and the
-//! `[hole]`/`[unreadable]` entries (JSON arrays have no holes and every member reads). Strings are
-//! valid UTF-8, so `sanitizeSurrogates` is the identity.
-
 use std::collections::VecDeque;
 
 use mastra_memory::om::tokens::estimate_token_count;
@@ -22,9 +14,7 @@ const MAX_OUTLINE_ENTRIES: usize = 100;
 const MAX_PATH_CHARS: usize = 160;
 const PATH_HEAD_UNITS: usize = 50;
 const PATH_TAIL_UNITS: usize = 60;
-/// `Infinity` in the dist: the structure-limit marker sorts after every real depth.
 const STRUCTURE_MARKER_DEPTH: usize = usize::MAX;
-/// `maxCharacters` absent (`undefined` or `0` in the dist) is `Infinity` there.
 const UNBOUNDED_CHARACTERS: usize = usize::MAX;
 const ELLIPSIS: &str = "\u{2026}";
 const OMITTED_FIELDS_MARKER: &str = "... [additional argument fields omitted by size limit]";
@@ -59,8 +49,6 @@ enum Key<'a> {
     Name(&'a str),
 }
 
-/// `formatObserverToolArguments(args, maxCharacters)`. `args: None` is the dist's `undefined`.
-/// A zero limit means unbounded, as `maxCharacters || undefined` does in the dist.
 pub fn format_observer_tool_arguments(
     args: Option<&Value>,
     max_characters: Option<usize>,
@@ -124,8 +112,6 @@ fn ellipsis_or_empty(limits: Limits) -> String {
     }
 }
 
-/// `formatPrimitive`. Containers never reach it in the dist; they are summarised here only so the
-/// match stays total.
 fn format_scalar(value: &Value) -> String {
     match value {
         Value::Null => "null".to_owned(),
@@ -136,7 +122,6 @@ fn format_scalar(value: &Value) -> String {
     }
 }
 
-/// Serde integers always convert to `f64`; a float `-0.0` keeps its sign as `Object.is(v, -0)` does.
 fn format_number(number: &Number) -> String {
     let value = number.as_f64().unwrap_or(f64::NAN);
     if value == 0.0 && value.is_sign_negative() {
@@ -156,8 +141,6 @@ fn container_summary(value: &Value) -> String {
     }
 }
 
-/// `readEntries`: arrays show their first 20 items; objects show their first 20 keys in
-/// `for..in` order. The flag reports whether anything was left out.
 fn read_children(value: &Value) -> (Vec<(Key<'_>, &Value)>, bool) {
     match value {
         Value::Array(items) => {
@@ -181,7 +164,6 @@ fn read_children(value: &Value) -> (Vec<(Key<'_>, &Value)>, bool) {
     }
 }
 
-/// V8 `for..in` order: array-index keys ascending, then other keys in insertion order.
 fn enumeration_order(map: &Map<String, Value>) -> Vec<&str> {
     let mut indexed: Vec<(u32, &str)> = Vec::new();
     let mut named: Vec<&str> = Vec::new();
@@ -199,7 +181,6 @@ fn enumeration_order(map: &Map<String, Value>) -> Vec<&str> {
         .collect()
 }
 
-/// Canonical array index: `0`, or digits without a leading zero, up to 2^32 - 2.
 fn array_index(key: &str) -> Option<u32> {
     let digits = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
     if !digits || (key.len() > 1 && key.starts_with('0')) {
@@ -208,7 +189,6 @@ fn array_index(key: &str) -> Option<u32> {
     key.parse::<u32>().ok().filter(|&index| index < u32::MAX)
 }
 
-/// `stablePathDigest`: FNV-1a over UTF-16 code units, as eight hex digits.
 fn path_digest(path: &str) -> String {
     let mut hash: u32 = 2_166_136_261;
     for unit in path.encode_utf16() {
@@ -217,7 +197,6 @@ fn path_digest(path: &str) -> String {
     format!("{hash:08x}")
 }
 
-/// `safeTail`: the longest suffix of at most `units` UTF-16 code units that starts on a code point.
 fn safe_tail(text: &str, units: usize) -> &str {
     let mut taken = 0usize;
     let mut start = text.len();
@@ -277,7 +256,6 @@ fn indent_preview(value: &str) -> String {
         .join("\n")
 }
 
-/// `formatPreview`: the longest prefix of `value` whose rendered block, after `prefix`, fits.
 fn format_preview(path: &str, value: &str, limits: Limits, prefix: &str) -> String {
     let total = utf16_len(value);
     let marker = |visible: &str| {
@@ -310,7 +288,6 @@ fn format_preview(path: &str, value: &str, limits: Limits, prefix: &str) -> Stri
     best
 }
 
-/// `appendWithinBudget`: `None` when the addition is empty or the joined text does not fit.
 fn append_within_budget(base: &str, addition: &str, limits: Limits) -> Option<String> {
     if addition.is_empty() {
         return None;
@@ -323,7 +300,6 @@ fn append_within_budget(base: &str, addition: &str, limits: Limits) -> Option<St
     limits.fits(&candidate).then_some(candidate)
 }
 
-/// `joinEntries`: the selected lines in outline order, then the optional marker.
 fn render_outline(entries: &[OutlineEntry], selected: &[usize], marker: Option<&str>) -> String {
     let mut lines: Vec<&str> = selected
         .iter()
@@ -335,8 +311,6 @@ fn render_outline(entries: &[OutlineEntry], selected: &[usize], marker: Option<&
     lines.join("\n")
 }
 
-/// `selectOutlineEntries`: the whole outline if it fits, else the shallowest, smallest lines that
-/// still fit beside an omission marker.
 fn select_outline(entries: &[OutlineEntry], limits: Limits) -> String {
     let every: Vec<usize> = (0..entries.len()).collect();
     let all = render_outline(entries, &every, None);
@@ -374,7 +348,6 @@ fn select_outline(entries: &[OutlineEntry], limits: Limits) -> String {
     ellipsis_or_empty(limits)
 }
 
-/// Breadth-first structural outline of a container, then bounded previews of its large strings.
 fn format_container<'a>(root: &'a Value, limits: Limits) -> String {
     let mut outline: Vec<OutlineEntry> = Vec::new();
     let mut previews: Vec<(String, &'a str)> = Vec::new();

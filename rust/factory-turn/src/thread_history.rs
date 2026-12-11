@@ -1,25 +1,13 @@
-//! The thread's stored rows, read back as the provider chat messages a turn
-//! sends before its new user message. Ports how `@mastra/core` turns stored
-//! thread messages into the next model call's history for the row shapes the
-//! controller stores: user signals, assistant text, tool invocations with
-//! their results or denials, step boundaries, and provider error parts (which
-//! the original does not send). Any other stored shape is refused rather than
-//! guessed.
-
 use serde_json::{Value, json};
 
 use crate::FactoryError;
 
-/// Reads a thread's stored rows. Order is not promised; `chat_history` sorts.
 pub trait ThreadHistory {
     fn stored_rows(&self) -> Result<Vec<Value>, FactoryError>;
 }
 
-/// The tool message content the original sends for a call the user declined
-/// without a stored reason.
 const DEFAULT_DENIAL: &str = "Tool call was not approved by the user";
 
-/// Maps stored rows, oldest first by `createdAt`, to chat messages.
 pub fn chat_history(rows: &[Value]) -> Result<Vec<Value>, FactoryError> {
     let mut keyed = rows
         .iter()
@@ -52,7 +40,6 @@ fn row_messages(row: &Value) -> Result<Vec<Value>, FactoryError> {
     }
 }
 
-/// One step of an assistant row: its text, its calls, and their tool messages.
 #[derive(Default)]
 struct Step {
     text: String,
@@ -61,7 +48,6 @@ struct Step {
 }
 
 impl Step {
-    /// Adds a finished call (`result`) or a declined one (`output-denied`).
     fn push_call(&mut self, invocation: &Value) -> Result<(), FactoryError> {
         let id = str_field(invocation, "toolCallId")?;
         let name = str_field(invocation, "toolName")?;
@@ -88,8 +74,6 @@ impl Step {
         Ok(())
     }
 
-    /// Emits the step as an assistant message, then its tool messages. A step
-    /// with neither text nor calls emits nothing.
     fn flush(&mut self, messages: &mut Vec<Value>) {
         if self.text.is_empty() && self.calls.is_empty() {
             return;
@@ -108,9 +92,6 @@ impl Step {
     }
 }
 
-/// An assistant row as one assistant message per step. A `step-start` marker
-/// ends a step, so a step's calls share one message and each later step is
-/// its own message.
 fn assistant_messages(parts: &Value) -> Result<Vec<Value>, FactoryError> {
     let mut messages = Vec::new();
     let mut step = Step::default();
@@ -119,7 +100,6 @@ fn assistant_messages(parts: &Value) -> Result<Vec<Value>, FactoryError> {
             Some("text") => step.text.push_str(str_field(part, "text")?),
             Some("step-start") => step.flush(&mut messages),
             Some("tool-invocation") => step.push_call(&part["toolInvocation"])?,
-            // A provider error is stored on the thread but never sent back.
             Some("error") => {}
             other => {
                 return Err(FactoryError::new(format!(
@@ -132,8 +112,6 @@ fn assistant_messages(parts: &Value) -> Result<Vec<Value>, FactoryError> {
     Ok(messages)
 }
 
-/// A user signal's text. `step-start` markers carry no content and are skipped;
-/// any other part type is refused.
 fn user_text(parts: &Value) -> Result<String, FactoryError> {
     let mut text = String::new();
     for part in part_list(parts)? {

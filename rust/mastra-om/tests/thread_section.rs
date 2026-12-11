@@ -1,8 +1,3 @@
-//! Replays `replaceOrAppendThreadSection` from the `@mastra/memory` dist (`src-CHDmfrJu.js:34024`)
-//! against `fixtures/thread-section-dist-vectors.json`. Each `expected` is the output of the dist
-//! method itself, called through a harness that extracts the method body from the dist source;
-//! each `separator` is the dist's `createMessageBoundary` output (or `"\n\n"`).
-
 use mastra_om::observe::thread_section::replace_or_append_thread_section;
 use serde_json::Value;
 

@@ -1,5 +1,3 @@
-//! Public OAuth protected-resource metadata for Scarlett's local Factory MCP endpoint.
-
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -32,7 +30,6 @@ pub(crate) struct Configuration {
 }
 
 pub(crate) fn discover() -> Option<Arc<Configuration>> {
-    // Scarlett uses LocalFactoryAuth (no implicit Platform issuer).
     let issuer =
         launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").unwrap_or_default();
     let issuer = issuer.trim_matches(factory_js_text::is_whitespace);
@@ -99,7 +96,6 @@ pub(crate) fn mount(
             METADATA_PATH,
             any(handle).with_state((metadata, original.clone())),
         )
-        // The original router is non-strict about a trailing slash, but it never serves metadata there.
         .route(&format!("{METADATA_PATH}/"), any(trailing_slash))
         .route(
             MCP_PATH,
@@ -126,7 +122,6 @@ async fn handle(
     match *request.method() {
         Method::GET | Method::HEAD => {
             let body = if request.method() == Method::HEAD {
-                // The pinned Hono server sends neither a body nor Content-Length for HEAD.
                 Body::from_stream(futures_util::stream::empty::<Result<Bytes, Infallible>>())
             } else {
                 Body::from(metadata)
@@ -144,14 +139,12 @@ async fn trailing_slash(request: Request) -> Response {
     not_found_with_cors(&request)
 }
 
-// The pinned Hono CORS middleware decorates every response on the metadata path, including 404s.
 fn not_found_with_cors(request: &Request) -> Response {
     let mut response = factory_request_gate::not_found(request);
     add_cors(request.headers(), response.headers_mut());
     response
 }
 
-// Unauthenticated MCP requests get the challenge; any Authorization header is token verification.
 async fn mcp_challenge(
     State((challenge, original)): State<(HeaderValue, Original)>,
     request: Request,

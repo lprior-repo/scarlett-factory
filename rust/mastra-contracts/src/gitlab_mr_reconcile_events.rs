@@ -1,10 +1,3 @@
-//! Pure projections used by GitLab merge-request reconciliation.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/merge-request-reconciler.js`
-//! (`reconciledOutcome`, `identityForItem`, `projectPathFromUrl`, and
-//! `terminalEvent`, lines 21–86). This module does not connect to GitLab,
-//! mutate subscriptions, or dispatch events.
-
 use serde_json::{Map, Number, Value};
 
 use crate::gitlab_url::decode_uri_component;
@@ -13,7 +6,6 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MISSING_CANONICAL_METADATA: &str =
     "GitLab merge-request work item is missing canonical reconciliation metadata.";
 
-/// The GitLab identity used to synthesize a reconciliation webhook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileIdentity {
     pub project_id: u64,
@@ -21,8 +13,6 @@ pub struct ReconcileIdentity {
     pub host: String,
 }
 
-/// Returns the already-recorded terminal provider outcome, when metadata
-/// describes a closed merge request with an explicit boolean merged flag.
 pub fn reconciled_outcome(metadata: &Value) -> Option<&'static str> {
     let fields = metadata.as_object()?;
     if fields.get("state")?.as_str()? != "closed" {
@@ -35,9 +25,6 @@ pub fn reconciled_outcome(metadata: &Value) -> Option<&'static str> {
     }
 }
 
-/// Derives identity only when the encoded external ID is valid and any valid
-/// reconciliation metadata agrees with it. Invalid optional metadata is ignored,
-/// matching the source's metadata readers.
 pub fn identity_for_item(item: &Value) -> Option<ReconcileIdentity> {
     let external_id = item
         .get("externalSource")
@@ -71,8 +58,6 @@ pub fn identity_for_item(item: &Value) -> Option<ReconcileIdentity> {
     })
 }
 
-/// Extracts and URI-decodes the namespace path from a canonical MR URL.
-/// Query and fragment components do not participate, as with `URL.pathname`.
 pub fn project_path_from_url(url: &str, host: &str, merge_request_iid: u64) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
     if crate::gitlab_url::host(&parsed).to_lowercase() != host.to_lowercase() {
@@ -87,7 +72,6 @@ pub fn project_path_from_url(url: &str, host: &str, merge_request_iid: u64) -> O
     decode_uri_component(project_path)
 }
 
-/// Builds the terminal webhook payload without performing delivery or storage I/O.
 pub fn terminal_event(
     item: &Value,
     pull_request: &Value,
@@ -209,7 +193,6 @@ pub fn terminal_event(
     Ok(Value::Object(event))
 }
 
-/// Failure to construct the terminal event from the provided GitLab work item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalEventError {
     MissingCanonicalMetadata,

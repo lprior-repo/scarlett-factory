@@ -13,7 +13,7 @@ extern "C" {
 #define __NEED___isoc_va_list
 #define __NEED_size_t
 
-#ifdef __wasilibc_unmodified_upstream /* WASI doesn't need to define FILE as a complete type */
+#ifdef __wasilibc_unmodified_upstream
 #if __STDC_VERSION__ < 201112L
 #define __NEED_struct__IO_FILE
 #endif
@@ -29,7 +29,7 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
-#ifdef __wasilibc_unmodified_upstream /* Use the compiler's definition of NULL */
+#ifdef __wasilibc_unmodified_upstream
 #if __cplusplus >= 201103L
 #define NULL nullptr
 #elif defined(__cplusplus)
@@ -45,7 +45,7 @@ extern "C" {
 #undef EOF
 #define EOF (-1)
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #undef SEEK_SET
 #undef SEEK_CUR
 #undef SEEK_END
@@ -63,7 +63,7 @@ extern "C" {
 #define BUFSIZ 1024
 #define FILENAME_MAX 4096
 #define FOPEN_MAX 1000
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 #define TMP_MAX 10000
 #define L_tmpnam 20
 #endif
@@ -115,7 +115,7 @@ int putchar(int);
 
 char *fgets(char *__restrict, int, FILE *__restrict);
 #if __STDC_VERSION__ < 201112L
-#ifdef __wasilibc_unmodified_upstream /* gets is obsolete */
+#ifdef __wasilibc_unmodified_upstream
 char *gets(char *);
 #else
 char *gets(char *) __attribute__((__deprecated__("gets is not defined on WASI")));
@@ -147,7 +147,7 @@ void perror(const char *);
 int setvbuf(FILE *__restrict, char *__restrict, int, size_t);
 void setbuf(FILE *__restrict, char *__restrict);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 char *tmpnam(char *);
 FILE *tmpfile(void);
 #else
@@ -161,7 +161,7 @@ FILE *tmpfile(void) __attribute__((__deprecated__("tmpfile is not defined on WAS
 FILE *fmemopen(void *__restrict, size_t, const char *__restrict);
 FILE *open_memstream(char **, size_t *);
 FILE *fdopen(int, const char *);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no popen */
+#ifdef __wasilibc_unmodified_upstream
 FILE *popen(const char *, const char *);
 int pclose(FILE *);
 #endif
@@ -187,7 +187,7 @@ char *ctermid(char *);
 #endif
 
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 #if defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
  || defined(_BSD_SOURCE)
 #define P_tmpdir "/tmp"
@@ -236,7 +236,7 @@ FILE *fopencookie(void *, const char *, cookie_io_functions_t);
 #endif
 
 #if defined(_LARGEFILE64_SOURCE) || defined(_GNU_SOURCE)
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 #define tmpfile64 tmpfile
 #endif
 #define fopen64 fopen

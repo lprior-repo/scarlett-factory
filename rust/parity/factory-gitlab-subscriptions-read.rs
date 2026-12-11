@@ -1,5 +1,3 @@
-//! Native read path for GitLab merge-request subscriptions on the direct loopback profile.
-
 use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};

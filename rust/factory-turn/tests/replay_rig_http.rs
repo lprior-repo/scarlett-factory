@@ -1,9 +1,3 @@
-//! Sends the captured Anthropic requests through the production `RigProvider`
-//! to a loopback stub, and checks what reached the wire: the path, the body bytes
-//! (the compact encoding of the captured body) and every captured header. Also
-//! checks that a non-success status is returned as the reply, and that a redirect
-//! is not followed.
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,7 +12,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/anthropic_wire.json");
 
-/// What the stub received: the request line plus headers, and the body bytes.
 struct Received {
     head: String,
     body: Vec<u8>,
@@ -26,7 +19,6 @@ struct Received {
 
 type RequestCapture = thread::JoinHandle<Result<Received, String>>;
 
-/// Serves one request on loopback with `status` and `body`, returning what it received.
 fn serve_once(
     status: &'static str,
     extra_headers: &'static str,
@@ -154,8 +146,6 @@ fn error_status_comes_back_as_the_reply() -> TestResult {
 
 #[test]
 fn redirect_is_returned_not_followed() -> TestResult {
-    // The stub accepts one connection only. Following the redirect would need a
-    // second one, which would fail the send, so a 302 reply proves it was not followed.
     let (base, server) = serve_once(
         "302 Found",
         "Location: http://127.0.0.1:1/elsewhere\r\n",

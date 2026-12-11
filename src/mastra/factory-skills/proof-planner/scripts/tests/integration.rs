@@ -1,9 +1,3 @@
-//! Integration tests: invoke the validate-plan and quick-validate binaries
-//! against the canonical example plans shipped with the skill.
-//!
-//! These tests fail if the binaries break their pass/fail contract on the
-//! good-plan / bad-plan fixtures.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
@@ -103,8 +97,6 @@ fn bad_plan_fails_with_expected_finding_codes() {
 fn bad_plan_finding_count_exceeds_threshold() {
     let out = run_validate(&example("bad-plan"));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    // Robust parse: pull every integer out of the summary line and pick the one
-    // that follows `findings_total`.
     let summary_line = stdout.lines()
         .rev()
         .find(|l| l.contains("findings_total"))

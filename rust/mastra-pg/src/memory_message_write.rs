@@ -1,9 +1,3 @@
-//! Message update and delete. Updates skip unknown ids and return the rows they touched;
-//! a row with no fields to change is returned as stored and does not stamp its thread.
-//! Content updates merge top-level keys shallowly, merging `metadata` key by key.
-//! Like Mastra, only the first patch for an id applies, and an update that matches no
-//! stored message returns early without checking the run fence.
-
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
@@ -17,7 +11,6 @@ use crate::memory_messages::{
 use crate::memory_threads::{FENCES, MESSAGES, MemoryThreadError};
 use crate::workflow_write_fence::{RunWriteFence, assert_claim_fence};
 
-/// One partial update; `None` fields are left as stored.
 #[derive(Clone, Copy, Debug)]
 pub struct MessageUpdate<'a> {
     pub id: &'a str,
@@ -27,8 +20,6 @@ pub struct MessageUpdate<'a> {
     pub content: Option<&'a Value>,
 }
 
-/// Applies the first update per id in one fenced transaction; returns the resulting row for
-/// each known id, in patch order.
 pub async fn update_messages(
     pool: &PgPool,
     updates: &[MessageUpdate<'_>],
@@ -54,7 +45,6 @@ pub async fn update_messages(
     Ok(saved)
 }
 
-/// Keeps the first patch for each id, as Mastra's `messages.find` does.
 fn first_per_id<'u, 'a>(updates: &'u [MessageUpdate<'a>]) -> Vec<&'u MessageUpdate<'a>> {
     let mut seen = HashSet::new();
     updates.iter().filter(|u| seen.insert(u.id)).collect()
@@ -69,7 +59,6 @@ async fn any_stored(
     Ok(sqlx::query_scalar(&sql).bind(ids).fetch_one(pool).await?)
 }
 
-/// Deletes messages by id, skipping unknown ids; optionally guarded by a run fence.
 pub async fn delete_messages(
     pool: &PgPool,
     ids: &[&str],
@@ -90,7 +79,6 @@ pub async fn delete_messages(
     Ok(())
 }
 
-/// Reads only the owning thread ids, so rows whose content is not JSON still delete.
 async fn owning_threads(
     tx: &mut Transaction<'_, Postgres>,
     ids: &[&str],
@@ -141,7 +129,6 @@ async fn apply_update(
     Ok(Some(next))
 }
 
-/// How an update writes the content column: left alone, or set to this text (`None` is NULL).
 enum ContentBind {
     Keep,
     Set(Option<String>),
@@ -175,9 +162,6 @@ async fn write_row(
     Ok(())
 }
 
-/// Content as the store writes it. A truthy patch merges into the stored value and is written
-/// as JSON; a falsy patch is written as its raw text, as the generic column write does, and
-/// reads back parsed. Returns the column text (`None` is SQL NULL) and the value read back.
 fn content_update(
     old: JsValue,
     patch: &Value,
@@ -192,7 +176,6 @@ fn content_update(
     Ok((Some(content_text(&merged)), merged))
 }
 
-/// PostgreSQL text for a falsy JS value: `0`, `false`, `""`, or NULL for `null`.
 fn falsy_text(patch: &JsValue) -> Option<String> {
     match patch {
         JsValue::Bool(_) => Some("false".to_owned()),
@@ -202,7 +185,6 @@ fn falsy_text(patch: &JsValue) -> Option<String> {
     }
 }
 
-/// `{...old, ...patch}`; `metadata` is also spread key by key when both sides hold a truthy one.
 fn merge_content(old: JsValue, patch: &JsValue) -> JsValue {
     let mut base: IndexMap<JsStr, JsValue> = IndexMap::new();
     spread_into(&mut base, &old);
@@ -216,7 +198,6 @@ fn merge_content(old: JsValue, patch: &JsValue) -> JsValue {
     JsValue::Object(base)
 }
 
-/// The truthy `metadata` property of an object value, if it has one.
 fn metadata_of(value: &JsValue) -> Option<&JsValue> {
     value.get("metadata").filter(|meta| truthy(meta))
 }

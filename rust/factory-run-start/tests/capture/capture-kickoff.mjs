@@ -1,12 +1,3 @@
-// Generator for tests/fixtures/kickoff.json.
-//
-// Drives the shipped `FactoryDecisionDispatcher` (`@mastra/factory/dist/rules/dispatcher.js`) through its
-// public `start()` loop, so the kickoff leg (`#dispatchPendingStart`, `awaitNotification`, `watchRun`) runs
-// unmodified. Storage, controller and session are scripted fakes with no network. Every call that crosses
-// the session/storage seam is recorded as a trace entry; the terminal storage write is the outcome.
-//
-// Run: MASTRA_FACTORY_DIST=<.../@mastra/factory/dist> node capture-kickoff.mjs > ../fixtures/kickoff.json
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,8 +32,6 @@ const RECORD = {
   kickoffKey: "k1",
 };
 
-// The live session fields `factoryRequestContext` reads (dispatcher.js:258-279). `workspace` is null:
-// the fake's `getWorkspace()` returns it, and null survives JSON where undefined would vanish.
 const CONTEXT = {
   userId: "user_1",
   orgId: "o1",
@@ -56,8 +45,6 @@ const CONTEXT = {
   workspace: null,
 };
 
-// A board whose one working phase has an auto-approved exit tool, so a card in `exec` exercises the
-// dispatcher's own `autoApprovedExitTool` path (boards/phase-automation.js:33-38).
 const AUTO_BOARD = "auto-board";
 const board = defineBoard({
   id: AUTO_BOARD,
@@ -81,9 +68,6 @@ const boards = createBoardRegistry({ boards: [board] });
 const COMPLETE = [{ type: "agent_start" }, { type: "agent_end", reason: "complete" }];
 const SUSPEND_SUBMIT = [{ type: "tool_suspended", toolName: "submit", toolCallId: "tc1" }];
 
-// `sends[i]` scripts the reply to the i-th `sendNotificationSignal`. `events` are emitted to subscribers
-// synchronously during that send (the run's stream), after the send has been recorded. `responds[i]`
-// does the same for the i-th `respondToToolSuspension`.
 const SCENARIOS = [
   {
     name: "deliver_then_wake_completes",
@@ -226,12 +210,10 @@ const SCENARIOS = [
   },
 ];
 
-/** `factoryRequestContext`'s registry as the JSON object the dispatcher set. */
 function contextOf(requestContext) {
   return Object.fromEntries(requestContext.registry);
 }
 
-/** A scripted event as the subscriber sees it. Errors are `Error`s carrying `statusCode` and `id`. */
 function toWatchEvent(event) {
   if (event.type !== "error") return event;
   return {
@@ -371,7 +353,6 @@ async function runScenario(scenario) {
         failureCode: args.failureCode,
         terminal: args.terminal,
         lastError: args.lastError,
-        // retryAt uses the cycle clock, not the write clock: round to whole seconds so the fixture is stable.
         availableAtDeltaMs: Math.round((args.availableAt.getTime() - args.now.getTime()) / 1000) * 1000,
       });
     },

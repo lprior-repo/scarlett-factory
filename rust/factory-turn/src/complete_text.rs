@@ -1,5 +1,3 @@
-//! Plain text completion for side calls such as session titles, over the Rig HTTP path.
-
 use std::collections::BTreeMap;
 
 use rig_core::wire::Mode;
@@ -18,9 +16,6 @@ const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 const MASTRA_DEFAULT_GATEWAY: &str = "https://gateway-api.mastra.ai";
 
-/// One non-streamed completion from `provider` for `turns`, with `<think>…</think>` spans removed
-/// and the result trimmed. Each provider is called over its own wire; a provider with no
-/// registry entry is an error, not a fallback.
 pub async fn complete_text(
     provider: &str,
     model_id: &str,
@@ -82,11 +77,6 @@ async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, Factory
     Ok(text)
 }
 
-/// `@ai-sdk/google` generateContent, non-streamed. The system turns go to `systemInstruction`
-/// (for Gemma models they are prepended to the first user turn instead, as the SDK does), each
-/// other turn is one `contents` entry, and the original's empty `generationConfig` is sent. A
-/// `CONTINUATION` candidate is re-requested with its `continuationToken` until a final candidate
-/// arrives; text parts are joined in order.
 async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
     let api_key = api_key("google")?;
     let base = models_dev::base_url("google").unwrap_or_else(|| GOOGLE_DEFAULT_BASE.to_owned());
@@ -109,7 +99,6 @@ async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryErr
     }
 }
 
-/// The Mastra model gateway's OpenAI-compatible chat completions.
 async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
     let api_key = std::env::var("MASTRA_GATEWAY_API_KEY")
         .ok()
@@ -125,7 +114,6 @@ async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryErr
     chat_content(&body)
 }
 
-/// A provider served from the models.dev registry over OpenAI-compatible chat completions.
 async fn models_dev_chat(
     provider: &str,
     model_id: &str,
@@ -150,14 +138,11 @@ fn api_key(provider: &str) -> Result<String, FactoryError> {
         .ok_or_else(|| FactoryError::new(format!("no API key for provider {provider}")))
 }
 
-/// The origin of a base url, without a trailing `/` or `/v1`: Rig's request paths already carry
-/// the `/v1` segment.
 fn origin(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
     trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
 }
 
-/// Sends `wire`, requires a 2xx status, and parses the JSON reply.
 async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, FactoryError> {
     let reply = http.send_raw(wire).await?;
     if reply.status / 100 != 2 {
@@ -170,7 +155,6 @@ async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, FactoryE
         .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))
 }
 
-/// The first choice's message text of a chat completions reply.
 fn chat_content(body: &Value) -> Result<String, FactoryError> {
     body["choices"][0]["message"]["content"]
         .as_str()
@@ -178,12 +162,9 @@ fn chat_content(body: &Value) -> Result<String, FactoryError> {
         .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
 }
 
-/// How a chat completions request writes its system turns.
 #[derive(Clone, Copy)]
 enum ChatShape {
-    /// Mastra gateway: system text is a content-part list, other turns are plain strings.
     Mastra,
-    /// Every turn is a plain string.
     Plain,
 }
 
@@ -228,7 +209,6 @@ fn json_headers(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Appends the non-thought text parts of one candidate, in order.
 fn push_text_parts(out: &mut String, parts: &Value) {
     parts
         .as_array()
@@ -239,10 +219,6 @@ fn push_text_parts(out: &mut String, parts: &Value) {
         .for_each(|text| out.push_str(text));
 }
 
-/// The generateContent request for `model_id` over `turns`, as `@ai-sdk/google` builds it:
-/// `x-goog-api-key` auth, system text as `systemInstruction` (prepended to the first user turn for
-/// `gemma-` models), one `contents` entry per non-system turn, an empty `generationConfig`, and
-/// the `continuationToken` when resuming a response.
 fn google_wire(
     model_id: &str,
     turns: &[Turn<'_>],
@@ -296,15 +272,12 @@ fn google_wire(
     }
 }
 
-/// `modelId.toLowerCase().startsWith("gemma-")` in `@ai-sdk/google`.
 fn is_gemma(model_id: &str) -> bool {
     model_id
         .get(..6)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("gemma-"))
 }
 
-/// Removes every `<think>` span up to its first `</think>`, as `/<think>[\s\S]*?<\/think>/g`
-/// does, then trims. An unclosed `<think>` is left in place.
 fn strip_think(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

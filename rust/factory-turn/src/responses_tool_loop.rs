@@ -1,37 +1,21 @@
-//! The OpenAI Responses tool loop of a non-streaming generate call.
-//!
-//! The provider answers a step with `function_call` items. Each call is
-//! answered with the original's not-found error text, its `function_call` and
-//! `function_call_output` items are appended to the request input, and the
-//! request is sent again. The loop stops at an answer without calls, or after
-//! the step limit, in which case the last step's calls are still answered but
-//! no further request is sent.
-
 use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::provider::{AsyncProvider, ProviderReply, WireRequest};
 use crate::turn_tools::unknown_tool_message;
 
-/// The `maxSteps` of a generate call in the original.
 pub const MAX_STEPS: usize = 5;
 
-/// One `function_call` of a step, answered with its `function_call_output`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
-    /// The `id` of the function_call item (`fc_…`).
     pub item_id: String,
     pub call_id: String,
     pub name: String,
     pub arguments: String,
-    /// The `output` string sent back to the provider.
     pub output: String,
-    /// The error text when the call was answered with an error, `None` on success.
     pub error: Option<String>,
 }
 
-/// One model step: the request sent for it, the provider's answer, and the
-/// calls that answer made.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub request_body: Value,
@@ -39,8 +23,6 @@ pub struct Step {
     pub calls: Vec<ToolCall>,
 }
 
-/// Whether a provider answer makes any `function_call`. An answer without one
-/// is the same single step whether or not the loop runs.
 pub fn has_tool_calls(response: &Value) -> bool {
     response
         .get("output")
@@ -52,8 +34,6 @@ pub fn has_tool_calls(response: &Value) -> bool {
         })
 }
 
-/// The steps of a tool-calling run. The head always exists, so a run has a
-/// first step by construction.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Steps {
     head: Step,
@@ -73,8 +53,6 @@ impl Steps {
         &self.head
     }
 
-    /// The last step: the final outcome of the run. Its calls are empty, except
-    /// when the step limit cut the loop short.
     pub fn terminal(&self) -> &Step {
         self.rest.last().unwrap_or(&self.head)
     }
@@ -88,11 +66,6 @@ impl Steps {
     }
 }
 
-/// Runs the tool loop from the provider's answer to the first step.
-///
-/// `registered` tells whether a tool name has a native handler. Native tool
-/// execution has no recorded parity yet, so a registered call fails the loop
-/// rather than being answered with a made-up result.
 pub async fn run<P: AsyncProvider>(
     provider: &P,
     wire: &WireRequest,
@@ -118,8 +91,6 @@ pub async fn run<P: AsyncProvider>(
     Ok(Steps::new(head, rest))
 }
 
-/// Answers one step's calls. `count` is the step's 1-based number; the step
-/// limit ends the loop after it, with its calls still answered.
 fn advance(
     body: Value,
     response: Value,

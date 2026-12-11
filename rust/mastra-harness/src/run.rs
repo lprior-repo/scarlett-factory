@@ -1,8 +1,3 @@
-//! One agent turn: user signal, provider call with retries, stream reduction, and run end.
-//!
-//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the Responses
-//! wire, the provider adapter that streams each reply into the recorder, and the run's events.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -29,22 +24,18 @@ use crate::stream::Recorder;
 
 const RESPONSES_PATH: &str = "/v1/responses";
 
-/// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
 pub struct Turn {
     pub events: Vec<Value>,
     pub messages: Vec<Value>,
 }
 
-/// Live-run bookkeeping the host owns (`LiveRunRegistry` in `factory-live-sessions`).
-/// The turn registers at `agent_start` and reports its end through the guard.
 pub trait RunLifecycle {
     type Guard: RunGuard;
     fn begin_run(&self, thread: &str, run_id: &str) -> Self::Guard;
 }
 
 pub trait RunGuard {
-    /// `agent_end`; `suspended` keeps the run registered until resume or abort.
     fn agent_end(&mut self, suspended: bool);
 }
 
@@ -54,7 +45,6 @@ pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub lifecycle: L,
 }
 
-/// The request and response of a failed provider call, kept for the stored error.
 struct HttpFailure {
     url: String,
     status: u16,
@@ -63,7 +53,6 @@ struct HttpFailure {
     request: Value,
 }
 
-/// Parks at the first tool call: the turn ends there and waits for an answer.
 struct ParkAll;
 
 impl ToolAuthorizer for ParkAll {
@@ -72,8 +61,6 @@ impl ToolAuthorizer for ParkAll {
     }
 }
 
-/// The Responses wire of one harness turn. A turn parks at its first tool call, so the
-/// model is called once per turn and the request carries only the prompt.
 struct HarnessWire<'p> {
     prompt: &'p str,
 }
@@ -123,8 +110,6 @@ impl TurnWire for HarnessWire<'_> {
     }
 }
 
-/// Serves each model request from the blocking provider and streams its body into the
-/// recorder. A non-2xx reply is stored in `failure` and returned with its parsed body.
 struct Adapter<'a, P: Provider, E: Env> {
     provider: &'a P,
     env: &'a E,
@@ -186,7 +171,6 @@ impl<P: Provider, E: Env> ReplySource for Adapter<'_, P, E> {
 }
 
 impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
-    /// Runs one user turn on a thread with no prior history.
     pub fn run_turn(
         &self,
         thread: &str,

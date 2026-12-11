@@ -1,15 +1,3 @@
-//! Thread metadata written after an observer cycle.
-//!
-//! Ports `buildThreadMetadataFromExtractedValues`, `isPresentExtractedValue`,
-//! `getMetadataPathSegments` and `setValueAtPath` (`@mastra/memory`
-//! `dist/src-CHDmfrJu.js:24649-24744`), `getLastObservedMessageCursor` (`:30632`),
-//! `createThreadUpdateMarker` (`:33627`), and the `extracted` merge and metadata
-//! write in `persist` (`:34520-34575`). `getThreadOMMetadata` and `setThreadOMMetadata`
-//! are from `@mastra/core` (`dist/stream-DuYKlc4x.js`, `getThreadOMMetadata` and
-//! `setThreadOMMetadata`).
-//!
-//! Patching the thread row (`storage.patchThread`) is not ported here.
-
 use serde_json::{Map, Value, json};
 
 use super::temporal::{TemporalMessage, time_clip};
@@ -20,32 +8,26 @@ const MS_PER_HOUR: i64 = 3_600_000;
 const MS_PER_MINUTE: i64 = 60_000;
 const MS_PER_SECOND: i64 = 1_000;
 
-/// An extractor's slot in thread metadata. `metadata_key_path: None` is the dist's `false`,
-/// under which the extractor writes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtractorSlot<'a> {
     pub slug: &'a str,
     pub metadata_key_path: Option<&'a str>,
 }
 
-/// `getMetadataPathSegments` throws for these segments.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("Extractor metadataKeyPath \"{key_path}\" contains an unsafe path segment.")]
 pub struct UnsafeMetadataPath {
     pub key_path: String,
 }
 
-/// `Date.prototype.toISOString` throws `RangeError` on a non-finite time value.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("Invalid time value")]
 pub struct InvalidTimestamp;
 
-/// `isPresentExtractedValue`: anything but `undefined`, `null` and `""`.
 fn is_present(value: &Value) -> bool {
     !value.is_null() && value.as_str() != Some("")
 }
 
-/// `getMetadataPathSegments`: dotted segments with the empty ones dropped.
 fn metadata_path_segments(key_path: &str) -> Result<Vec<&str>, UnsafeMetadataPath> {
     let segments: Vec<&str> = key_path
         .split('.')
@@ -62,7 +44,6 @@ fn metadata_path_segments(key_path: &str) -> Result<Vec<&str>, UnsafeMetadataPat
     Ok(segments)
 }
 
-/// `setValueAtPath`: a non-object intermediate is replaced by `{}`, and the leaf is overwritten.
 fn set_at_path(map: &mut Map<String, Value>, segments: &[&str], value: Value) {
     match segments {
         [] => {}
@@ -83,9 +64,6 @@ fn set_at_path(map: &mut Map<String, Value>, segments: &[&str], value: Value) {
     }
 }
 
-/// `buildThreadMetadataFromExtractedValues`. Walks the extractors in order and writes each
-/// present value at its slot's path. `values` is the object `Object.fromEntries` builds, so a
-/// repeated slug keeps its last present value.
 pub fn build_thread_metadata_from_extracted_values(
     slots: &[ExtractorSlot<'_>],
     values: &[(String, Value)],
@@ -108,7 +86,6 @@ pub fn build_thread_metadata_from_extracted_values(
     Ok(metadata)
 }
 
-/// `getThreadOMMetadata`: `metadata.mastra.om`, when both levels are plain objects.
 pub fn get_thread_om_metadata(thread_metadata: Option<&Value>) -> Option<&Map<String, Value>> {
     thread_metadata?
         .as_object()?
@@ -118,29 +95,21 @@ pub fn get_thread_om_metadata(thread_metadata: Option<&Value>) -> Option<&Map<St
         .as_object()
 }
 
-/// The `mastra.om` fields that `persist` writes. `None` removes the key, which is what the
-/// dist's `undefined` becomes once JSON serialisation drops it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThreadOmUpdate {
     pub suggested_response: Option<Value>,
     pub current_task: Option<Value>,
     pub thread_title: Option<Value>,
-    /// Values from this cycle. They are merged over the stored `extracted`.
     pub extracted: Map<String, Value>,
     pub last_observed_message_cursor: Option<ObservedCursor>,
 }
 
-/// `getLastObservedMessageCursor` result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedCursor {
-    /// ISO-8601 UTC, as `Date.prototype.toISOString` writes it.
     pub created_at: String,
     pub id: String,
 }
 
-/// `setThreadOMMetadata` with `persist`'s `extracted` merge. Sibling keys of `metadata`
-/// and of `mastra` are kept. The five `mastra.om` keys named in `update` are replaced, and
-/// the ones set to `None` are removed.
 pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: &ThreadOmUpdate) -> Value {
     let mut metadata = thread_metadata
         .and_then(Value::as_object)
@@ -201,10 +170,6 @@ fn cursor_value(cursor: &ObservedCursor) -> Value {
     json!({ "createdAt": cursor.created_at, "id": cursor.id })
 }
 
-/// `getLastObservedMessageCursor`. A message with an empty id is skipped. A later message
-/// replaces the latest only when its time is strictly greater, so a `NaN` time never replaces
-/// one. The first eligible message is kept while its time is `NaN`, and `toISOString` then
-/// throws.
 pub fn last_observed_message_cursor(
     messages: &[TemporalMessage],
 ) -> Result<Option<ObservedCursor>, InvalidTimestamp> {
@@ -227,7 +192,6 @@ pub fn last_observed_message_cursor(
     }))
 }
 
-/// `Date.prototype.toISOString` for a clipped time value. `None` for a non-finite value.
 pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
     if !time.is_finite() {
         return None;
@@ -251,7 +215,6 @@ pub(crate) fn iso_timestamp(time: f64) -> Option<String> {
     ))
 }
 
-/// Days since 1970-01-01 to (year, month, day) in the proleptic Gregorian calendar.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
@@ -270,8 +233,6 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
-/// `createThreadUpdateMarker`. `timestamp` is the dist's `new Date().toISOString()`, which the
-/// caller supplies.
 pub fn thread_update_marker(
     cycle_id: &str,
     thread_id: &str,

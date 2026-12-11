@@ -1,9 +1,5 @@
 import { assert } from "./assert.js";
 
-// TypedArray.prototype.with must re-validate after user code in valueOf
-// https://github.com/bellard/quickjs/issues/492
-
-// Test 1: resize (shrink) during valueOf — no heap over-read
 function test_resize_shrink() {
     var ab = new ArrayBuffer(4096, { maxByteLength: 4096 });
     var ta = new Int32Array(ab);
@@ -17,13 +13,11 @@ function test_resize_shrink() {
     });
 
     assert(result[0] === 999);
-    // result should have original length with remaining elements zero-filled
     assert(result.length === 1024);
     assert(result[1] === 0);
     assert(result[1023] === 0);
 }
 
-// Test 2: detach during valueOf — must throw TypeError
 function test_detach() {
     var ab = new ArrayBuffer(16);
     var ta = new Int32Array(ab);
@@ -43,8 +37,6 @@ function test_detach() {
     assert(caught);
 }
 
-// Test 3: resize to 0 during valueOf — must throw RangeError
-// (RAB-tracking typed array is not OOB, but index is out of bounds)
 function test_resize_zero() {
     var ab = new ArrayBuffer(16, { maxByteLength: 16 });
     var ta = new Int32Array(ab);
@@ -64,7 +56,6 @@ function test_resize_zero() {
     assert(caught);
 }
 
-// Test 4: grow during valueOf — result should use original length
 function test_resize_grow() {
     var ab = new ArrayBuffer(16, { maxByteLength: 1024 });
     var ta = new Int32Array(ab);
@@ -84,7 +75,6 @@ function test_resize_grow() {
     assert(result[3] === 4);
 }
 
-// Test 5: normal case (no resize) still works
 function test_normal() {
     var ta = new Int32Array([10, 20, 30, 40]);
     var result = ta.with(2, 99);
@@ -95,7 +85,6 @@ function test_normal() {
     assert(result[3] === 40);
 }
 
-// Test 6: negative index uses original length
 function test_negative_index() {
     var ta = new Float64Array([1.5, 2.5, 3.5]);
     var result = ta.with(-1, 9.9);

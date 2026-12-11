@@ -1,13 +1,3 @@
-// Records the observational-memory lifecycle as @mastra/pg (the shipped dist) writes it.
-//
-// Usage: node generate.mjs <outDir>
-// Env:   MASTRA_PG_DIST   path to @mastra/pg dist/index.js (default: the lab install)
-//        SCARLETT_PARITY_PG_PORT  PostgreSQL port the runner picked for this run (required)
-//
-// Writes <outDir>/schema.sql (pg_dump of the table the dist created) and
-// <outDir>/replay.json (table rows after every step). The Rust replay test runs the same
-// steps against mastra-pg and compares every row exactly.
-
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -23,7 +13,6 @@ const adminUrl = `postgres://factory:factory@127.0.0.1:${pgPort}/postgres`;
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node generate.mjs <outDir>");
 
-// Fake clock: every `new Date()` and `Date.now()` in the dist reads `currentMs`.
 const RealDate = Date;
 let currentMs = 0;
 class FakeDate extends RealDate {
@@ -66,7 +55,6 @@ try {
     (await pool.query(`SELECT to_jsonb(t) AS row FROM public.mastra_observational_memory t ORDER BY id`))
       .rows.map((r) => r.row);
 
-  // Each step: set the clock, run one dist operation, record its result and the table.
   const step = async (name, atMs, op) => {
     currentMs = atMs;
     let result;
@@ -155,7 +143,6 @@ try {
     memory.setBufferingReflectionFlag(R1, true),
   );
 
-  // The snapshot is what the reflector read: the observations at generation time.
   const snapshot = await memory.getObservationalMemory(thread, resource);
   await step("reflection-equal-r2", 4000, () =>
     memory.createReflectionGeneration({
@@ -189,7 +176,6 @@ try {
     memory.setPendingMessageTokens(R1, 9.5),
   );
 
-  // Snapshot "refl-A" is a prefix of stored "refl-A\n\nobs-3": the tail is appended.
   const appendSnapshot = await memory.getObservationalMemory(thread, resource);
   await step("reflection-tail-append-r3", 5000, () =>
     memory.createReflectionGeneration({

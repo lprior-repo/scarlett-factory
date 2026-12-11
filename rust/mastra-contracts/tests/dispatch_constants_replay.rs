@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Pins the Rust dispatch defaults to `FACTORY_DISPATCH_CONSTANTS` exported by the original
-//! `dist/rules/dispatcher.js` (`parity/dispatch_constants.json`, captured under Node 20 by a
-//! throwaway script in `/tmp`, not kept).
 
 use mastra_contracts::factory_dispatch_policy::{
     BATCH_SIZE, DEFAULT_MAX_IN_FLIGHT, LEASE_MS, POLL_MS, max_in_flight,

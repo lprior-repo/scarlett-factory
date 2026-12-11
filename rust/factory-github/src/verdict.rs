@@ -1,8 +1,5 @@
-//! Review verdict detection on the first meaningful line of a comment body.
-
 use crate::js::{is_js_whitespace, js_trim};
 
-/// Actor-attribution line the Platform proxy prepends: `> Opened by <actor>`.
 fn is_actor_attribution(line: &str) -> bool {
     let Some(rest) = line.strip_prefix('>') else {
         return false;
@@ -17,7 +14,6 @@ fn is_actor_attribution(line: &str) -> bool {
     rest.len() > actor.len() && !actor.is_empty() && !actor.contains(is_js_whitespace)
 }
 
-/// Normalized first meaningful line: markdown punctuation and whitespace runs collapse to one space.
 pub fn normalized_verdict_line(body: Option<&str>) -> Option<String> {
     let lines: Vec<&str> = body?
         .split('\n')
@@ -45,7 +41,6 @@ pub fn normalized_verdict_line(body: Option<&str>) -> Option<String> {
     Some(js_trim(&collapsed).to_lowercase())
 }
 
-/// Whether the body's verdict line is `Verdict: request changes` (or `changes requested`).
 pub fn requests_changes_verdict(body: Option<&str>) -> bool {
     let Some(normalized) = normalized_verdict_line(body) else {
         return false;

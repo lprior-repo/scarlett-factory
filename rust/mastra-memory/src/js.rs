@@ -1,20 +1,13 @@
-//! JavaScript value semantics the original sources rely on: `String.prototype.trim`,
-//! `Number(string)`, truthiness, and UTF-16 string length.
 use serde_json::Value;
 
-/// `String.prototype.trim`: WhiteSpace and LineTerminator, including U+FEFF and
-/// excluding U+0085, which Rust's `char::is_whitespace` would also strip.
 pub fn trim(text: &str) -> &str {
     text.trim_matches(|ch: char| ch != '\u{85}' && (ch.is_whitespace() || ch == '\u{feff}'))
 }
 
-/// JavaScript `length` of a string, counted in UTF-16 code units.
 pub fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// ECMAScript `\s`: WhiteSpace plus LineTerminator. Rust's `char::is_whitespace` differs (it has
-/// U+0085 and lacks U+FEFF), so it cannot be used here.
 pub fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -29,7 +22,6 @@ pub fn is_js_space(c: char) -> bool {
     )
 }
 
-/// JavaScript truthiness of a JSON-shaped value. `undefined` is `None`.
 pub fn truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
@@ -40,7 +32,6 @@ pub fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// JavaScript `Number(text)` for a string argument; `NaN` where JavaScript yields `NaN`.
 pub fn to_number(text: &str) -> f64 {
     let text = trim(text);
     if text.is_empty() {
@@ -83,8 +74,6 @@ fn parse_radix(digits: &str, radix: u32) -> f64 {
         .unwrap_or(f64::NAN)
 }
 
-/// `StrDecimalLiteral` without `Infinity`: optional sign, digits with an optional
-/// fraction (at least one mantissa digit), optional exponent.
 fn is_decimal_literal(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0;

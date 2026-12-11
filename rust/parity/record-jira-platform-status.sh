@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Record Scarlett's Jira status behavior in Mastra Platform mode against synthetic loopback Connect responses only.
-# Starts its own disposable PostgreSQL cluster; run it in a loopback-only network namespace (run-all-replays.sh or netns-run.sh).
 set -euo pipefail
 
 if (($# != 3)); then
@@ -28,7 +26,6 @@ original_config="$lab/src/mastra/index.ts"
 factory_js="$lab/node_modules/@mastra/factory/dist/factory.js"
 connect_client="$lab/node_modules/@mastra/connect/dist/index.js"
 [[ -f $original_config ]] || { echo "Missing original Scarlett config: $original_config" >&2; exit 2; }
-# Scarlett signs requests from this loopback-only server in as its one local admin.
 grep -Fq 'auth: new LocalFactoryAuth()' "$original_config" || {
   echo 'Refusing: original source no longer configures Scarlett LocalFactoryAuth.' >&2; exit 2;
 }
@@ -57,7 +54,6 @@ done
 [[ -x $recorder && -x $fixture ]] || { echo 'Recorder and fixture must be executable.' >&2; exit 2; }
 
 script_dir=$(dirname -- "${BASH_SOURCE[0]}")
-# shellcheck source=jira-platform-status-postgres.sh
 source "$script_dir/jira-platform-status-postgres.sh"
 fixture_pid=
 stop_processes() {
@@ -97,8 +93,6 @@ curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:44208/health >/dev/null ||
   echo 'Jira platform Connect fixture did not become ready.' >&2; exit 1;
 }
 
-# Each profile selects one project-connection response; each gets a fresh original because
-# the Connect base URL and project id are read at startup.
 profiles=(empty active mixed not-connected unauthorized upstream-failure malformed-json no-project-id)
 for profile in "${profiles[@]}"; do
   name="jira-status-platform-$profile"
@@ -126,7 +120,6 @@ for profile in "${profiles[@]}"; do
     echo "Recorder did not preserve the single original response for $name." >&2
     exit 1
   }
-  # Every Connect call the original made must carry the synthetic bearer; no other calls are allowed.
   tail -n "+$((start_line + 1))" "$fixture_log" |
     jq -se --arg profile "$fixture_profile" \
       'length >= 1 and all(.[]; .profile == $profile and .bearer_present == true)' >/dev/null || {

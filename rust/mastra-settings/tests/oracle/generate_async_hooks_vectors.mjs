@@ -1,8 +1,3 @@
-// Records `node:async_hooks` behavior from Node 24.14.0 for `node_async_hooks_oracle.rs`. Each case is an ES
-// module that leaves its observations in `globalThis.__result`; this script runs it under real Node and stores
-// the JSON that Node prints. Cases cover synchronous behavior only: context propagation across `await` needs
-// promise hooks, which the native runtime does not provide. Usage (Node 24.14.0):
-//   node generate_async_hooks_vectors.mjs > ../fixtures/node_async_hooks/vectors.jsonl
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";

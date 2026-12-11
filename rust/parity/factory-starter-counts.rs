@@ -1,5 +1,3 @@
-//! Pure port of `routes/work-item-starters.js` over normalized wire cards.
-
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -42,8 +40,6 @@ const GITHUB_TYPE_LABELS: [&str; 9] = [
     "wontfix",
 ];
 
-/// Counts the cards each starter would act on. Unsupported card fields or unavailable ICU data
-/// return `None`, allowing the route to delegate rather than guess.
 pub(super) fn count(
     board: Board<'_>,
     cards: &[Value],

@@ -1,6 +1,3 @@
-//! Parity with `session/environment-state-processor.js`: the recorded state's snapshot
-//! text, attributes, and cache key, against the original's output for the same calls.
-
 mod common;
 
 use common::{TestResult, array, fixture, str_of};
@@ -12,7 +9,6 @@ use serde_json::Value;
 
 const SESSION: &str = "sess-state";
 
-/// One snapshot as `compute_signal` reports it: key, text, workdir, repository count.
 type Signal = (String, String, String, usize);
 
 fn repo(
@@ -51,7 +47,6 @@ fn signal(registry: &SessionEnvironments, untrusted: bool) -> Option<Signal> {
     })
 }
 
-/// Compare one snapshot against the original's `cases[]` entry for `label`.
 fn assert_case(cases: &[Value], label: &str, actual: Option<Signal>) -> TestResult {
     let expected = cases
         .iter()

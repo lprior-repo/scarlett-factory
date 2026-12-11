@@ -1,11 +1,3 @@
-//! `qa-check`: mesh/asset QA (z-fighting, detached parts, normals, topology, transforms, UVs, weights,
-//! materials). Blender measures each object and reports raw facts (topology counts, UV stats,
-//! coplanar and back-to-back triangle pairs, floating and enclosed islands). Rust judges them:
-//! the per-profile severity table, tri limits, ground height and the error/warning lists.
-//!
-//! Residual: the measurement body (`BODY`) is Blender-side Python, because bmesh, BVH trees and
-//! the evaluated depsgraph exist only in `bpy`. It is not a native port.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Map, Value, json};
@@ -19,12 +11,10 @@ use crate::runner::run_program;
 
 pub const PROFILES: [&str; 4] = ["game", "render", "print", "roblox"];
 
-/// Check keys in `PROFILE_SEVERITY` column order.
 pub const KEYS: [&str; 13] = [
     "zf", "fl", "inv", "inc", "nm", "bd", "dg", "dup", "ng", "sc", "uv", "wt", "mt",
 ];
 
-/// Per profile, one char per `KEYS` entry: `e` error, `w` warning, `-` not checked.
 pub fn profile_row(profile: &str) -> Option<&'static str> {
     Some(match profile {
         "game" => "eeeew-ewweeee",
@@ -35,32 +25,24 @@ pub fn profile_row(profile: &str) -> Option<&'static str> {
     })
 }
 
-/// Triangle budget per profile (error when exceeded).
 pub fn tri_limit(profile: &str) -> Option<u64> {
     (profile == "roblox").then_some(20000)
 }
 
 #[derive(Debug, Clone, Args)]
 pub struct QaArgs {
-    /// Objects of ONE asset (checked together: islands far from all others count as floating).
     #[arg(long, num_args = 1..)]
     pub objects: Vec<String>,
-    /// Severity profile.
     #[arg(long, default_value = "game", value_parser = PROFILES)]
     pub profile: String,
-    /// Z-fight plane distance (m).
     #[arg(long, default_value_t = 0.001)]
     pub eps: f64,
-    /// Contact tolerance for detached parts (m).
     #[arg(long, default_value_t = 0.002)]
     pub tol: f64,
-    /// Ignore modifiers (check the base mesh).
     #[arg(long)]
     pub no_modifiers: bool,
-    /// Skip the z-fighting and floating checks above this many triangles.
     #[arg(long, default_value_t = 300000)]
     pub max_tris: u64,
-    /// Skip UV checks.
     #[arg(long = "no-uv", action = clap::ArgAction::SetFalse, default_value_t = true)]
     pub uv: bool,
 }
@@ -88,7 +70,6 @@ impl QaArgs {
     }
 }
 
-/// Error and warning lists being built, with the profile's severity applied to each keyed flag.
 #[derive(Default)]
 pub struct Judge {
     row: &'static str,
@@ -104,7 +85,6 @@ impl Judge {
         }
     }
 
-    /// Route a keyed finding by the profile: errors, warnings, or dropped when the check is off.
     pub fn flag(&mut self, key: &str, msg: String) {
         let Some(i) = KEYS.iter().position(|k| *k == key) else {
             return;
@@ -117,7 +97,6 @@ impl Judge {
     }
 }
 
-/// Judge one object's measured metrics in the order the checks are reported.
 pub fn judge_object(j: &mut Judge, name: &str, m: &Value, profile: &str, uv: bool) {
     let s_raw: Vec<f64> = m["scale_raw"]
         .as_array()
@@ -255,7 +234,6 @@ fn judge_uv(j: &mut Judge, name: &str, m: &Value, profile: &str) {
     }
 }
 
-/// Python-style list of floats (`[1.0, 2.0]`) for report text.
 pub fn py_list_f64(v: &Value) -> String {
     let items: Vec<String> = v
         .as_array()
@@ -266,8 +244,6 @@ pub fn py_list_f64(v: &Value) -> String {
     format!("[{}]", items.join(", "))
 }
 
-/// CPython `repr(float)`: shortest round-trip digits; scientific outside `1e-4 <= |x| < 1e16`
-/// with a signed, at-least-two-digit exponent (`1e-05`, `1e+16`).
 fn py_float(x: f64) -> String {
     if x.is_nan() {
         return "nan".into();
@@ -285,7 +261,6 @@ fn py_float(x: f64) -> String {
     format!("{mantissa}e{sign}{:02}", exp.abs())
 }
 
-/// Z-fight and back-to-back pairs grouped by where they occur, most frequent first (top 20).
 pub fn describe_pairs(labels: &[String]) -> Vec<(String, u64)> {
     let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
     for l in labels {
@@ -300,7 +275,6 @@ pub fn describe_pairs(labels: &[String]) -> Vec<(String, u64)> {
     out
 }
 
-/// Assemble the report from Blender's facts. `facts` is the body's JSON output.
 pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
     let profile = args.profile.as_str();
     let mut j = Judge::new(profile);
@@ -375,7 +349,6 @@ pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
         .map(|(w, n)| json!({"where": w, "tri_pairs": n}))
         .collect();
     let pass = j.errors.is_empty();
-    // Judge-only intermediates stay out of the report, matching the original schema.
     let report_objects: Map<String, Value> = objects
         .iter()
         .map(|(name, m)| {
@@ -420,7 +393,6 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &QaArgs) ->
     Ok(assemble(&facts, args))
 }
 
-/// Blender-side measurement. Emits raw facts only; severities and messages are judged in Rust.
 const BODY: &str = r##"
 import math
 import os

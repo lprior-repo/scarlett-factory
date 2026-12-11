@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record the shipped local project-delete route and replay each scenario against a native candidate.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -67,7 +66,6 @@ sql() {
     psql "$DATABASE_URL" -XAtq -F $'\t' -v ON_ERROR_STOP=1 "$@"
 }
 
-# Every original/candidate scenario starts from the same fixed fixture, including mutations.
 reset_fixture() {
     bash "$source_dir/project-delete-reset.sh" "$1"
 }
@@ -210,12 +208,8 @@ run_scenario() {
     diff -u "$case_root/original.tsv" "$case_root/candidate.tsv"
 }
 
-# Sessions of the linked project are retired natively before its connection is removed; the
-# with-sessions scenarios below cover that path, including a late project failure after it.
 run_scenario refusals refusals project-delete-invalid-id project-delete-missing-id project-delete-foreign-owner
 
-# A recorder probes each input twice for noise. A successful delete can only
-# happen once per fixture, so compare the stateful sequence directly instead.
 project_http() {
     local method=$1 project=$2 expected_status=$3 expected_body=$4 output=$5 status
     status=$(curl --silent --show-error --max-time 10 --output "$output" --write-out '%{http_code}' \

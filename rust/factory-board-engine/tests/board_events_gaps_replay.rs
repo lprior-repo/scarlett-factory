@@ -1,7 +1,3 @@
-//! Replays two board-event gaps captured from the original (node 20): an explicit `null`
-//! `pullRequest` on an update event counts as present, and a pull request source's external id is
-//! rendered as a JavaScript template literal renders any JSON value.
-
 use std::error::Error;
 
 use factory_board_engine::board_events::{

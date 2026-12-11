@@ -1,13 +1,3 @@
-// Captures `ReflectorRunner.call` (the escalating compression ladder, src-CHDmfrJu.js 36784-36950) from the
-// pinned @mastra/memory dist as JSON for `tests/om_reflector_ladder_replay.rs`.
-//
-// The real `call` runs unchanged. Only the agent is replaced: `createAgent` returns a scripted fake whose
-// `stream(prompt)` records the prompt it was given and replays the next scripted reply. Every prompt the
-// original sends is therefore captured byte-for-byte, along with the level it was built for.
-// Streaming markers are not exercised (`streamContext` is undefined), matching the Rust port's scope.
-// generateAnchorId (30989) is random in the original, so crypto.getRandomValues is frozen as in
-// gen_om_reflector_output.mjs. The pinned dist is never written to.
-// Usage: node gen_om_reflector_ladder.mjs <path-to-@mastra/memory/dist> <out-file>
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";

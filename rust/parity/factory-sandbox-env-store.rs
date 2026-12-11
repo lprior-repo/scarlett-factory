@@ -1,5 +1,3 @@
-//! Scoped writes to the installed Factory sandbox-env and revision tables.
-
 use axum::http::HeaderMap;
 use serde_json::{Map, json};
 use sqlx::{PgPool, PgTransaction};
@@ -24,7 +22,6 @@ pub(super) enum Outcome {
     MissingProject,
 }
 
-/// The Factory route resolves the caller before constructing this write scope.
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub(super) org: &'a str,
@@ -40,8 +37,6 @@ pub(super) async fn apply(
     headers: &HeaderMap,
 ) -> Result<Outcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    // Serialize writes even when a name has no row to lock. Readers never see a
-    // new revision without its variables; a canceled or failed transaction rolls back both.
     let project: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid FOR UPDATE",
     )
@@ -98,8 +93,6 @@ pub(super) async fn apply(
         bump(&mut tx, scope, build).await?;
     }
     tx.commit().await?;
-    // The source awaits the durable audit attempt but never fails a saved mutation
-    // on audit errors. Scarlett's configured local sandbox has no build callback.
     if audit(pool, scope, action, applies, headers).await.is_err() {
         eprintln!("Native sandbox environment audit failed for {action}");
     }

@@ -1,5 +1,3 @@
-//! Request validation shared by project creation and settings edits.
-
 use serde_json::Value;
 
 use super::factory_js_text::is_whitespace as js_space;
@@ -88,7 +86,6 @@ impl ProjectPatch {
             _ => return None,
         };
 
-        // These discontinued switches are validated for old clients but only touch updated_at.
         let mut legacy = false;
         for field in [
             "autoRunEnabled",

@@ -1,12 +1,6 @@
-//! The `has*Characteristics` checks of `TypeDetector`: whether a message's `parts` or `content`
-//! carry a shape only one SDK version produces.
-
 use super::{Detect, TypeDetector, has, has_key, part_type, truthy};
 use serde_json::{Map, Value};
 
-/// `for (const part of parts)` after the dist's `!parts` guard. Falsy `parts` means no loop. An
-/// array iterates. Any other truthy value throws when iterated; a non-empty string yields
-/// characters, and the first one fails `check_part`.
 fn parts_of(parts: Option<&Value>) -> Detect<Option<&Vec<Value>>> {
     if !truthy(parts) {
         return Ok(None);
@@ -17,7 +11,6 @@ fn parts_of(parts: Option<&Value>) -> Detect<Option<&Vec<Value>>> {
     }
 }
 
-/// A part the dist's loops cannot test. `null` and primitives throw on the first `in` test.
 fn check_part(part: &Value) -> Detect<()> {
     match part {
         Value::Object(_) | Value::Array(_) => Ok(()),
@@ -26,7 +19,6 @@ fn check_part(part: &Value) -> Detect<()> {
 }
 
 impl TypeDetector {
-    /// `hasAIV6UIMessageCharacteristics`: a v6-only part type, tool state, or field.
     pub fn has_aiv6_ui_message_characteristics(msg: &Map<String, Value>) -> Detect<bool> {
         let Some(parts) = parts_of(msg.get("parts"))? else {
             return Ok(false);
@@ -52,7 +44,6 @@ impl TypeDetector {
         Ok(false)
     }
 
-    /// `hasAIV5UIMessageCharacteristics`: v5 part types and field names that differ from v4.
     pub fn has_aiv5_ui_message_characteristics(msg: &Map<String, Value>) -> Detect<bool> {
         const V4_ONLY_FIELDS: [&str; 5] = [
             "toolInvocations",
@@ -96,7 +87,6 @@ impl TypeDetector {
         Ok(false)
     }
 
-    /// `hasAIV6CoreMessageCharacteristics`: a tool-approval part in `content`.
     pub fn has_aiv6_core_message_characteristics(msg: &Map<String, Value>) -> Detect<bool> {
         if msg.contains_key("parts") {
             return Ok(false);
@@ -112,8 +102,6 @@ impl TypeDetector {
         }))
     }
 
-    /// `hasAIV5CoreMessageCharacteristics`: v5 `output`/`input`/`mediaType` names in `content`.
-    /// Non-array `content` counts as v5; primitive parts are skipped.
     pub fn has_aiv5_core_message_characteristics(msg: &Map<String, Value>) -> Detect<bool> {
         if msg.contains_key("experimental_providerMetadata") {
             return Ok(false);

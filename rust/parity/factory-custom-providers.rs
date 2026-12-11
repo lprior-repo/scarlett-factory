@@ -1,5 +1,3 @@
-//! Scoped settings and connection checks for Scarlett's local Factory.
-
 use std::borrow::Cow;
 
 use axum::Extension;
@@ -31,8 +29,6 @@ use draft::{AuthScheme, Header, Refusal, Saved};
 
 const BODY_LIMIT: usize = 4_718_592;
 
-// The pinned registry in the disconnected, local v1 profile. Dynamic gateway
-// and original-controller modes are not served by the native write route.
 const BUILT_IN_PROVIDERS: &str = include_str!("models-dev-provider-ids.txt");
 
 fn reserved_id(id: &str) -> bool {
@@ -54,7 +50,6 @@ pub(super) fn hosted_on_platform() -> bool {
     std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
 }
 
-/// No Factory user exists for a non-loopback request, so the original's context lookup answers 401.
 pub(super) fn unauthorized(request: &Request) -> Response {
     native_json(
         StatusCode::UNAUTHORIZED,
@@ -158,7 +153,6 @@ pub(super) async fn remove(
     if !super::factory_request_gate::local_request(&request) {
         return unauthorized(&request);
     }
-    // Hono keeps a parameter that is not valid percent-encoded UTF-8 as its raw text.
     let id = match path {
         Ok(Path(id)) => id,
         Err(_) => request

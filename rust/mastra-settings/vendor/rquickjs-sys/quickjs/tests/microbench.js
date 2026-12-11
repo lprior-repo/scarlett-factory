@@ -96,7 +96,7 @@ function log_line() {
 
 var clocks_per_sec = 1000000;
 var max_iterations = 100;
-var clock_threshold = 2000;  /* favoring short measuring spans */
+var clock_threshold = 2000;
 var min_n_argument = 1;
 var get_clock = os.cputime ?? os.now;
 
@@ -139,7 +139,7 @@ function bench(f, text)
                     continue;
                 nb_its = f(n);
                 if (nb_its < 0)
-                    return; // test failure
+                    return;
                 t1 = get_clock() - t1;
                 if (ti > t1)
                     ti = t1;
@@ -154,14 +154,11 @@ function bench(f, text)
 
             n = n * [ 2, 2.5, 2 ][i % 3];
         }
-        // to use only the best timing from the last loop, uncomment below
-        //ti_n = ti / nb_its;
     }
-    /* nano seconds per iteration */
     log_one(text, n, ti_n * 1e9 / clocks_per_sec);
 }
 
-var global_res; /* to be sure the code is not optimized */
+var global_res;
 
 function empty_loop(n) {
     var j;
@@ -743,7 +740,6 @@ function regexp_utf16(n)
     return n * 10000;
 }
 
-/* incremental string contruction as local var */
 function string_build1(n)
 {
     var i, j, r;
@@ -756,7 +752,6 @@ function string_build1(n)
     return n * 100;
 }
 
-/* incremental string contruction as arg */
 function string_build2(n, r)
 {
     var i, j;
@@ -769,7 +764,6 @@ function string_build2(n, r)
     return n * 100;
 }
 
-/* incremental string contruction by prepending */
 function string_build3(n, r)
 {
     var i, j;
@@ -782,7 +776,6 @@ function string_build3(n, r)
     return n * 100;
 }
 
-/* incremental string contruction with multiple reference */
 function string_build4(n)
 {
     var i, j, r, s;
@@ -803,7 +796,7 @@ function string_slice1(n)
     s = "x".repeat(1<<16);
     for (i = 0; i < n; i++) {
         for (j = 0; j < 1000; j++)
-            s.slice(-1); // too short for JSStringSlice
+            s.slice(-1);
     }
     return n * 1000;
 }
@@ -833,8 +826,6 @@ function string_slice3(n)
 function string_concat(n, r)
 {
     var i, f, xs;
-    // generate a function on the fly; splatting the arguments with
-    // "x".concat(...xs) spends too much time inside the splat itself
     xs = "x".repeat(r).split("").map(_ => "'x'");
     f = new Function("", `'x'.concat(${ xs.join(",") })`);
     for (i = 0; i < n; i++)
@@ -860,8 +851,6 @@ function string_concat3(n)
 {
     return string_concat(n, 256);
 }
-
-/* sort bench */
 
 function sort_bench(text) {
     function random(arr, n, def) {
@@ -943,7 +932,6 @@ function sort_bench(text) {
     var save_total_score = total_score;
     var save_total_scale = total_scale;
 
-    // initialize default sorted array (n + 1 elements)
     def = new array_type(n + 1);
     if (array_type == Array) {
         for (i = 0; i <= n; i++) {
@@ -1176,8 +1164,6 @@ function main(argc, argv, g)
         regexp_utf16,
         string_build1,
         string_build2,
-        //string_build3,
-        //string_build4,
         string_concat0,
         string_concat1,
         string_concat2,
@@ -1200,7 +1186,6 @@ function main(argc, argv, g)
     var i, j, n, f, name, found;
 
     if (typeof BigInt == "function") {
-        /* BigInt test */
         test_list.push(bigint64_arith);
         test_list.push(bigint256_arith);
     }

@@ -1,8 +1,5 @@
-//! GitHub subscription identifiers and reviewer bot options from pinned Factory.
-
 use crate::js_whitespace;
 
-/// Builds the key without normalizing the installation, repository, or request identifiers.
 pub fn change_request_target_key(
     installation_id: &str,
     repository_id: &str,
@@ -13,7 +10,6 @@ pub fn change_request_target_key(
 
 const DEFAULT_AUTHORIZED_BOTS: [&str; 2] = ["coderabbitai[bot]", "devin-ai-integration[bot]"];
 
-/// Splits a deployment setting, preserving the case and order of nonblank entries.
 pub fn parse_authorized_bots_env(value: Option<&str>) -> Option<Vec<&str>> {
     let bots: Vec<_> = value?
         .split(',')
@@ -23,7 +19,6 @@ pub fn parse_authorized_bots_env(value: Option<&str>) -> Option<Vec<&str>> {
     (!bots.is_empty()).then_some(bots)
 }
 
-/// Returns the normalized union in insertion order, with built-in reviewer bots first.
 pub fn resolve_authorized_bots(extra: &[&str]) -> Vec<String> {
     let mut bots: Vec<_> = DEFAULT_AUTHORIZED_BOTS
         .into_iter()

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare database-only rejection and validation branches of user-session mutations.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -81,7 +80,6 @@ load_fixtures() {
 }
 load_delete_fixtures() {
   load_fixtures
-  # The board card holds a session reference that the original clears on delete.
   pg <<'SQL' >/dev/null
 UPDATE factory_board_items SET sessions = sessions || '{"review":{"sessionId":"parity-title-main","threadId":"parity-title-main"}}'::jsonb WHERE id = '72100000-0000-4000-8000-000000000001';
 INSERT INTO source_control_session_repositories (
@@ -101,8 +99,6 @@ SELECT to_jsonb(r) FROM factory_run_bindings r
 WHERE r.id BETWEEN '76600000-0000-4000-8000-000000000001' AND '76600000-0000-4000-8000-000000000004' ORDER BY r.id;
 SQL
 }
-# Owner-transfer effects, without per-run ids and clocks: the signal message's id and createdAt are
-# generated at transfer time by both the original and the candidate.
 transfer_state() {
   pg <<'SQL' | sed -E 's/"signal":\{"id":"[0-9a-f-]{36}"/"signal":{"id":"ID"/; s/"createdAt":"[^"]*"/"createdAt":"TS"/'
 SELECT 'session', s.session_id, s.user_id, s.visibility FROM source_control_sessions s
@@ -114,7 +110,6 @@ SELECT 'message', m.thread_id, m."resourceId", m.role, m.type, m.content FROM ma
 WHERE m.thread_id LIKE 'parity-title-transfer%' ORDER BY m.thread_id, m.content;
 SQL
 }
-# Every row that names the session, in any table, with clocks masked, so the DELETE effects are compared whole.
 mention_state() {
   local sql
   sql=$(pg <<'SQL'
@@ -197,8 +192,6 @@ jq -e --argjson count "$(wc -l <"$root/inputs.jsonl")" \
   '.passed == $count and .total == $count and .fallback.names == []' "$report" >/dev/null
 snapshot >"$root/native-after.tsv"
 cmp -- "$root/before.tsv" "$root/native-after.tsv"
-# Successful transfers: the original runs them for real, so record on fresh fixtures in their own
-# root (a second record replaces the saved cases of its root).
 load_fixtures
 troot=$(mktemp -d "$lab/session-transfer.XXXXXX")
 mkdir -p "$troot/home"
@@ -210,7 +203,6 @@ transfer_state >"$root/original-transfer-after.tsv"
 grep -Fxq "status = 200" "$thttp/owner-transfer-bare.toml"
 grep -Fxq "status = 200" "$thttp/owner-transfer.toml"
 jq -e '.session.userId == "local"' "$thttp/owner-transfer-bare.body" >/dev/null
-# The original audits each transfer and signals the threaded session (markOwnerChange).
 [[ $(grep -c '^audit|' "$root/original-transfer-after.tsv") == 2 ]]
 grep -q '^message|parity-title-transfer|' "$root/original-transfer-after.tsv"
 load_fixtures
@@ -223,11 +215,7 @@ transfer_state >"$root/native-transfer-after.tsv"
 [[ $bare_status == 200 ]]
 cmp -- <(normalize_session <"$thttp/owner-transfer.body") <(normalize_session <"$root/native-transfer.body")
 cmp -- <(normalize_session <"$thttp/owner-transfer-bare.body") <(normalize_session <"$root/native-transfer-bare.body")
-# Native end state is the original's after-state: both owner rows, both audits, and the threaded
-# session's signal message.
 sort "$root/native-transfer-after.tsv" | diff -u <(sort "$root/original-transfer-after.tsv") -
-# The recorder runs each case twice and a removed session cannot answer the second DELETE, so each
-# original DELETE is run directly here, against the same lab dev server the recorder uses.
 original_delete() {
   local name=$1
   shift
@@ -260,7 +248,6 @@ stop_native
 [[ $delete_status == 401 ]]
 cmp -- "$root/original-delete-main.body" "$root/native-delete-main.body"
 mention_state | cmp -- - "$root/delete-before.tsv"
-# A non-loopback Host is refused before the handler even when a bearer carries the state secret.
 load_delete_fixtures
 original_delete delete-bearer -H 'host: factory.example.com' -H "authorization: Bearer $FACTORY_STATE_SECRET"
 [[ $original_status == 401 ]]
@@ -273,8 +260,6 @@ stop_native
 [[ $delete_status == 401 ]]
 cmp -- "$root/original-delete-bearer.body" "$root/native-delete-bearer.body"
 mention_state | cmp -- - "$root/delete-before.tsv"
-# A local session with a sandbox id: the original destroys its cold sandbox by identity (a fresh
-# process holds no process or directory to stop or remove), then deletes the row and board reference.
 load_delete_fixtures
 set_sandbox_fixture
 mention_state >"$root/delete-sandbox-before.tsv"
@@ -295,9 +280,6 @@ stop_native
 [[ $delete_status == 200 ]]
 cmp -- "$root/original-delete-sandbox.body" "$root/native-delete-sandbox.body"
 mention_state | cmp -- - "$root/original-delete-sandbox-after.tsv"
-# Visibility changes move the session's threads: private moves its own and stamped threads to the
-# owner, org moves them to the project. The original runs them for real, so record on fresh fixtures
-# in their own root, then run the candidate on the same fixtures.
 load_thread_move_fixtures() {
   load_fixtures
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-thread-move-fixtures.sql"
@@ -339,8 +321,6 @@ grep -Fxq "status = 200" "$mhttp/thread-move-private.toml"
 grep -Fxq "status = 200" "$mhttp/thread-move-org.toml"
 jq -e '.session.visibility == "private"' "$mhttp/thread-move-private.body" >/dev/null
 jq -e '.session.visibility == "org"' "$mhttp/thread-move-org.body" >/dev/null
-# Original effects: stamped project threads go to the owner and stamped owner threads go to the
-# project; the peer-owned stamp and the unstamped decoys do not move.
 grep -Fq 'thread|parity-move-main|local|' "$root/original-thread-move-after.tsv"
 grep -Fq 'thread|parity-move-main-stamp|local|' "$root/original-thread-move-after.tsv"
 grep -Fq 'thread|parity-move-main-peer|peer-user|' "$root/original-thread-move-after.tsv"

@@ -1,5 +1,3 @@
-//! Local edits of ordinary stored boards and resets to the shipped Work definition.
-
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::rejection::PathRejection;
@@ -93,7 +91,6 @@ pub(super) async fn handle(
     let text = String::from_utf8_lossy(&bytes);
     let input = match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
         Ok(input) => input,
-        // BoardRoutes.#body catches every JSON parse error and returns this refusal (boards.js:47-55).
         Err(_) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -159,7 +156,6 @@ pub(super) async fn handle(
         }
         Err(error) => return internal(&error, headers),
     }
-    // The original responds with a fresh board detail (including project skills) after committing.
     match factory_board_reads::get(pool, LOCAL, &project, Some(&key)).await {
         Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, headers),
         Ok(BoardRead::BoardNotFound(body)) => native_json(StatusCode::NOT_FOUND, body, headers),
@@ -228,7 +224,6 @@ fn parse(input: Value, key: &str) -> PatchInput {
     }
     fields.insert("key".to_owned(), Value::String(key.to_owned()));
     let input = Value::Object(fields);
-    // An unported nested or semantic diagnostic must not be mistaken for a top-level issue.
     if has_phases && !valid_create_input(&input) {
         return PatchInput::Unsupported;
     }
@@ -348,8 +343,6 @@ async fn replace(
         ));
     }
     if takes_review_key {
-        // takeReviewKey runs after checkRevision in storage.replace (base.js:184-192): open cards
-        // refuse, then the retired Review placements are released (board-writes.js:240-242).
         let locked = open_review_cards(&mut tx, LOCAL, project).await?;
         if locked.open > 0 {
             return Ok(Replacement::Refuse(
@@ -420,7 +413,6 @@ async fn phases_in_use(
     if occupied.is_empty() {
         return Ok(None);
     }
-    // `Object.entries` sorts JS array-index keys ahead of other keys, in stored phase order.
     changed.sort_by_key(|key| phase_order_key(key));
     let mut phases = Map::new();
     let mut counts = Vec::new();

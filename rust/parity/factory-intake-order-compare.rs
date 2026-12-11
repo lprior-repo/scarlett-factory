@@ -26,7 +26,6 @@ pub enum RuleMember {
 
 #[derive(Debug, Clone)]
 pub struct RuleCondition {
-    // The original explanation spreads the condition, including key order, before adding actual.
     raw: Map<String, Value>,
     operator: RuleOperator,
 }
@@ -61,7 +60,6 @@ pub enum RuleOperator {
     GreaterThanOrEqual,
     LessThanOrEqual,
 }
-/// Normalized installed route; the caller owns route retrieval and API authorization.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArrivalRule {
@@ -81,7 +79,6 @@ pub struct ArrivalRule {
     pub target: ArrivalTarget,
 }
 
-/// The route target fields used by arrival placement, including existing-card-only moves.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArrivalTarget {
@@ -94,7 +91,6 @@ pub struct ArrivalTarget {
     pub move_to_board_key: Option<String>,
 }
 
-/// Ordered registry entry projected from board phase and pull-request-flow semantics.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArrivalBoard {
@@ -129,7 +125,6 @@ enum Placement<'a> {
     NotRouted,
 }
 
-/// Compare the old route-list fallback with the newest 200 precomputed card-fact maps.
 pub(super) fn compare(
     routes: &[ArrivalRule],
     order: &[String],
@@ -173,7 +168,6 @@ fn resolve_route_list<'a>(
         .map_or(Placement::NotRouted, |board| Placement::Board(&board.id))
 }
 
-/// An explicit route-list match, without the default board used for new arrivals.
 pub(super) fn match_route_list<'a>(
     routes: &'a [ArrivalRule],
     boards: &'a [ArrivalBoard],

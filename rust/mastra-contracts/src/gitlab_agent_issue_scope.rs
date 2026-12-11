@@ -1,49 +1,25 @@
-//! Pure matching and selection for repositories linked to a GitLab Factory project.
-//!
-//! The caller supplies already-parsed opaque-reference and locator fields together
-//! with rows already scoped to the owning organization and Factory project.
-
-/// Optional constraints carried by the parsed opaque issue reference.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IssueReferenceConstraints<'a> {
-    /// GitLab provider project ID (`repository.externalId`), never an internal row ID.
     pub project_id: Option<&'a str>,
-    /// Repository path/slug constraint.
     pub project_path: Option<&'a str>,
-    /// Connection installation's provider ID.
     pub connection_id: Option<&'a str>,
-    /// GitLab host constraint.
     pub host: Option<&'a str>,
 }
 
-/// Optional constraints carried by the parsed issue locator.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IssueLocatorConstraints<'a> {
-    /// Repository path/slug constraint.
     pub project_path: Option<&'a str>,
-    /// GitLab host constraint.
     pub host: Option<&'a str>,
 }
 
-/// One linked repository row from an already-authorized candidate set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedRepository<'a> {
-    /// Connection installation's provider ID.
     pub connection_id: &'a str,
-    /// Connection installation's provider metadata host.
     pub connection_host: Option<&'a str>,
-    /// Repository provider project ID (`repository.externalId`).
     pub project_id: &'a str,
-    /// Repository slug.
     pub project_path: &'a str,
 }
 
-/// Chooses a linked candidate satisfying every truthy reference and locator field.
-///
-/// The comparator supplies connection-ID ordering. To mirror the pinned JavaScript
-/// boundary, callers should use default-locale ICU collation equivalent to
-/// `String.prototype.localeCompare`; locale/ICU versions can affect the winner.
-/// The first candidate is retained when the comparator considers IDs equal.
 pub fn choose_linked_repository<'a>(
     reference: IssueReferenceConstraints<'_>,
     locator: Option<IssueLocatorConstraints<'_>>,

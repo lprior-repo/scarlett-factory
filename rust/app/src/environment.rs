@@ -1,13 +1,5 @@
-//! Source-control configuration mirroring `src/mastra/index.ts` `sourceControlIntegrations()`.
-//!
-//! Environment access goes through an injected lookup so the production path
-//! and the tests run the same function. `requiredEnv` errors carry the same
-//! message as the TypeScript helper, and the GitHub CLI fallback is injected too.
-
-/// GitHub authentication, mirroring `index.ts` lines 41-58.
 #[derive(Clone)]
 pub enum GithubAuth {
-    /// App mode: all five `GITHUB_APP_*` keys are required.
     App {
         app_id: String,
         private_key: String,
@@ -16,18 +8,15 @@ pub enum GithubAuth {
         slug: String,
         webhook_secret: Option<String>,
     },
-    /// Token mode: `GITHUB_ACCESS_TOKEN`, else the `gh auth token` CLI login.
     Token(String),
 }
 
-/// GitLab token type, mirroring `index.ts` line 78.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GitlabTokenType {
     Personal,
     Group,
 }
 
-/// GitLab authentication, mirroring `index.ts` lines 75-83.
 #[derive(Clone)]
 pub struct GitlabAuth {
     pub access_token: String,
@@ -36,7 +25,6 @@ pub struct GitlabAuth {
     pub webhook_secret: Option<String>,
 }
 
-/// Source-control configuration built once at startup.
 #[derive(Clone)]
 pub struct SourceControlConfig {
     pub github: Option<GithubAuth>,
@@ -51,31 +39,20 @@ const GITHUB_APP_KEYS: [&str; 5] = [
     "GITHUB_APP_SLUG",
 ];
 
-/// The `requiredEnv` error text from `index.ts` line 17.
 pub fn required_message(name: &str) -> String {
     format!("{name} is required. See .env.example.")
 }
 
-/// `process.env[name]?.trim()`, with blank values treated as unset.
 fn trimmed(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
     lookup(name)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
-/// `requiredEnv(name)`: a trimmed, non-blank value or the TypeScript error.
 fn required(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Result<String, String> {
     trimmed(lookup, name).ok_or_else(|| required_message(name))
 }
 
-/// Builds the source-control configuration from `lookup` (environment access)
-/// and `gh_auth_token` (the `gh auth token` fallback, run only in token mode
-/// without `GITHUB_ACCESS_TOKEN`).
-///
-/// - Any non-blank `GITHUB_APP_*` key selects App mode, where every key is required.
-/// - Otherwise token mode uses `GITHUB_ACCESS_TOKEN`, then the CLI. A CLI failure
-///   logs a warning without its output, since the output may contain the token.
-/// - `GITLAB_ACCESS_TOKEN` enables GitLab; only the exact value `group` selects group tokens.
 pub fn build_source_control_config(
     lookup: impl Fn(&str) -> Option<String>,
     gh_auth_token: impl FnOnce() -> Option<String>,
@@ -129,8 +106,6 @@ pub fn build_source_control_config(
     Ok(SourceControlConfig { github, gitlab })
 }
 
-/// Runs `gh auth token` for the token-mode fallback. `None` means the CLI could not
-/// run or exited unsuccessfully; its stderr is discarded because it could hold a token.
 pub fn gh_cli_auth_token() -> Option<String> {
     let output = std::process::Command::new("gh")
         .args(["auth", "token"])

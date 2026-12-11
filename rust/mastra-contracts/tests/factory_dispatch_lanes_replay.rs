@@ -1,6 +1,3 @@
-//! Replays lane classifications captured from the original `dispatcher.js` filter predicates
-//! (`parity/dispatch_lanes.json`) against `decision_lane`.
-
 use mastra_contracts::factory_dispatch_policy::{DecisionLane, DecisionProvenance, decision_lane};
 use serde_json::{Map, Value};
 use std::error::Error;

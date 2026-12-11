@@ -1,12 +1,3 @@
-// Golden vectors for the observe-side thread tagging and observation-group wrapping of
-// `ObservationStrategy` (@mastra/memory dist src-CHDmfrJu.js), taken from the dist itself.
-//
-// The requested declarations are extracted verbatim with acorn (the transitive closure of
-// top-level declarations they reference, including the ObservationStrategy class), evaluated, and
-// the prototype methods are called on a plain context object. Only the dependencies named in SHIM
-// are replaced: the xxhash singleton is the real xxhash-wasm package, and generateAnchorId returns
-// a fixed id so vectors are deterministic (the Rust port takes the id as a parameter).
-//   TZ=UTC node rust/mastra-om/tests/fixtures/dump-persist-thread-tag-vectors.mjs <dist src-CHDmfrJu.js>
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -27,7 +18,6 @@ for (const node of ast.body) {
 }
 
 const ROOTS = ["stripThreadTags", "wrapInObservationGroup", "ObservationStrategy"];
-// Not copied: supplied by the shim below.
 const STUBS = new Set(["hasherPromise", "generateAnchorId"]);
 
 function refs(node) {
@@ -68,8 +58,6 @@ const hasher = await xxhash();
 const f = factory(Promise.resolve(hasher));
 const S = f.ObservationStrategy.prototype;
 
-// Context object the prototype methods read: scope, retrieval, obscureThreadIds and the
-// replaceOrAppendThreadSection method (dist's own).
 function ctx(scope, { retrieval = false, obscureThreadIds = false } = {}) {
   const c = {
     scope,

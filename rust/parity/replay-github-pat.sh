@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the fifteen GitHub PAT recordings (GET/DELETE /web/github/pat) against the native candidate.
 set -euo pipefail
 
 if (($# != 2)); then
@@ -47,7 +46,6 @@ done
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/github-pat-replay.XXXXXX")
 mkdir -p -- "$work/home" "$work/tmp" "$work/bin"
-# This is the only PATH given to app replay: tools are whitelisted and Node is absent.
 for tool in curl psql sh; do
     tool_path=$(command -v "$tool")
     ln -s -- "$tool_path" "$work/bin/$tool"
@@ -82,7 +80,6 @@ for case_name in "${cases[@]}"; do
         printf 'Native replay mismatch or bridge fallback for %s.\n' "$name" >&2
         exit 1
     }
-    # Stored secret envelopes must never appear in a recorded HTTP response body.
     if grep -RFq -- 'factory-secret:v1' "$source/rust/app-cases/http"; then
         printf 'Stored secret envelope leaked into recorded response for %s.\n' "$name" >&2
         exit 1

@@ -83,7 +83,7 @@ typedef sig_t sighandler_t;
 extern char **environ;
 #endif
 
-#endif /* _WIN32 */
+#endif
 
 #include "cutils.h"
 #include "list.h"
@@ -91,7 +91,7 @@ extern char **environ;
 
 #if JS_HAVE_THREADS
 #include "quickjs-c-atomics.h"
-#define USE_WORKER // enable os.Worker
+#define USE_WORKER
 #endif
 
 #ifndef S_IFBLK
@@ -102,7 +102,7 @@ extern char **environ;
 #define S_IFIFO 0
 #endif
 
-#ifndef MAX_SAFE_INTEGER // already defined in amalgamation builds
+#ifndef MAX_SAFE_INTEGER
 #define MAX_SAFE_INTEGER (((int64_t) 1 << 53) - 1)
 #endif
 
@@ -114,9 +114,6 @@ extern char **environ;
 #endif
 #endif
 
-/* TODO:
-   - add socket calls
-*/
 
 typedef struct {
     struct list_head link;
@@ -151,7 +148,6 @@ typedef struct {
     struct list_head link;
     uint8_t *data;
     size_t data_len;
-    /* list of SharedArrayBuffers, necessary to free the message */
     uint8_t **sab_tab;
     size_t sab_tab_len;
 } JSWorkerMessage;
@@ -168,7 +164,7 @@ typedef struct JSWaker {
 typedef struct {
     int ref_count;
     js_mutex_t mutex;
-    struct list_head msg_queue; /* list of JSWorkerMessage.link */
+    struct list_head msg_queue;
     JSWaker waker;
 } JSWorkerMessagePipe;
 
@@ -178,23 +174,22 @@ typedef struct {
     JSValue on_message_func;
 } JSWorkerMessageHandler;
 
-#endif // USE_WORKER
+#endif
 
 typedef struct JSThreadState {
-    struct list_head os_rw_handlers; /* list of JSOSRWHandler.link */
-    struct list_head os_signal_handlers; /* list JSOSSignalHandler.link */
-    struct list_head os_timers; /* list of JSOSTimer.link */
-    struct list_head port_list; /* list of JSWorkerMessageHandler.link */
-    struct list_head rejected_promise_list; /* list of JSRejectedPromiseEntry.link */
-    int eval_script_recurse; /* only used in the main thread */
-    int64_t next_timer_id; /* for setTimeout / setInterval */
+    struct list_head os_rw_handlers;
+    struct list_head os_signal_handlers;
+    struct list_head os_timers;
+    struct list_head port_list;
+    struct list_head rejected_promise_list;
+    int eval_script_recurse;
+    int64_t next_timer_id;
     bool can_js_os_poll;
-    /* not used in the main thread */
 #ifdef USE_WORKER
     JSWorkerMessagePipe *recv_pipe, *send_pipe;
 #else
     void *recv_pipe;
-#endif // USE_WORKER
+#endif
     JSClassID std_file_class_id;
     JSClassID worker_class_id;
     JSInterruptHandler *prev_interrupt_handler;
@@ -221,19 +216,18 @@ static bool my_isdigit(int c)
 
 static JSThreadState *js_get_thread_state(JSRuntime *rt)
 {
-    return (JSThreadState *)js_std_cmd(/*GetOpaque*/0, rt);
+    return (JSThreadState *)js_std_cmd( 0, rt);
 }
 
 static void js_set_thread_state(JSRuntime *rt, JSThreadState *ts)
 {
-    js_std_cmd(/*SetOpaque*/1, rt, ts);
+    js_std_cmd( 1, rt, ts);
 }
 
-// Non-CL Clang on Windows does not define __GNUC__
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-nonliteral"
-#endif // __GNUC__ || __clang__
+#endif
 static JSValue js_printf_internal(JSContext *ctx,
                                   int argc, JSValueConst *argv, FILE *fp)
 {
@@ -269,9 +263,8 @@ static JSValue js_printf_internal(JSContext *ctx,
             if (fmt >= fmt_end)
                 break;
             q = fmtbuf;
-            *q++ = *fmt++;  /* copy '%' */
+            *q++ = *fmt++;
 
-            /* flags */
             for(;;) {
                 c = *fmt;
                 if (c == '0' || c == '#' || c == '+' || c == '-' || c == ' ' ||
@@ -284,7 +277,6 @@ static JSValue js_printf_internal(JSContext *ctx,
                     break;
                 }
             }
-            /* width */
             if (*fmt == '*') {
                 if (i >= argc)
                     goto missing;
@@ -319,13 +311,11 @@ static JSValue js_printf_internal(JSContext *ctx,
                 }
             }
 
-            /* we only support the "l" modifier for 64 bit numbers */
             mod = ' ';
             if (*fmt == 'l') {
                 mod = *fmt++;
             }
 
-            /* type */
             c = *fmt++;
             if (q >= fmtbuf + sizeof(fmtbuf) - 1)
                 goto invalid;
@@ -337,7 +327,6 @@ static JSValue js_printf_internal(JSContext *ctx,
                 if (i >= argc)
                     goto missing;
                 if (JS_IsString(argv[i])) {
-                    // TODO(chqrlie) need an API to wrap charCodeAt and codePointAt */
                     string_arg = JS_ToCString(ctx, argv[i++]);
                     if (!string_arg)
                         goto fail;
@@ -347,10 +336,8 @@ static JSValue js_printf_internal(JSContext *ctx,
                     if (JS_ToInt32(ctx, &int32_arg, argv[i++]))
                         goto fail;
                 }
-                // XXX: throw an exception?
                 if ((unsigned)int32_arg > 0x10FFFF)
                     int32_arg = 0xFFFD;
-                /* ignore conversion flags, width and precision */
                 len = utf8_encode(cbuf, int32_arg);
                 dbuf_put(&dbuf, cbuf, len);
                 break;
@@ -366,7 +353,6 @@ static JSValue js_printf_internal(JSContext *ctx,
                 if (JS_ToInt64Ext(ctx, &int64_arg, argv[i++]))
                     goto fail;
                 if (mod == 'l') {
-                    /* 64 bit number */
 #if defined(_WIN32)
                     if (q >= fmtbuf + sizeof(fmtbuf) - 3)
                         goto invalid;
@@ -392,7 +378,6 @@ static JSValue js_printf_internal(JSContext *ctx,
             case 's':
                 if (i >= argc)
                     goto missing;
-                /* XXX: handle strings containing null characters */
                 string_arg = JS_ToCString(ctx, argv[i++]);
                 if (!string_arg)
                     goto fail;
@@ -420,7 +405,6 @@ static JSValue js_printf_internal(JSContext *ctx,
                 break;
 
             default:
-                /* XXX: should support an extension mechanism */
             invalid:
                 JS_ThrowTypeError(ctx, "invalid conversion specifier in format string");
                 goto fail;
@@ -450,8 +434,8 @@ fail:
     return JS_EXCEPTION;
 }
 #if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop // ignored "-Wformat-nonliteral"
-#endif // __GNUC__ || __clang__
+#pragma GCC diagnostic pop
+#endif
 
 uint8_t *js_load_file(JSContext *ctx, size_t *pbuf_len, const char *filename)
 {
@@ -490,7 +474,6 @@ uint8_t *js_load_file(JSContext *ctx, size_t *pbuf_len, const char *filename)
     return buf;
 }
 
-/* load and evaluate a file */
 static JSValue js_loadScript(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
 {
@@ -530,15 +513,12 @@ static int get_bool_option(JSContext *ctx, bool *pbool,
     return 0;
 }
 
-// js_realloc_array_buffer to avoid a name conflict with
-// js_array_buffer_realloc from quickjs.c in the amalgamation build
 static void *js_realloc_array_buffer(JSRuntime *rt, void *opaque, void *ptr,
                                      size_t size)
 {
     return js_realloc_rt(rt, ptr, size);
 }
 
-/* load a file as a UTF-8 encoded string or Uint8Array */
 static JSValue js_std_loadFile(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
@@ -702,8 +682,6 @@ static JSModuleDef *js_module_loader_so(JSContext *ctx,
     char *filename;
 
     if (!strchr(module_name, '/')) {
-        /* must add a '/' so that the DLL is not searched in the
-           system library paths */
         filename = js_malloc(ctx, strlen(module_name) + 2 + 1);
         if (!filename)
             return NULL;
@@ -713,7 +691,6 @@ static JSModuleDef *js_module_loader_so(JSContext *ctx,
         filename = (char *)module_name;
     }
 
-    /* C module */
     hd = dlopen(filename, RTLD_NOW | RTLD_LOCAL);
     if (filename != module_name)
         js_free(ctx, filename);
@@ -741,7 +718,7 @@ static JSModuleDef *js_module_loader_so(JSContext *ctx,
     }
     return m;
 }
-#endif /* !_WIN32 */
+#endif
 
 int js_module_set_import_meta(JSContext *ctx, JSValueConst func_val,
                               bool use_realpath, bool is_main)
@@ -763,9 +740,6 @@ int js_module_set_import_meta(JSContext *ctx, JSValueConst func_val,
     if (!strchr(module_name, ':')) {
         strcpy(buf, "file://");
 #if !defined(_WIN32) && !defined(__wasi__)
-        /* realpath() cannot be used with modules compiled with qjsc
-           because the corresponding module source code is not
-           necessarily present */
         if (use_realpath) {
             char *res = realpath(module_name, buf + strlen(buf));
             if (!res) {
@@ -804,8 +778,6 @@ static int default_module_init(JSContext *ctx, JSModuleDef *m)
     return 0;
 }
 
-/* in order to conform with the specification, only the keys should be
-   tested and not the associated values. */
 int js_module_check_attributes(JSContext *ctx, void *opaque,
                                JSValueConst attributes)
 {
@@ -843,7 +815,6 @@ enum {
     JS_IMPORT_TYPE_BYTES,
 };
 
-/* return > 0 if the attributes indicate a JSON module, 0 otherwise, -1 on error */
 static int js_module_import_type(JSContext *ctx, JSValueConst attributes)
 {
     JSValue str;
@@ -871,7 +842,6 @@ static int js_module_import_type(JSContext *ctx, JSValueConst attributes)
     } else if (len == 5 && !memcmp(cstr, "bytes", len)) {
         res = JS_IMPORT_TYPE_BYTES;
     } else {
-        /* unknown type - throw error */
         JS_ThrowTypeError(ctx, "unsupported module type: '%s'", cstr);
         res = -1;
     }
@@ -892,8 +862,6 @@ JSModuleDef *js_module_load(JSContext *ctx, const char *module_name,
     type = js_module_import_type(ctx, attributes);
     if (type < 0)
         return NULL;
-    /* the .json suffix only selects the JSON type when no type attribute
-       was given, so that e.g. 'with { type: "text" }' is honored */
     if (type == JS_IMPORT_TYPE_JS)
         if (js__has_suffix(module_name, ".json"))
             type = JS_IMPORT_TYPE_JSON;
@@ -917,10 +885,10 @@ JSModuleDef *js_module_load(JSContext *ctx, const char *module_name,
     case JS_IMPORT_TYPE_BYTES:
         val = JS_NewUint8Array(ctx, (uint8_t *)buf, buf_len,
                                js_realloc_array_buffer, NULL,
-                               /*is_shared*/false);
+                                false);
         if (!JS_IsException(val)) {
             JSValue abuf = JS_GetTypedArrayBuffer(ctx, val, NULL, NULL, NULL);
-            JS_SetImmutableArrayBuffer(abuf, /*immutable*/true);
+            JS_SetImmutableArrayBuffer(abuf,  true);
             JS_FreeValue(ctx, abuf);
             buf = NULL;
         }
@@ -937,7 +905,6 @@ JSModuleDef *js_module_load(JSContext *ctx, const char *module_name,
             JS_FreeValue(ctx, val);
             return NULL;
         }
-        // the module is already referenced, so we must free it
         m = JS_VALUE_GET_PTR(val);
         JS_FreeValue(ctx, val);
     } else {
@@ -946,8 +913,6 @@ JSModuleDef *js_module_load(JSContext *ctx, const char *module_name,
             JS_FreeValue(ctx, val);
             return NULL;
         }
-        // only export the "default" symbol which will contain the string
-        // or JSON object
         JS_AddModuleExport(ctx, m, "default");
         JS_SetModulePrivateValue(ctx, m, val);
     }
@@ -1007,7 +972,7 @@ static void unsetenv(const char *name)
 {
     setenv(name, "", true);
 }
-#endif /* _WIN32 */
+#endif
 
 static JSValue js_std_setenv(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
@@ -1039,8 +1004,6 @@ static JSValue js_std_unsetenv(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* return an object containing the list of the available environment
-   variables. */
 static JSValue js_std_getenviron(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
@@ -1155,14 +1118,10 @@ static JSValue js_evalScript(JSContext *ctx, JSValueConst this_val,
             return JS_EXCEPTION;
     }
     if (!ts->recv_pipe && ++ts->eval_script_recurse == 1) {
-        /* install the interrupt handler */
         ts->prev_interrupt_handler =
-            (JSInterruptHandler *)js_std_cmd(/*GetInterruptHandler*/5, rt);
+            (JSInterruptHandler *)js_std_cmd( 5, rt);
         ts->prev_interrupt_opaque =
-            (void *)js_std_cmd(/*GetInterruptOpaque*/6, rt);
-        // FIXME(bnoordhuis) Questionable hack to make the REPL interruptible.
-        // Ideally qjs installs a signal handler + interrupt handler but then
-        // scripts can intercept it with os.signal(SIGINT).
+            (void *)js_std_cmd( 6, rt);
         JS_SetInterruptHandler(JS_GetRuntime(ctx), interrupt_handler, ts);
     }
     flags = compile_module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL;
@@ -1174,21 +1133,18 @@ static JSValue js_evalScript(JSContext *ctx, JSValueConst this_val,
         flags |= JS_EVAL_FLAG_ASYNC;
     if (eval_function) {
         obj = JS_DupValue(ctx, argv[0]);
-        ret = JS_EvalFunction(ctx, obj); // takes ownership of |obj|
+        ret = JS_EvalFunction(ctx, obj);
     } else {
         ret = JS_Eval(ctx, str, len, "<evalScript>", flags);
     }
     JS_FreeCString(ctx, str);
     if (!ts->recv_pipe && --ts->eval_script_recurse == 0) {
-        /* remove the interrupt handler */
         JS_SetInterruptHandler(JS_GetRuntime(ctx),
                                ts->prev_interrupt_handler,
                                ts->prev_interrupt_opaque);
         ts->prev_interrupt_handler = NULL;
         ts->prev_interrupt_opaque = NULL;
         os_pending_signals &= ~((uint64_t)1 << SIGINT);
-        /* convert the uncatchable "interrupted" error into a normal error
-           so that it can be caught by the REPL */
         if (JS_IsException(ret))
             JS_ResetUncatchableError(ctx);
     }
@@ -1347,7 +1303,7 @@ static JSValue js_std_popen(JSContext *ctx, JSValueConst this_val,
     JS_FreeCString(ctx, mode);
     return JS_EXCEPTION;
 }
-#endif // !defined(__wasi__)
+#endif
 
 static JSValue js_std_fdopen(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
@@ -1609,7 +1565,6 @@ static JSValue js_std_file_read_write(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt64(ctx, ret);
 }
 
-/* XXX: could use less memory and go faster */
 static JSValue js_std_file_getline(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
@@ -1626,7 +1581,6 @@ static JSValue js_std_file_getline(JSContext *ctx, JSValueConst this_val,
         c = fgetc(f);
         if (c == EOF) {
             if (dbuf.size == 0) {
-                /* EOF */
                 dbuf_free(&dbuf);
                 return JS_NULL;
             } else {
@@ -1645,7 +1599,6 @@ static JSValue js_std_file_getline(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
-/* XXX: could use less memory and go faster */
 static JSValue js_std_file_readAs(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv, int magic)
 {
@@ -1714,7 +1667,6 @@ static JSValue js_std_file_putByte(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, c);
 }
 
-/* urlGet */
 #if !defined(__wasi__)
 
 #define URL_GET_PROGRAM "curl -s -i --"
@@ -1795,13 +1747,10 @@ static JSValue js_std_urlGet(JSContext *ctx, JSValueConst this_val,
         unsigned char c = url[i];
         switch (c) {
         case '\'':
-            /* shell single quoted string does not support \' */
             dbuf_putstr(&cmd_buf, "'\\''");
             break;
         case '[': case ']': case '{': case '}': case '\\':
-            /* prevent interpretation by curl as range or set specification */
             dbuf_putc(&cmd_buf, '\\');
-            /* FALLTHROUGH */
         default:
             dbuf_putc(&cmd_buf, c);
             break;
@@ -1814,7 +1763,6 @@ static JSValue js_std_urlGet(JSContext *ctx, JSValueConst this_val,
         dbuf_free(&cmd_buf);
         return JS_EXCEPTION;
     }
-    //    printf("%s\n", (char *)cmd_buf.buf);
     f = popen((char *)cmd_buf.buf, "r");
     dbuf_free(&cmd_buf);
     if (!f) {
@@ -1828,7 +1776,6 @@ static JSValue js_std_urlGet(JSContext *ctx, JSValueConst this_val,
     if (!buf)
         goto fail;
 
-    /* get the HTTP status */
     if (http_get_header_line(f, buf, URL_GET_BUF_SIZE, NULL) < 0) {
         status = 0;
         goto bad_header;
@@ -1838,7 +1785,6 @@ static JSValue js_std_urlGet(JSContext *ctx, JSValueConst this_val,
         goto bad_header;
     }
 
-    /* wait until there is an empty line */
     for(;;) {
         if (http_get_header_line(f, buf, URL_GET_BUF_SIZE, header_buf) < 0) {
         bad_header:
@@ -1850,9 +1796,8 @@ static JSValue js_std_urlGet(JSContext *ctx, JSValueConst this_val,
     }
     if (dbuf_error(header_buf))
         goto fail;
-    header_buf->size -= 2; /* remove the trailing CRLF */
+    header_buf->size -= 2;
 
-    /* download the data */
     for(;;) {
         len = fread(buf, 1, URL_GET_BUF_SIZE, f);
         if (len == 0)
@@ -1909,7 +1854,7 @@ static JSValue js_std_urlGet(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, response);
     return JS_EXCEPTION;
 }
-#endif // !defined(__wasi__)
+#endif
 
 static JSClassDef js_std_file_class = {
     "FILE",
@@ -1917,7 +1862,6 @@ static JSClassDef js_std_file_class = {
 };
 
 static const JSCFunctionListEntry js_std_error_props[] = {
-    /* various errno values */
 #define DEF(x) JS_PROP_INT32_DEF(#x, x, JS_PROP_CONFIGURABLE )
     DEF(EINVAL),
     DEF(EIO),
@@ -1949,7 +1893,6 @@ static const JSCFunctionListEntry js_std_funcs[] = {
     JS_CFUNC_DEF("writeFile", 2, js_std_writeFile ),
     JS_CFUNC_DEF("strerror", 1, js_std_strerror ),
 
-    /* FILE I/O */
     JS_CFUNC_DEF("open", 2, js_std_open ),
 #if !defined(__wasi__)
     JS_CFUNC_DEF("popen", 2, js_std_popen ),
@@ -1984,7 +1927,6 @@ static const JSCFunctionListEntry js_std_file_proto_funcs[] = {
     JS_CFUNC_MAGIC_DEF("readAsString", 0, js_std_file_readAs, 1 ),
     JS_CFUNC_DEF("getByte", 0, js_std_file_getByte ),
     JS_CFUNC_DEF("putByte", 1, js_std_file_putByte ),
-    /* setvbuf, ...  */
 };
 
 static int js_std_init(JSContext *ctx, JSModuleDef *m)
@@ -1993,10 +1935,7 @@ static int js_std_init(JSContext *ctx, JSModuleDef *m)
     JSRuntime *rt = JS_GetRuntime(ctx);
     JSThreadState *ts = js_get_thread_state(rt);
 
-    /* FILE class */
-    /* the class ID is created once */
     JS_NewClassID(rt, &ts->std_file_class_id);
-    /* the class is created once per runtime */
     JS_NewClass(rt, ts->std_file_class_id, &js_std_file_class);
     proto = JS_NewObject(ctx);
     JS_SetPropertyFunctionList(ctx, proto, js_std_file_proto_funcs,
@@ -2024,8 +1963,6 @@ JSModuleDef *js_init_module_std(JSContext *ctx, const char *module_name)
     return m;
 }
 
-/**********************************************************/
-/* 'os' object */
 
 static JSValue js_os_open(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
@@ -2048,7 +1985,6 @@ static JSValue js_os_open(JSContext *ctx, JSValueConst this_val,
         mode = 0666;
     }
 #if defined(_WIN32)
-    /* force binary mode by default */
     if (!(flags & O_TEXT))
         flags |= O_BINARY;
 #endif
@@ -2149,7 +2085,6 @@ static JSValue js_os_ttyGetWinSize(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
-/* Windows 10 built-in VT100 emulation */
 #define __ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
 #define __ENABLE_VIRTUAL_TERMINAL_INPUT 0x0200
 
@@ -2165,7 +2100,7 @@ static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
     SetConsoleMode(handle, ENABLE_WINDOW_INPUT | __ENABLE_VIRTUAL_TERMINAL_INPUT);
     _setmode(fd, _O_BINARY);
     if (fd == 0) {
-        handle = (HANDLE)_get_osfhandle(1); /* corresponding output */
+        handle = (HANDLE)_get_osfhandle(1);
         SetConsoleMode(handle, ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT | __ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
     return JS_UNDEFINED;
@@ -2200,7 +2135,6 @@ static void term_exit(void)
     tcsetattr(0, TCSANOW, &oldtty);
 }
 
-/* XXX: should add a way to go back to normal mode */
 static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
@@ -2229,7 +2163,7 @@ static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-#endif /* !_WIN32 && !__wasi__ */
+#endif
 
 static JSValue js_os_remove(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
@@ -2325,7 +2259,6 @@ static JSValue js_os_setReadHandler(JSContext *ctx, JSValueConst this_val,
             rh->rw_func[magic] = JS_NULL;
             if (JS_IsNull(rh->rw_func[0]) &&
                 JS_IsNull(rh->rw_func[1])) {
-                /* remove the entry */
                 free_rw_handler(JS_GetRuntime(ctx), rh);
             }
         }
@@ -2394,7 +2327,6 @@ static JSValue js_os_signal(JSContext *ctx, JSValueConst this_val,
     if (sig_num >= 64)
         return JS_ThrowRangeError(ctx, "invalid signal number");
     func = argv[1];
-    /* func = null: SIG_DFL, func = undefined, SIG_IGN */
     if (JS_IsNull(func) || JS_IsUndefined(func)) {
         sh = find_sh(ts, sig_num);
         if (sh) {
@@ -2466,8 +2398,6 @@ static void free_timer(JSRuntime *rt, JSOSTimer *th)
     js_free_rt(rt, th);
 }
 
-// TODO(bnoordhuis) accept string as first arg and eval at timer expiry
-// TODO(bnoordhuis) retain argv[2..] as args for callback if argc > 2
 static JSValue js_os_setTimeout(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv, int magic)
 {
@@ -2528,7 +2458,6 @@ static JSValue js_os_clearTimeout(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* return a promise */
 static JSValue js_os_sleepAsync(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
@@ -2564,8 +2493,6 @@ static int call_handler(JSContext *ctx, JSValue func)
 {
     int r;
     JSValue ret, func1;
-    /* 'func' might be destroyed when calling itself (if it frees the
-       handler), so must take extra care */
     func1 = JS_DupValue(ctx, func);
     ret = JS_Call(ctx, func1, JS_UNDEFINED, 0, NULL);
     JS_FreeValue(ctx, func1);
@@ -2639,7 +2566,7 @@ static void js_waker_close(JSWaker *w)
     w->handle = INVALID_HANDLE_VALUE;
 }
 
-#else // !_WIN32
+#else
 
 static int js_waker_init(JSWaker *w)
 {
@@ -2687,11 +2614,10 @@ static void js_waker_close(JSWaker *w)
     w->write_fd = -1;
 }
 
-#endif // _WIN32
+#endif
 
 static void js_free_message(JSWorkerMessage *msg);
 
-/* return 1 if a message was handled, 0 if no message */
 static int handle_posted_message(JSRuntime *rt, JSContext *ctx,
                                  JSWorkerMessageHandler *port)
 {
@@ -2706,10 +2632,8 @@ static int handle_posted_message(JSRuntime *rt, JSContext *ctx,
         el = ps->msg_queue.next;
         msg = list_entry(el, JSWorkerMessage, link);
 
-        /* remove the message from the queue */
         list_del(&msg->link);
 
-        // drain read end of pipe
         if (list_empty(&ps->msg_queue))
             js_waker_clear(&ps->waker);
 
@@ -2729,8 +2653,6 @@ static int handle_posted_message(JSRuntime *rt, JSContext *ctx,
         }
         JS_DefinePropertyValueStr(ctx, obj, "data", data_obj, JS_PROP_C_W_E);
 
-        /* 'func' might be destroyed when calling itself (if it frees the
-           handler), so must take extra care */
         func = JS_DupValue(ctx, port->on_message_func);
         retval = JS_Call(ctx, func, JS_UNDEFINED, 1, (JSValueConst *)&obj);
         JS_FreeValue(ctx, obj);
@@ -2749,9 +2671,8 @@ static int handle_posted_message(JSRuntime *rt, JSContext *ctx,
     return ret;
 }
 
-#endif // USE_WORKER
+#endif
 
-/* flags for js_os_poll_internal */
 #define JS_OS_POLL_RUN_TIMERS  (1 << 0)
 #define JS_OS_POLL_WORKERS     (1 << 1)
 #define JS_OS_POLL_SIGNALS     (1 << 2)
@@ -2764,9 +2685,8 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
     int min_delay, count;
     JSOSRWHandler *rh;
     struct list_head *el;
-    HANDLE handles[MAXIMUM_WAIT_OBJECTS]; // 64
+    HANDLE handles[MAXIMUM_WAIT_OBJECTS];
 
-    /* XXX: handle signals if useful */
 
     min_delay = timeout_ms;
 
@@ -2774,17 +2694,17 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
         if (js_os_run_timers(rt, ctx, ts, &min_delay))
             return -1;
         if (min_delay == 0)
-            return 0; // expired timer
+            return 0;
         if (min_delay < 0)
             if (list_empty(&ts->os_rw_handlers) && list_empty(&ts->port_list))
-                return -1; /* no more events */
+                return -1;
     }
 
     count = 0;
     list_for_each(el, &ts->os_rw_handlers) {
         rh = list_entry(el, JSOSRWHandler, link);
         if (rh->fd == 0 && !JS_IsNull(rh->rw_func[0]))
-            handles[count++] = (HANDLE)_get_osfhandle(rh->fd); // stdin
+            handles[count++] = (HANDLE)_get_osfhandle(rh->fd);
         if (count == (int)countof(handles))
             break;
     }
@@ -2810,7 +2730,6 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
                 rh = list_entry(el, JSOSRWHandler, link);
                 if (rh->fd == 0 && !JS_IsNull(rh->rw_func[0])) {
                     return call_handler(ctx, rh->rw_func[0]);
-                    /* must stop because the list may have been modified */
                 }
             }
 
@@ -2843,12 +2762,11 @@ static int js_os_poll(JSContext *ctx)
 int js_std_poll_io(JSContext *ctx, int timeout_ms)
 {
     int ret = js_os_poll_internal(ctx, timeout_ms, 0);
-    /* map return codes: -1 on error stays -1, negative from handler becomes -2 */
     if (ret < -1)
         return -2;
     return ret;
 }
-#else // !defined(_WIN32)
+#else
 static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -2860,7 +2778,6 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
 
     min_delay = timeout_ms;
 
-    /* only check signals in the main thread */
     if ((flags & JS_OS_POLL_SIGNALS) &&
         !ts->recv_pipe &&
         unlikely(os_pending_signals != 0)) {
@@ -2881,10 +2798,10 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
         if (js_os_run_timers(rt, ctx, ts, &min_delay))
             return -1;
         if (min_delay == 0)
-            return 0; // expired timer
+            return 0;
         if (min_delay < 0)
             if (list_empty(&ts->os_rw_handlers) && list_empty(&ts->port_list))
-                return -1; /* no more events */
+                return -1;
     }
 
     nfds = 0;
@@ -2900,7 +2817,7 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
             nfds += !JS_IsNull(port->on_message_func);
         }
     }
-#endif // USE_WORKER
+#endif
 
     if (nfds == 0) {
         if (min_delay > 0) {
@@ -2941,11 +2858,8 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
             }
         }
     }
-#endif // USE_WORKER
+#endif
 
-    // FIXME(bnoordhuis) the loop below is quadratic in theory but
-    // linear-ish in practice because we bail out on the first hit,
-    // i.e., it's probably good enough for now
     ret = 0;
     nfds = poll(pfds, nfds, min_delay);
     if (nfds < 0) {
@@ -2960,12 +2874,10 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
             if (r & pfd->revents) {
                 ret = call_handler(ctx, rh->rw_func[0]);
                 goto done;
-                /* must stop because the list may have been modified */
             }
             if (w & pfd->revents) {
                 ret = call_handler(ctx, rh->rw_func[1]);
                 goto done;
-                /* must stop because the list may have been modified */
             }
         }
 #ifdef USE_WORKER
@@ -2981,7 +2893,7 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
                 }
             }
         }
-#endif // USE_WORKER
+#endif
     }
 done:
     if (pfds != pfds_local)
@@ -2998,12 +2910,11 @@ static int js_os_poll(JSContext *ctx)
 int js_std_poll_io(JSContext *ctx, int timeout_ms)
 {
     int ret = js_os_poll_internal(ctx, timeout_ms, 0);
-    /* map return codes: -1 on error stays -1, negative from handler becomes -2 */
     if (ret < -1)
         return -2;
     return ret;
 }
-#endif // defined(_WIN32)
+#endif
 
 static JSValue make_obj_error(JSContext *ctx,
                               JSValue obj,
@@ -3025,7 +2936,6 @@ static JSValue make_string_error(JSContext *ctx,
     return make_obj_error(ctx, JS_NewString(ctx, buf), err);
 }
 
-/* return [cwd, errorcode] */
 static JSValue js_os_getcwd(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
@@ -3080,7 +2990,6 @@ static JSValue js_os_mkdir(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, ret);
 }
 
-/* return [array, errorcode] */
 static JSValue js_os_readdir(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
 {
@@ -3206,7 +3115,7 @@ static JSValue js_os_mkdstemp(JSContext *ctx, JSValueConst this_val,
 }
 #undef PSZ
 #undef PAT
-#endif // !defined(_WIN32) && !defined(__wasi__)
+#endif
 
 #if !defined(_WIN32)
 static int64_t timespec_to_ms(const struct timespec *tv)
@@ -3215,7 +3124,6 @@ static int64_t timespec_to_ms(const struct timespec *tv)
 }
 #endif
 
-/* return [obj, errcode] */
 static JSValue js_os_stat(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv, int is_lstat)
 {
@@ -3348,7 +3256,6 @@ static JSValue js_os_utimes(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, ret);
 }
 
-/* sleep(delay_ms) */
 static JSValue js_os_sleep(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
@@ -3391,7 +3298,6 @@ static char *realpath(const char *path, char *buf)
 #endif
 
 #if !defined(__wasi__)
-/* return [path, errorcode] */
 static JSValue js_os_realpath(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
@@ -3435,7 +3341,6 @@ static JSValue js_os_symlink(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, err);
 }
 
-/* return [path, errorcode] */
 static JSValue js_os_readlink(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
@@ -3518,7 +3423,6 @@ static char **build_envp(JSContext *ctx, JSValue obj)
     goto done;
 }
 
-/* execvpe is not available on non GNU systems */
 static int my_execvpe(const char *filename, char **argv, char **envp)
 {
     char *path, *p, *p_next, *p1;
@@ -3548,7 +3452,6 @@ static int my_execvpe(const char *filename, char **argv, char **envp)
             p_next = p1 + 1;
             path_len = p1 - p;
         }
-        /* path too long */
         if ((path_len + 1 + filename_len + 1) > JS__PATH_MAX)
             continue;
         memcpy(buf, p, path_len);
@@ -3587,7 +3490,6 @@ static void js_os_exec_once_init(void)
 
 #endif
 
-/* exec(args[, options]) -> exitcode */
 static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
@@ -3611,7 +3513,6 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, val);
     if (ret)
         return JS_EXCEPTION;
-    /* arbitrary limit to avoid overflow */
     if (exec_argc < 1 || exec_argc > 65535) {
         return JS_ThrowTypeError(ctx, "invalid number of arguments");
     }
@@ -3633,7 +3534,6 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
     for(i = 0; i < 3; i++)
         std_fds[i] = i;
 
-    /* get the options, if any */
     if (argc >= 2) {
         options = argv[1];
 
@@ -3662,7 +3562,6 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
                 goto exception;
         }
 
-        /* stdin/stdout/stderr handles */
         for(i = 0; i < 3; i++) {
             val = JS_GetPropertyStr(ctx, options, std_name[i]);
             if (JS_IsException(val))
@@ -3743,8 +3642,6 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
     }
 
 #if !defined(EMSCRIPTEN) && !defined(__wasi__)
-    // should happen pre-fork because it calls dlsym()
-    // and that's not an async-signal-safe function
     js_once(&js_os_exec_once, js_os_exec_once_init);
 #endif
 
@@ -3754,8 +3651,6 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
         goto exception;
     }
     if (pid == 0) {
-        /* child */
-        /* remap the stdin/stdout/stderr handles if necessary */
         for(i = 0; i < 3; i++) {
             if (std_fds[i] != i) {
                 if (dup2(std_fds[i], i) < 0)
@@ -3796,7 +3691,6 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
             ret = execve(file, (char **)exec_argv, envp);
         _exit(127);
     }
-    /* parent */
     if (block_flag) {
         for(;;) {
             ret = waitpid(pid, &status, 0);
@@ -3835,14 +3729,12 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
     goto done;
 }
 
-/* getpid() -> pid */
 static JSValue js_os_getpid(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
     return JS_NewInt32(ctx, getpid());
 }
 
-/* waitpid(pid, block) -> [pid, status] */
 static JSValue js_os_waitpid(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv)
 {
@@ -3870,7 +3762,6 @@ static JSValue js_os_waitpid(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
-/* pipe() -> [read_fd, write_fd] or null if error */
 static JSValue js_os_pipe(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
@@ -3890,7 +3781,6 @@ static JSValue js_os_pipe(JSContext *ctx, JSValueConst this_val,
     return obj;
 }
 
-/* kill(pid, sig) */
 static JSValue js_os_kill(JSContext *ctx, JSValueConst this_val,
                           int argc, JSValueConst *argv)
 {
@@ -3904,7 +3794,6 @@ static JSValue js_os_kill(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, ret);
 }
 
-/* dup(fd) */
 static JSValue js_os_dup(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
@@ -3916,7 +3805,6 @@ static JSValue js_os_dup(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, ret);
 }
 
-/* dup2(fd) */
 static JSValue js_os_dup2(JSContext *ctx, JSValueConst this_val,
                          int argc, JSValueConst *argv)
 {
@@ -3930,11 +3818,10 @@ static JSValue js_os_dup2(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, ret);
 }
 
-#endif /* !_WIN32 */
+#endif
 
 #ifdef USE_WORKER
 
-/* Worker */
 
 typedef struct {
     JSWorkerMessagePipe *recv_pipe;
@@ -3943,8 +3830,8 @@ typedef struct {
 } JSWorkerData;
 
 typedef struct {
-    char *filename; /* module filename */
-    char *basename; /* module base name */
+    char *filename;
+    char *basename;
     JSWorkerMessagePipe *recv_pipe, *send_pipe;
 } WorkerFuncArgs;
 
@@ -3961,7 +3848,6 @@ static int atomic_add_int(int *ptr, int v)
     return atomic_fetch_add((_Atomic uint32_t*)ptr, v) + v;
 }
 
-/* shared array buffer allocator */
 static void *js_sab_alloc(void *opaque, size_t size)
 {
     JSSABHeader *sab;
@@ -4017,7 +3903,6 @@ static JSWorkerMessagePipe *js_dup_message_pipe(JSWorkerMessagePipe *ps)
 static void js_free_message(JSWorkerMessage *msg)
 {
     size_t i;
-    /* free the SAB */
     for(i = 0; i < msg->sab_tab_len; i++) {
         js_sab_free(NULL, msg->sab_tab[i]);
     }
@@ -4097,13 +3982,10 @@ static void worker_func(void *opaque)
 
     JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);
 
-    /* set the pipe to communicate with the parent */
     ts = js_get_thread_state(rt);
     ts->recv_pipe = args->recv_pipe;
     ts->send_pipe = args->send_pipe;
 
-    /* function pointer to avoid linking the whole JS_NewContext() if
-       not needed */
     new_context_func = js_worker_new_context_func;
     if (!new_context_func)
         new_context_func = JS_NewContext;
@@ -4142,7 +4024,6 @@ static JSValue js_worker_ctor_internal(JSContext *ctx, JSValueConst new_target,
     JSValue obj = JS_UNDEFINED, proto;
     JSWorkerData *s;
 
-    /* create the object */
     if (JS_IsUndefined(new_target)) {
         proto = JS_GetClassProto(ctx, ts->worker_class_id);
     } else {
@@ -4178,13 +4059,9 @@ static JSValue js_worker_ctor(JSContext *ctx, JSValueConst new_target,
     const char *filename = NULL, *basename;
     JSAtom basename_atom;
 
-    /* XXX: in order to avoid problems with resource liberation, we
-       don't support creating workers inside workers */
     if (!is_main_thread(rt))
         return JS_ThrowTypeError(ctx, "cannot create a worker inside a worker");
 
-    /* base name, assuming the calling function is a normal JS
-       function */
     basename_atom = JS_GetScriptOrModuleName(ctx, 1);
     if (basename_atom == JS_ATOM_NULL) {
         return JS_ThrowTypeError(ctx, "could not determine calling script or module name");
@@ -4194,7 +4071,6 @@ static JSValue js_worker_ctor(JSContext *ctx, JSValueConst new_target,
     if (!basename)
         goto fail;
 
-    /* module name */
     filename = JS_ToCString(ctx, argv[0]);
     if (!filename)
         goto fail;
@@ -4206,7 +4082,6 @@ static JSValue js_worker_ctor(JSContext *ctx, JSValueConst new_target,
     args->filename = strdup(filename);
     args->basename = strdup(basename);
 
-    /* ports */
     args->recv_pipe = js_new_message_pipe();
     if (!args->recv_pipe)
         goto oom_fail;
@@ -4270,7 +4145,6 @@ static JSValue js_worker_postMessage(JSContext *ctx, JSValueConst this_val,
     msg->data = NULL;
     msg->sab_tab = NULL;
 
-    /* must reallocate because the allocator may be different */
     msg->data = malloc(data_len);
     if (!msg->data)
         goto fail;
@@ -4288,14 +4162,12 @@ static JSValue js_worker_postMessage(JSContext *ctx, JSValueConst this_val,
     js_free(ctx, data);
     js_free(ctx, sab_tab.tab);
 
-    /* increment the SAB reference counts */
     for(i = 0; i < msg->sab_tab_len; i++) {
         js_sab_dup(NULL, msg->sab_tab[i]);
     }
 
     ps = worker->send_pipe;
     js_mutex_lock(&ps->mutex);
-    /* indicate that data is present */
     if (list_empty(&ps->msg_queue))
         js_waker_signal(&ps->waker);
     list_add_tail(&msg->link, &ps->msg_queue);
@@ -4369,7 +4241,7 @@ static const JSCFunctionListEntry js_worker_proto_funcs[] = {
     JS_CGETSET_DEF("onmessage", js_worker_get_onmessage, js_worker_set_onmessage ),
 };
 
-#endif /* USE_WORKER */
+#endif
 
 void js_std_set_worker_new_runtime_func(JSRuntime *(*func)(void))
 {
@@ -4462,7 +4334,6 @@ static const JSCFunctionListEntry js_os_funcs[] = {
     JS_CFUNC_DEF("now", 0, js_os_now ),
     JS_CFUNC_MAGIC_DEF("setTimeout", 2, js_os_setTimeout, 0 ),
     JS_CFUNC_MAGIC_DEF("setInterval", 2, js_os_setTimeout, 1 ),
-    // per spec: both functions can cancel timeouts and intervals
     JS_CFUNC_DEF("clearTimeout", 1, js_os_clearTimeout ),
     JS_CFUNC_DEF("clearInterval", 1, js_os_clearTimeout ),
     JS_CFUNC_DEF("sleepAsync", 1, js_os_sleepAsync ),
@@ -4475,7 +4346,6 @@ static const JSCFunctionListEntry js_os_funcs[] = {
     JS_CFUNC_MAGIC_DEF("mkdtemp", 0, js_os_mkdstemp, 'd' ),
     JS_CFUNC_MAGIC_DEF("mkstemp", 0, js_os_mkdstemp, 's' ),
 #endif
-    /* st_mode constants */
     OS_FLAG(S_IFMT),
     OS_FLAG(S_IFIFO),
     OS_FLAG(S_IFCHR),
@@ -4519,7 +4389,6 @@ static int js_os_init(JSContext *ctx, JSModuleDef *m)
 #ifdef USE_WORKER
     {
         JSValue proto, obj;
-        /* Worker class */
         JS_NewClassID(rt, &ts->worker_class_id);
         JS_NewClass(rt, ts->worker_class_id, &js_worker_class);
         proto = JS_NewObject(ctx);
@@ -4531,7 +4400,6 @@ static int js_os_init(JSContext *ctx, JSModuleDef *m)
 
         JS_SetClassProto(ctx, ts->worker_class_id, proto);
 
-        /* set 'Worker.parent' if necessary */
         if (ts->recv_pipe && ts->send_pipe) {
             JS_DefinePropertyValueStr(ctx, obj, "parent",
                                       js_worker_ctor_internal(ctx, JS_UNDEFINED, ts->recv_pipe, ts->send_pipe),
@@ -4540,7 +4408,7 @@ static int js_os_init(JSContext *ctx, JSModuleDef *m)
 
         JS_SetModuleExport(ctx, m, "Worker", obj);
     }
-#endif /* USE_WORKER */
+#endif
 
     return JS_SetModuleExportList(ctx, m, js_os_funcs, countof(js_os_funcs));
 }
@@ -4558,7 +4426,6 @@ JSModuleDef *js_init_module_os(JSContext *ctx, const char *module_name)
     return m;
 }
 
-/**********************************************************/
 
 static JSValue js_print(JSContext *ctx, JSValueConst this_val,
                         int argc, JSValueConst *argv)
@@ -4592,10 +4459,7 @@ static JSValue js_print(JSContext *ctx, JSValueConst this_val,
     }
     dbuf_putc(&b, '\n');
 #ifdef _WIN32
-    // use WriteConsoleA with CP_UTF8 for better Unicode handling vis-a-vis
-    // the mangling that happens when going through msvcrt's stdio layer,
-    // *except* when stdout is redirected to something that is not a console
-    handle = (HANDLE)_get_osfhandle(/*STDOUT_FILENO*/1); // don't CloseHandle
+    handle = (HANDLE)_get_osfhandle( 1);
     if (GetFileType(handle) != FILE_TYPE_CHAR)
         goto fallback;
     if (!GetConsoleMode(handle, &mode))
@@ -4613,7 +4477,7 @@ fallback:
 #endif
     fwrite(b.buf, 1, b.size, stdout);
     fflush(stdout);
-    goto done; // avoid unused label warning
+    goto done;
 done:
     dbuf_free(&b);
     return JS_UNDEFINED;
@@ -4624,7 +4488,6 @@ void js_std_add_helpers(JSContext *ctx, int argc, char **argv)
     JSValue global_obj, console, args;
     int i;
 
-    /* XXX: should these global definitions be enumerable? */
     global_obj = JS_GetGlobalObject(ctx);
 
     console = JS_NewObject(ctx);
@@ -4632,7 +4495,6 @@ void js_std_add_helpers(JSContext *ctx, int argc, char **argv)
                       JS_NewCFunction(ctx, js_print, "log", 1));
     JS_SetPropertyStr(ctx, global_obj, "console", console);
 
-    /* same methods as the mozilla JS shell */
     if (argc >= 0) {
         args = JS_NewArray(ctx);
         for(i = 0; i < argc; i++) {
@@ -4675,7 +4537,6 @@ void js_std_init_handlers(JSRuntime *rt)
     JS_AddRuntimeFinalizer(rt, js_std_finalize, ts);
 
 #ifdef USE_WORKER
-    /* set the SharedArrayBuffer memory handlers */
     {
         JSSharedArrayBufferFunctions sf;
         memset(&sf, 0, sizeof(sf));
@@ -4721,7 +4582,6 @@ void js_std_free_handlers(JSRuntime *rt)
     }
 
 #ifdef USE_WORKER
-    /* XXX: free port_list ? */
     js_free_message_pipe(ts->recv_pipe);
     js_free_message_pipe(ts->send_pipe);
 #endif
@@ -4755,7 +4615,7 @@ static void js_std_dump_error1(JSContext *ctx, JSValueConst exception_val)
         if (is_error) {
             val = JS_GetPropertyStr(ctx, current, "stack");
         } else if (depth == 0) {
-            js_std_cmd(/*ErrorBackTrace*/2, ctx, &val);
+            js_std_cmd( 2, ctx, &val);
         } else {
             val = JS_UNDEFINED;
         }
@@ -4809,11 +4669,9 @@ void js_std_promise_rejection_tracker(JSContext *ctx, JSValueConst promise,
     JSRejectedPromiseEntry *rp = find_rejected_promise(ctx, ts, promise);
 
     if (is_handled) {
-        /* the rejection is handled, so the entry can be removed if present */
         if (rp)
             free_rp(rt, rp);
     } else {
-        /* add a new entry if needed */
         if (!rp) {
             rp = js_malloc_rt(rt, sizeof(*rp));
             if (rp) {
@@ -4825,10 +4683,6 @@ void js_std_promise_rejection_tracker(JSContext *ctx, JSValueConst promise,
     }
 }
 
-/* check if there are pending promise rejections. It must be done
-   asynchrously in case a rejected promise is handled later. Currently
-   we do it once the application is about to sleep. It could be done
-   more often if needed. */
 static void js_std_promise_rejection_check(JSContext *ctx)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -4846,7 +4700,6 @@ static void js_std_promise_rejection_check(JSContext *ctx)
     }
 }
 
-/* main loop which calls the user JS callbacks */
 int js_std_loop(JSContext *ctx)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -4855,7 +4708,6 @@ int js_std_loop(JSContext *ctx)
     int err;
 
     for(;;) {
-        /* execute the pending jobs */
         for(;;) {
             err = JS_ExecutePendingJob(JS_GetRuntime(ctx), &ctx1);
             if (err <= 0) {
@@ -4881,35 +4733,29 @@ int js_std_loop_once(JSContext *ctx)
     JSContext *ctx1;
     int err, min_delay;
 
-    /* execute all pending jobs */
     for(;;) {
         err = JS_ExecutePendingJob(rt, &ctx1);
         if (err < 0)
-            return -2; /* error */
+            return -2;
         if (err == 0)
             break;
     }
 
-    /* run at most one expired timer */
     if (js_os_run_timers(rt, ctx, ts, &min_delay) < 0)
-        return -2; /* error in timer callback */
+        return -2;
 
-    /* check if more work is pending */
     if (JS_IsJobPending(rt))
-        return 0; /* more microtasks pending */
+        return 0;
 
     if (min_delay == 0)
-        return 0; /* timer ready to fire immediately */
+        return 0;
 
     if (min_delay > 0)
-        return min_delay; /* next timer delay in ms */
+        return min_delay;
 
-    return -1; /* idle, no pending work */
+    return -1;
 }
 
-/* Wait for a promise and execute pending jobs while waiting for
-   it. Return the promise result or JS_EXCEPTION in case of promise
-   rejection. */
 JSValue js_std_await(JSContext *ctx, JSValue obj)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -4939,7 +4785,6 @@ JSValue js_std_await(JSContext *ctx, JSValue obj)
             if (ts->can_js_os_poll)
                 js_os_poll(ctx);
         } else {
-            /* not a promise */
             ret = obj;
             break;
         }

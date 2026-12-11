@@ -1,6 +1,3 @@
-//! The `GitLabApiClient` endpoint methods. Each builds the same path, query and
-//! body as the original method and returns the parsed JSON (`None` = `undefined`).
-
 use serde_json::{Map, Value};
 
 use super::encode::{encode_uri_component, project_path};
@@ -91,11 +88,9 @@ pub struct MergeOptions<'s> {
 pub struct CreateDiscussion<'s> {
     pub body: &'s str,
     pub commit_id: Option<&'s str>,
-    /// GitLab position object, passed through unchanged.
     pub position: Option<Value>,
 }
 
-/// `{ key: value, ... }` with `None` fields dropped, as `JSON.stringify` drops `undefined`.
 fn object(fields: Vec<(&str, Option<Value>)>) -> Value {
     let mut map = Map::new();
     for (key, value) in fields {
@@ -156,7 +151,6 @@ impl GitLabApiClient<'_> {
         self.request("GET", "/api/v4/projects", &query, None)
     }
 
-    /// `listIssues`: each element goes through `normalizeIssue`.
     pub fn list_issues(
         &self,
         project_id: &str,
@@ -185,7 +179,6 @@ impl GitLabApiClient<'_> {
             .collect()
     }
 
-    /// `getIssue`: the first issue whose `iid` equals `issue_iid`, else a 404.
     pub fn get_issue(
         &self,
         project_id: &str,
@@ -610,7 +603,6 @@ impl GitLabApiClient<'_> {
         self.request("GET", &path, &[], None)
     }
 
-    /// `approveMergeRequest`: the body carries `sha` only when it is non-empty (JS truthiness).
     pub fn approve_merge_request(
         &self,
         project_id: &str,

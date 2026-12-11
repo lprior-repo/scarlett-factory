@@ -1,12 +1,9 @@
-//! State-journal retention analysis from the pinned Core workflow journal contract.
-
 use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
 use crate::workflow_journal::StateVersion;
 
-/// The journal entry kinds needed to decide which state entries remain live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkflowEntryKind {
@@ -18,7 +15,6 @@ pub enum WorkflowEntryKind {
     StateDraft,
 }
 
-/// Lightweight journal information required by state retention analysis.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEntryMetadata {
@@ -28,13 +24,6 @@ pub struct WorkflowEntryMetadata {
     pub on: Option<StateVersion>,
 }
 
-/// Find state journal sequences that no live version can read.
-///
-/// The latest version, `start_state_seq` (when set), and each referenced version are live.
-/// Draft references keep every existing draft in their chain; a missing link ends that chain.
-///
-/// Full states and patches older than the newest committed state/base at or before the oldest
-/// live committed version are removable. Step entries are never removable by this analysis.
 pub fn unused_state_entries(
     entries: &[WorkflowEntryMetadata],
     start_state_seq: Option<u64>,

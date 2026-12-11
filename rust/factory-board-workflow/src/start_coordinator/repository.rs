@@ -1,7 +1,3 @@
-//! Which repository a run works in: `session/work-item-repository.js`
-//! (`resolveRunRepositoryFromIntake`) and the environment-repository walk it
-//! falls back on (`session/environment-repositories.js`).
-
 use serde_json::Value;
 
 use super::js::{field, get, nullish, object, read, strict_eq, template, to_js_string, truthy};
@@ -10,7 +6,6 @@ use super::ports::{Failure, StartPorts, warn};
 const CONNECTION_NOT_FOUND: &str = "SourceControlConnectionNotFoundError";
 const UNNAMED_REPOSITORY_INSTRUCTION: &str = "This card names no repository.";
 
-/// A repository linked to the Factory (`listLinkedRepositories`).
 #[derive(Debug, Clone)]
 struct Linked {
     project_repository_id: Value,
@@ -19,12 +14,10 @@ struct Linked {
     in_environment: bool,
 }
 
-/// A repository a run was resolved to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
     pub project_repository_id: Value,
     pub slug: String,
-    /// Set when the card named no repository: the environment's repository slugs.
     pub unnamed: Option<Vec<String>>,
 }
 
@@ -41,7 +34,6 @@ enum Work {
     Ambiguous(Vec<String>),
 }
 
-/// Everything `resolveRunRepository` is called with.
 pub struct RepositoryArgs<'a> {
     pub ports: &'a dyn StartPorts,
     pub integration: Option<&'a Value>,
@@ -58,7 +50,6 @@ fn items(value: &Value, what: &str) -> Result<Vec<Value>, Failure> {
         .ok_or_else(|| Failure::type_error(format!("{what} is not iterable")))
 }
 
-/// `connections.filter(...)`'s array, or V8's error for anything else.
 fn filterable(value: &Value) -> Result<Vec<Value>, Failure> {
     items(value, "connections").map_err(|_| {
         Failure::type_error(
@@ -67,7 +58,6 @@ fn filterable(value: &Value) -> Result<Vec<Value>, Failure> {
     })
 }
 
-/// The connections of this integration; `connection.integrationId` is read on each.
 fn of_integration(
     connections: Vec<Value>,
     integration: Option<&Value>,
@@ -82,7 +72,6 @@ fn of_integration(
     Ok(kept)
 }
 
-/// The arguments of `connections.list`: an absent project id drops out.
 fn connection_args(args: &RepositoryArgs) -> Value {
     object(vec![
         ("orgId", args.org_id.cloned()),
@@ -103,7 +92,6 @@ fn list_connection(args: &RepositoryArgs, connection: &Value) -> Result<Vec<Link
         ]),
     )?;
     let links = items(&listed, "projectRepositories")?;
-    // Promise.all: every lookup is issued before the first failure surfaces.
     let fetched: Vec<Result<Value, Failure>> = links
         .iter()
         .map(|link| {
@@ -143,8 +131,6 @@ fn list_linked_repositories(args: &RepositoryArgs) -> Result<Vec<Linked>, Failur
     Ok(linked)
 }
 
-/// The one link among `matches` a run can use: the only one, else the only
-/// one in the environment.
 fn pick_link<'a>(matches: &[&'a Linked]) -> Option<&'a Linked> {
     if let [only] = matches {
         return Some(only);
@@ -210,9 +196,6 @@ fn item_path_follows(tail: &str) -> bool {
     rest.len() < digits.len() && (rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
-/// `repositoryNameFromUrl`: the repository path of an issue, pull request, or
-/// merge request URL, read by
-/// `^https?://[^/]+/(.+?)(?:/-)?/(?:issues|pull|merge_requests)/\d+(?:[/?#]|$)`.
 pub fn repository_name_from_url(url: &str) -> Option<String> {
     let rest = url
         .strip_prefix("https://")
@@ -313,8 +296,6 @@ fn resolve_work_item_repository(
     pick_only_repository(&linked)
 }
 
-/// `repositoryByLinearProject[linearProjectId]`: the own entry, else what an
-/// inherited `Object.prototype` member stringifies to (never a slug).
 fn mapped_repository(map: &Value, key: &str) -> (Value, bool) {
     if key.is_empty() {
         return (Value::Null, false);
@@ -470,9 +451,6 @@ fn bound_repository(
     }))
 }
 
-/// `resolveRunRepository`: where a run on the card is filed. A card that names
-/// none among several repositories stays in the repository the session is
-/// already bound to (the start coordinator always has one).
 fn resolve_run_repository(
     args: &RepositoryArgs,
     linear_repository_map: &Value,
@@ -486,7 +464,6 @@ fn resolve_run_repository(
     bound_repository(args, &candidates, &environment)
 }
 
-/// `resolveRunRepositoryFromIntake`.
 pub fn resolve_run_repository_from_intake(
     args: &RepositoryArgs,
     has_intake: bool,
@@ -506,7 +483,6 @@ pub fn resolve_run_repository_from_intake(
     resolve_run_repository(args, map)
 }
 
-/// `repositoryChosenByRun`: the run itself recorded `slug` as the card's repository.
 pub fn repository_chosen_by_run(item: &Value, slug: &str) -> bool {
     let metadata = get(item, "metadata");
     let choice = get(metadata, "repositoryChoice");
@@ -515,7 +491,6 @@ pub fn repository_chosen_by_run(item: &Value, slug: &str) -> bool {
         && get(choice, "slug").as_str() == Some(slug)
 }
 
-/// `runRepositoryInstruction`: the plugin instruction naming where the run works.
 pub fn run_repository_instruction(repository: &Resolved, own_slug: &str) -> String {
     if let Some(slugs) = &repository.unnamed {
         return format!(
@@ -537,13 +512,11 @@ pub fn run_repository_instruction(repository: &Resolved, own_slug: &str) -> Stri
     )
 }
 
-/// `isRunRepositoryInstruction`.
 pub fn is_run_repository_instruction(instruction: &str) -> bool {
     instruction.starts_with("Target repository: ")
         || instruction.starts_with(UNNAMED_REPOSITORY_INSTRUCTION)
 }
 
-/// `sessionRepositorySlug`: the slug of the repository a session is filed under.
 pub fn session_repository_slug(
     ports: &dyn StartPorts,
     org_id: Option<&Value>,

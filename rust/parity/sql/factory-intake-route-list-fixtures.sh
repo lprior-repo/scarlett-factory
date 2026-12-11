@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-intake-route-list-fixtures.sql. Usage: . sql/factory-intake-route-list-fixtures.sh; factory_intake_route_list_fixtures_sql | psql ...
 factory_intake_route_list_fixtures_sql() {
   cat <<'SQL'
 -- Apply after factory-intake-order-fixtures.sql in the isolated lab only.

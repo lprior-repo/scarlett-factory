@@ -1,13 +1,3 @@
-// Capture driver: runs the installed @mastra/core AgentController (Node 20) through
-// approval-gate and suspension scenarios and prints the op-level fixture JSON.
-//
-// Run (Node 20 from mise; MASTRA_LAB points at a node_modules holding @mastra/core):
-//   MASTRA_LAB=/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules \
-//     /home/lewis/.local/share/mise/installs/node/20.20.2/bin/node approval_capture.mjs \
-//     > ../fixtures/approval_controller.json
-// Real ids (thread, resource) are masked to <thread>/<resource>. The fake seams are the
-// suspended-run index (no storage module in the lab) and sendStreamResume (the spy that
-// records what the real resume path delivers).
 const LAB = process.env.MASTRA_LAB ?? "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules";
 const { AgentController } = await import(`${LAB}/@mastra/core/dist/agent-controller/index.js`);
 const { Agent } = await import(`${LAB}/@mastra/core/dist/agent/index.js`);
@@ -40,7 +30,6 @@ const SCENARIOS = [
   { name: "no-id-two-gates-stale", arm: [["call-1", "run-1"], ["call-2", "run-1"]], ops: [["ctrlRespond", { decision: "approve" }], ["list", {}]] },
 ];
 
-/** Keeps the scenario-visible fields of a claim result; the real thread id is masked away. */
 function projectClaim(out) {
   if (!out.accepted) return out;
   return { accepted: true, toolCallId: out.toolCallId, runId: out.address.runId };
@@ -93,8 +82,6 @@ async function runScenario(sc) {
       else if (op === "list") rec.out = s.approval.list().map((g) => ({ toolCallId: g.toolCallId, toolName: g.toolName, threadId: mask(g.threadId), runId: g.runId }));
       else if (op === "claim") rec.out = projectClaim(s.claimToolSuspension(args.toolCallId, args.runId));
       else if (op === "resume") {
-        // The resumed run cannot finish against the fake model; the call is bounded and the
-        // delivery the real resume path made is recorded from the sendStreamResume spy.
         await Promise.race([s.respondToToolSuspension(args), new Promise((r) => setTimeout(r, 300))]);
         rec.out = "returned";
       } else if (op === "hasSusp") rec.out = s.suspensions.has({ toolCallId: args.toolCallId, runId: args.runId, threadId, resourceId });
@@ -108,8 +95,6 @@ async function runScenario(sc) {
   return { name: sc.name, suspensions: sc.susp ?? [], ops, gates: resolutions, resumeCalls, errors };
 }
 
-/** Builds an isArmed filter with only the keys the scenario names (JS treats an
- *  explicit `undefined` key as a filter that matches no parked gate). */
 function filterOf(args, threadId) {
   const filter = { toolCallId: args.toolCallId };
   if (args.threadId !== undefined) filter.threadId = args.threadId;

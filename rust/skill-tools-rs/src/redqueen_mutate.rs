@@ -1,5 +1,3 @@
-//! Mutation testing: run cargo-mutants and record every uncaught mutant as a survivor.
-
 use std::fs;
 use std::path::Path;
 
@@ -14,7 +12,6 @@ use crate::redqueen_logic::{expand_dir, sh_quote, shell, truncate};
 
 const DIMENSION: &str = "mutation";
 
-/// Public API (lib.rs / mod.rs) mutants are always CRITICAL.
 pub fn mutant_severity(base: &str, file_path: &str) -> String {
     if file_path.ends_with("lib.rs") || file_path.ends_with("mod.rs") {
         "CRITICAL".to_owned()
@@ -30,7 +27,6 @@ struct Outcome {
     description: String,
 }
 
-/// cargo-mutants nests the mutant under `scenario.Mutant`; older/simplified files keep it at the top level.
 fn parse_outcome(outcome: &Value) -> Outcome {
     let mutant = outcome
         .get("scenario")

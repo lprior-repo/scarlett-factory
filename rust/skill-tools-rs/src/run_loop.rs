@@ -1,5 +1,3 @@
-//! Optimize a skill description against trigger evals (port of `run_loop.py`).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};

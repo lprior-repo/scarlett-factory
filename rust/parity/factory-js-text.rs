@@ -1,8 +1,5 @@
-//! Text boundaries shared by Factory's JavaScript-compatible query parsers.
-
 use indexmap::IndexMap;
 
-/// ECMAScript WhiteSpace and LineTerminator, not Unicode's White_Space property.
 pub(super) fn is_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -17,17 +14,12 @@ pub(super) fn is_whitespace(c: char) -> bool {
     )
 }
 
-/// `Number.MAX_SAFE_INTEGER`, the bound of zod's `z.coerce.number().int()`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// `z.coerce.number().int().min(1)` over the query value, with zod's issue messages.
-///
-/// Each issue is `expectedRevision: <message>`, joined by `"; "` as the vendor's `issueMessage` does.
 pub(super) fn parse_expected_revision(raw: Option<&str>) -> Result<i64, String> {
     expected_revision_number(js_number(raw))
 }
 
-/// `z.number().int().min(1)` over a JSON body, without query-string coercion.
 pub(super) fn parse_json_expected_revision(raw: Option<&serde_json::Value>) -> Result<i64, String> {
     use serde_json::Value;
 
@@ -90,7 +82,6 @@ fn expected_revision_number(number: f64) -> Result<i64, String> {
     Err(issues.join("; "))
 }
 
-/// JavaScript `Number(text)` for the query value. Absent is `NaN`, as `Number(undefined)` is.
 pub(super) fn js_number(raw: Option<&str>) -> f64 {
     let Some(raw) = raw else {
         return f64::NAN;
@@ -128,8 +119,6 @@ fn radix_value(digits: &str, radix: u32) -> f64 {
     value
 }
 
-/// The StrDecimalLiteral grammar, with an optional sign. Rejects what Rust's `f64` parser accepts
-/// but JavaScript does not, such as `inf` and `nan`.
 fn decimal_value(text: &str) -> f64 {
     let body = text
         .strip_prefix('+')
@@ -164,10 +153,6 @@ fn is_decimal_literal(body: &str) -> bool {
     mantissa_ok && exponent_ok
 }
 
-/// V8's `JSON.parse` rejection message for a body `Response.json()` parses, or `None` when V8 accepts it.
-///
-/// Decoded as undici does: a leading UTF-8 BOM is dropped and invalid UTF-8 becomes U+FFFD.
-/// Positions are UTF-16 code units, as V8 reports them.
 pub(super) fn json_parse_error(source: &[u8]) -> Option<Vec<u16>> {
     let text = String::from_utf8_lossy(source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source));
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -181,8 +166,6 @@ pub(super) fn json_parse_error(source: &[u8]) -> Option<Vec<u16>> {
         .map(|failure| failure.render(&units, &text))
 }
 
-/// A JavaScript value as `Response.json()` yields it. Strings keep their UTF-16 code units, so a
-/// lone surrogate escape stays a lone unit as V8 keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum JsValue {
     Null,
@@ -190,12 +173,10 @@ pub(super) enum JsValue {
     Number(f64),
     String(Vec<u16>),
     Array(Vec<JsValue>),
-    /// Own properties in insertion order; a repeated key keeps its first position.
     Object(IndexMap<Vec<u16>, JsValue>),
 }
 
 impl JsValue {
-    /// The own property `key` of an object.
     pub(super) fn get(&self, key: &str) -> Option<&JsValue> {
         let Self::Object(fields) = self else {
             return None;
@@ -204,9 +185,6 @@ impl JsValue {
     }
 }
 
-/// Builds the value `Response.json()` produces for a body V8 accepts, without recursion.
-///
-/// Validation runs first, so the builder sees only well-formed JSON.
 pub(super) fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
     if let Some(message) = json_parse_error(source) {
         return Err(message);
@@ -282,8 +260,6 @@ pub(super) fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
     }
 }
 
-/// A validated JSON literal: `null`, `true`, `false`, or a number. A number beyond f64 range
-/// becomes Infinity, which `JSON.stringify` writes as `null`.
 fn json_literal(literal: &str) -> JsValue {
     match literal {
         "null" => JsValue::Null,
@@ -304,14 +280,10 @@ fn skip_json_space(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// Past the `:` after an object key, and the space that follows it.
 fn skip_json_colon(bytes: &[u8], at: usize) -> usize {
     skip_json_space(bytes, skip_json_space(bytes, at) + 1)
 }
 
-/// Decodes the string whose opening quote is at `*at`, leaving `*at` past its closing quote.
-///
-/// Escapes become their code units directly, so a lone surrogate escape stays one unit.
 fn json_string(text: &str, at: &mut usize) -> Vec<u16> {
     let bytes = text.as_bytes();
     let mut out: Vec<u16> = Vec::new();
@@ -353,11 +325,8 @@ fn json_hex4(digits: &[u8]) -> u16 {
     })
 }
 
-/// A rejection, as V8's `JsonParser` raises it.
 enum JsonFailure {
-    /// A specific V8 message at a position, reported even at end of input.
     At { prefix: &'static str, at: usize },
-    /// `ReportUnexpectedToken`: the wording depends on the token found at `at`.
     Unexpected { at: usize },
 }
 
@@ -370,8 +339,6 @@ impl JsonFailure {
     }
 }
 
-/// V8's `ReportUnexpectedToken` message. The offending unit and its excerpt are copied raw, so a
-/// lone surrogate stays one code unit for the caller to encode.
 fn unexpected_token(at: usize, units: &[u16], text: &str) -> Vec<u16> {
     let Some(&unit) = units.get(at) else {
         return js_units("Unexpected end of JSON input");
@@ -411,20 +378,16 @@ fn unexpected_token(at: usize, units: &[u16], text: &str) -> Vec<u16> {
     }
 }
 
-/// UTF-16 code units of ASCII or Rust text.
 pub(super) fn js_units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// `JSON.stringify` of a value. The output is well-formed: a lone surrogate becomes a `\uXXXX`
-/// escape, and a non-finite number becomes `null`.
 pub(super) fn json_stringify(value: &JsValue) -> String {
     let mut out = String::new();
     write_js_json(value, &mut out);
     out
 }
 
-/// A JavaScript string as `JSON.stringify` writes it, quotes included.
 pub(super) fn json_string_literal(units: &[u16]) -> String {
     let mut out = String::new();
     write_js_string(units, &mut out);
@@ -463,8 +426,6 @@ fn write_js_json(value: &JsValue, out: &mut String) {
     }
 }
 
-/// An object's own keys in `OrdinaryOwnPropertyKeys` order: array indices ascending, then the
-/// rest in insertion order.
 fn ordered_fields(
     fields: &IndexMap<Vec<u16>, JsValue>,
 ) -> impl Iterator<Item = (&Vec<u16>, &JsValue)> {
@@ -480,7 +441,6 @@ fn ordered_fields(
         .map(|key| (key, &fields[key]))
 }
 
-/// The array index a property key names: a canonical decimal below 2^32 - 1.
 fn array_index(key: &[u16]) -> Option<u32> {
     let [first, ..] = key else {
         return None;
@@ -515,7 +475,6 @@ fn write_js_string(units: &[u16], out: &mut String) {
     out.push('"');
 }
 
-/// JavaScript's `String(number)`: the shortest round-trip digits, laid out as `Number::toString` does.
 pub(super) fn js_number_string(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
@@ -527,7 +486,6 @@ pub(super) fn js_number_string(value: f64) -> String {
         return "0".to_owned();
     }
     let sign = if value < 0.0 { "-" } else { "" };
-    // `{:e}` prints the shortest round-trip digits as `d[.ddd]e<exponent>`.
     let scientific = format!("{:e}", value.abs());
     let (mantissa, exponent) = scientific
         .split_once('e')
@@ -573,7 +531,6 @@ fn positioned(prefix: &str, at: usize, units: &[u16]) -> String {
     format!("{prefix} at position {at} (line {line} column {column})")
 }
 
-/// Recognizes JSON as V8 does, stopping at the first malformed token. Nesting is explicit, not recursive.
 struct JsonScan<'a> {
     units: &'a [u16],
     at: usize,
@@ -588,7 +545,6 @@ const EXPECTED_COMMA_OR_BRACE: &str = "Expected ',' or '}' after property value 
 const EXPECTED_COMMA_OR_BRACKET: &str = "Expected ',' or ']' after array element in JSON";
 
 impl JsonScan<'_> {
-    /// The ASCII byte at `at`; non-ASCII units match no JSON syntax.
     fn byte_at(&self, at: usize) -> Option<u8> {
         self.units.get(at).and_then(|&unit| u8::try_from(unit).ok())
     }
@@ -612,7 +568,6 @@ impl JsonScan<'_> {
     }
 
     fn document(&mut self) -> JsonStep {
-        // `true` marks an open object, `false` an open array.
         let mut open: Vec<bool> = Vec::new();
         'value: loop {
             self.skip_whitespace();
@@ -701,7 +656,6 @@ impl JsonScan<'_> {
         Ok(())
     }
 
-    /// An object key and its colon; `expected` is the message when no key starts here.
     fn key(&mut self, expected: &'static str) -> JsonStep {
         if !self.at_byte(b'"') {
             return Err(JsonFailure::At {
@@ -874,7 +828,6 @@ mod tests {
         assert!(parse_expected_revision(Some("NaN")).is_err());
     }
 
-    /// Each message is what Node 24's `Response.json()` rejects with for the same bytes.
     #[test]
     fn json_parse_error_matches_v8_wording() {
         let cases: &[(&str, &str)] = &[
@@ -1069,8 +1022,6 @@ mod tests {
         assert_eq!(js_number_string(f64::NEG_INFINITY), "-Infinity");
     }
 
-    /// `JSON.stringify` writes a lone surrogate as a lowercase `\uXXXX` escape and a non-finite
-    /// number as `null`; key order follows `OrdinaryOwnPropertyKeys`.
     #[test]
     fn json_stringify_matches_node() {
         let mut fields = IndexMap::new();

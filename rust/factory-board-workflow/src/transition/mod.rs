@@ -1,6 +1,3 @@
-//! Port of the transition service's decision rules (`rules/transition-service.js`):
-//! the board model they read and the phase roles they derive.
-
 pub mod actor;
 pub mod audit;
 pub mod board;

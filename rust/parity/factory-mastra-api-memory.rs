@@ -1,15 +1,3 @@
-//! Scarlett's exposed Mastra memory read contract.
-//!
-//! The client route declarations and request parameters are in
-//! `@mastra/client-js/dist/route-types.generated.d.ts:20205-20213` and
-//! `@mastra/client-js/dist/index.js:9765-9784,9851-9861,10282-10290`.
-//! PostgreSQL thread/message reads and row mapping follow
-//! `@mastra/pg/dist/index.js:13791-13811,13872-13949,14402-14427`; seeded
-//! storage rows follow `saveThread` and `saveMessages` at
-//! `@mastra/pg/dist/index.js:13968-14020,14705-14752`.
-//! Local resource scoping comes from `@mastra/factory/dist/local-auth.js:2-7`
-//! and `@mastra/factory/dist/routes/session-access.js:174-190`.
-
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
@@ -180,8 +168,6 @@ fn status(agent_id: Option<&str>, headers: &axum::http::HeaderMap) -> Response {
     }
 }
 
-// The LocalFactoryAuth identity "local" is the memory route's default resource scope (@mastra/factory/dist/local-auth.js:2-7, routes/session-access.js:174-190).
-// Port of @mastra/pg/dist/index.js:13872-13949 listThreads (pagination, sorting, and mapping).
 async fn threads(
     pool: &PgPool,
     agent_id: Option<&str>,
@@ -288,7 +274,6 @@ async fn thread_read(
     read_thread(pool, thread_path, agent_id, resource_id, headers).await
 }
 
-// Port of @mastra/pg/dist/index.js:13791-13811 getThreadById with its optional resourceId filter.
 async fn read_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -312,7 +297,6 @@ async fn threads_table_exists(pool: &PgPool) -> Result<bool, ()> {
         .await
         .map_err(|_| ())
 }
-// Port of @mastra/pg/dist/index.js:14402-14427 listMessages paging and ordering.
 async fn read_messages(
     pool: &PgPool,
     thread_id: &str,
@@ -471,11 +455,6 @@ fn invalid_pagination(
         headers,
     )
 }
-// Route behavior mirrors @mastra/server/dist/memory-DxnBHWL1.js:348-492, 510-547,
-// 564-671, 683-777, 795-906, 925-997, 1016-1125, 1274-1347, 1380-1517,
-// 1531-1577, 1598-1834, and 2014-2129. PostgreSQL writes follow
-// @mastra/pg/dist/index.js:13968-14029, 14114-14162, 14164-14199,
-// 14705-14790, and 14941-15051.
 async fn handle_mutation(
     pool: &PgPool,
     path: &str,

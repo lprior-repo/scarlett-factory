@@ -1,24 +1,19 @@
-//! GitLab issue-page cursor codec, matching the pinned integration.js implementation.
 use serde_json::Value;
 
 use crate::gitlab_reference::{decode_prefixed, encode_prefixed};
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// A decoded pagination position. `f64` preserves JavaScript's numeric representation,
-/// including negative zero.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageCursor {
     pub source: f64,
     pub page: f64,
 }
 
-/// Serialize a cursor payload with JavaScript-compatible JSON, then encode it as base64url.
 pub fn encode_page_cursor(cursor: &Value) -> String {
     encode_prefixed("", cursor)
 }
 
-/// An absent or empty cursor starts at the first page; malformed tokens return `None`.
 pub fn decode_page_cursor(value: Option<&str>) -> Option<PageCursor> {
     let Some(encoded) = value.filter(|encoded| !encoded.is_empty()) else {
         return Some(PageCursor {

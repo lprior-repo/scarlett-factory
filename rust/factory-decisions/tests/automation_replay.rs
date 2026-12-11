@@ -1,7 +1,3 @@
-//! Replays automation-run ingress cases captured from the original JS
-//! (`@mastra/factory` `dist/routes/automation-runs.js`, `dist/rules/board-seats.js`,
-//! `dist/routes/contracts.js`, `dist/routes/decision-wire.js`). Capture method: rust/MAP.md.
-
 mod common;
 
 use std::cell::RefCell;
@@ -19,8 +15,6 @@ const AUTOMATION: &str = include_str!("fixtures/automation_original.json");
 const HANDLER: &str = include_str!("fixtures/automation_handler.json");
 const ITEM_ID: &str = "3f2a1b4c-0000-4000-8000-0000000000bb";
 
-/// One recorder plays the store, seats and audit sink. `log` keeps commit calls and audit events in
-/// call order, as the captured `audits` list does.
 struct Recorder {
     commit: Value,
     log: RefCell<Vec<Value>>,
@@ -61,7 +55,6 @@ impl RunAuditSink for Recorder {
     }
 }
 
-/// Seat facts captured in `facts`; `null` means the board is unknown.
 struct Seats {
     facts: Value,
 }
@@ -82,8 +75,6 @@ impl BoardSeats for Seats {
     }
 }
 
-/// Seats resolved from the recorded `boardSeatsRole` cases. The handler fixture ran against the
-/// real `work` board, so each role's seat comes from the case captured for that role.
 struct FixtureSeats {
     cases: Vec<Value>,
 }

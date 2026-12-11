@@ -1,5 +1,3 @@
-//! Vocabularies and limits from `@mastra/factory`'s `rules/validation.js` and the factory contract.
-
 pub(super) const MAX_CAUSAL_DEPTH: u32 = 8;
 pub(super) const MAX_JSON_DEPTH: u32 = 8;
 pub(super) const MAX_JSON_COLLECTION_SIZE: usize = 100;
@@ -7,7 +5,6 @@ pub(super) const MAX_METADATA_JSON_LENGTH: usize = 16384;
 pub(super) const MAX_CHANGED_NAMES: usize = 100;
 pub(super) const MAX_CHANGED_NAME_LENGTH: usize = 500;
 pub(super) const MAX_GOAL_RUNS: f64 = 50.0;
-/// `Number.MAX_SAFE_INTEGER`.
 pub(super) const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 pub(super) const STATUS_EVENTS: &[&str] = &[

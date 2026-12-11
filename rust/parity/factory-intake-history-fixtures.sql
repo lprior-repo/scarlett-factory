@@ -1,4 +1,3 @@
--- Synthetic intake history in the disposable Factory parity database.
 BEGIN;
 DELETE FROM factory_intake_decisions WHERE idempotency_key LIKE 'parity-intake-history:%';
 

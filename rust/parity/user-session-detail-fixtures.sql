@@ -1,6 +1,3 @@
--- Synthetic GET /web/user-sessions/{id} capability fixtures; load after session-mutation-fixtures.sql.
--- Each non-owner row isolates one branch of the original's takeOwnership / switchModel / ownershipLock rules.
--- The lab's LocalFactoryAuth viewer is always `local`, the admin of org `local`.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$

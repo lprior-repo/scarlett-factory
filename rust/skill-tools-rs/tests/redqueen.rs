@@ -1,4 +1,3 @@
-//! End-to-end checks of `skill-tools redqueen`, the native replacement for `liza-advanced.nu`.
 #![allow(clippy::panic)]
 
 use std::fs;
@@ -12,7 +11,6 @@ struct Lab {
 }
 
 impl Lab {
-    /// A sandboxed HOME (blackboard lives under it) with a recording `bd` stub on PATH.
     fn new() -> Self {
         let lab = Self {
             home: TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}")),
@@ -47,7 +45,6 @@ impl Lab {
             .unwrap_or_else(|e| panic!("spawn: {e}"))
     }
 
-    /// Run, require success, return stdout.
     fn ok(&self, args: &[&str]) -> String {
         let out = self.rq(args);
         assert!(
@@ -59,7 +56,6 @@ impl Lab {
         stdout(&out)
     }
 
-    /// Run, require failure with `code`, return stderr.
     fn refused(&self, args: &[&str], code: i32) -> String {
         let out = self.rq(args);
         assert_eq!(
@@ -72,7 +68,6 @@ impl Lab {
         stderr(&out)
     }
 
-    /// A claimed task in the middle of generation 1.
     fn active_task(&self, id: &str) {
         self.ok(&["task-add", id, "--champion", "main"]);
         self.ok(&["claim", id, "agent-a"]);
@@ -417,7 +412,6 @@ fn mutants_that_survive_become_survivors_and_public_api_is_critical() {
     fs::create_dir_all(&project).unwrap_or_else(|e| panic!("mkdir: {e}"));
     fs::write(project.join("Cargo.toml"), "[package]\nname=\"x\"\n")
         .unwrap_or_else(|e| panic!("write: {e}"));
-    // cargo-mutants stand-in that writes the real nested outcome shape
     lab.stub(
         "cargo",
         r#"mkdir -p mutants.out

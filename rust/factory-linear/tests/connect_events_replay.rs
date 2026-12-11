@@ -1,6 +1,3 @@
-//! Replays the installed Linear Connect event export using recorded inputs and fake ports.
-//! No Factory runtime, Linear client, or network endpoint is mounted by this test.
-
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::task::{Context, Poll, Waker};

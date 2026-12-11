@@ -1,9 +1,3 @@
-//! Pure parts of the Platform Jira intake (`integrations/platform/jira/intake.js`
-//! with `integrations/platform/foundation/intake.js`): source and issue-reference
-//! codecs, page cursors, per-connection source grouping, site URL normalization,
-//! transition resolution, and the issue/poll-row shaping. The proxy, connection
-//! lookup and listing loops are I/O and are not here (see rust/MAP.md).
-
 use base64::Engine;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -20,8 +14,6 @@ pub const CONNECTION_TOKEN_PREFIX: &str = "jira-connection:";
 const ISSUE_REF_PREFIX: &str = "jira-issue:";
 const SOURCE_PREFIX: &str = "jira-project:";
 
-/// Node's `Buffer` `base64url` encode: no padding. Decode is lenient like Node:
-/// padded or unpadded, both alphabets accepted, unused trailing bits ignored.
 const CODEC: GeneralPurpose = GeneralPurpose::new(
     &alphabet::URL_SAFE,
     GeneralPurposeConfig::new()
@@ -56,7 +48,6 @@ fn invalid_site() -> JiraApiError {
     }
 }
 
-/// A Platform source: a Jira project reached through one connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceId {
     pub connection_id: String,
@@ -76,8 +67,6 @@ pub fn decode_source_id(source_id: &str) -> Option<SourceId> {
     })
 }
 
-/// A Jira issue reference: `issue_id` is the key or numeric id; `project_id`
-/// is optional and omitted from the encoded form when absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueRef {
     pub connection_id: String,
@@ -107,8 +96,6 @@ pub fn decode_issue_reference(value: &str) -> Option<IssueRef> {
     })
 }
 
-/// `#findIssue`'s pre-lookup refusal: a reference and a source that disagree
-/// about the connection, or about the project the reference pins, match nothing.
 pub fn reference_conflicts_with_source(reference: &IssueRef, source: &SourceId) -> bool {
     reference.connection_id != source.connection_id
         || reference
@@ -117,8 +104,6 @@ pub fn reference_conflicts_with_source(reference: &IssueRef, source: &SourceId) 
             .is_some_and(|project| project != source.project_id)
 }
 
-/// The Platform connection id an intake connection names, if it names one.
-/// Only `oauth` connections carry the prefixed token; an empty id is none.
 pub fn connection_id_of<'a>(connection_type: &str, access_token: &'a str) -> Option<&'a str> {
     if connection_type != "oauth" {
         return None;
@@ -128,7 +113,6 @@ pub fn connection_id_of<'a>(connection_type: &str, access_token: &'a str) -> Opt
         .filter(|id| !id.is_empty())
 }
 
-/// The placeholder credential that names a Platform connection.
 pub fn connection_credential(connection_id: &str) -> Value {
     json!({
         "type": "oauth",
@@ -136,8 +120,6 @@ pub fn connection_credential(connection_id: &str) -> Value {
     })
 }
 
-/// A background dispatch resolved from an issue reference. `source_id` is set
-/// only when the reference carries a non-empty project id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dispatch {
     pub connection: Value,
@@ -145,7 +127,6 @@ pub struct Dispatch {
     pub issue_id: String,
 }
 
-/// `resolveIntakeDispatch`: only `issue` sources with a decodable reference dispatch.
 pub fn resolve_intake_dispatch(external_type: &str, external_id: &str) -> Option<Dispatch> {
     if external_type != "issue" {
         return None;
@@ -163,17 +144,12 @@ pub fn resolve_intake_dispatch(external_type: &str, external_id: &str) -> Option
     })
 }
 
-/// Which connection a request addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionChoice {
     Named(String),
     SoleActive,
 }
 
-/// `#resolveRequest`: the reference's connection, else the source's, else the
-/// credential's (`??`, so an empty id is still "named" and falls through to the
-/// active-connection rule). With none named, exactly one active connection is
-/// used; zero or several is a 400.
 pub fn select_request_connection(
     issue_ref_connection: Option<&str>,
     source_connection: Option<&str>,
@@ -199,8 +175,6 @@ pub fn select_request_connection(
     Ok(ConnectionChoice::SoleActive)
 }
 
-/// Pagination across connection groups: which group the listing is in and the
-/// Jira `nextPageToken` to resume that group with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageCursor {
     pub group: u64,
@@ -216,8 +190,6 @@ pub fn encode_page_cursor(cursor: &PageCursor) -> String {
     CODEC.encode(Value::Object(payload).to_string())
 }
 
-/// Absent or empty cursor starts at group 0. A non-integer or negative group,
-/// or an undecodable payload, is a 400.
 pub fn decode_page_cursor(cursor: Option<&str>) -> Result<PageCursor, JiraApiError> {
     let payload = match cursor {
         None | Some("") => {
@@ -242,7 +214,6 @@ pub fn decode_page_cursor(cursor: Option<&str>) -> Result<PageCursor, JiraApiErr
     })
 }
 
-/// `Number.isInteger` for a non-negative JSON number.
 fn integer(value: &Value) -> Option<u64> {
     if let Some(n) = value.as_u64() {
         return Some(n);
@@ -251,8 +222,6 @@ fn integer(value: &Value) -> Option<u64> {
     (f >= 0.0 && f.fract() == 0.0 && f <= u64::MAX as f64).then_some(f as u64)
 }
 
-/// The Jira token to send for `group_index`: only the cursor's own group
-/// resumes, and only with a non-empty token.
 pub fn resume_token(cursor: &PageCursor, group_index: u64) -> Option<&str> {
     if cursor.group == group_index {
         cursor.jira.as_deref().filter(|token| !token.is_empty())
@@ -261,8 +230,6 @@ pub fn resume_token(cursor: &PageCursor, group_index: u64) -> Option<&str> {
     }
 }
 
-/// Cursor after a listed group: the same group while Jira has a next token,
-/// else the next group, else none.
 pub fn next_page_cursor(
     group_index: u64,
     group_count: u64,
@@ -281,17 +248,12 @@ pub fn next_page_cursor(
     }
 }
 
-/// One connection's projects, with each scope's `project_id` decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionGroup {
     pub connection_id: String,
     pub scopes: Vec<JqlScope>,
 }
 
-/// The en-US collation the original's `localeCompare` resolves to: ICU 78.2 /
-/// CLDR 48 defaults (tertiary strength, non-ignorable punctuation, numeric
-/// off, case-first off) — the same pins and locale `mastra-agent`'s
-/// `locale_order.rs` uses for the same JS comparator.
 static COLLATION: LazyLock<Result<CollatorBorrowed<'static>, String>> = LazyLock::new(|| {
     Collator::try_new(locale!("en-US").into(), Default::default())
         .map_err(|error| error.to_string())
@@ -305,15 +267,8 @@ fn collator() -> Result<&'static CollatorBorrowed<'static>, JiraApiError> {
     })
 }
 
-/// `groupSources`: group source scopes per connection. Scopes whose id doesn't
-/// decode are dropped; the first scope for a project wins. Connections sort by
-/// the original's `localeCompare` on the connection id, and the scopes of a
-/// connection by `localeCompare` on the decoded project id; collation ties keep
-/// first-appearance order, as the original's Map insertion order plus the
-/// stable `Array#sort` does.
 pub fn group_sources(scopes: &[JqlScope]) -> Result<Vec<ConnectionGroup>, JiraApiError> {
     let collation = collator()?;
-    // First-appearance order and first-scope-wins, mirroring the JS Maps.
     let mut groups: Vec<ConnectionGroup> = Vec::new();
     for scope in scopes {
         let Some(source) = decode_source_id(&scope.project_id) else {
@@ -346,7 +301,6 @@ pub fn group_sources(scopes: &[JqlScope]) -> Result<Vec<ConnectionGroup>, JiraAp
             exclude: scope.exclude.clone(),
         });
     }
-    // Stable locale sorts; ties keep insertion order, as `Array#sort` does.
     groups.sort_by(|a, b| collation.compare(&a.connection_id, &b.connection_id));
     for group in &mut groups {
         group
@@ -356,15 +310,12 @@ pub fn group_sources(scopes: &[JqlScope]) -> Result<Vec<ConnectionGroup>, JiraAp
     Ok(groups)
 }
 
-/// A normalized site: its origin (`https://acme.atlassian.net`) and host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SiteUrl {
     pub origin: String,
     pub host: String,
 }
 
-/// `normalizeSiteUrl`: a value without an http(s) scheme gets `https://`; only
-/// http(s) is accepted.
 pub fn normalize_site_url(value: &str) -> Result<SiteUrl, JiraApiError> {
     let has_scheme =
         starts_with_ignore_case(value, "http://") || starts_with_ignore_case(value, "https://");
@@ -393,7 +344,6 @@ fn starts_with_ignore_case(value: &str, prefix: &str) -> bool {
         && value.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-/// `ISSUE_KEY_PATTERN`: `^[A-Za-z][A-Za-z0-9_]*-\d+$`.
 pub fn is_issue_key(value: &str) -> bool {
     let bytes = value.as_bytes();
     let Some((&first, _)) = bytes.split_first() else {
@@ -411,7 +361,6 @@ pub fn is_issue_key(value: &str) -> bool {
         && rest.iter().all(u8::is_ascii_digit)
 }
 
-/// `UUID_PATTERN`: 8-4-4-4-12 hex digits, case-insensitive.
 pub fn is_uuid(value: &str) -> bool {
     let groups: Vec<&str> = value.split('-').collect();
     let lengths = [8usize, 4, 4, 4, 12];
@@ -422,8 +371,6 @@ pub fn is_uuid(value: &str) -> bool {
             .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// Capability state types. `canceled` has no Jira category: it is matched by
-/// name on `done` statuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateType {
     Unstarted,
@@ -453,7 +400,6 @@ impl StateType {
     }
 }
 
-/// Jira status-category key → capability state type (`stateTypeFromCategory`).
 pub fn state_type_from_category(key: Option<&str>) -> Option<&'static str> {
     match key? {
         "new" => Some("unstarted"),
@@ -473,7 +419,6 @@ fn is_canceled_name(name: &str) -> bool {
     name.to_lowercase().contains("cancel")
 }
 
-/// `currentStatusMatches`: whether the issue is already in the target state.
 pub fn current_status_matches(issue: &Value, target: &TransitionTarget) -> bool {
     let status = &issue["fields"]["status"];
     let Some(name) = status["name"].as_str() else {
@@ -489,7 +434,6 @@ pub fn current_status_matches(issue: &Value, target: &TransitionTarget) -> bool 
     }
 }
 
-/// `resolveTransition`: the first legal transition that reaches the target state.
 pub fn resolve_transition<'a>(
     transitions: &'a [Value],
     target: &TransitionTarget,
@@ -511,7 +455,6 @@ pub fn resolve_transition<'a>(
     })
 }
 
-/// `value ?? fallback` over a JSON lookup (missing and null both fall back).
 fn nullish_or(value: &Value, fallback: Value) -> Value {
     if value.is_null() {
         fallback
@@ -520,7 +463,6 @@ fn nullish_or(value: &Value, fallback: Value) -> Value {
     }
 }
 
-/// `#toIntakeIssue`: the Jira issue as an intake issue for `site`.
 pub fn to_intake_issue(issue: &Value, site: &SiteUrl) -> Map<String, Value> {
     let fields = &issue["fields"];
     let key = issue["key"].as_str().unwrap_or_default();
@@ -570,9 +512,6 @@ pub fn to_intake_issue(issue: &Value, site: &SiteUrl) -> Map<String, Value> {
     out
 }
 
-/// A listed issue: the intake issue plus its source, external reference and host.
-/// The project is the issue's own, else `fallback_project_id` (the group's first
-/// scope), else "".
 pub fn listed_issue(
     issue: &Value,
     connection_id: &str,
@@ -602,8 +541,6 @@ pub fn listed_issue(
     listed
 }
 
-/// One `listItems` row built from a listed issue. `status` is omitted when the
-/// issue has no state (`state ?? undefined`).
 pub fn poll_item(listed: &Map<String, Value>) -> Value {
     let field = |name: &str| listed.get(name).cloned().unwrap_or(Value::Null);
     let identifier = field("identifier");

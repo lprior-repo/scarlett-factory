@@ -1,8 +1,3 @@
-//! Native `/web/github/pat` GET and DELETE: org-wide GitHub PAT status and clearing.
-//!
-//! Port of `integrations/github/pat.js` (`getGithubPatStatus`, `clearGithubPat`) and
-//! `routes.js:539-579`. POST stays on the original until its own slice lands.
-
 use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -17,7 +12,6 @@ use super::native_raw_json;
 use crate::original::{self, Original};
 
 const INTEGRATION_ID: &str = "github";
-/// The sentinel user id for the org-wide settings row.
 const PAT_SETTINGS_USER_ID: &str = "__github_org_settings__";
 const DEFAULT_FIELD: &str = "pat";
 const REVIEWER_FIELD: &str = "reviewerPat";
@@ -59,8 +53,6 @@ pub(super) async fn handle(
     }
 }
 
-/// The caller's organization, or the refusal that stops the route. Resolved before any await so
-/// the request body never lives across one.
 fn resolve_org(request: &Request) -> Result<String, RequestAuthError> {
     factory_request_auth::resolve_request_auth(request).map(|auth| auth.org_id)
 }
@@ -120,8 +112,6 @@ fn auth_failure(error: RequestAuthError, headers: &HeaderMap) -> Response {
     }
 }
 
-/// `parsePatKind`: an absent or `default` kind is the default token; `reviewer` is the reviewer
-/// token; anything else is rejected. The first occurrence wins, as Hono's `c.req.query`.
 fn parse_kind(request: &Request) -> Option<Kind> {
     let query = request.uri().query().unwrap_or_default().as_bytes();
     let value = form_urlencoded::parse(query)
@@ -142,7 +132,6 @@ fn scope(org_id: &str) -> Scope<'_> {
     }
 }
 
-/// `getGithubPatStatus`: storage or decryption failures read as "not configured".
 async fn read_status(storage: &ProjectReads, org_id: &str) -> (bool, bool) {
     match settings::get(&storage.pool, &storage.sandbox_env_key, scope(org_id)).await {
         Ok(Some(Value::Object(stored))) => (
@@ -157,8 +146,6 @@ fn non_empty_token(stored: &Map<String, Value>, field: &str) -> bool {
     matches!(stored.get(field), Some(Value::String(token)) if !token.is_empty())
 }
 
-/// `clearGithubPat`: writes only when the field is present and truthy, as the original's
-/// `!existing?.[field]` check does.
 async fn clear(
     storage: &ProjectReads,
     org_id: &str,
@@ -182,7 +169,6 @@ async fn clear(
     .await
 }
 
-/// JavaScript truthiness for the JSON values a settings field can hold.
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -201,14 +187,12 @@ fn respond_status(configured: bool, reviewer_configured: bool, headers: &HeaderM
     )
 }
 
-/// Hono's `c.json`: the JavaScript `JSON.stringify` byte form.
 fn json_response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut text = String::new();
     write_js_value(&body, &mut text);
     native_raw_json(status, text, headers)
 }
 
-/// Hono's default error handler body for an uncaught storage failure.
 fn internal_error() -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,

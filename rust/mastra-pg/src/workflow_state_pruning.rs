@@ -1,5 +1,3 @@
-//! Prune workflow state journal entries that no live version can read.
-
 use mastra_contracts::workflow_journal::{StateRef, StateVersion};
 use mastra_contracts::workflow_retention::{WorkflowEntryMetadata, unused_state_entries};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
@@ -15,13 +13,6 @@ pub enum WorkflowStatePruningError {
     SequenceOutOfRange(u64),
 }
 
-/// Remove state journal entries that cannot be reached from a live state version.
-///
-/// A run-sequence or optional run-token mismatch is a harmless stale request and changes nothing.
-/// Database and malformed-journal failures are returned to the caller.
-///
-/// # Errors
-/// Returns database failures, invalid JSON journal data, or sequences outside PostgreSQL's range.
 pub async fn drop_unused_state_entries(
     pool: &PgPool,
     workflow_name: &str,

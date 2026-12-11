@@ -37,7 +37,6 @@ async fn gated_provider(
     suffix: &'static str,
     keep_open: bool,
 ) -> Result<(StreamReply, Arc<Notify>, JoinSet<()>), Box<dyn std::error::Error>> {
-    // The split bisects the UTF-8 encoding of `é`, not a Rust string character.
     let bytes = prefix.as_bytes();
     let split = prefix
         .find('é')
@@ -104,10 +103,7 @@ async fn check_stream(
     suffix: &'static str,
     id: &str,
 ) -> TestResult {
-    // Given a local HTTP provider pauses after a split UTF-8 delta, and stays
-    // open even after its protocol's terminal event.
     let (upstream, release, _server) = gated_provider(prefix, suffix, true).await?;
-    // When Scarlett relays the response, it can yield text without releasing the provider gate.
     let response = timeout(
         WAIT,
         relay(RelayInput {
@@ -142,7 +138,6 @@ async fn check_stream(
     );
     assert_eq!(initial[3]["payload"], json!({"id":id,"text":"hé"}));
 
-    // Then the terminal event closes the downstream body without waiting for upstream EOF.
     release.notify_one();
     let tail = timeout(WAIT, to_bytes(Body::from_stream(body), 64 * 1024)).await??;
     let terminal = events(&tail)?;

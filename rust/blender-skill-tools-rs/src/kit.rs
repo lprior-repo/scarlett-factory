@@ -1,7 +1,3 @@
-//! `kit-check`: modular kit pieces must snap together. Blender measures each mesh (transforms,
-//! bounds, open-edge verts, texel areas); Rust judges footprint, pivot, seams, prefix and texel
-//! density against the kit median.
-
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -14,28 +10,20 @@ pub type V3 = [f64; 3];
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct KitArgs {
-    /// Objects to check (default: selected meshes, else all visible meshes).
     #[arg(long, num_args = 1..)]
     pub objects: Vec<String>,
-    /// Grid spacing (m).
     #[arg(long, default_value_t = 0.5)]
     pub grid: f64,
-    /// Pivot convention.
     #[arg(long, default_value = "corner", value_parser = ["corner", "bottom-center", "center"])]
     pub pivot: String,
-    /// Texture px for texel density.
     #[arg(long, default_value_t = 2048)]
     pub texture: u32,
-    /// Tolerance (m).
     #[arg(long, default_value_t = 0.001)]
     pub tol: f64,
-    /// Required object name prefix ('' disables).
     #[arg(long, default_value = "SM_")]
     pub prefix: String,
-    /// Apply rotation+scale and move origins to the pivot before checking.
     #[arg(long)]
     pub fix: bool,
-    /// Save the .blend after checking.
     #[arg(long)]
     pub save: Option<PathBuf>,
 }
@@ -61,7 +49,6 @@ impl KitArgs {
     }
 }
 
-/// Offset from the mesh origin to the chosen pivot of a bounding box.
 pub fn pivot_target(lo: V3, hi: V3, pivot: &str) -> V3 {
     if pivot == "corner" {
         return lo;
@@ -82,7 +69,6 @@ fn on_grid(v: f64, grid: f64, tol: f64) -> bool {
     (v / grid - (v / grid).round()).abs() * grid <= tol
 }
 
-/// Texel density (px/m) from summed 3D and UV triangle areas; None when either is empty.
 pub fn texel_density(area3: f64, area2: f64, texture: f64) -> Option<f64> {
     (area3 > 0.0 && area2 > 0.0).then(|| (area2 / area3).sqrt() * texture)
 }
@@ -98,7 +84,6 @@ fn v3(v: &Value) -> Result<V3> {
     }
 }
 
-/// Judge one measured piece. Returns its report and texel density (if UVs exist).
 fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f64>)> {
     let (grid, tol) = (args.grid, args.tol);
     let mut errors: Vec<String> = Vec::new();
@@ -121,7 +106,6 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
         ));
     }
 
-    // Lengths must tile; anything thinner than one cell is a thickness (walls, trims) and may be off-grid.
     let bad_footprint = dims[..2]
         .iter()
         .any(|&d| d >= grid - tol && !on_grid(d, grid, tol));
@@ -153,7 +137,6 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
         ));
     }
 
-    // A flat tile's Z faces would contain every vertex, so only axes with extent count as outer.
     let axes: Vec<usize> = (0..3).filter(|&i| dims[i] > tol).collect();
     let boundary: Vec<V3> = match facts["boundary"].as_array() {
         Some(a) => a.iter().map(v3).collect::<Result<_>>()?,
@@ -210,7 +193,6 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
     Ok((piece, td))
 }
 
-/// Judge every measured piece, then flag texel density more than 25% off the kit median.
 pub fn assemble(facts: &Value, args: &KitArgs) -> Result<Value> {
     let objs = facts["pieces"].as_array().cloned().unwrap_or_default();
     let mut pieces = Map::new();
@@ -258,7 +240,6 @@ pub fn assemble(facts: &Value, args: &KitArgs) -> Result<Value> {
     }))
 }
 
-/// Run the measurement program in Blender, then judge its facts in Rust.
 pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &KitArgs) -> Result<Value> {
     args.validate()?;
     let program = bpy::program(&args.program_args(), BODY);
@@ -266,8 +247,6 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &KitArgs) -
     assemble(&facts, args)
 }
 
-/// Blender-side program: optionally applies rotation/scale and moves origins to the pivot,
-/// then measures each mesh.
 const BODY: &str = r##"
 import math
 

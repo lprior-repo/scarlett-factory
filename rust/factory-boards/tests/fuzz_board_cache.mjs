@@ -1,8 +1,3 @@
-// Scenario generator for the differential fuzz of ProjectBoardCache ordering (preload, forProject,
-// describe, load, invalidate with random gates and failures). Used by capture_board_cache.mjs when
-// FUZZ_COUNT is set: the generated scenarios are captured from the real JS like any other.
-//   FUZZ_SEED=1 FUZZ_COUNT=500 node tests/capture_board_cache.mjs > fuzz.json
-//   FUZZ_FIXTURE=fuzz.json cargo test --locked --test project_board_cache_replay
 const mulberry = (seed) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -19,7 +14,6 @@ export function generate(seed, count) {
   const chance = (p) => rand() < p;
   const out = [];
   for (let index = 0; index < count; index++) {
-    // Profiles (3 = one or two projects, nearly every response gated, many failures: calls that land in each other's microtask windows); 0 = many projects, mixed gates; 1 = failure-heavy with duplicate project ids; 2 = few projects, few gates.
     const profile = FORCE >= 0 ? FORCE : int(7);
     const projectCount = profile >= 4 ? 2 + int(11) : profile === 3 ? 1 + int(2) : profile === 2 ? 1 + int(4) : 1 + int(14);
     const failRate = profile === 1 || profile === 3 ? 0.45 : 0.2;
@@ -77,8 +71,6 @@ export function generate(seed, count) {
     const order = started.slice().sort(() => rand() - 0.5);
     for (const id of order) steps.push({ op: "settle", id });
     if (profile === 6) {
-      // Tiny and exhaustive-ish: two or three projects, every port one to three responses, one shared gate, all
-      // setup flags that lengthen a load's chain; calls from different starts land in one drain at nearby depths.
       const tiny = (good) => Array.from({ length: 1 + int(3) }, () => {
         const r = chance(0.15) ? { error: `e${int(100)}` } : { value: good };
         return chance(0.5) ? { ...r, gate: "g" } : r;
@@ -105,10 +97,6 @@ export function generate(seed, count) {
       continue;
     }
     if (profile === 4 || profile === 5) {
-      // Dense preload: every port answers from a random gated/failing list; gates open one at a time so chains
-      // of different lengths land in the same macrotask at different depths.
-      // Profile 5 runs the preload twice with a zero recheck window, so the second pass takes the short path
-      // (version, review flag and skills revision unchanged) in some projects and the long one in others.
       const dense = (good) => Array.from({ length: profile === 5 ? 20 + int(30) : 3 + int(10) }, () => {
         const r = chance(profile === 5 ? 0.08 : 0.3) ? { error: `e${int(100)}` } : { value: good };
         return chance(0.55) ? { ...r, gate: pick(["g", "h", "i"]) } : r;

@@ -1,5 +1,3 @@
-//! JSON conversions between the capture's values and the port's types.
-
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -102,7 +100,6 @@ fn phase_of(value: &Value) -> Res<StoredPhase> {
     })
 }
 
-/// A stored row, or a board definition (a row without its metadata, which defaults to a seed's).
 pub fn stored_of(value: &Value) -> Res<StoredBoard> {
     let phases = value
         .get("phases")
@@ -131,7 +128,6 @@ fn put<T: Into<Value>>(map: &mut Map<String, Value>, key: &str, value: Option<T>
     }
 }
 
-/// A JS number as JSON: a whole one prints without a fraction.
 fn js_number(number: f64) -> Value {
     if number.fract() == 0.0 && number.abs() < 9e15 {
         json!(number as i64)
@@ -197,8 +193,6 @@ fn phase_json(phase: &StoredPhase) -> Value {
     Value::Object(map)
 }
 
-/// A board definition as `boardDefinitionOf` returns it and the journal records it: no row
-/// metadata, no positions.
 pub fn definition_json(board: &StoredBoard) -> Value {
     let mut map = Map::new();
     put(&mut map, "key", Some(board.key.clone()));
@@ -209,8 +203,6 @@ pub fn definition_json(board: &StoredBoard) -> Value {
     Value::Object(map)
 }
 
-/// Object ids in first-seen order, as the capture's `WeakMap` assigned them. Everything handed an
-/// id is kept alive so an address is never reused.
 #[derive(Default)]
 pub struct Ids {
     ids: HashMap<usize, u64>,

@@ -1,11 +1,3 @@
-//! Native work-item filter options: `GET …/work-items/filter-options`, the body of
-//! `workItemFilterOptions(list)` (`work-items/board-filter-options.js`) over a project's shared list,
-//! which `hashedBody` serializes and names with an ETag.
-//!
-//! Labels and people use the original's en-US collation; equal labels retain original card order.
-//! Actor ids use JavaScript's default UTF-16 code-unit ordering. People retain the first spelling
-//! for each lowercased provider-scoped id, even if a later card uses different casing.
-
 use std::sync::{Arc, LazyLock};
 
 use icu_collator::{Collator, CollatorBorrowed};
@@ -18,7 +10,6 @@ use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_js_fault::{JsFault, field, iterate, values_of};
 use super::factory_js_text::is_whitespace;
 
-/// The actors `isHumanActorId` excludes outright; prefixed actors are excluded in `human_actor`.
 const AUTOMATION_ACTORS: [&str; 5] = [
     "factory",
     "system",
@@ -84,7 +75,6 @@ pub(super) fn snapshot<'a>(
     Ok(Arc::new(factory_http_snapshot::hashed_snapshot(out)))
 }
 
-/// The en-US collator. Its data is compiled into `icu_collator`, so construction cannot fail.
 fn collation() -> &'static CollatorBorrowed<'static> {
     static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
         Collator::try_new(locale!("en-US").into(), Default::default())
@@ -93,8 +83,6 @@ fn collation() -> &'static CollatorBorrowed<'static> {
     &COLLATOR
 }
 
-/// One card's labels, people and human actors, plus every read the vendor's `cardFacts` makes that
-/// can throw (`cardSearch` reads the work item, its sources and sessions).
 fn card_options<'a>(
     card: &'a Value,
     labels: &mut IndexSet<&'a str>,
@@ -125,8 +113,6 @@ fn card_options<'a>(
     actors_of(card, actors)
 }
 
-/// The vendor's `sourceMetadata` as a lookup. A factory work item reads its card's merged metadata;
-/// any other reads its work item's metadata with `labels` and `author` taken from the work item.
 struct Meta<'a> {
     base: Option<&'a Map<String, Value>>,
     work_item: Option<&'a Map<String, Value>>,
@@ -141,8 +127,6 @@ impl<'a> Meta<'a> {
     }
 }
 
-/// `workItemBoardSource`: the source a card shows under, from its external source. A non-object
-/// external source reads as no source at all, which is `manual`.
 fn board_source(external: Option<&Value>) -> &'static str {
     let Some(source) = external.and_then(Value::as_object) else {
         return "manual";
@@ -166,7 +150,6 @@ fn board_source(external: Option<&Value>) -> &'static str {
     }
 }
 
-/// `personSource`: the provider whose people a board source names; none for a card no provider filed.
 fn person_source(board: &str) -> Option<&'static str> {
     match board {
         "github-issue" | "github-pr" => Some("github"),
@@ -184,7 +167,6 @@ fn labels_of<'a>(meta: &Meta<'a>, labels: &mut IndexSet<&'a str>) {
     }
 }
 
-/// `metadataString`: a string whose trim is nonempty, trimmed.
 fn string_of(value: Option<&Value>) -> Option<&str> {
     value?
         .as_str()
@@ -192,7 +174,6 @@ fn string_of(value: Option<&Value>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// `metadataStrings`: the trimmed, nonempty string entries of an array.
 fn strings_of(value: Option<&Value>) -> Vec<&str> {
     value
         .and_then(Value::as_array)
@@ -202,7 +183,6 @@ fn strings_of(value: Option<&Value>) -> Vec<&str> {
         .collect()
 }
 
-/// Collect authored, assigned, and review-requested people, keeping the first display spelling.
 fn people_of<'a>(board: &'static str, meta: &Meta<'a>, people: &mut People<'a>) {
     let Some(source) = person_source(board) else {
         return;
@@ -240,7 +220,6 @@ fn people_of<'a>(board: &'static str, meta: &Meta<'a>, people: &mut People<'a>) 
         });
 }
 
-/// `humanActorIds` for one card, plus the session reads `cardSearch` makes on the same card.
 fn actors_of<'a>(card: &'a Value, actors: &mut Vec<&'a str>) -> Result<(), JsFault> {
     if let Some(actor) = human_actor(card.get("createdBy"))? {
         actors.push(actor);
@@ -260,7 +239,6 @@ fn actors_of<'a>(card: &'a Value, actors: &mut Vec<&'a str>) -> Result<(), JsFau
     Ok(())
 }
 
-/// `isHumanActorId`. Falsy values are skipped; a truthy non-string fails `actorId.startsWith` in the vendor, a 500.
 fn human_actor(value: Option<&Value>) -> Result<Option<&str>, JsFault> {
     match value {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
@@ -277,7 +255,6 @@ fn human_actor(value: Option<&Value>) -> Result<Option<&str>, JsFault> {
     }
 }
 
-/// `{id, name, source}` for one person.
 fn person_json(id: String, name: &str, source: &str) -> Value {
     let mut person = Map::new();
     person.insert("id".into(), Value::String(id));

@@ -1,6 +1,3 @@
-//! Stored-agent CRUD/version routes backed by the shipped PG domain tables.
-//! Schema/API: `@mastra/pg/dist/storage/domains/agents/index.d.ts:5-50`.
-
 use axum::{
     body::to_bytes,
     extract::{Extension, Request},
@@ -210,8 +207,6 @@ async fn get_versions(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error
     sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.\"agentId\"=$1 ORDER BY v.\"versionNumber\" DESC")
         .bind(id).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
 }
-/// Original: a compared version that is absent, or owned by another agent, fails with the
-/// version-lookup message.
 async fn version_missing_response(
     pool: &PgPool,
     id: &str,
@@ -737,7 +732,6 @@ async fn versions(
     response(StatusCode::NOT_FOUND, "Not Found", headers)
 }
 
-// Source branch: stored-agents.js:771-826 (no caller identity: author filter resolves to unrestricted, hiddenCount stays 0).
 async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
     let exists = match sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)",
@@ -802,8 +796,6 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
     )
 }
 
-/// Original `CODE_AGENT_OVERRIDE_FIELDS` filtered by the code agent's default ownership
-/// (`ownsInstructions` and `ownsTools` true, `ownsModel` false): `modelList` is never exported.
 const CODE_AGENT_EXPORT_FIELDS: [&str; 5] = [
     "instructions",
     "tools",
@@ -812,7 +804,6 @@ const CODE_AGENT_EXPORT_FIELDS: [&str; 5] = [
     "requestContextSchema",
 ];
 
-/// Original `AGENT_SNAPSHOT_CONFIG_FIELDS`: the snapshot fields an export keeps.
 const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "name",
     "description",
@@ -837,7 +828,6 @@ const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "durable",
 ];
 
-/// zod's name for the type of a received value in `Invalid input: expected ..., received ...`.
 pub(super) fn received(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
@@ -849,7 +839,6 @@ pub(super) fn received(value: &Value) -> &'static str {
     }
 }
 
-/// Original `sortForStableJson`: recursively sorts object keys.
 fn sort_for_stable_json(value: Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.into_iter().map(sort_for_stable_json).collect()),
@@ -867,7 +856,6 @@ fn sort_for_stable_json(value: Value) -> Value {
     }
 }
 
-/// JavaScript `encodeURIComponent`.
 fn encode_uri_component(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(text.len());
@@ -883,8 +871,6 @@ fn encode_uri_component(text: &str) -> String {
     out
 }
 
-/// Original `POST /stored/agents/:id/export`: validates the partial snapshot body,
-/// then returns the sorted export of the stored draft merged with that body.
 async fn export(
     pool: &PgPool,
     id: &str,
@@ -969,7 +955,6 @@ async fn export_body(
     }
 }
 
-/// Zod-style type issue for one body field; absent fields are optional.
 fn type_issue(field: &str, kind: &str, value: &Value) -> Option<Value> {
     let valid = if kind == "boolean" {
         value.is_boolean()
@@ -979,13 +964,10 @@ fn type_issue(field: &str, kind: &str, value: &Value) -> Option<Value> {
     (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
 }
 
-/// `String.prototype.trim` (WhiteSpace + LineTerminator): Rust's `char::is_whitespace`
-/// adds U+0085 and omits U+FEFF.
 fn js_trim(value: &str) -> &str {
     value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 
-/// zod's `string().trim().min(min?).max(max)` length issue; zod 4 counts code points.
 fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> Option<Value> {
     let len = js_trim(value.as_str()?).chars().count();
     match min {
@@ -994,7 +976,6 @@ fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> O
     }
 }
 
-/// Zod issues for the open-change-request fields that follow the snapshot config fields.
 fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
     let fields: [(&str, &str); 3] = [
         ("changeMessage", "string"),
@@ -1017,8 +998,6 @@ fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Val
         .collect()
 }
 
-/// Original: the body is validated by zod before the handler, then the handler throws
-/// HTTPException(400) because the shipped editor exposes no source-control provider.
 async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) -> Response {
     let body = match export_body(request, headers).await {
         Ok(body) => body,
@@ -1040,11 +1019,9 @@ async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) 
     )
 }
 
-/// zod's message for a discriminated union whose `type` matches no block variant.
 const PREVIEW_DISCRIMINATOR_MESSAGE: &str =
     "Invalid discriminator value. Expected 'text' | 'prompt_block_ref' | 'prompt_block'";
 
-/// zod's name for a value that may be absent: `undefined` when the key is missing.
 pub(super) fn received_or_undefined(value: Option<&Value>) -> &'static str {
     value.map_or("undefined", received)
 }
@@ -1068,7 +1045,6 @@ fn expect_string_field(
     }
 }
 
-/// Original `agentInstructionBlockSchema` discriminated union; rule groups are not validated here.
 fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
     let Value::Object(map) = block else {
         let message = format!(
@@ -1089,8 +1065,6 @@ fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
     }
 }
 
-/// Original `POST /stored/agents/preview-instructions`: validates the blocks/context body with
-/// zod's messages, then reports the missing editor (the shipped app configures none).
 async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap) -> Response {
     let body = match read_body(request).await {
         Ok(Value::Object(body)) => body,
@@ -1145,7 +1119,6 @@ async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap)
     )
 }
 
-// Source: stored-agents.js:771-826 referencesTarget: static object or array of `{ value, rules? }` variants.
 fn references_target(sub_agents: &Value, target_id: &str) -> bool {
     match sub_agents {
         Value::Array(variants) => variants.iter().any(|variant| {
@@ -1171,12 +1144,10 @@ fn has_own(value: &Value, key: &str) -> bool {
     }
 }
 
-/// Hono's routed path: `decodeURI` with `%25` protected, so reserved escapes such as `%2F` keep their segment.
 pub(super) fn hono_routed_path(raw: &str) -> String {
     decode_percent(&raw.replace("%25", "%2525"), is_uri_reserved)
 }
 
-/// Hono's `tryDecodeURIComponent` applied to one route param.
 fn hono_param(raw: &str) -> String {
     decode_percent(raw, never_keep)
 }
@@ -1196,7 +1167,6 @@ fn hex_value(byte: u8) -> Option<u8> {
     u8::try_from(char::from(byte).to_digit(16)?).ok()
 }
 
-/// Value of the `%XX` escape starting at `at`, if one starts there.
 fn escape_at(bytes: &[u8], at: usize) -> Option<u8> {
     let [b'%', high, low, ..] = bytes.get(at..)? else {
         return None;
@@ -1204,8 +1174,6 @@ fn escape_at(bytes: &[u8], at: usize) -> Option<u8> {
     Some((hex_value(*high)? << 4) | hex_value(*low)?)
 }
 
-/// Decodes maximal `%XX` runs like JavaScript `tryDecode`: a run that is not
-/// valid UTF-8 stays literal.
 fn decode_percent(raw: &str, keep_escape: fn(u8) -> bool) -> String {
     if !raw.contains('%') {
         return raw.to_owned();
@@ -1233,7 +1201,6 @@ fn decode_percent(raw: &str, keep_escape: fn(u8) -> bool) -> String {
     String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
 }
 
-/// Decodes one run of escapes; `None` when the decoded bytes are not UTF-8.
 fn decode_run(run: &[u8], keep_escape: fn(u8) -> bool) -> Option<Vec<u8>> {
     let values = run
         .chunks_exact(3)
@@ -1315,7 +1282,6 @@ pub(super) async fn handle(
         && segments[1] == "favorite"
         && (method == Method::PUT || method == Method::DELETE)
     {
-        // Original: requireBuilderFeature(mastra, "favorites") throws HTTPException(404, "Not Found"); the shipped app has no builder config, so the gate is always closed.
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Not Found"}),
@@ -1379,8 +1345,6 @@ pub(super) async fn handle(
             .await;
         match exists {
             Ok(row) if !row.get::<bool, _>(0) => {
-                // The original lists versions for a code agent without a stored row
-                // (`agent-versions.js` accepts `getAgentById`); the list is empty.
                 if method == Method::GET
                     && segments.len() == 2
                     && super::factory_mastra_api_agents::agent_is_registered(id)

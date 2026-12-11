@@ -1,13 +1,3 @@
-//! `scatter`: biome scatter with Geometry Nodes. Poisson-disk instances of a source collection on a
-//! target surface, kept where the interpolated normal is within a max slope and the height lies in a
-//! band, with an optional density mask, random yaw/scale and partial normal alignment. One modifier
-//! per layer; instances stay instances unless `--realize`. Rust owns the arguments, validation, the
-//! default layer name and the empty-result warning; Blender builds the node tree and measures the
-//! instances it produced.
-//!
-//! Residual: the node-group construction, layer collection exclusion, instance verification against
-//! the surface, and the point export (`BODY`) are Blender-side Python.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -21,49 +11,34 @@ pub const EMPTY_WARNING: &str =
 
 #[derive(Debug, Clone, Args)]
 pub struct ScatterArgs {
-    /// Surface object that receives the instances (heights are in its object space).
     #[arg(long)]
     pub target: String,
-    /// Source collection; its objects are instanced and excluded from the view layer.
     #[arg(long)]
     pub collection: String,
-    /// Maximum density per m² (Poisson disk).
     #[arg(long, default_value_t = 0.1)]
     pub density: f64,
-    /// Minimum distance between instances (m).
     #[arg(long, default_value_t = 1.0)]
     pub min_distance: f64,
-    /// Maximum surface slope (degrees from up).
     #[arg(long, default_value_t = 30.0)]
     pub max_slope: f64,
-    /// Lowest instance height (m, target object space).
     #[arg(long, default_value_t = -1e9, allow_hyphen_values = true)]
     pub height_min: f64,
-    /// Highest instance height (m, target object space).
     #[arg(long, default_value_t = 1e9, allow_hyphen_values = true)]
     pub height_max: f64,
-    /// Vertex group or float attribute used as the density factor.
     #[arg(long)]
     pub mask: Option<String>,
-    /// Random scale range: MIN MAX.
     #[arg(long, num_args = 2, value_names = ["MIN", "MAX"], default_values_t = [0.8, 1.2])]
     pub scale: Vec<f64>,
-    /// Surface normal alignment: 0 = upright (trees), 1 = fully aligned (rocks).
     #[arg(long, default_value_t = 0.0)]
     pub align: f64,
-    /// Random seed.
     #[arg(long, default_value_t = 0)]
     pub seed: i64,
-    /// Realize instances as mesh (only when an exporter or boolean needs real geometry).
     #[arg(long)]
     pub realize: bool,
-    /// Modifier name (default: ENV_<collection>).
     #[arg(long)]
     pub name: Option<String>,
-    /// Write instance world transforms (Z-up, metres) as JSON for engine foliage or instancing tools.
     #[arg(long)]
     pub export_points: Option<String>,
-    /// Save the .blend here after scattering (default: not saved).
     #[arg(long)]
     pub save: Option<PathBuf>,
 }
@@ -137,7 +112,6 @@ impl ScatterArgs {
     }
 }
 
-/// Warning when a non-realized scatter placed nothing; `None` otherwise.
 pub fn empty_warning(realize: bool, instances: Option<u64>) -> Option<&'static str> {
     (!realize && instances == Some(0)).then_some(EMPTY_WARNING)
 }
@@ -158,8 +132,6 @@ pub fn run(
     Ok(report)
 }
 
-/// Blender-side program: node-group build, layer setup, instance verification and exports.
-/// Mirrors the original scatter.py node logic.
 const BODY: &str = r##"
 import math
 import os

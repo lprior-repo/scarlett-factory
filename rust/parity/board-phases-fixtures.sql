@@ -1,4 +1,3 @@
--- Synthetic-only fixture for the board phases parity oracle. Run only in the disposable parity DB.
 BEGIN;
 DELETE FROM factory_board_items WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
 DELETE FROM factory_work_item_sources WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
@@ -129,7 +128,6 @@ VALUES (
 );
 UPDATE factory_board_items SET metadata = '{"labels":["Bug","café"]}'
 WHERE id = 'e3320000-0000-4000-8000-000000000002';
--- Isolated people-filter cards keep every pre-existing oracle result unchanged.
 INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
 VALUES ('e3300000-0000-4000-8000-000000000013', 'local', 'e3300000-0000-4000-8000-000000000001', 'people-oracle', 'People oracle fixture', 2, 1,
         'local', '2026-02-01T00:00:00Z', 'local', '2026-02-01T00:00:00Z');

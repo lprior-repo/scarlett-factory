@@ -1,4 +1,3 @@
-# Verbatim SQL for the retired Review board and legacy-table reads. Usage: . sql/work-item-legacy-review-fixtures.sh; work_item_legacy_review_fixtures_sql | psql ...
 work_item_legacy_review_fixtures_sql() {
   cat <<'SQL'
 -- Run in the disposable parity DB only, before the original boots.

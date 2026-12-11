@@ -1,5 +1,3 @@
-//! Native persistence for Factory automation-run requests.
-
 use chrono::{SubsecRound as _, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};

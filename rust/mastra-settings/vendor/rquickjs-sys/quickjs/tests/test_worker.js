@@ -12,13 +12,11 @@ function test_worker()
     counter = 0;
     worker.onmessage = function (e) {
         var ev = e.data;
-//        print("recv", JSON.stringify(ev));
         switch(ev.type) {
         case "num":
             assert(ev.num, counter);
             counter++;
             if (counter == 10) {
-                /* test SharedArrayBuffer modification */
                 let sab = new SharedArrayBuffer(10);
                 let buf = new Uint8Array(sab);
                 worker.postMessage({ type: "sab", buf: buf });
@@ -27,13 +25,11 @@ function test_worker()
         case "sab_done":
             {
                 let buf = ev.buf;
-                /* check that the SharedArrayBuffer was modified */
                 assert(buf[2], 10);
                 worker.postMessage({ type: "abort" });
             }
             break;
         case "done":
-            /* terminate */
             worker.onmessage = null;
             break;
         }

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Jira direct routes with the Jira integration not installed (the lab installs GitHub and GitLab only).
-# The original answers these paths as unregistered: JSON-accepting requests get its plain 404, HTML-accepting requests get the SPA shell.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)

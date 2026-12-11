@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Start with the project storage fixtures loaded in the disposable network namespace.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -235,8 +234,6 @@ verify_filter_options() {
 
 source "$source_dir/work-item-cursor-checks.sh"
 
-# Retired Review placements: redundant ones read as Work (`pr-review` for `review`), kept ones stay
-# on Review and turn off cursors (base.js:1445); finished-split legacy rows are never listed.
 verify_legacy_review() {
     local label=$1 prefix=$recording/$1.review project tag status
     local uri=$base/web/factory/projects/a1000000-0000-4000-8000-0000000000

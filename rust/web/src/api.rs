@@ -98,7 +98,6 @@ pub(super) async fn post<T: DeserializeOwned>(
     .await
 }
 
-/// POST with no body, as the decision actions expect.
 pub(super) async fn post_bare<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
     decode(
         Request::post(url)
@@ -395,9 +394,6 @@ pub(super) fn feed_path(id: &str) -> String {
     format!("{}/feed-events", project_path(id))
 }
 
-/// Creates an agent-controller session (`code` controller), as the original client's
-/// `create({resourceId, sessionId, tags, threadId})` does. UNPROVEN: the native front door
-/// proxies this to the original server; the reply body is not inspected.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateSession<'a> {

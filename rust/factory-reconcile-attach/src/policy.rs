@@ -1,6 +1,3 @@
-//! The Jira decisions `createIssueReconciler` asks for: which card is terminal, the issue it fetches,
-//! the metadata an open issue writes, and the rules ingest a closed issue goes through.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -12,7 +9,6 @@ use serde_json::{Map, Value, json};
 use crate::host::{RuleIngest, TerminalPhase};
 use crate::ingress::ingress_value;
 
-/// The Jira reconciliation policy. Attach sweeps take no targets, so `matches` is never asked.
 pub struct JiraPolicy<T, R> {
     terminal: T,
     rules: Arc<R>,
@@ -24,7 +20,6 @@ impl<T, R> JiraPolicy<T, R> {
     }
 }
 
-/// The external id of an issue-backed card, `item.externalSource?.externalId`.
 fn external_id(card: &Card) -> Option<Value> {
     card.external_source
         .as_ref()?
@@ -33,15 +28,12 @@ fn external_id(card: &Card) -> Option<Value> {
         .cloned()
 }
 
-/// Copies `key` when the issue has it, keeping an explicit `null`; an absent key stays absent, as
-/// `undefined` does in the JS object.
 fn copy(out: &mut Map<String, Value>, issue: &Value, key: &str) {
     if let Some(value) = issue.get(key) {
         out.insert(key.to_owned(), value.clone());
     }
 }
 
-/// `value ?? []`, for the array fields the JS defaults.
 fn or_empty_array(issue: &Value, key: &str) -> Value {
     match issue.get(key) {
         None | Some(Value::Null) => json!([]),
@@ -49,7 +41,6 @@ fn or_empty_array(issue: &Value, key: &str) -> Value {
     }
 }
 
-/// The metadata an open issue writes, in the JS key order.
 pub fn metadata_for(card: &Card, issue: &Value) -> Map<String, Value> {
     let state_type = issue.get("stateType").and_then(Value::as_str);
     let auto_start = matches!(state_type, Some("unstarted" | "started"));

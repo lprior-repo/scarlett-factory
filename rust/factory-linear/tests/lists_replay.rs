@@ -1,8 +1,3 @@
-//! Replays captured project, team and comment list scenarios from
-//! `tests/fixtures/linear-replay.json` through the real `Client` operations.
-//! Inputs mirror the capture script exactly; each request is checked against
-//! the recording (URL, bearer header, query, variables).
-
 mod common;
 
 use common::*;

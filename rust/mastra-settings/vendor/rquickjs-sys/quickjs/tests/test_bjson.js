@@ -6,7 +6,7 @@ function base64decode(s) {
     var A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     var n = s.indexOf("=");
     if (n < 0) n = s.length;
-    if (n & 3 === 1) throw Error("bad base64"); // too much padding
+    if (n & 3 === 1) throw Error("bad base64");
     var r = new Uint8Array(3 * (n>>2) + (n>>1 & 1) + (n & 1));
     var a, b, c, d, i, j;
     a = b = c = d = i = j = 0;
@@ -174,8 +174,6 @@ function bjson_test_arraybuffer()
     assert(array_buffer.resizable, true);
 }
 
-/* test multiple references to an object including circular
-   references */
 function bjson_test_reference()
 {
     var array, buf, i, n, array_buffer;
@@ -193,7 +191,6 @@ function bjson_test_reference()
 
     array = bjson.read(buf, 0, buf.byteLength, bjson.READ_OBJ_REFERENCE);
 
-    /* check the result */
     for(i = 0; i < n; i++) {
         assert(array[i].next, array[(i + 1) % n]);
         assert(array[i].idx, i);
@@ -279,7 +276,7 @@ function bjson_test_bytecode()
     o = bjson.read(buf, 0, buf.byteLength, bjson.READ_OBJ_BYTECODE);
     assert(String(o), "[function bytecode]");
     o = std.evalScript(o, {eval_function: true});
-    for (i = 0; i < 42; i++) o({i}); // exercise o.i IC
+    for (i = 0; i < 42; i++) o({i});
 }
 
 function bjson_test_fuzz()
@@ -296,7 +293,7 @@ function bjson_test_fuzz()
         try {
             bjson.read(buf, 0, buf.byteLength, flags);
         } catch (e) {
-            if (/invalid version/.test(e.message)) throw e; // corpus needs update
+            if (/invalid version/.test(e.message)) throw e;
             if (/checksum error/.test(e.message)) throw e;
         }
     }
@@ -326,7 +323,7 @@ function bjson_test_csum()
 
 function bjson_test_atom()
 {
-    var o = {return:1, with:2, Map:3}; // Map tests LEB128 encoding
+    var o = {return:1, with:2, Map:3};
     var b = bjson.write(o);
     var r = bjson.read(b, 0, b.byteLength);
     assertArrayEquals(Object.entries(o), Object.entries(r));
@@ -350,7 +347,6 @@ function bjson_test_all()
     bjson_test(new Float16Array([1024, 1024.5]));
     bjson_test(new Float64Array([123123, 222111.5]));
 
-    /* tested with a circular reference */
     obj = {};
     obj.x = obj;
     try {

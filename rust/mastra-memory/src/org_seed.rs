@@ -1,11 +1,7 @@
-//! Port of `@mastra/factory` `session/org-seed.js`: recording a session's tenant organization in its
-//! state, and reading the organization off a request context's `user`.
 use serde_json::{Map, Value};
 
 use crate::js::{trim, truthy};
 
-/// The state surface `seedSessionOrg` needs: a snapshot of the current state object and a partial
-/// update (`state.set`), which may fail.
 pub trait SessionState {
     type Error;
 
@@ -14,7 +10,6 @@ pub trait SessionState {
     fn set(&mut self, updates: Map<String, Value>) -> Result<(), Self::Error>;
 }
 
-/// `readRequestContextOrgId`: the `organizationId` string on a request context's `user` object.
 pub fn read_request_context_org_id(user: Option<&Value>) -> Option<&str> {
     match user {
         Some(Value::Object(map)) => map.get("organizationId").and_then(Value::as_str),
@@ -22,14 +17,10 @@ pub fn read_request_context_org_id(user: Option<&Value>) -> Option<&str> {
     }
 }
 
-/// `hasResolvedOrg`: a string whose JavaScript-trimmed form is non-empty.
 pub fn has_resolved_org(org_id: Option<&str>) -> bool {
     org_id.is_some_and(|org| !trim(org).is_empty())
 }
 
-/// `seedSessionOrg`: records the trimmed org on the session, or marks it unresolved when there is
-/// none, and clears a stale marker after a successful resolve. Writes only the changed keys. A failed
-/// write is returned; the caller decides whether to log and continue (the original is best-effort).
 pub fn seed_session_org<S: SessionState>(
     session: &mut S,
     org_id: Option<&str>,
@@ -58,11 +49,8 @@ pub fn seed_session_org<S: SessionState>(
     session.set(updates)
 }
 
-/// The warning `seedSessionOrg` logs when the state write fails.
 pub const ORG_SEED_WARNING: &str = "[Factory org seed] Unable to record the session organization.";
 
-/// Best-effort `seedSessionOrg`: a failed write becomes the warning the original logs, and the
-/// session continues. Returns that warning, if any.
 pub fn seed_session_org_best_effort<S: SessionState>(
     session: &mut S,
     org_id: Option<&str>,

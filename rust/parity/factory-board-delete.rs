@@ -1,5 +1,3 @@
-//! Revision-checked removal of a stored custom board and its target intake routes.
-
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -25,22 +23,15 @@ const PROJECT_EXISTS: &str =
 const BOARD_REVISION: &str = "SELECT revision::bigint FROM factory_boards \
     WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3";
 
-// BoardWrites.remove counts every work item on the target board before refusing occupied boards
-// (board-writes.js:182-192, 244-257). The count is a plain count of board rows on the board.
 const CENSUS: &str = "SELECT COUNT(*) FROM factory_board_items \
     WHERE org_id = $1 AND factory_project_id = $2 AND board = $3";
-// Legacy dry-run serves work_items: Cards.findMany reads that table (cards.js:228) and the board
-// is item.board ?? "work" (semantics.js:12). Custom keys match only the stored board value.
 const LEGACY_CENSUS: &str = "SELECT COUNT(*) FROM work_items \
     WHERE org_id = $1 AND factory_project_id = $2 AND board = $3";
-// Cards.findMany joins each board row to its work item and throws on the first orphan in
-// created_at/id descending order (cards.js:57; base.js:1390), for any board in the project.
 const FIRST_ORPHAN: &str = "SELECT b.id::text, b.work_item_id FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
 
-// Even a stale revision would first seed missing defaults. Do not skip those writes.
 const INTAKE_READY: &str = "SELECT EXISTS (SELECT 1 FROM factory_intake_route_locks \
     WHERE org_id = $1 AND factory_project_id = $2 AND jsonb_typeof(seeded_defaults::jsonb) = 'array' \
         AND seeded_defaults::jsonb ?& $3)";
@@ -96,7 +87,6 @@ pub(super) async fn handle(
     }
 }
 
-/// The caller authenticates the local organization administrator before invoking this.
 async fn preflight(
     pool: &PgPool,
     org_id: &str,
@@ -109,8 +99,6 @@ async fn preflight(
     if !is_uuid(project_id) {
         return Ok(refuse(StatusCode::NOT_FOUND, project_not_found_body()));
     }
-    // Boards are stored under the lowercase project id and the vendor matches the raw text,
-    // so an uppercase id finds no board below and takes the missing-board refusal.
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -129,15 +117,12 @@ async fn preflight(
             json!({"error":"board_not_found"}),
         ));
     }
-    // The retired Review board follows the same occupied-board refusal (board-writes.js:182-192).
     if board_key == WORK_KEY {
         return Ok(refuse(
             StatusCode::CONFLICT,
             json!({"error":"code_board","message":WORK_DELETE_MESSAGE}),
         ));
     }
-    // The original stores the retired Review board as a code board (boards/board-writes.js);
-    // deletion of that board definition is handled there, not by the stored-boards path.
     if board_key == "review" {
         return Ok(Preflight::Delegate);
     }
@@ -162,7 +147,6 @@ async fn preflight(
             json!({"error":"board_not_found","message":format!("Board \"{board_key}\" does not exist.")}),
         ));
     };
-    // Split mode only: legacy dry-run has no board rows, so Cards.findMany cannot hit an orphan.
     let orphan: Option<(String, String)> = if legacy {
         None
     } else {
@@ -207,7 +191,6 @@ async fn preflight(
         .bind(DEFAULT_INTAKE_ROUTE_KEYS)
         .fetch_one(&mut *tx)
         .await?;
-    // Unseeded defaults: delete() runs ensure() first, then refuses the stale revision.
     Ok(if intake_ready {
         Preflight::Refuse(stale(board_key, current, expected))
     } else {
@@ -237,7 +220,6 @@ async fn delete(
     key: &str,
     expected: i64,
 ) -> Result<Result<RemovedBoard, Refusal>, sqlx::Error> {
-    // The original commits any first-use intake defaults even when the revision is stale.
     factory_intake_bootstrap::ensure(pool, org, project).await?;
     let mut tx = pool.begin().await?;
     let Some((name, current)): Option<(String, i64)> = sqlx::query_as(
@@ -347,7 +329,6 @@ fn internal(error: sqlx::Error, headers: &HeaderMap) -> Response {
     )
 }
 
-/// The vendor's `z.string().min(1).max(128)`, which counts UTF-16 code units.
 fn valid_board_key(key: &str) -> bool {
     (1..=128).contains(&key.encode_utf16().count())
 }

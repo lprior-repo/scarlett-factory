@@ -1,7 +1,3 @@
-//! Replays `fixtures/site_host.json` (captured from the installed JS
-//! `JiraIntegration`): the site `host` (`new URL(baseUrl).host`, which keeps
-//! IPv6 brackets and drops the default port) and the base-URL refusals.
-
 use factory_jira::integration::{IntegrationConfig, JiraIntegration};
 use factory_jira::transport::{JiraTransport, RawResponse, Request};
 use serde_json::Value;

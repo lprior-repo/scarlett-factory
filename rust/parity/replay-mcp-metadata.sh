@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the public MCP discovery document, not token verification or the tool endpoint.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -49,7 +48,6 @@ fail() {
 replay() {
     local profile=$1 resource=$2
     shift 2
-    # Given an issuer and a public URL profile, record the actual shipped route.
     mkdir -- "$root/$profile"
     "${original_env[@]}" "MASTRACODE_UI_DIST=$root/ui" "$issuer_env" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 60 --json -- \
@@ -63,8 +61,6 @@ replay() {
     jq -e '. == {knowledge:false,mcp:true}' \
         "$root/$profile/rust/app-cases/http/mcp-feature-enabled.body" >/dev/null \
         || fail "$profile feature flag body is not {knowledge:false,mcp:true}" "$root/$profile/rust/app-cases/http/mcp-feature-enabled.body"
-    # When the same requests hit Rust with the SPA enabled, metadata is still served by the API.
-    # Then every recorded response must match with no original processes or fallback requests.
     local report=$root/$profile-native.json
     if ! "${clean[@]}" "$issuer_env" "$@" "MASTRACODE_UI_DIST=$root/ui" "$recorder" app replay "$root/$profile" \
         --build "$root/run-native" --json >"$report"; then
@@ -75,7 +71,6 @@ replay() {
     printf 'PASS: MCP metadata and feature flag (%s), %s/%s exact native responses with zero fallback\n' "$profile" "$count" "$count"
 }
 
-# Without a usable issuer the original never mounts discovery; record its actual responses and replay them.
 replay_unmounted() {
     local profile=$1
     shift
@@ -111,7 +106,6 @@ start() {
     local label=$1
     shift
     "${clean[@]}" "MASTRACODE_UI_DIST=$root/ui" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
-    # The original's boot timeout is 60s; tune with SCARLETT_NATIVE_BOOT_TIMEOUT.
     local boot_timeout=${SCARLETT_NATIVE_BOOT_TIMEOUT:-60} deadline
     deadline=$((SECONDS+boot_timeout))
     while ((SECONDS < deadline)); do
@@ -121,7 +115,6 @@ start() {
     echo "Native startup failed; inspect $root/$label.log" >&2; tail -n 40 "$root/$label.log" >&2; return 1
 }
 status() { curl -q --noproxy '*' -sS --max-time 4 -o "$response" -w '%{http_code}' "$@"; }
-# Without an issuer or a blank issuer, do not invent metadata.
 start disabled
 [[ $(status "$base/") == 200 ]] || fail "SPA root is not 200" "$response"
 cmp -s "$root/ui/index.html" "$response" || fail "SPA root body differs from the fixture" "$response"
@@ -137,7 +130,6 @@ start guarded "$issuer_env"
 [[ $(status -H 'Accept: text/html' "$base/mcp") == 401 ]] || fail "guarded unauthenticated /mcp is not 401" "$response"
 [[ $(status -X POST "$base$route") == 404 ]] || fail "guarded metadata POST is not 404" "$response"
 [[ $(status "$base$route/") == 404 ]] || fail "guarded metadata trailing slash is not 404" "$response"
-# Dotenv files are a startup snapshot: a file created while the original runs is not read.
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.local" ) \
     || fail "could not create the runtime dotenv fixture"
 dotenv=$lab/.env.local
@@ -146,7 +138,6 @@ jq -e '.resource == "http://localhost:4111/mcp"' "$response" >/dev/null \
     || fail "a runtime dotenv file changed the boot metadata origin" "$response"
 rm -- "$dotenv"; dotenv=
 stop
-# A startup dotenv file is read by the original, so its recorded metadata is replayed natively.
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.development" ) \
     || fail "could not create the startup dotenv fixture"
 dotenv=$lab/.env.development

@@ -1,19 +1,3 @@
-//! Native read-only observability and log route contract for the shipped Factory.
-//!
-//! Scarlett configures `PgFactoryStorage` (`src/mastra/index.ts:139`). Mastra PG
-//! implements its observability domain in `node_modules/@mastra/pg/dist/index.js`
-//! (class `ObservabilityPG`, lines 16734-16750) using `mastra_ai_spans`
-//! (`@mastra/core/dist/constants-CFWgIaqA.js:1284`). The shipped server has no
-//! observability store domain: `observability-shared.js:100-105` returns 501 before
-//! reading spans. Scores are available separately; log transports are empty here.
-//! Route inventory is grounded in `@mastra/server/dist/observability-*.js` (GET
-//! trace/detail routes and scores by span) plus
-//! `@mastra/server/dist/server/handlers/observability-shared.js:546-756` and
-//! `@mastra/server/dist/logs-*.js`. The pinned deployer carries server under
-//! `@mastra/deployer/node_modules/@mastra/server/dist/`.
-//! Factory auth and the deployer's CORS/timeout middleware wrap this route family
-//! (`factory.js:1654-1660`; `server/index.js:5141-5150`).
-
 use axum::{
     body::to_bytes,
     extract::{Request, State},
@@ -312,7 +296,6 @@ fn validate_pagination_and_filters(
 ) -> Option<Response> {
     let mut issues = Vec::new();
 
-    // Validate page parameter (must be integer >= 0)
     if let Some(page_str) = query_value(query, "page") {
         match page_str.parse::<i64>() {
             Ok(page) if page < 0 => {
@@ -327,7 +310,6 @@ fn validate_pagination_and_filters(
         }
     }
 
-    // Validate perPage parameter (must be integer >= 1 and <= 100)
     if let Some(per_page_str) = query_value(query, "perPage") {
         match per_page_str.parse::<i64>() {
             Ok(per_page) if per_page < 1 => {
@@ -347,7 +329,6 @@ fn validate_pagination_and_filters(
         }
     }
 
-    // Validate entityType parameter (must be one of the enum values)
     if let Some(entity_type) = query_value(query, "entityType") {
         let valid_types = [
             "agent",

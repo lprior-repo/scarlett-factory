@@ -1,6 +1,3 @@
-//! Behavior checks for `normalize_create_thread`, transcribed from `create_thread` in
-//! `rust/parity/factory-mastra-api-memory.rs` (lines 556-575).
-
 use mastra_settings::thread_create::{
     CreateThreadInput, MissingResourceId, normalize_create_thread,
 };

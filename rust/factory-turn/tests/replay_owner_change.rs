@@ -1,13 +1,3 @@
-//! Replays `fixtures/owner_change_persist.json`, captured from the original
-//! `POST /web/user-sessions/:sessionId/owner` route (`markOwnerChange`) with a
-//! recording memory store. Each case that transfers ownership must produce the
-//! same `saveMessages` call sequence. Message ids and timestamps are masked in
-//! the capture (`<uuid>`, `<time>`); the replay supplies the same markers, so
-//! those fields are compared as markers, not as generated values.
-//!
-//! Refusal cases (404, 409, 503) are not replayed: their checks sit in the
-//! unported route handler.
-
 use std::cell::RefCell;
 use std::error::Error;
 
@@ -19,8 +9,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/owner_change_persist.json");
 
-/// Records every `save_messages` call as `{ "method", "args": { "messages" } }`,
-/// the shape the capture records.
 #[derive(Default)]
 struct RecordingStore {
     calls: RefCell<Vec<Value>>,
@@ -61,7 +49,6 @@ fn replays_owner_change_save_sequence() -> TestResult {
     for case in cases.iter().filter(|case| case["status"] == 200) {
         let name = case["name"].as_str().unwrap_or("<unnamed>");
         let store = RecordingStore::default();
-        // The capture's transferred owner is `u2` ("Ada").
         let author = Author {
             id: "u2".to_owned(),
             name: Some("Ada".to_owned()),

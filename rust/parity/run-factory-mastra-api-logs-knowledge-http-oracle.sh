@@ -49,7 +49,6 @@ run_inner() {
       stream=$(jq -r '.stream // false' <<<"$line")
       max_time=10
       [[ $stream != true ]] || max_time=26
-      # curl creates -o lazily; a stream that sends no bytes must not reuse the prior body.
       : >"$LAB/body"
       local -a args=(-sS --no-buffer --max-time "$max_time" -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \

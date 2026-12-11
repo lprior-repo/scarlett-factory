@@ -1,6 +1,3 @@
-//! Replays captured intake scenarios (`list_issues_*`, `intake_list_sources`)
-//! from `tests/fixtures/linear-replay.json` through `factory_linear::intake`.
-
 mod common;
 
 use common::*;

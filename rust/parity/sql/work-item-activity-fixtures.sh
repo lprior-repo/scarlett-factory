@@ -1,4 +1,3 @@
-# Verbatim SQL from work-item-activity-fixtures.sql. Usage: . sql/work-item-activity-fixtures.sh; work_item_activity_fixtures_sql | psql ...
 work_item_activity_fixtures_sql() {
   cat <<'SQL'
 -- Work-item activity oracle fixtures (GET /web/factory/projects/{id}/work-items/activity?since=).

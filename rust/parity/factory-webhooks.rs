@@ -1,5 +1,3 @@
-//! Native GitHub and GitLab webhook verification and event acknowledgment.
-
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, StatusCode, request::Parts};
@@ -29,11 +27,8 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
-/// The whole collaborator lookup (App token, then permission) gets this long; a slow lookup
-/// counts as unauthorized, as the original's race against its timer does.
 const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
-/// Triage-marked comments are the factory's own routing output; the original ignores them.
 const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- mastra-factory-triage -->";
 const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text
     FROM source_control_installations i
@@ -120,8 +115,6 @@ pub(super) async fn github(
             response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
         Ok(GithubIngress::Proxy) => route_to_ingress(original, parts, body).await,
-        // The original's ingest reads throw here; the factory's route error handler answers with
-        // the raw database message.
         Err(error) => {
             eprintln!("[Mastra Factory] POST /web/github/webhook failed: {error}");
             let message = match &error {
@@ -137,11 +130,6 @@ pub(super) async fn github(
     }
 }
 
-/// Settles the deliveries that need no side effects natively. Pushes stay with the original,
-/// which owns their orchestration. A delivery for a project-linked repository is recorded
-/// natively only when no board, provenance subscription, or work item can route it; subscriptions
-/// bound to a live thread stay with the original, which owns those effects. Author-gated kinds
-/// are settled here by the sender gate.
 async fn github_ingress(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
@@ -168,7 +156,6 @@ async fn github_ingress(
     if linked.is_empty() {
         return dispatch(pool, app, parsed).await;
     }
-    // The factory's linked ingest records no row for label changes, so the webhook is acknowledged plainly.
     if parsed.event == "pull_request"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
     {
@@ -177,8 +164,6 @@ async fn github_ingress(
     let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
         return Ok(GithubIngress::Proxy);
     };
-    // The original's linked-project ingest resolves the sender's collaborator permission
-    // (untimed) before the author gate runs, and the gate then reads that cached answer.
     if let (Some(app), Some(installation_id), Some(repository), Some(sender)) = (
         app,
         metadata.installation_id,
@@ -198,8 +183,6 @@ async fn github_ingress(
     }
 }
 
-/// The sender and subscription gates. A subscription bound to a live thread is the original's
-/// dispatch, so it proxies.
 async fn dispatch(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
@@ -235,8 +218,6 @@ async fn dispatch(
         ) else {
             continue;
         };
-        // The original catches a failed per-subscription delivery and counts it, so a failed
-        // thread check is left to the original.
         let thread_exists: Result<bool, sqlx::Error> = sqlx::query_scalar(THREAD_EXISTS_SQL)
             .bind(thread_id)
             .fetch_one(pool)
@@ -248,9 +229,6 @@ async fn dispatch(
     Ok(GithubIngress::Acknowledged(false))
 }
 
-/// The ingress identity, provenance target, and mention needles of a delivery the original's
-/// ingest records. `None` when the delivery is not one of the ingested kinds, or when its body
-/// could carry a factory mention or triage marker that the original routes.
 fn linked_ingest(
     parsed: &ParsedWebhook,
     installation_id: &str,
@@ -300,9 +278,6 @@ fn linked_ingest(
     })
 }
 
-/// Writes the ingress and evaluation rows the original's ingest commits for a linked delivery.
-/// Any board, provenance subscription, split migration, or work item that could route the
-/// delivery returns `false` before a write, so the original settles it.
 async fn record_linked(
     pool: &PgPool,
     window: &SplitWindow,
@@ -380,9 +355,6 @@ fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     object.get(key)?.as_str().filter(|value| !value.is_empty())
 }
 
-/// Whether the author gate lets `notification` through. Factory's own App and bots on the
-/// authorized list pass without a lookup; a human sender gets one collaborator lookup, and
-/// any lookup failure leaves them unauthorized.
 async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notification<'_>) -> bool {
     let slug = app.map(|app| app.slug.as_str());
     let identity = GithubAppIdentity::new(slug);
@@ -397,7 +369,6 @@ async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notificat
     ) {
         return true;
     }
-    // The original answers a bot from the allowlist alone, with no collaborator lookup.
     if is_bot_sender(notification) {
         return false;
     }
@@ -426,7 +397,6 @@ async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notificat
     )
 }
 
-/// A collaborator permission resolved ahead of the synchronous sender gate.
 struct Prefetched(Option<String>);
 
 impl CollaboratorPermissions for Prefetched {

@@ -1,16 +1,3 @@
-//! Pure Rust core of the Factory Overview metrics.
-//!
-//! Port of `computeFactoryMetrics` (metrics.js:20-28, 64-204) and `isAgentActor`
-//! (base.js:50-53) from the pinned `@mastra/factory` package. No I/O, no clock.
-//!
-//! Caller contract (validation stays outside this module):
-//! - Timestamps are already epoch milliseconds. A malformed JS timestamp is a
-//!   caller error: the JS route throws via `assertParsableHistory` on the
-//!   filtered items; the Rust caller must reject the same rows before building
-//!   `CardInput`. This module never sees unparsable time.
-//! - `Window` is half-open `[start_ms, end_ms)`, UTC, pre-clipped by the caller
-//!   (`parseMetricsRange`). `compute` enforces the 366-day cap.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::DateTime;
@@ -18,11 +5,9 @@ use serde_json::{Value, json};
 
 pub const DAY_MS: i64 = 86_400_000;
 pub const MAX_WINDOW_DAYS: i64 = 366;
-/// Inclusive `day_start_ms` bounds: years 0000..=9999 (Gregorian, four digits).
-const MIN_DAY_START_MS: i64 = -62_167_219_200_000; // 0000-01-01T00:00:00Z
-const MAX_DAY_START_MS: i64 = 253_402_214_400_000; // 9999-12-31T00:00:00Z
+const MIN_DAY_START_MS: i64 = -62_167_219_200_000;
+const MAX_DAY_START_MS: i64 = 253_402_214_400_000;
 
-/// Board-derived meaning of a card's stage (`MetricsPhaseOutcome`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhaseOutcome {
     Completed,
@@ -31,7 +16,6 @@ pub enum PhaseOutcome {
     Pipeline,
 }
 
-/// Half-open UTC window in epoch milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     pub start_ms: i64,
@@ -40,11 +24,8 @@ pub struct Window {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetricsError {
-    /// `end_ms <= start_ms`.
     EmptyWindow,
-    /// Span exceeds `MAX_WINDOW_DAYS`; `days` is the rounded-up span.
     SpanTooLarge { days: i64 },
-    /// A throughput day falls outside years 0000..=9999.
     DateOutOfRange,
 }
 
@@ -58,33 +39,24 @@ impl std::fmt::Display for MetricsError {
     }
 }
 
-/// One `stageHistory` row. `stage` borrows from the card; no copies.
 #[derive(Clone, Copy, Debug)]
 pub struct StageEntry<'a> {
     pub stage: &'a str,
     pub entered_at_ms: i64,
     pub exited_at_ms: Option<i64>,
-    /// `exitedBy` actor string; `None` for rows written before exit stamping.
     pub exited_by: Option<&'a str>,
 }
 
-/// Borrowed view of one stored card. `B` is the caller's board handle, passed
-/// back to `outcome_of` so the caller never clones boards.
 #[derive(Clone, Copy, Debug)]
 pub struct CardInput<'a, B> {
     pub board: B,
     pub created_at_ms: i64,
-    /// `sessions.length > 0` (`hasFactoryRun`). Cards without runs are excluded.
     pub has_factory_run: bool,
-    /// `(integrationId, type)` when synced; `None` renders as `"manual"`.
     pub source: Option<(&'a str, &'a str)>,
     pub stage_history: &'a [StageEntry<'a>],
-    /// Current `item.stages` names; drive `wipTotal`, independent of the window.
     pub current_stages: &'a [&'a str],
 }
 
-/// `base.js` `isAgentActor`: undefined is not an agent; `agent:*` and the rules
-/// engine's `factory-tool-result-rule` are.
 pub fn is_agent_actor(actor: Option<&str>) -> bool {
     match actor {
         None => false,
@@ -92,7 +64,6 @@ pub fn is_agent_actor(actor: Option<&str>) -> bool {
     }
 }
 
-/// `utcDayStart`: floor to the UTC day boundary (correct for negative epochs).
 #[inline]
 pub fn utc_day_start(ms: i64) -> i64 {
     ms.div_euclid(DAY_MS) * DAY_MS
@@ -103,23 +74,18 @@ fn in_window(t: i64, w: Window) -> bool {
     t >= w.start_ms && t < w.end_ms
 }
 
-/// Stage is held at `t` when entered before `t` and not yet exited by `t`.
 #[inline]
 fn held_at(e: &StageEntry<'_>, t: i64) -> bool {
     e.entered_at_ms < t && e.exited_at_ms.is_none_or(|x| x > t)
 }
 
-/// Nearest-rank percentile over a sorted slice; `None` when empty.
 fn percentile_nearest_rank(sorted: &[i64], f: f64) -> Option<i64> {
     let rank = ((f * sorted.len() as f64).ceil() as usize).max(1);
     sorted.get(rank - 1).copied()
 }
 
-// ---- Output: `to_json` emits the exact Factory Overview API keys ----
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DayCount {
-    /// `YYYY-MM-DD`, UTC.
     pub date: String,
     pub count: u64,
 }
@@ -164,7 +130,6 @@ pub struct FactoryMetrics {
 }
 
 impl FactoryMetrics {
-    /// Exact API JSON: camelCase keys, `null` lead-time percentiles when empty.
     pub fn to_json(&self) -> Value {
         json!({
             "daysCovered": self.days_covered,
@@ -197,8 +162,6 @@ impl FactoryMetrics {
     }
 }
 
-/// Port of `computeFactoryMetrics`. `outcome_of(&card.board, stage)` is the
-/// board-derived phase meaning; `B` is never cloned.
 pub fn compute_factory_metrics<'a, B, F>(
     cards: &[CardInput<'a, B>],
     window: Window,
@@ -220,7 +183,6 @@ where
     let w = window;
     let runs: Vec<&CardInput<'a, B>> = cards.iter().filter(|c| c.has_factory_run).collect();
 
-    // Throughput: day series from max(day(ws), board start) while day < we.
     let board_start = runs
         .iter()
         .map(|c| utc_day_start(c.created_at_ms))
@@ -261,7 +223,6 @@ where
         samples: lead_times.len() as u64,
     };
 
-    // Only a factory run currently holding a pipeline phase counts as WIP.
     let wip_total = runs
         .iter()
         .filter(|c| {
@@ -271,7 +232,6 @@ where
         })
         .count() as u64;
 
-    // Source mix: cards created in window; desc by count, stable on first occurrence.
     let mut src_index: HashMap<String, usize> = HashMap::new();
     let mut source_mix: Vec<SourceCount> = Vec::new();
     for card in runs.iter().filter(|c| in_window(c.created_at_ms, w)) {
@@ -316,7 +276,6 @@ where
     let mut rows: Vec<StageCoverage> = Vec::new();
     for card in runs {
         let h = card.stage_history;
-        // rework[i]: a later entry j > i of the same stage was entered before window end.
         let mut rework = vec![false; h.len()];
         let mut later: HashSet<&str> = HashSet::new();
         for i in (0..h.len()).rev() {
@@ -326,8 +285,7 @@ where
             }
         }
         let mut visited: HashSet<&str> = HashSet::new();
-        // Lazily-computed: stages held at window end, for this card.
-        let mut held: Option<(bool, bool)> = None; // (any completed, any canceled)
+        let mut held: Option<(bool, bool)> = None;
         for i in 0..h.len() {
             let e = &h[i];
             if outcome_of(&card.board, e.stage) != PhaseOutcome::Pipeline {

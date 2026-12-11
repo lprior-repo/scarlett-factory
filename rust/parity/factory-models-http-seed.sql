@@ -1,6 +1,3 @@
--- Disposable-only fixture for the models HTTP oracle.
--- Inserts raw custom providers, credentials, and projects with plaintext API keys;
--- the Rust readiness migration encrypts them on startup.
 BEGIN;
 INSERT INTO model_provider_credentials
   (id, org_id, user_id, provider, type, data, created_at, updated_at)

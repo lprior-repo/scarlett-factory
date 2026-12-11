@@ -1,5 +1,3 @@
-//! Serialization parity is limited to portable JSON values, not JS-only values.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
@@ -8,7 +6,6 @@ use crate::workflow_state::{OwnedPatchOp, OwnedSegment};
 
 const STATE_CHECKPOINT_PATCHES: u64 = 100;
 
-/// A typed write to a workflow's state fields; absent fields are distinct from JSON null.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WorkflowStateWrite<'a> {
     pub state: Option<&'a Value>,
@@ -16,7 +13,6 @@ pub struct WorkflowStateWrite<'a> {
     pub state_patch: Option<&'a [OwnedPatchOp]>,
 }
 
-/// Persisted state summary maintained by workflow storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredStateColumns {
@@ -26,7 +22,6 @@ pub struct StoredStateColumns {
     pub state_bytes: Option<u64>,
 }
 
-/// State-column changes caused by one workflow write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateColumnsWrite {
@@ -36,7 +31,6 @@ pub struct StateColumnsWrite {
     pub patch_bytes: u64,
 }
 
-/// Construct the state-column write for a checkpoint or append.
 #[must_use]
 pub fn state_columns_write(
     input: WorkflowStateWrite<'_>,
@@ -50,7 +44,6 @@ pub fn state_columns_write(
     )
 }
 
-/// Summarize already-encoded state and patch data without rebuilding typed patches.
 #[must_use]
 pub fn state_columns_write_json(
     state: Option<&Value>,
@@ -105,7 +98,6 @@ fn summarize_state_write(
     None
 }
 
-/// Apply the write to persisted columns; an absent write preserves the old values.
 #[must_use]
 pub fn apply_state_columns_write(
     columns: Option<StoredStateColumns>,
@@ -140,7 +132,6 @@ pub fn apply_state_columns_write(
     }
 }
 
-/// Whether at least 100 patches accumulated or patch bytes exceed the latest full state size.
 #[must_use]
 pub fn is_state_checkpoint_due(columns: StoredStateColumns) -> bool {
     columns.state_patch_count >= STATE_CHECKPOINT_PATCHES

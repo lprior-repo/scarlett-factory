@@ -1,6 +1,3 @@
-//! Checks `id_collator` against `rust/parity/collation-vectors.jsonl`, which records Node 24's
-//! `a.localeCompare(b)` (ICU 78.2, CLDR 48) for every ordered pair of a fixed id set.
-
 use std::cmp::Ordering;
 use std::fs;
 use std::path::Path;

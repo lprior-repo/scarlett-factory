@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Mutation check for the approval gate and suspension mirror.
-#
-# Each line of tests/mutants/list is `name @@@ file @@@ perl-regex @@@ replacement`. For every
-# mutant, the crate is copied to a scratch dir, the regex is replaced exactly once in that copy,
-# and the approval and replay tests run. A mutant is CAUGHT when a test fails or hangs, SURVIVED
-# when every test passes, and BROKEN when the mutated crate does not compile (not a catch).
-#
-# Usage: tests/mutants/run.sh [name-filter]
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"

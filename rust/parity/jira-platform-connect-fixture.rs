@@ -1,11 +1,3 @@
-//! Loopback-only Mastra Platform Connect oracle for the Jira platform status route.
-//! Bind is fixed at 127.0.0.1:44208. Select a response profile with the base URL path
-//! prefix, for example http://127.0.0.1:44208/mixed/v2/projects/<id>/connections.
-//! GET /v2/connections (boot-link org candidates) always answers an empty list, so
-//! boot linking records the empty-state first. Logs contain only method, path (without
-//! the profile prefix), and whether the expected bearer was supplied. No header values
-//! or bodies are logged.
-
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -97,7 +89,6 @@ fn response(stream: &mut TcpStream, status: &str, body: &str) -> std::io::Result
     stream.write_all(body.as_bytes())
 }
 
-/// The project connection list for a profile, as the platform answers it.
 fn project_connections(stream: &mut TcpStream, profile: &str) -> std::io::Result<()> {
     let list = |items: &[&str]| format!("{{\"connections\":[{}]}}", items.join(","));
     match profile {

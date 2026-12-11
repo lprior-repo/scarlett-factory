@@ -1,10 +1,6 @@
-//! V8's legacy date reader: the loose, token-by-token fallback that runs on whatever the ISO reader
-//! left unread (month names, bare numbers, `GMT+0800`-style offsets and so on).
-
 use super::compose::Fields;
 use super::token::{Kind, Scanner, Token, read_milliseconds};
 
-/// Reads the rest of the input, starting from `first`. `false` rejects the whole string.
 pub(super) fn parse_legacy(scanner: &mut Scanner, first: Token, fields: &mut Fields) -> bool {
     let has_read = !fields.day.is_empty();
     Legacy {
@@ -18,7 +14,6 @@ pub(super) fn parse_legacy(scanner: &mut Scanner, first: Token, fields: &mut Fie
 struct Legacy<'a> {
     scanner: &'a mut Scanner,
     fields: &'a mut Fields,
-    /// Whether a number (or a date word) has been read, which makes stray signs and words illegal.
     has_read: bool,
 }
 
@@ -45,7 +40,6 @@ impl Legacy<'_> {
         if let Some(sign) = token.sign().filter(|_| after_utc_or_time) {
             return self.offset(sign);
         }
-        // An extra sign or `)` after a number is illegal; anything else is ignored.
         !((token.sign().is_some() || token.is_symbol(')')) && self.has_read)
     }
 
@@ -71,7 +65,6 @@ impl Legacy<'_> {
         true
     }
 
-    /// A number followed by `:`: an hour or minute, or `n::` which fills the time with `n:0`.
     fn clock_field(&mut self, value: i64) -> bool {
         if self.scanner.skip_symbol(':') {
             if !self.fields.time.is_empty() {
@@ -88,7 +81,6 @@ impl Legacy<'_> {
         true
     }
 
-    /// A seconds field followed by `.`, whose fraction is the milliseconds.
     fn fraction(&mut self, value: i64) -> bool {
         self.fields.time.add(value);
         let Some((digits, len)) = self.scanner.peek().number() else {
@@ -99,7 +91,6 @@ impl Legacy<'_> {
         true
     }
 
-    /// The last time field. It must be followed by the end, white space, `Z` or a sign.
     fn time_end(&mut self, value: i64) -> bool {
         self.fields.time.add_final(value);
         let next = self.scanner.peek();
@@ -115,13 +106,11 @@ impl Legacy<'_> {
         } else if kind == Kind::TimeZoneName && self.has_read {
             self.fields.zone.set(value);
         } else {
-            // A word before any number must not run into one.
             return !self.has_read && !self.scanner.peek().is_number();
         }
         true
     }
 
-    /// A signed UTC offset, read after `UTC` or a time: `+H`, `+HH`, `+HMM`, `+HHMM` or `+H:MM`.
     fn offset(&mut self, sign: i64) -> bool {
         self.fields.zone.set_sign(sign);
         let (digits, length) = match self.scanner.peek().number() {

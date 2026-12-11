@@ -1,7 +1,3 @@
-//! Replays `fixtures/integration_core.jsonl`, captured from the installed
-//! `@mastra/factory` JavaScript, against the Rust ports. Every row compares the
-//! exact outputs the JavaScript produced.
-
 use std::cell::RefCell;
 use std::error::Error;
 
@@ -37,7 +33,6 @@ fn opt_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// A session lookup keyed by one row, which may be absent.
 struct FakeSessions {
     row: Option<SessionRow>,
     lookups: RefCell<usize>,
@@ -59,7 +54,6 @@ impl SessionLookup for FakeSessions {
     }
 }
 
-/// Records every primed user; never fails.
 #[derive(Default)]
 struct RecordingPrimer {
     primed: RefCell<Vec<RequestUser>>,
@@ -151,8 +145,6 @@ fn subscription_run_context_matches_fixtures() -> TestResult {
     Ok(())
 }
 
-/// Records every channel write so fixtures can compare the post and reaction
-/// lists exactly.
 #[derive(Default)]
 struct RecordingChannel {
     thread: String,
@@ -184,8 +176,6 @@ impl ChannelRender for RecordingRender<'_> {
     }
 }
 
-/// A sink whose render context is either present or absent, as the fixture
-/// `render` field says.
 struct FakeSink<'a> {
     channel: &'a RecordingChannel,
     has_render: bool,
@@ -263,8 +253,6 @@ fn merged_message_matches_fixtures() -> TestResult {
     Ok(())
 }
 
-/// A work-item store that serves one card and records each update. `conflicts`
-/// is how many updates fail with a revision conflict before one succeeds.
 struct FakeStore {
     card: Option<WorkItemCard>,
     conflicts: RefCell<usize>,

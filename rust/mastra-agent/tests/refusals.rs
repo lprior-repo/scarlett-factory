@@ -1,6 +1,3 @@
-//! Refusal paths of the review and environment gates: each refusal names the field and the
-//! exact message the original returns, and nothing is posted.
-
 use mastra_agent::environment_repository::outside_environment_message;
 use mastra_agent::review_verdict::{
     ReviewInputIssue, ReviewedHead, review_input_issues, reviewed_head_mismatch,

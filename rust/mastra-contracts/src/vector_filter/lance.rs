@@ -2,8 +2,6 @@ use serde_json::Value;
 
 use super::base::ObjectFields;
 
-/// Translate Lance vector-filter JSON into the SQL expression produced upstream.
-/// JSON `null` and an absent argument both return the source's empty-filter result.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let empty = match input {
         None | Some(Value::Null | Value::Bool(false)) => true,

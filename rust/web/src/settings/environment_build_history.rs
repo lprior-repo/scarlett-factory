@@ -8,7 +8,6 @@ use crate::{
 };
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
-/// The error both build routes answer with when the provider keeps no history.
 const NO_BUILDS: &str = "no_builds";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -34,8 +33,6 @@ impl BuildStatus {
     }
 }
 
-/// One environment template build. Matches `environmentBuildSchema` in the vendored
-/// `routes/contracts.js`; the server redacts `error` and `logs` before sending them.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct EnvironmentBuild {
@@ -73,8 +70,6 @@ fn build_path(project_id: &str, build_id: &str) -> String {
     )
 }
 
-/// Returns the project id with the result so a stale load for a previous project
-/// is never shown for the current one.
 async fn load_builds(project_id: String) -> (String, Result<Vec<EnvironmentBuild>, ApiError>) {
     let result = api::get::<BuildList>(&builds_path(&project_id))
         .await
@@ -90,7 +85,6 @@ async fn load_build(project_id: String, build_id: String) -> Result<EnvironmentB
     )
 }
 
-/// Read-only build history for one factory's environment.
 #[component]
 pub(super) fn EnvironmentBuildHistory(project_id: String) -> Element {
     let builds = use_resource(use_reactive!(|project_id| async move {

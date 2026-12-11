@@ -1,13 +1,3 @@
-// Capture the review status comment contracts from the installed
-// @mastra/factory dist: renderReviewStatusComment, parseReviewStatusState,
-// supersedesReviewStatus, isSessionUrl and gifAltText. Every rendered markdown
-// byte, parsed state field, ordering decision and predicate result comes from
-// the installed code; the script only shapes the synthetic views, bodies and
-// states the original consumes. Writes tests/fixtures/review_status_comment.jsonl
-// (one JSON object per line: name, op, input, expected).
-//
-//   MASTRA_LAB=<dir containing node_modules/@mastra/factory> TZ=UTC \
-//     node tests/capture_review_status_comment.mjs [out.jsonl]
 import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -42,9 +32,6 @@ const GIF_DARK = "https://factory.ai/anim/dark.gif";
 const RUN200 = "a".repeat(200);
 const RUN201 = "a".repeat(201);
 
-// Build a state object in the hidden-state key order (run, requestedAt, generation,
-// attempt, phase, then optional startedAt, head, session) so JSON.stringify emits the
-// same order the Rust port rebuilds.
 function state(fields) {
 	const { run, requestedAt, generation, attempt, phase, startedAt, head, session } = fields;
 	return {
@@ -77,12 +64,10 @@ function add(name, op, input) {
 	CASES.push({ name, op, input });
 }
 
-// --- gifAltText -------------------------------------------------------------
 add("gif_alt_text_normal", "gifAltText", "Octocat");
 add("gif_alt_text_empty", "gifAltText", "");
 add("gif_alt_text_special", "gifAltText", "A & B <c>");
 
-// --- isSessionUrl ------------------------------------------------------------
 add("session_https", "isSessionUrl", "https://factory.ai/sessions/abc");
 add("session_http", "isSessionUrl", "http://factory.ai/x");
 add("session_host_only", "isSessionUrl", "https://factory.ai");
@@ -95,7 +80,6 @@ add("session_angle", "isSessionUrl", "https://factory.ai/a<b>");
 add("session_quote", "isSessionUrl", "https://factory.ai/a\"b");
 add("session_backtick", "isSessionUrl", "https://factory.ai/a`b");
 
-// --- render: queued ----------------------------------------------------------
 add(
 	"render_queued",
 	"render",
@@ -106,7 +90,6 @@ add(
 	})
 );
 
-// --- render: reviewing (light only, startedAt + head) ------------------------
 add(
 	"render_reviewing_light",
 	"render",
@@ -125,7 +108,6 @@ add(
 	})
 );
 
-// --- render: reviewing (dark + light, repository, session) -------------------
 add(
 	"render_reviewing_themed",
 	"render",
@@ -147,7 +129,6 @@ add(
 	})
 );
 
-// --- render: reviewing, no startedAt/head, special-char gifUrl ---------------
 add(
 	"render_reviewing_bare_escaped_urls",
 	"render",
@@ -159,7 +140,6 @@ add(
 	})
 );
 
-// --- render: retrying with escaped inline metadata ---------------------------
 add(
 	"render_retrying_reason",
 	"render",
@@ -171,7 +151,6 @@ add(
 	})
 );
 
-// --- render: retrying without reason -----------------------------------------
 add(
 	"render_retrying_no_reason",
 	"render",
@@ -182,7 +161,6 @@ add(
 	})
 );
 
-// --- render: retrying with whitespace-only reason (trims to empty span) ------
 add(
 	"render_retrying_whitespace_reason",
 	"render",
@@ -194,7 +172,6 @@ add(
 	})
 );
 
-// --- render: failed with reason, head footer ---------------------------------
 add(
 	"render_failed_reason",
 	"render",
@@ -214,7 +191,6 @@ add(
 	})
 );
 
-// --- render: failed without reason ------------------------------------------
 add(
 	"render_failed_no_reason",
 	"render",
@@ -225,7 +201,6 @@ add(
 	})
 );
 
-// --- render: cancelled with session footer -----------------------------------
 add(
 	"render_cancelled",
 	"render",
@@ -243,7 +218,6 @@ add(
 	})
 );
 
-// --- render: completed approve, reviewed commit + duration -------------------
 add(
 	"render_completed_approve",
 	"render",
@@ -256,7 +230,6 @@ add(
 	})
 );
 
-// --- render: completed request changes, 64-char reviewed commit --------------
 add(
 	"render_completed_request_changes",
 	"render",
@@ -269,7 +242,6 @@ add(
 	})
 );
 
-// --- render: completed, no verdict (records the missing-verdict line) --------
 add(
 	"render_completed_no_verdict",
 	"render",
@@ -288,7 +260,6 @@ add(
 	})
 );
 
-// --- render: completed approve, zero duration --------------------------------
 add(
 	"render_completed_zero_duration",
 	"render",
@@ -300,7 +271,6 @@ add(
 	})
 );
 
-// --- render: completed approve, boundary durations (hour + sub-minute) -------
 add(
 	"render_completed_hour_duration",
 	"render",
@@ -322,7 +292,6 @@ add(
 	})
 );
 
-// --- render: completed approve, no repository (plain code span) --------------
 add(
 	"render_completed_no_repository",
 	"render",
@@ -334,7 +303,6 @@ add(
 	})
 );
 
-// --- render: failed, very long reason (inlineCode truncation) ----------------
 add(
 	"render_failed_long_reason",
 	"render",
@@ -346,28 +314,24 @@ add(
 	})
 );
 
-// --- parse: valid full state --------------------------------------------------
 add(
 	"parse_full",
 	"parse",
 	`<!-- mastra-factory-review-status -->\n<!-- mastra-factory-review-status:state {"run":"dec_r1","requestedAt":"${REQUESTED_AT}","generation":2,"attempt":1,"phase":"reviewing","startedAt":"${STARTED_AT}","head":"${HEAD40}","session":"${SESSION}"} -->\n`
 );
 
-// --- parse: valid minimal, zero counts (boundary) ----------------------------
 add(
 	"parse_minimal_zero",
 	"parse",
 	`<!-- mastra-factory-review-status:state {"run":"dec_r1","requestedAt":"${REQUESTED_AT}","generation":0,"attempt":0,"phase":"queued"} -->`
 );
 
-// --- parse: 64-char head valid ------------------------------------------------
 add(
 	"parse_head64",
 	"parse",
 	`<!-- mastra-factory-review-status:state {"run":"dec_r1","requestedAt":"${REQUESTED_AT}","generation":1,"attempt":1,"phase":"completed","head":"${HEAD64}"} -->`
 );
 
-// --- parse: malformed marker and field rejection -----------------------------
 add("parse_no_prefix", "parse", "just a comment body");
 add("parse_empty", "parse", "");
 add("parse_null", "parse", null);
@@ -390,13 +354,11 @@ add("parse_head_uppercase", "parse", `<!-- mastra-factory-review-status:state {"
 add("parse_session_bad", "parse", `<!-- mastra-factory-review-status:state {"run":"dec_r1","requestedAt":"${REQUESTED_AT}","generation":1,"attempt":1,"phase":"queued","session":"ftp://factory.ai"} -->`);
 add("parse_started_at_bad_omitted", "parse", `<!-- mastra-factory-review-status:state {"run":"dec_r1","requestedAt":"${REQUESTED_AT}","generation":1,"attempt":1,"phase":"queued","startedAt":"not-a-timestamp"} -->`);
 
-// --- supersedes: empty existing ------------------------------------------------
 add("supersedes_no_existing", "supersedes", {
 	existing: null,
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "queued" }),
 });
 
-// --- supersedes: generation ordering ------------------------------------------
 add("supersedes_generation_higher", "supersedes", {
 	existing: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "reviewing" }),
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 2, attempt: 1, phase: "reviewing" }),
@@ -406,7 +368,6 @@ add("supersedes_generation_lower", "supersedes", {
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "reviewing" }),
 });
 
-// --- supersedes: attempt ordering ---------------------------------------------
 add("supersedes_attempt_higher", "supersedes", {
 	existing: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "reviewing" }),
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 2, phase: "reviewing" }),
@@ -416,7 +377,6 @@ add("supersedes_attempt_lower", "supersedes", {
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "reviewing" }),
 });
 
-// --- supersedes: phase ordering and equal terminal rank ----------------------
 add("supersedes_phase_forward", "supersedes", {
 	existing: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "reviewing" }),
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "completed" }),
@@ -430,7 +390,6 @@ add("supersedes_phase_equal_terminal", "supersedes", {
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "failed" }),
 });
 
-// --- supersedes: different run ordering by requestedAt -----------------------
 add("supersedes_run_later", "supersedes", {
 	existing: state({ run: "dec_r1", requestedAt: "2026-12-08T10:00:00.000Z", generation: 1, attempt: 1, phase: "completed" }),
 	next: state({ run: "dec_r2", requestedAt: "2026-12-08T11:00:00.000Z", generation: 1, attempt: 1, phase: "queued" }),
@@ -440,7 +399,6 @@ add("supersedes_run_earlier", "supersedes", {
 	next: state({ run: "dec_r1", requestedAt: "2026-12-08T10:00:00.000Z", generation: 1, attempt: 1, phase: "completed" }),
 });
 
-// --- supersedes: timestamp tie broken by run lexicographic order -------------
 add("supersedes_tie_run_greater", "supersedes", {
 	existing: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "completed" }),
 	next: state({ run: "dec_r2", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "queued" }),
@@ -450,7 +408,6 @@ add("supersedes_tie_run_lesser", "supersedes", {
 	next: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "completed" }),
 });
 
-// --- supersedes: unparsable requestedAt (NaN) drops the write ----------------
 add("supersedes_next_nan", "supersedes", {
 	existing: state({ run: "dec_r1", requestedAt: REQUESTED_AT, generation: 1, attempt: 1, phase: "completed" }),
 	next: state({ run: "dec_r2", requestedAt: "not-a-timestamp", generation: 1, attempt: 1, phase: "queued" }),

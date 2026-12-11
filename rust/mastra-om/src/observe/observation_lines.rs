@@ -1,17 +1,10 @@
-//! Observation-line helpers of `@mastra/memory` (`dist/src-CHDmfrJu.js:27665-27760`):
-//! `collapseBoundedLineRuns`, `sanitizeObservationLines`, `observationMinutes` and
-//! `sortObservationsByTime`. Lengths are UTF-16 code units, as JavaScript `String.length` counts.
-
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::js_text::{is_js_space, js_trim, safe_slice_units, utf16_len};
 
-/// `MAX_OBSERVATION_LINE_CHARS` (`dist/src-CHDmfrJu.js:27681`).
 pub const MAX_OBSERVATION_LINE_UNITS: usize = 10_000;
 
-/// Collapse runs of identical lines that are the line's only run and fit one maximum-length line
-/// (`collapseBoundedLineRuns`, `dist/src-CHDmfrJu.js:27665`).
 pub fn collapse_bounded_line_runs<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     let mut runs: Vec<(&str, usize)> = Vec::new();
     for &line in lines {
@@ -34,8 +27,6 @@ pub fn collapse_bounded_line_runs<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     result
 }
 
-/// `sanitizeObservationLines` (`dist/src-CHDmfrJu.js:27687`): cut each line over the maximum to
-/// `safeSlice(line, 1e4) + " … [truncated]"`.
 pub fn sanitize_observation_lines(observations: &str) -> Cow<'_, str> {
     if observations
         .split('\n')
@@ -59,24 +50,17 @@ pub fn sanitize_observation_lines(observations: &str) -> Cow<'_, str> {
     Cow::Owned(lines.join("\n"))
 }
 
-/// The captures of `OBSERVATION_TIME` (`dist/src-CHDmfrJu.js:27697`).
 struct ObservationTime {
     hour: u32,
-    /// Written digit count of the hour: `/^[1-9]$/` and `/^(0\d|…)$/` test the text, not the value.
     hour_digits: usize,
     minute: u32,
-    /// `Some(true)` for p/P, `Some(false)` for a/A, `None` when no marker was written.
     pm: Option<bool>,
 }
 
-/// Index of the first JS whitespace character, or the length when there is none.
 fn token_end(text: &str) -> usize {
     text.find(is_js_space).unwrap_or(text.len())
 }
 
-/// `^[*-]\s+(?:\S+\s+)?\((\d{1,2}):(\d{2})\s*([AaPp])?\.?(?:[Mm]\.?)?\)` on one line. The optional
-/// leading token is deterministic: a non-space run can only be followed by a space, so the
-/// token-then-`(` alternative is tried first and the bare `(` second, as the regex does.
 fn observation_time(line: &str) -> Option<ObservationTime> {
     let rest = line.strip_prefix(['*', '-'])?;
     let after_bullet = rest.trim_start_matches(is_js_space);
@@ -96,7 +80,6 @@ fn observation_time(line: &str) -> Option<ObservationTime> {
     time_body(after_bullet.strip_prefix('(')?)
 }
 
-/// The text after `(` of `OBSERVATION_TIME`: `\d{1,2}:\d{2}\s*[AaPp]?\.?(?:[Mm]\.?)?\)`.
 fn time_body(text: &str) -> Option<ObservationTime> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count().min(2);
     if digits == 0 {
@@ -134,8 +117,6 @@ fn time_body(text: &str) -> Option<ObservationTime> {
     })
 }
 
-/// `observationMinutes` (`dist/src-CHDmfrJu.js:27699`): minutes since midnight for each item, or
-/// `None` when the times are missing or ambiguous.
 fn observation_minutes(items: &[Vec<&str>]) -> Option<Vec<u32>> {
     let times = items
         .iter()
@@ -177,9 +158,6 @@ fn observation_minutes(items: &[Vec<&str>]) -> Option<Vec<u32>> {
     )
 }
 
-/// One `Date:` group of `sortObservationsByTime`: its header, the top-level items (each a bullet
-/// line followed by its indented lines), blank lines waiting to be placed, and whether every item
-/// was a bullet or indented continuation.
 struct DateGroup<'a> {
     header: Vec<&'a str>,
     items: Vec<Vec<&'a str>>,
@@ -187,14 +165,12 @@ struct DateGroup<'a> {
     sortable: bool,
 }
 
-/// `/^\s*Date:\s/` on one line.
 fn is_date_line(line: &str) -> bool {
     line.trim_start_matches(is_js_space)
         .strip_prefix("Date:")
         .is_some_and(|rest| rest.starts_with(is_js_space))
 }
 
-/// `/^[*-]\s/` on one line.
 fn is_bullet_line(line: &str) -> bool {
     line.strip_prefix(['*', '-'])
         .is_some_and(|rest| rest.starts_with(is_js_space))
@@ -227,9 +203,6 @@ fn flush_group<'a>(group: Option<DateGroup<'a>>, output: &mut Vec<&'a str>) {
     output.extend(group.trailing);
 }
 
-/// `sortObservationsByTime` (`dist/src-CHDmfrJu.js:27719`): put the top-level observations of each
-/// `Date:` group in time order, keeping indented sub-items with their parent. Groups stay as
-/// written when an observation has no time or the times are ambiguous.
 pub fn sort_observations_by_time(observations: &str) -> String {
     if observations.is_empty() {
         return String::new();

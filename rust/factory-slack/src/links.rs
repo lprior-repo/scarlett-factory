@@ -1,10 +1,5 @@
-//! Web UI links into Factory entities (`links.js`) and the Slack-specific link
-//! builders (`integrations/slack/channel-reply-processor.js`). Every builder
-//! returns `None` when no public origin is configured.
-
 use crate::js::js_trim;
 
-/// `encodeURIComponent`: percent-encodes UTF-8 bytes outside the unreserved set.
 pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -17,8 +12,6 @@ pub fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// The configured web UI origin: trimmed, without trailing slashes; `None` when
-/// unset or blank (`factoryUiOrigin`).
 pub fn factory_ui_origin(raw: Option<&str>) -> Option<String> {
     let trimmed = js_trim(raw?).trim_end_matches('/');
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -32,7 +25,6 @@ fn factory_url(origin: Option<&str>, factory_project_id: &str, path: &str) -> Op
     ))
 }
 
-/// A settings page such as `models`, or `connections/slack` (`factorySettingsUrl`).
 pub fn factory_settings_url(
     origin: Option<&str>,
     factory_project_id: &str,
@@ -46,7 +38,6 @@ pub fn factory_settings_url(
     factory_url(origin, factory_project_id, &format!("/settings/{path}"))
 }
 
-/// Inputs to the session link (`sessionLink`). Empty ids count as unset.
 pub struct SessionLinkInput<'a> {
     pub thread_id: &'a str,
     pub session_id: &'a str,
@@ -54,7 +45,6 @@ pub struct SessionLinkInput<'a> {
     pub factory_project_id: Option<&'a str>,
 }
 
-/// The web URL for a Slack-linked session (`sessionLink`).
 pub fn session_link(origin: Option<&str>, input: &SessionLinkInput<'_>) -> Option<String> {
     let origin = factory_ui_origin(origin)?;
     let is_chat_only = input.resource_id.starts_with("channel:");
@@ -81,7 +71,6 @@ pub fn session_link(origin: Option<&str>, input: &SessionLinkInput<'_>) -> Optio
     }
 }
 
-/// Factory's own lines for channel agents (`factoryReplyInstructions`).
 pub fn factory_reply_instructions(can_reply: bool) -> Vec<&'static str> {
     let mut lines = Vec::new();
     if can_reply {
@@ -93,20 +82,16 @@ pub fn factory_reply_instructions(can_reply: bool) -> Vec<&'static str> {
     lines
 }
 
-/// Label of the session link button (`SESSION_LINK_LABEL`).
 pub const SESSION_LINK_LABEL: &str = "Open session ↗";
 
-/// The project's models settings page.
 pub fn model_settings_link(origin: Option<&str>, factory_project_id: &str) -> Option<String> {
     factory_settings_url(origin, factory_project_id, "models")
 }
 
-/// The project's memory settings page.
 pub fn memory_settings_link(origin: Option<&str>, factory_project_id: &str) -> Option<String> {
     factory_settings_url(origin, factory_project_id, "memory")
 }
 
-/// The voice section of the models page (`VOICE_INPUT_ANCHOR`).
 pub fn voice_settings_link(origin: Option<&str>, factory_project_id: &str) -> Option<String> {
     model_settings_link(origin, factory_project_id).map(|models| format!("{models}#voice-input"))
 }

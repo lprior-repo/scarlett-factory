@@ -1,9 +1,5 @@
-//! The console warning `warnDeprecatedFields()` prints for a board that uses deprecated or ignored
-//! fields. The original deduplicates per board id for the process lifetime; that is not ported.
-
 use crate::decl::{BoardDecl, PhaseDecl};
 
-/// The warning for `decl`, or `None` when it uses no deprecated or ignored field.
 pub(crate) fn deprecation_notice(decl: &BoardDecl) -> Option<String> {
     let deprecated = deprecated_fields(decl);
     let ignored = ignored_fields(decl);

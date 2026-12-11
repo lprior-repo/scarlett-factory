@@ -1,7 +1,3 @@
-//! `file:` module URLs for plugin modules: the href `url.pathToFileURL` produces, the
-//! `?contentHash`/`mtimeNs` query `importPluginModule` adds to the entry, and the reverse mapping
-//! from a module URL to the file it names.
-
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -11,7 +7,6 @@ use sha1::{Digest, Sha1};
 
 pub const FILE_PREFIX: &str = "file://";
 
-/// Bytes `pathToFileURL` percent-encodes in a path; Node 24 encodes every other ASCII byte as-is.
 const PATH_ENCODE: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
@@ -30,7 +25,6 @@ const PATH_ENCODE: &AsciiSet = &CONTROLS
     .add(b'}')
     .add(b'~');
 
-/// `pathToFileURL(path).href`.
 pub fn file_href(path: &Path) -> String {
     format!(
         "{FILE_PREFIX}{}",
@@ -38,8 +32,6 @@ pub fn file_href(path: &Path) -> String {
     )
 }
 
-/// The URL `importPluginModule` imports: the entry's href with its SHA-1 content hash and its
-/// modification time in nanoseconds (`stat.mtimeNs`).
 pub fn plugin_entry_href(entry: &Path) -> Result<String, String> {
     let bytes = fs::read(entry).map_err(|err| err.to_string())?;
     let hash: String = Sha1::digest(&bytes)
@@ -54,8 +46,6 @@ pub fn plugin_entry_href(entry: &Path) -> Result<String, String> {
     ))
 }
 
-/// The file a module name refers to: a `file:` href loses its query and is percent-decoded
-/// (`fileURLToPath`); any other name is already a path.
 pub fn module_path(name: &str) -> PathBuf {
     match name.strip_prefix(FILE_PREFIX) {
         Some(rest) => {

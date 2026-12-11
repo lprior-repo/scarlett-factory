@@ -1,15 +1,5 @@
-//! Gemini JSON Schema compatibility for nullable unions.
-//!
-//! Ported from `packages/schema-compat/src/provider-compats/google.ts` in the
-//! pinned Mastra reference at f342fd8c07f68339b254d15efa4ce91028efb116.
-//! `fixAISDKNullableUnionTypes` is defined at lines 23-103.
-
 use serde_json::{Map, Value};
 
-/// Fix nullable type unions and recursively normalize nested JSON Schema nodes.
-///
-/// Mirrors the pinned `fixAISDKNullableUnionTypes(schema)` implementation
-/// (`google.ts:23-103`). Non-object inputs are returned unchanged.
 pub fn fix_aisdk_nullable_union_types(schema: &Value) -> Value {
     let Some(source) = schema.as_object() else {
         return schema.clone();

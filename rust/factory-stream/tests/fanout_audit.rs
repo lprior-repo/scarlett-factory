@@ -1,8 +1,3 @@
-//! Replays `pubsub.jsonl` (the original `EventEmitterPubSub` delivery and
-//! removal, captured from `@mastra/core`) and `run-audit.jsonl` (the
-//! `factory.run.ended` usage records, captured from `session/run-audit.js`
-//! driven through its exported observer).
-
 mod common;
 
 use std::error::Error;
@@ -13,7 +8,6 @@ use factory_stream::fanout::Fanout;
 use factory_stream::run_audit::{end_is_recorded, run_usage, usage_counts};
 use serde_json::{Value, json};
 
-/// The record of `scenario` in a fixture written one scenario per record.
 fn scenario_record(records: &[Value], scenario: &str) -> Result<Value, Box<dyn Error>> {
     records
         .iter()
@@ -115,8 +109,6 @@ fn topics_are_isolated_and_a_repeated_subscription_is_called_twice() -> TestResu
     ensure_eq("repeated", &json!(take(&log)?), &repeated["deliveries"])
 }
 
-/// `Value` with every number as an `f64`: factory-feed enables serde_json's
-/// `arbitrary_precision`, which compares numbers by their text, not their value.
 fn numeric(value: &Value) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),

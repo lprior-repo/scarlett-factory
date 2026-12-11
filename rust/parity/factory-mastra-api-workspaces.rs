@@ -1,11 +1,3 @@
-//! Native parity for Scarlett's unconfigured Mastra workspace registry.
-//!
-//! Scarlett registers no Mastra or agent workspaces. Filesystem and skill
-//! operations therefore resolve to the shipped missing-workspace responses;
-//! skills.sh discovery routes fetch the external skills.sh API natively.
-//! Factory's auth gate runs before all `/api` routes (`@mastra/factory/dist/factory.js:1654-1660`;
-//! `auth.js:657-684`); Hono method/path misses are default 404s (`hono/dist/hono-base.js:13-15,261-270`).
-
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -396,7 +388,6 @@ async fn skills_sh_preview(request: Request) -> Response {
     );
     let data = match fetch_skills_sh(&url).await {
         Ok(data) => data,
-        // The workspace preview route reports every non-2xx upstream status as not found.
         Err(UpstreamError::Status(_)) => {
             return error(
                 StatusCode::NOT_FOUND,
@@ -436,15 +427,10 @@ static SKILLS_SH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 });
 
 enum UpstreamError {
-    /// The upstream answered with a non-2xx status.
     Status(StatusCode),
-    /// The request or body read failed; the message is what Node's `fetch` rejects with, or what
-    /// `Response.json()` rejects with, as UTF-16 code units.
     Failed(Vec<u16>),
 }
 
-/// Node's `fetch` followed by `response.json()`. The timeout covers the request until headers
-/// arrive: the shipped route clears its timer once `fetch` resolves, so the body read is unbounded.
 async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
     let sent = tokio::time::timeout(SKILLS_SH_TIMEOUT, SKILLS_SH_CLIENT.get(url).send())
         .await
@@ -480,8 +466,6 @@ fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
     }
 }
 
-/// Fetches `url` and answers with `body(&data)`. A failure in `body` is the TypeError the
-/// shipped route reports as a 500.
 async fn skills_sh_get(
     url: &str,
     request: Request,
@@ -503,7 +487,6 @@ fn number_param(request: &Request, name: &str, default: f64) -> f64 {
     })
 }
 
-/// `encodeURIComponent`: escapes every byte outside its unreserved set.
 fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -516,8 +499,6 @@ fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// Copies each `(key, field)` that `source` has; JavaScript omits `undefined` properties
-/// when the response is serialised.
 fn copy_present(into: &mut IndexMap<Vec<u16>, JsValue>, source: &JsValue, pairs: &[(&str, &str)]) {
     for (key, field) in pairs {
         if let Some(value) = source.get(field) {
@@ -544,7 +525,6 @@ fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
     Ok(JsValue::Object(skill))
 }
 
-/// `data.skills.map(...)`; the errors are the TypeError messages V8 reports for each shape.
 fn skill_list(data: &JsValue) -> Result<Vec<JsValue>, String> {
     if matches!(data, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'skills')".to_owned());
@@ -566,8 +546,6 @@ fn search_body(search: &str, skills: Vec<JsValue>, data: &JsValue) -> String {
     json_stringify(&JsValue::Object(body))
 }
 
-/// `limit` and `offset` are JavaScript numbers, which `JSON.stringify` writes with
-/// `Number::toString`; serde_json would print large integers in exponent form instead.
 fn popular_body(skills: Vec<JsValue>, data: &JsValue, limit: f64, offset: f64) -> String {
     let mut body = IndexMap::new();
     body.insert(js_units("skills"), JsValue::Array(skills));
@@ -577,7 +555,6 @@ fn popular_body(skills: Vec<JsValue>, data: &JsValue, limit: f64, offset: f64) -
     json_stringify(&JsValue::Object(body))
 }
 
-/// `data.instructions || data.raw`: the first truthy candidate, `None` when none is truthy.
 fn first_truthy(data: &JsValue, keys: &[&str]) -> Result<Option<JsValue>, String> {
     if matches!(data, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'instructions')".to_owned());

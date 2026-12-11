@@ -1,4 +1,3 @@
--- Apply after factory-intake-order-fixtures.sql in the isolated lab only.
 INSERT INTO factory_intake_routes (id, org_id, factory_project_id, name, enabled, position,
     when_condition, board_key, phase_key, on_events, join_closed_issue, opened_files_pull_requests,
     outsider_pull_requests_gated, move_to_board_key, revision, created_by, created_at, updated_by, updated_at)

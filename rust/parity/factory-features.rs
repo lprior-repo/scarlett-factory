@@ -1,8 +1,3 @@
-//! Native `GET /web/config/features` handler for the isolated Scarlett lab.
-//!
-//! Scarlett does not configure knowledge. The caller resolves MCP availability
-//! from the same process configuration as OAuth discovery.
-
 #![forbid(unsafe_code)]
 
 use axum::http::{HeaderMap, header};

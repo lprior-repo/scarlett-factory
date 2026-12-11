@@ -1,5 +1,3 @@
-//! Parameterized predicates shared by Mastra's PostgreSQL observability signals.
-
 use std::{fmt, num::NonZeroUsize, ops::Bound};
 
 use chrono::{DateTime, Datelike, Utc};
@@ -29,7 +27,6 @@ const COMMON_FIELDS: [&str; 21] = [
     "serviceName",
 ];
 
-/// An ASCII identifier, not a pre-rendered SQL fragment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Identifier<'a>(&'a str);
 
@@ -61,7 +58,6 @@ impl std::error::Error for InvalidIdentifier {}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FilterOptions<'a> {
-    /// Alias of the table containing the columns, as declared unquoted in the query.
     pub qualifier: Option<Identifier<'a>>,
     pub timestamp_column: Option<Identifier<'a>>,
 }
@@ -84,7 +80,6 @@ impl fmt::Display for BindIndexOverflow {
 
 impl std::error::Error for BindIndexOverflow {}
 
-/// Builds clauses and a separate ordered bind list; does not touch a database.
 #[derive(Debug)]
 pub struct Filters {
     conditions: Vec<String>,
@@ -121,8 +116,6 @@ impl Filters {
         }
     }
 
-    /// Adds common predicates in their original bind order. Time boundaries arrive as UTC dates,
-    /// rather than through an untyped JSON field or a recorder-specific date marker.
     pub fn add_common(
         &mut self,
         fields: &Map<String, Value>,
@@ -197,7 +190,6 @@ impl Filters {
                     if index != first {
                         clause.push_str(", ");
                     }
-                    // Writing into a String is infallible.
                     let _ = write!(&mut clause, "${index}");
                 }
                 clause.push(')');

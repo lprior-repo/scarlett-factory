@@ -1,5 +1,3 @@
-//! Project page used for starter failures and the session activity badge.
-
 use std::collections::HashSet;
 
 use sqlx::PgConnection;
@@ -9,8 +7,6 @@ pub(super) enum CardDecision {
     AwaitingPerson,
 }
 
-// Take the page before discarding unlinked entries or proposals: both consume a slot.
-// Prefer the newest effect to any proposal, or keep a proposal if there is no effect.
 const WAITING: &str = "SELECT work_item_id FROM ( \
     SELECT DISTINCT ON (work_item_id) work_item_id, status FROM ( \
         SELECT work_item_id, status, created_at, id FROM factory_deferred_decisions \

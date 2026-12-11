@@ -1,5 +1,3 @@
-//! Consent and retry of persisted decisions in the isolated local Factory.
-
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -80,7 +78,6 @@ pub(super) async fn handle(
     path: Result<Path<DecisionPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    // board-live-state.js:21-24 resolves projects before action validation, returning 404.
     let Ok(Path(path)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -103,8 +100,6 @@ pub(super) async fn handle(
             };
             (StatusCode::CONFLICT, json!({"error": code}))
         }
-        // board-live-state.js:47-61,82-92 runs ensureReady before settling an action. If native
-        // persisted storage is unavailable, the handler returns the server's internal error.
         Ok(Err(Refusal::NeedsMigration)) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -119,7 +114,6 @@ pub(super) async fn handle(
             return native_raw_json(StatusCode::OK, body, request.headers());
         }
         Err(error) => {
-            // Never replay a mutation after an ambiguous commit result.
             eprintln!("Native decision action failed: {error}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -262,7 +256,6 @@ async fn arm_card(
         return Ok(false);
     }
     if !armed {
-        // Arming a legacy placement can also rewrite its Review alias and stage keys.
         if !persisted_board {
             return Ok(false);
         }

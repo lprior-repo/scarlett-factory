@@ -1,5 +1,3 @@
-//! Pure line processing utilities matching Mastra's pinned workspace contract.
-
 use std::ops::ControlFlow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,7 +74,6 @@ fn extract_with_bounds(content: &str, start: i128, end: Option<i128>) -> Extract
     }
 }
 
-/// Extract 1-indexed inclusive lines; `None` means the original omitted argument.
 pub fn extract_lines(
     content: &str,
     start_line: Option<i64>,
@@ -89,7 +86,6 @@ pub fn extract_lines(
     )
 }
 
-/// Extract using the original 1-indexed offset/limit convention. A zero limit means unlimited.
 pub fn extract_lines_with_limit(
     content: &str,
     offset: Option<i64>,
@@ -102,9 +98,6 @@ pub fn extract_lines_with_limit(
     extract_with_bounds(content, start, end)
 }
 
-/// Format each `\n`-delimited line with the upstream padded line number prefix.
-///
-/// Numbering follows JavaScript's rounding when it crosses the safe-integer limit.
 pub fn format_with_line_numbers(content: &str, start_line_number: Option<i64>) -> String {
     let start = start_line_number.map_or(1, |value| value) as f64;
     let mut number = ryu_js::Buffer::new();
@@ -124,7 +117,6 @@ pub fn format_with_line_numbers(content: &str, start_line_number: Option<i64>) -
     output
 }
 
-/// Convert a JavaScript UTF-16 code-unit index to a 1-indexed line number.
 pub fn char_index_to_line_number(content: &str, char_index: i64) -> Option<usize> {
     let target = usize::try_from(char_index).ok()?;
     let scanned = content
@@ -157,7 +149,6 @@ pub fn char_index_to_line_number(content: &str, char_index: i64) -> Option<usize
     }
 }
 
-/// Convert a JavaScript UTF-16 half-open character range into a 1-indexed inclusive line range.
 pub fn char_range_to_line_range(
     content: &str,
     start_char_index: i64,
@@ -173,7 +164,6 @@ pub fn char_range_to_line_range(
     })
 }
 
-/// Count non-overlapping occurrences, matching JavaScript `indexOf` advancement.
 pub fn count_occurrences(content: &str, search: &str) -> usize {
     if search.is_empty() {
         return 0;

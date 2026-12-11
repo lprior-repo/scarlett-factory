@@ -1,5 +1,3 @@
-//! Closing-reference grammar from Factory's `integrations/closing-references.ts`.
-
 use std::{borrow::Cow, collections::HashSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -8,7 +6,6 @@ pub enum Provider {
     GitLab,
 }
 
-/// Returns distinct positive safe-integer issue numbers in description order.
 #[must_use]
 pub fn closing_issue_numbers(text: Option<&str>, provider: Provider, repository: &str) -> Vec<u64> {
     let Some(text) = text.filter(|text| !text.is_empty()) else {
@@ -133,7 +130,6 @@ fn parse_target(text: &str, start: usize) -> Option<Target<'_>> {
         .take_while(|byte| byte.is_ascii_digit())
         .count();
     let end = digits + length;
-    // A malformed last target does not consume a preceding valid list prefix.
     if length == 0
         || bytes
             .get(end)
@@ -157,13 +153,11 @@ fn next_gitlab_target(text: &str, end: usize) -> Option<Target<'_>> {
     let next = skip_whitespace(text, end);
     if text.as_bytes().get(next) == Some(&b',') {
         let start = skip_whitespace(text, next + 1);
-        // `and` after a comma is optional; it can also start a repository path.
         if start > next + 1
             && let Some(after_and) = and_end(text, start)
         {
             let target_start = skip_whitespace(text, after_and);
             if let Some(mut target) = parse_target(text, target_start) {
-                // The inner reference scan includes a joined `and` in the path.
                 if target_start == after_and {
                     target.path = text.get(start..target_start + target.path.len())?;
                 }

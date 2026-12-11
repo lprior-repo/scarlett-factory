@@ -1,4 +1,3 @@
--- Only for the isolated, vendor-initialized Scarlett replay database.
 BEGIN;
 DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.work_item.updated'
   AND targets::jsonb @> '[{"type":"work_item"}]'
@@ -36,7 +35,6 @@ VALUES ('73000000-0000-4000-8000-000000000011', 'local', 'a1000000-0000-4000-800
   '71000000-0000-4000-8000-000000000012', 'github', 'github', 'issue', 'issue:patch-source',
   'github:issue:patch-source', '["test"]', '{"author":"fixture"}', 'origin',
   '2026-01-10 00:00:00+00', '2026-01-10 00:00:00+00', '2026-01-10 00:00:00+00');
--- Two cards already in a malformed loop, and a valid card in another local project.
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
 SELECT ('71000000-0000-4000-8000-00000000001' || suffix)::uuid, 'local',
        'a1000000-0000-4000-8000-00000000000' || project, title,
@@ -53,7 +51,6 @@ SELECT ('72000000-0000-4000-8000-00000000001' || suffix)::uuid, 'local',
        '2026-01-09T00:00:00Z'::timestamptz, '2026-01-09T00:00:00Z'::timestamptz, '2026-01-09T00:00:00Z'::timestamptz
 FROM (VALUES ('a','1','b'), ('b','1','a'), ('c','2',NULL)) AS fixture (suffix, project, parent);
 
--- Stable NULL-board fixtures for first assignment, late conflicts, and rollback.
 DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.work_item.updated'
   AND (targets::jsonb -> 0 ->> 'id') ~ '^72000000-0000-4000-8000-00000000002[1-6]$';
 DELETE FROM factory_board_items WHERE org_id = 'local'
@@ -98,7 +95,6 @@ VALUES
    'assignment-custom', 'finished', 1, 'Finished', 'terminal', NULL, '[]', false)
 ON CONFLICT (id) DO NOTHING;
 
--- Provider metadata fixtures: attached predates origin, and its row must not change.
 DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.work_item.updated'
   AND (targets::jsonb -> 0 ->> 'id') ~ '^72000000-0000-4000-8000-00000000008[1-46-9a]$';
 DELETE FROM factory_work_item_sources WHERE org_id = 'local'

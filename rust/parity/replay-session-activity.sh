@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Cold local GET /session-activity oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -75,9 +74,6 @@ header() {
 }
 verify_snapshot() {
   local label=$1 prefix=$recording/$1 etag code
-  # Given reusable project-Q rows plus activity-owned cards, sessions, and decisions are seeded,
-  # and cold session reads are explicitly enabled. When the original receives this GET,
-  # Then its exact status/omission/count contract is checked before any native comparison.
   curl -fsS --max-time 10 -D "$prefix.headers" "$base:$port$cold" >"$prefix.json"
   jq -e '.runningSessionIds == [] and .parkedSessionIds == [] and .sessionHeldCardIds == [] and
     .cardStatuses == {

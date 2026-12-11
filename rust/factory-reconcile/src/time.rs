@@ -1,11 +1,5 @@
-//! Epoch-millisecond clock values and the ISO-8601 UTC text that `Date#toISOString` writes.
-//!
-//! Only years 0000 through 9999 are formatted; the JS form for other years (`+YYYYYY`) is not produced.
-//! [`parse_iso_ms`] accepts only the `YYYY-MM-DDTHH:MM:SS[.sss]Z` form the markers are written in.
-
 pub const DAY_MS: i64 = 86_400_000;
 
-/// The UTC instant `ms` after the epoch, as `Date#toISOString` writes it.
 pub fn iso_from_ms(ms: i64) -> String {
     let (year, month, day) = civil_from_days(ms.div_euclid(DAY_MS));
     let rem = ms.rem_euclid(DAY_MS);
@@ -16,7 +10,6 @@ pub fn iso_from_ms(ms: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z")
 }
 
-/// The epoch millisecond of an ISO-8601 UTC timestamp, or `None` when the text is not one.
 pub fn parse_iso_ms(text: &str) -> Option<i64> {
     let body = text.strip_suffix('Z')?;
     let (date, time) = body.split_once('T')?;
@@ -50,7 +43,6 @@ pub fn parse_iso_ms(text: &str) -> Option<i64> {
     Some(days * DAY_MS + hour * 3_600_000 + minute * 60_000 + second * 1000 + milli)
 }
 
-/// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -64,7 +56,6 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// (year, month, day) to days since 1970-01-01, proleptic Gregorian.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);

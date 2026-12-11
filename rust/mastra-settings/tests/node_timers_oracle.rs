@@ -1,8 +1,4 @@
 #![allow(clippy::expect_used)]
-//! Replays `fixtures/node_timers/vectors.jsonl`, recorded from Node 24.14.0 by
-//! `oracle/generate_node_timers_vectors.mjs`, against `node:timers` as the plugin runtime serves it.
-//! Each vector is a plugin entry that imports or uses the timer globals; the entry reports the JSON it
-//! leaves in `globalThis.__result` through its `instructions` field, and that text must equal Node's output.
 
 use std::fs;
 use std::path::PathBuf;
@@ -14,7 +10,6 @@ use serde_json::{Value, json};
 
 const VECTORS: &str = include_str!("fixtures/node_timers/vectors.jsonl");
 
-/// Runs one case as a plugin entry and returns the JSON value its `instructions` carries.
 fn observe(name: &str, source: &str) -> Result<Value, String> {
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "mastra-settings-node-timers-{}-{name}",

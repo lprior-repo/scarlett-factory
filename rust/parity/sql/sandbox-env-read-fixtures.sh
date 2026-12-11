@@ -1,4 +1,3 @@
-# Verbatim SQL from sandbox-env-read-fixtures.sql. Usage: . sql/sandbox-env-read-fixtures.sh; sandbox_env_read_fixtures_sql | psql ...
 sandbox_env_read_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for GET /web/factory/projects/:id/sandbox-envs.

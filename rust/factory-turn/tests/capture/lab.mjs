@@ -1,6 +1,3 @@
-// Shared lab for the capture drivers: a fake clock and id counter, a stubbed chat endpoint
-// that serves scripted SSE steps, and a fresh AgentController per case. Importing this
-// module installs the clock, the id source and the fetch stub.
 export const LAB = process.env.MASTRA_LAB ?? "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules";
 export const { AgentController } = await import(`${LAB}/@mastra/core/dist/agent-controller/index.js`);
 export const { Agent } = await import(`${LAB}/@mastra/core/dist/agent/index.js`);
@@ -74,7 +71,6 @@ export const sanitize = (v) => (v === undefined ? null : JSON.parse(JSON.stringi
 export const INSTRUCTIONS = "be brief";
 export const echoSchema = { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false };
 
-// A fresh controller and session for one case. `tools` is a map of tool name to tool.
 export async function openSession(tools, resourceId) {
   const storage = new InMemoryStore();
   const memory = new Memory({ storage });

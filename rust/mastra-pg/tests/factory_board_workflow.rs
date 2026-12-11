@@ -77,7 +77,6 @@ async fn capture(
 #[ignore = "requires disposable local PostgreSQL"]
 async fn board_loop_replays_original_suspension_and_resumes_after_reloading_state()
 -> Result<(), Box<dyn Error>> {
-    // Given the same inputs as the shipped Factory workflow, and an empty PostgreSQL store.
     let fixture: Fixture = serde_json::from_str(include_str!(
         "../../parity/factory-board-workflow-fixture.json"
     ))?;
@@ -105,7 +104,6 @@ async fn board_loop_replays_original_suspension_and_resumes_after_reloading_stat
         expected.next().ok_or("missing start receipt")??
     );
 
-    // When one unregistered input and two registered inputs are resumed from durable state.
     let mut calls = Vec::new();
     for (input, next) in std::iter::once((fixture.unregistered_input, None)).chain(
         fixture
@@ -130,7 +128,6 @@ async fn board_loop_replays_original_suspension_and_resumes_after_reloading_stat
             expected.next().ok_or("missing resume receipt")??
         );
     }
-    // Then the card's run has the original callback arguments and leaves no snapshot after deletion.
     workflow.delete(item, "delete-board-drive").await?;
     assert_eq!(
         json!({"calls": calls,"deleted": workflow.load(item).await?.is_none()}),

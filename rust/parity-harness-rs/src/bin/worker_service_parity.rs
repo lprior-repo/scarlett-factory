@@ -1,5 +1,3 @@
-//! Private-process checks for the shipped feeder and merge service loops.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -92,7 +90,6 @@ fn wait_for(label: &str, mut predicate: impl FnMut() -> bool) -> Result<()> {
     bail!("timed out waiting for {label}")
 }
 
-/// A worker process whose stdout and stderr are merged and drained continuously.
 struct Worker {
     child: Child,
     lines: Receiver<String>,
@@ -173,7 +170,6 @@ impl Worker {
         }
     }
 
-    /// Reap the worker and collect everything it wrote.
     fn collect(&mut self) -> String {
         let _ = self.child.wait();
         if let Some(reader) = self.reader.take() {
@@ -323,7 +319,6 @@ fn merge_repo(config: &Config, env: &Env) -> Result<(PathBuf, String)> {
     Ok((coord, head))
 }
 
-/// Loopback Factory stand-in that serves one fixture card and records request paths.
 struct Fixture {
     port: u16,
     events: Arc<Mutex<Vec<String>>>,
@@ -551,7 +546,6 @@ fn active_merge(
         Ok((gate_alive, child_alive))
     })();
 
-    // Only the fixture group started above; never leave its children running.
     worker.kill_group();
     let output = worker.collect();
     let cleanup = wait_for(&format!("{flavor} gate fixture cleanup"), || {
@@ -685,7 +679,6 @@ fn merge(config: &Config, env: &mut Env) -> Result<()> {
     Ok(())
 }
 
-/// Python truthiness for the saved deferred entry.
 fn truthy(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,

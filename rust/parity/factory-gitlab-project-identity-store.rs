@@ -1,14 +1,3 @@
-//! PostgreSQL adapter for the installed Factory GitLab project identity reconciliation.
-//!
-//! `schema_ready` is a ready-schema gate, not `ensureReady`: it proves subscriptions, settings,
-//! legacy binding copy are complete. Cold-profile requests defer to the original handler so its
-//! ensureReady side effects remain authoritative. An empty canonical listing is readiness-checked
-//! but needs no reconciliation transaction.
-//!
-//! Pinned behavior: storage/domains/intake/base.js `migrateSourceIds` (553–625),
-//! `listBindings` (445–450), and routes.js GitLab project-list flow (217–247). The caller emits
-//! the returned owned receipt as an audit event only after this transaction succeeds.
-
 #[path = "factory-gitlab-project-identity-plan.rs"]
 mod plan;
 
@@ -48,10 +37,6 @@ struct StoredConfig {
     selected_ids: Vec<String>,
 }
 
-/// Reconcile selected and bound identities against the listed canonical GitLab source ids.
-///
-/// `Ready` means the ready schema was used and the transaction committed; `UseOriginal` means
-/// the request belongs to Node's cold profile or its data/order cannot be reproduced safely.
 pub(super) async fn reconcile(
     pool: &PgPool,
     org: &str,

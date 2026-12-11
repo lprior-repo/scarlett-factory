@@ -1,10 +1,3 @@
-// UI native-only smoke test driver.
-// Drives headless Chromium through ChromeDriver to capture which routes work
-// in native-only mode. Outputs captured requests as JSONL.
-//
-// Usage: cargo run --bin ui-native-only-driver -- <port> <output.jsonl>
-// Requires SCARLETT_PARITY_DISPOSABLE_DB=yes and DATABASE_URL set.
-
 #![forbid(unsafe_code)]
 
 use base64::Engine as _;
@@ -89,7 +82,6 @@ fn main() -> Res<()> {
     let driver = start_chromedriver()?;
     let client = Client::new();
 
-    // Create session
     let caps = json!({
         "alwaysMatch": [{
             "browserName": "chrome",
@@ -110,7 +102,6 @@ fn main() -> Res<()> {
     let session_id = session["id"].as_str().expect("session id").to_string();
     println!("ChromeDriver session: {}", session_id);
 
-    // Enable performance logging
     driver_call(&driver, &client, Method::POST, &format!("/session/{}/log/type", session_id), Some(json!("performance")))?;
 
     let base = format!("http://127.0.0.1:{}", port);
@@ -137,7 +128,6 @@ fn main() -> Res<()> {
         )?;
         std::thread::sleep(Duration::from_secs(2));
 
-        // Capture performance logs
         let logs = driver_call(
             &driver,
             &client,
@@ -167,7 +157,6 @@ fn main() -> Res<()> {
         }
     }
 
-    // Delete session
     driver_call(&driver, &client, Method::DELETE, &format!("/session/{}", session_id), None)?;
 
     println!("Captured requests written to {}", output);

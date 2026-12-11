@@ -1,15 +1,8 @@
-//! Pure grammar for GitLab session merge-request arguments.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/session-subscriptions.js`
-//! (7, 14–35; helper call sites 104–105, 129, 138, 148). The input schema on
-//! line 14 is a separate Zod boundary and is intentionally not implemented here.
-
 use serde_json::Value;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const INVALID_TARGET_MESSAGE: &str = "Merge request must belong to ";
 
-/// A GitLab merge-request URL accepted by the session helper.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergeRequestUrl {
     pub host: String,
@@ -17,14 +10,12 @@ pub struct MergeRequestUrl {
     pub iid: f64,
 }
 
-/// Active repository identity used only for the helper's URL ownership check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeRequestTarget<'a> {
     pub host: &'a str,
     pub project_path: &'a str,
 }
 
-/// The helper's ownership diagnostic, rendered exactly as its JavaScript counterpart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeRequestTargetError {
     pub message: String,
@@ -38,10 +29,6 @@ impl std::fmt::Display for MergeRequestTargetError {
 
 impl std::error::Error for MergeRequestTargetError {}
 
-/// Parses the URL grammar without applying the Zod tool-argument schema.
-///
-/// This mirrors the helper's trim, case-insensitive URL shape, positive safe-IID
-/// check, normalized host, and trailing-slash-only project-path handling.
 pub fn parse_merge_request_url(url: &str) -> Option<MergeRequestUrl> {
     let url = url.trim_matches(crate::js_whitespace);
     let (scheme, remainder) = url.split_once("://")?;
@@ -64,11 +51,6 @@ pub fn parse_merge_request_url(url: &str) -> Option<MergeRequestUrl> {
     })
 }
 
-/// Parses the helper's runtime string-or-number value and checks URL ownership.
-///
-/// Numeric values are returned verbatim, and ASCII digit-only strings are
-/// converted using JavaScript `Number` semantics without the URL IID checks.
-/// Zod's integer/positive checks apply only to the tool boundary, not here.
 pub fn parse_merge_request(
     value: &Value,
     target: MergeRequestTarget<'_>,

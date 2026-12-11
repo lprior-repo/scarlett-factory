@@ -1,6 +1,3 @@
-//! The storage the transition service commits through: work items, ingress results, and
-//! the commit itself (`commitTransition`).
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -8,12 +5,10 @@ use super::consent::Autonomy;
 use super::evaluation::Evaluation;
 use super::rejection::Rejection;
 
-/// A work item as the transition rules read and the commit writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkItem {
     pub id: String,
-    /// The board the card is on; `None` for a legacy card (`boardForWorkItem` falls back to `work`).
     pub board: Option<String>,
     pub stages: Vec<String>,
     pub revision: u64,
@@ -29,12 +24,10 @@ pub struct WorkItem {
 }
 
 impl WorkItem {
-    /// The board the card is on (`boardForWorkItem`).
     pub fn board_id(&self) -> &str {
         self.board.as_deref().unwrap_or("work")
     }
 
-    /// The card's external URL, when it has one and it is not empty.
     pub fn url(&self) -> Option<&str> {
         self.external_source
             .get("url")
@@ -43,7 +36,6 @@ impl WorkItem {
     }
 }
 
-/// A transition's result as the caller reads it (`TransitionResult`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TransitionResult {
     Accepted {
@@ -57,7 +49,6 @@ pub enum TransitionResult {
 }
 
 impl TransitionResult {
-    /// The result as the transition API returns it.
     pub fn to_json(&self) -> Value {
         match self {
             Self::Accepted {
@@ -85,7 +76,6 @@ impl TransitionResult {
     }
 }
 
-/// One `commitTransition` call (`#commit`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommitInput {
     pub autonomy: Option<Autonomy>,
@@ -95,7 +85,6 @@ pub struct CommitInput {
     pub work_item_id: String,
     pub expected_revision: u64,
     pub destination_stage: String,
-    /// Set only when the move crosses to another board.
     pub destination_board: Option<String>,
     pub actor_id: String,
     pub ingress_identity: String,
@@ -105,7 +94,6 @@ pub struct CommitInput {
 }
 
 impl CommitInput {
-    /// The call as the store receives it; absent optional fields are left out.
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
         if let Some(autonomy) = self.autonomy {
@@ -140,10 +128,8 @@ impl CommitInput {
     }
 }
 
-/// The deferred-decision statuses that make a card busy (`#cardBusy`'s `listDeferredDecisions`).
 pub const BUSY_DEFERRED_STATUSES: [&str; 3] = ["pending", "retry", "leased"];
 
-/// The scope of a busy check: the card's deferred decisions in one tenant project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BusyQuery<'a> {
     pub org_id: &'a str,
@@ -152,29 +138,20 @@ pub struct BusyQuery<'a> {
     pub work_item_id: &'a str,
 }
 
-/// What a commit answered (`commitTransition`'s `status`): the stored result, or why none exists.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommitOutcome {
     Committed(TransitionResult),
     Missing,
 }
 
-/// The storage a transition commits through. Every lookup is scoped by org (and project,
-/// where the JS storage call is).
 pub trait TransitionStore {
-    /// The stored result for an ingress identity in a project, if a commit already answered it.
     fn result_by_ingress(
         &self,
         org_id: &str,
         factory_project_id: &str,
         identity: &str,
     ) -> Option<TransitionResult>;
-    /// The work item with this id in an org, if it exists.
     fn get(&self, org_id: &str, work_item_id: &str) -> Option<WorkItem>;
-    /// Commits a transition. `Missing` when the work item does not exist. A revision that moved
-    /// past `expected_revision` commits as a `stale` rejection, which the service reconciles.
     fn commit(&self, input: CommitInput) -> CommitOutcome;
-    /// Whether the card's run is busy: a run-bearing decision matching `query` is deferred, or a
-    /// run is in flight.
     fn card_busy(&self, query: &BusyQuery<'_>) -> bool;
 }

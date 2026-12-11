@@ -5,7 +5,6 @@ function test_length() {
 }
 
 function test_descriptors() {
-	/* Per Web IDL, these should be enumerable, configurable accessors */
 	for (const name of ["name", "message", "code"]) {
 		const desc = Object.getOwnPropertyDescriptor(DOMException.prototype, name);
 		assert(typeof desc.get, "function");
@@ -41,8 +40,6 @@ function test_properties() {
 	assertThrows(TypeError, () => ex.message = "");
 	assertThrows(TypeError, () => ex.name = "test");
 	assert(ex.__proto__, DOMException.prototype);
-	/* Note: browsers set "stack" on the prototype, not the object.
-	 * This follows node. */
 	assert(Object.getOwnPropertyNames(ex), ["stack"]);
 }
 

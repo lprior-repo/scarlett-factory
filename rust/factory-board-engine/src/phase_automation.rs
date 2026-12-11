@@ -1,19 +1,11 @@
-//! Phase automation decisions (`boards/phase-automation.js`): whether a decision starts an
-//! automatic phase, which exit tool a card may auto-approve, and whether an exit tool finished
-//! since the card entered its phase.
-
 use crate::board::{Boards, RuleEvaluator, group_matches};
 use chrono::DateTime;
 use serde_json::{Map, Value};
 
-/// Card metadata key recording the last phase an exit tool finished (`phaseExit`).
 pub const PHASE_EXIT_METADATA_KEY: &str = "phaseExit";
 
-/// The board a work item without a `board` belongs to.
 const DEFAULT_BOARD: &str = "work";
 
-/// One visit of a card to a phase. `open` is true while the card has not left it; the source
-/// records that as the absence of `exitedAt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageEntry {
     pub stage: String,
@@ -21,7 +13,6 @@ pub struct StageEntry {
     pub open: bool,
 }
 
-/// The work item fields phase automation reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkItem {
     pub board: Option<String>,
@@ -36,16 +27,12 @@ impl WorkItem {
     }
 }
 
-/// A decision the board engine has made for a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision<'a> {
     Transition { board: &'a str, stage: &'a str },
     InvokeSkill { role: &'a str },
 }
 
-/// Whether the exit tool `tool_id` of `stage` finished since the card last entered that stage
-/// (`exitToolSucceeded`). The `phaseExit` stamp must name the stage and tool and carry an `at`
-/// no earlier than the open visit's entry. Unparseable instants never count.
 pub fn exit_tool_succeeded(item: &WorkItem, stage: &str, tool_id: &str) -> bool {
     let Some(exit) = item
         .metadata
@@ -76,8 +63,6 @@ pub fn exit_tool_succeeded(item: &WorkItem, stage: &str, tool_id: &str) -> bool 
     }
 }
 
-/// Whether `decision` starts the run of a phase that starts on its own for this card, so it
-/// needs nobody's approval (`startsInAutoPhase`).
 pub fn starts_in_auto_phase<R: RuleEvaluator>(
     boards: &Boards,
     item: &WorkItem,
@@ -102,9 +87,6 @@ pub fn starts_in_auto_phase<R: RuleEvaluator>(
     }
 }
 
-/// The exit tool of the card's phase when it is approved without a person for this card
-/// (`autoApprovedExitTool`). A working phase whose exit tool has `autoApprove` truthy approves
-/// when its `autoApproveWhen` group matches (an absent group always matches).
 pub fn auto_approved_exit_tool<'b, R: RuleEvaluator>(
     boards: &'b Boards,
     item: &WorkItem,
@@ -128,15 +110,12 @@ pub fn auto_approved_exit_tool<'b, R: RuleEvaluator>(
     exit.get("id").and_then(Value::as_str)
 }
 
-/// `Date.parse` for the instants the factory writes (RFC 3339). Other formats JavaScript
-/// accepts are not ported and read as unparseable.
 fn parse_instant(text: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(text)
         .ok()
         .map(|instant| instant.timestamp_millis())
 }
 
-/// JavaScript truthiness of a JSON value.
 fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

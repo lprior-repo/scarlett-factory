@@ -1,7 +1,3 @@
-//! Fake-clock tests for `issue_reconcile_worker`: the timer state machine, lease gating, sweep
-//! outcomes, renewal, rerun and drain. Virtual time: a `sleep` yields once, then advances the
-//! clock by the requested millis, so sweep times are exact.
-
 use std::future::pending;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -33,7 +29,6 @@ impl Clock for &VirtualClock {
     }
 }
 
-/// Scripted lease provider that records every call in order.
 #[derive(Default)]
 struct FakeLeases {
     acquire: Option<Result<bool, String>>,
@@ -63,8 +58,6 @@ impl LeaseProvider for &FakeLeases {
     }
 }
 
-/// Scripted sweep: records the virtual time it started at. `sweep_ms` is virtual time the sweep
-/// itself spends, during which renewal runs.
 struct FakeReconcile<'a> {
     clock: &'a VirtualClock,
     outcome: Result<ReconcileSummary, String>,
@@ -331,7 +324,6 @@ async fn renewal_failures_are_counted_without_failing_the_sweep() -> Result<(), 
         renew_fails: true,
         ..FakeLeases::default()
     };
-    // The sweep yields while in flight so the concurrent renewal timer gets to run.
     let worker = build(&clock, &leases, reconcile(&clock, Ok(summary(1)), 6))?;
     let outcome = worker.tick().await;
     let TickOutcome::Swept {
@@ -394,7 +386,6 @@ async fn stop_during_sweep_drains_it_and_starts_no_more() -> Result<(), String> 
     worker
         .run(pending::<()>(), |outcome| {
             outcomes.push(outcome);
-            // Called while the sweep is still in flight, as the JavaScript `stop()` awaits it.
             assert!(worker.stop());
         })
         .await;

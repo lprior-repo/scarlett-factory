@@ -1,20 +1,3 @@
-// Captures the REAL @mastra/factory Linear integration (dist
-// integrations/linear/integration.js) and writes two fixtures:
-//
-//   tests/fixtures/linear-oauth.json       — OAuth scenarios, the legacy recording
-//                                            format {name, input, requests, result}.
-//   tests/fixtures/linear-integration.json — single-flight refresh + intake
-//                                            integration, the journal format
-//                                            {name, setup, steps, journal, results,
-//                                            finalStore}.
-//
-// Every port call (storage.connections.*, fetch to the token and GraphQL endpoints)
-// is journaled in call order WITH its arguments and its return or throw. Each fake
-// answers one macrotask later and may park on a named gate a `release` step opens, so
-// two racing callers interleave exactly as they do in Node. Only the real JS decides
-// what is called; the fakes answer from a scenario's scripted responses and stored row.
-//
-//   MASTRA_LAB=<dir containing node_modules/@mastra/factory> node capture_linear.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +24,6 @@ const FLUSH_ROUNDS = 40;
 const SETTLE_ROUNDS = 400;
 const MICROTASK_ROUNDS = 200;
 
-// ---------------------------------------------------------------- helpers ----
 const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const drainMicrotasks = async () => {
@@ -86,9 +68,6 @@ function buildIntegration(storage, fetchImpl, nowMs) {
   return integration;
 }
 
-// ------------------------------------------------------------- oauth ------ ----
-// The token-endpoint fetch fake: journals each request with its form and records the
-// scripted response, answering one macrotask later.
 function makeTokenFetch(tokens, requests) {
   let index = 0;
   return async (url, init) => {
@@ -107,7 +86,6 @@ function makeTokenFetch(tokens, requests) {
     return makeHttpResponse(response);
   };
 }
-// The storage fake for the OAuth scenarios: one row for the org, journaled writes.
 function makeOAuthStorage(store) {
   let row = store
     ? { id: "conn-org1", orgId: ORG, userId: "user-1", data: clone(store), createdAt: T0, updatedAt: T0 }
@@ -180,9 +158,6 @@ async function runOAuthScenario(scenario) {
   return { name: scenario.name, input, requests, result };
 }
 
-// --------------------------------------------------------- integration ----
-// The storage fake for the integration scenarios: one row per org, journaled, each
-// answering a macrotask later. `getState(orgId)` reads the live row for the fixture.
 function makeIntegrationStorage(rows, journal) {
   const store = new Map();
   for (const [orgId, data] of Object.entries(rows ?? {})) {
@@ -226,8 +201,6 @@ function makeIntegrationStorage(rows, journal) {
     },
   };
 }
-// The fetch fake for the integration scenarios: journals the token or GraphQL call,
-// answers a macrotask later, parks on a named gate, and records the response it gave.
 function makeIntegrationFetch(script, journal, gate) {
   const counts = {};
   return async (url, init) => {
@@ -310,7 +283,6 @@ async function runIntegrationScenario(spec) {
   return { name: spec.name, setup: spec.setup, steps: spec.steps, journal, results, finalStore };
 }
 
-// ------------------------------------------------------------- scenarios ----
 const oauth = (name, kind, input, tokens) => ({ name, kind, input, tokens });
 const row = (accessToken, refreshToken, expiresAtMs, scope = "read,comments:create") => ({
   accessToken,
@@ -360,8 +332,6 @@ const OAUTH_SCENARIOS = [
   oauth("can_post_comments \"read  ,  comments:create\"", "scope", { scope: "read  ,  comments:create" }),
   oauth("can_post_comments \"comments:create-ish\"", "scope", { scope: "comments:create-ish" }),
   oauth("can_post_comments \"read\\tadmin\"", "scope", { scope: "read\tadmin" }),
-  // Tab is a scope separator exactly as whitespace and commas are, and the empty
-  // token a leading separator leaves is dropped before the grant is checked.
   oauth("can_post_comments \"comments:create\\tread\"", "scope", { scope: "comments:create\tread" }),
   oauth("can_post_comments \"read\\twrite\"", "scope", { scope: "read\twrite" }),
   oauth("can_post_comments \"\\tcomments:create\"", "scope", { scope: "\tcomments:create" }),
@@ -369,7 +339,6 @@ const OAUTH_SCENARIOS = [
   oauth("can_post_comments \"read\\tadmin\\twrite\"", "scope", { scope: "read\tadmin\twrite" }),
 ];
 
-// GraphQL response bodies reused by the intake integration scenarios.
 const issueNode = (id, identifier, title, teamId, projectId) => ({
   id,
   identifier,
@@ -402,7 +371,6 @@ const issuesBody = (nodes) => ({ data: { issues: { nodes, pageInfo: noPage } } }
 const SOURCES_BODY = ok(projectsBody);
 const TEAMS_BODY = ok(teamsBody);
 
-// Step builders for the integration scenarios.
 const freshStart = (id, call) => ({ op: "start", id, call });
 const settle = (id) => ({ op: "settle", id });
 const release = (gate) => ({ op: "release", gate });
@@ -413,8 +381,6 @@ const DISPATCH_CALL = (externalSource, orgId = ORG) => ({ fn: "resolveIntakeDisp
 const TEAM = "linear-team:t1";
 
 const INTEGRATION_SCENARIOS = [
-  // Two callers race for the same org while the first exchange is gated: the second
-  // joins the first's flight, so Linear sees ONE exchange and both callers share it.
   {
     name: "concurrent_refresh_two_callers_share_one_exchange",
     setup: { nowMs: NOW, rows: { [ORG]: row("tok-a", "rt-1", EXPIRED) } },
@@ -441,7 +407,6 @@ const INTEGRATION_SCENARIOS = [
       settle("C"),
     ],
   },
-  // A rejected refresh ends the shared flight with reauthorization for every caller.
   {
     name: "concurrent_refresh_all_share_reauth_on_400",
     setup: { nowMs: NOW, rows: { [ORG]: row("tok-a", "rt-1", EXPIRED) } },
@@ -454,7 +419,6 @@ const INTEGRATION_SCENARIOS = [
       settle("B"),
     ],
   },
-  // Two orgs never share a flight: each refreshes its own row, sequentially.
   {
     name: "concurrent_refresh_distinct_orgs_refresh_independently",
     setup: { nowMs: NOW, rows: { [ORG]: row("tok-a", "rt-1", EXPIRED), org2: row("tok-a", "rt-1", EXPIRED) } },
@@ -471,8 +435,6 @@ const INTEGRATION_SCENARIOS = [
       settle("B"),
     ],
   },
-  // After the first caller refreshes, the row is fresh; a later caller re-reads it
-  // and reuses the freshened token instead of exchanging a second time.
   {
     name: "concurrent_refresh_later_caller_reuses_freshened_row",
     setup: { nowMs: NOW, rows: { [ORG]: row("tok-a", "rt-1", EXPIRED) } },
@@ -484,7 +446,6 @@ const INTEGRATION_SCENARIOS = [
       settle("B"),
     ],
   },
-  // A missing row ends every caller with reauthorization before any exchange.
   {
     name: "concurrent_refresh_missing_row_reauths_both",
     setup: { nowMs: NOW, rows: {} },
@@ -496,7 +457,6 @@ const INTEGRATION_SCENARIOS = [
       settle("B"),
     ],
   },
-  // Without a refresh token neither caller can refresh; both reauth without a read.
   {
     name: "concurrent_refresh_no_refresh_token_reauths_both",
     setup: { nowMs: NOW, rows: { [ORG]: row("tok-a", null, EXPIRED) } },
@@ -508,7 +468,6 @@ const INTEGRATION_SCENARIOS = [
       settle("B"),
     ],
   },
-  // The stored row is already fresh, so both callers reuse its token with no exchange.
   {
     name: "concurrent_refresh_stored_row_already_fresh_returns_stored",
     setup: { nowMs: NOW, rows: { [ORG]: row("tok-other", "rt-9", FRESH) } },
@@ -522,8 +481,6 @@ const INTEGRATION_SCENARIOS = [
   },
 ];
 
-// The intake integration scenarios: the connection is loaded, the token refreshed when
-// needed, then the GraphQL intake queries run through the real integration.
 INTEGRATION_SCENARIOS.push(
   {
     name: "intake_list_sources_fresh_connection",
@@ -575,7 +532,6 @@ INTEGRATION_SCENARIOS.push(
   },
 );
 
-// ------------------------------------------------------------------ main ----
 const oauthResults = [];
 for (const scenario of OAUTH_SCENARIOS) oauthResults.push(await runOAuthScenario(scenario));
 if (new Set(oauthResults.map((s) => s.name)).size !== oauthResults.length) {

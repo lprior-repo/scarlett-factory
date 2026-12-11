@@ -18,7 +18,7 @@ function test_async() {
 }
 
 function test_arguments() {
-  queueMicrotask(function () { // note: intentionally not an arrow function
+  queueMicrotask(function () {
     assert(arguments.length === 0);
   }, "x", "y");
 };

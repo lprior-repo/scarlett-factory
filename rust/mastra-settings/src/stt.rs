@@ -1,8 +1,3 @@
-//! The curated STT catalog and provider/model resolution (`voice/stt-registry.ts`).
-//! Only the `provider`/`model` pairs are kept: settings never reads the resolver fields.
-
-/// A `(provider, model)` pair of the STT catalog. Order matters: the first entry for a
-/// provider is its default model, and the first overall entry is the global default.
 pub struct SttModel {
     pub provider: &'static str,
     pub model: &'static str,
@@ -71,9 +66,7 @@ pub const STT_MODELS: [SttModel; 15] = [
     },
 ];
 
-/// The global default STT model (first registry entry).
 pub const DEFAULT_STT_MODEL: &SttModel = &STT_MODELS[0];
-/// The default STT provider when none is configured.
 pub const DEFAULT_STT_PROVIDER: &str = DEFAULT_STT_MODEL.provider;
 
 fn find_stt_model(provider: &str, model: &str) -> Option<&'static SttModel> {
@@ -86,9 +79,6 @@ fn default_model_for_provider(provider: &str) -> Option<&'static SttModel> {
     STT_MODELS.iter().find(|m| m.provider == provider)
 }
 
-/// Resolve a provider/model pair. Falls back to the provider default, then the global
-/// default, so settings naming an unknown model still get a usable entry. An empty
-/// provider or model is treated as absent, as JavaScript's falsy check does.
 pub fn resolve_stt_model(provider: &str, model: Option<&str>) -> &'static SttModel {
     if provider.is_empty() {
         return DEFAULT_STT_MODEL;

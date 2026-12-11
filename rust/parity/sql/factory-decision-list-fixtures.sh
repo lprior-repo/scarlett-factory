@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-decision-list-fixtures.sql. Usage: . sql/factory-decision-list-fixtures.sh; factory_decision_list_fixtures_sql | psql ...
 factory_decision_list_fixtures_sql() {
   cat <<'SQL'
 -- After project-storage-fixtures.sql, in the disposable Factory recording database.

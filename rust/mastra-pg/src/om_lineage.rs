@@ -1,6 +1,3 @@
-//! Generation lineage reads: `getObservationalMemoryHistory` (`@mastra/pg` `dist/index.js:15364`)
-//! and `getLineageHead` (`@mastra/memory` `dist/src-CHDmfrJu.js:33652`).
-
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use sqlx::PgPool;
 
@@ -9,8 +6,6 @@ use crate::om_record::{
     record_from_row,
 };
 
-/// `getObservationalMemoryHistory` with the default ordering: the newest generation first, at
-/// most `limit` rows, scoped to the same lookup key as `getObservationalMemory`.
 pub async fn get_observational_memory_history(
     pool: &PgPool,
     thread_id: Option<&str>,
@@ -27,8 +22,6 @@ pub async fn get_observational_memory_history(
     rows.iter().map(record_from_row).collect()
 }
 
-/// `getLineageHead`: the live head of `origin`'s lineage, or `None` when the lineage is gone or
-/// `origin` is no longer part of it. A head at or below `origin`'s generation is not a successor.
 pub async fn lineage_head(
     pool: &PgPool,
     origin: &ObservationalMemoryRecord,

@@ -1,9 +1,3 @@
-//! Port of the `tokenx` (v8) heuristic estimator Mastra stores as `tokenEstimate`.
-//!
-//! The JavaScript walks `text.split(/(\s+|punct+)/)`, so whitespace runs and
-//! punctuation runs are segments of their own. Each segment is scored in the
-//! same order as `estimateSegmentTokens`.
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
     Space,
@@ -13,7 +7,6 @@ enum Class {
 
 const PUNCTUATION: &str = ".,!?;(){}[]<>:/\\|@#$%^&*+=`~_\"-";
 
-/// JavaScript `\s` (`[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]`).
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -38,7 +31,6 @@ fn class_of(c: char) -> Class {
     }
 }
 
-/// Estimated token count for `text`, matching `estimateTokenCount` from `tokenx`.
 pub(super) fn estimate_token_count(text: &str) -> u64 {
     let mut total = 0;
     let mut run: Option<(Class, usize)> = None;
@@ -83,7 +75,6 @@ fn segment_tokens(segment: &str, class: Class) -> u64 {
     units.div_ceil(6)
 }
 
-/// Whitespace counts a token only when it carries structure: a newline followed by more whitespace.
 fn has_structured_newline(segment: &str) -> bool {
     let mut chars = segment.chars().peekable();
     while let Some(c) = chars.next() {
@@ -98,7 +89,6 @@ fn lowered(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// The first language configuration (in tokenx's order) with a character in the segment.
 fn language_chars_per_token(segment: &str) -> Option<f64> {
     let any_of = |set: &str| segment.chars().any(|c| set.contains(lowered(c)));
     if any_of("äöüßẞ") {

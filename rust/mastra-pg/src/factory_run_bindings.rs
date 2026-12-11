@@ -1,18 +1,9 @@
-//! Stale run-binding sweep of the Factory dispatcher against PostgreSQL. Ported from
-//! `WorkItemsStorage.revokeStaleRunBindings`, `listActiveRunBindings` and `revokeRunBinding` in
-//! `storage/domains/work-items/base.js`.
-//!
-//! The sweep's keep predicate and card reads are supplied by the caller through [`RunBindingJudge`]:
-//! the original calls `#worksOpenCard` and the controller's session read, which belong to the
-//! dispatcher, not this store. Card reads that fail skip the binding for this pass and are not cached.
-
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
-/// An active or revoked run binding row, with timestamps as epoch milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunBinding {
     pub id: String,
@@ -344,8 +335,6 @@ fn increment_count(count: &mut u64) -> Result<(), RunBindingError> {
     Ok(())
 }
 
-/// The work item facts the sweep reads from a card: its project, stage count and terminal state.
-/// `terminal` is the dispatcher's `#isTerminal`, computed by the caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardState {
     pub factory_project_id: String,
@@ -353,15 +342,11 @@ pub struct CardState {
     pub terminal: bool,
 }
 
-/// Decisions the sweep delegates to the dispatcher.
 pub trait RunBindingJudge {
-    /// Error from reading a card. The sweep logs it and skips the binding for this pass.
     type CardError: std::fmt::Display;
 
-    /// Consulted only for bindings older than the cutoff; `true` keeps the binding.
     fn keep(&self, binding: &RunBinding) -> impl Future<Output = bool> + Send;
 
-    /// The card of a work item, `None` when it does not exist.
     fn card(
         &self,
         org_id: &str,
@@ -383,7 +368,6 @@ const BINDING_COLUMNS: &str = "id::text AS id, org_id, factory_project_id, work_
     thread_id, resource_id, session_id, branch, \
     FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::bigint AS created_at_ms";
 
-/// `listActiveRunBindings`: every row with `status = 'active'`, in storage order.
 pub async fn list_active_run_bindings(pool: &PgPool) -> Result<Vec<RunBinding>, RunBindingError> {
     let rows = sqlx::query(&format!(
         "SELECT {BINDING_COLUMNS} FROM factory_run_bindings WHERE status = 'active'"
@@ -408,8 +392,6 @@ pub async fn list_active_run_bindings(pool: &PgPool) -> Result<Vec<RunBinding>, 
         .collect()
 }
 
-/// `revokeRunBinding`: revokes one binding fenced on org, project and `status = 'active'`.
-/// Returns `false` when the binding is no longer active or not in that org and project.
 pub async fn revoke_run_binding(
     pool: &PgPool,
     binding: &RunBinding,
@@ -450,10 +432,6 @@ pub async fn revoke_run_binding(
     Ok(true)
 }
 
-/// `revokeStaleRunBindings`. A binding is stale when it is older than `older_than_ms` and the judge
-/// does not keep it, or when its card is missing, is not a single-stage open card of the binding's
-/// project. Card reads are cached per work item for the pass, but only successful reads are cached.
-/// Returns the number revoked; `on_revoked` runs for each.
 pub async fn revoke_stale_run_bindings<J: RunBindingJudge>(
     pool: &PgPool,
     judge: &J,

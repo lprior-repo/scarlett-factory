@@ -1,12 +1,3 @@
-//! Replays `parity/session_sandbox_recreate.json`, captured from the `POST
-//! /web/user-sessions/:sessionId/sandbox/recreate` route in `routes/source-control-sessions.js`
-//! (node 20, `/tmp/recreate-capture/capture.mjs`) with fake tenants, sessions, live runs and
-//! retirement.
-//!
-//! The fake host logs each host call in the fixture's format. Consecutive `stream.isActive` calls
-//! collapse to one on both sides, since the JS settle loop polls on wall-clock time. A scenario
-//! matches when its status and body, warnings, errors and call order equal the capture.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::path::PathBuf;
@@ -23,7 +14,6 @@ use serde_json::{Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 type Log = Rc<RefCell<Vec<String>>>;
 
-/// A live session's run. `abort_settles` is false for a run that ignores the abort.
 #[derive(Clone)]
 struct FakeLive {
     log: Log,
@@ -45,12 +35,9 @@ impl AbortLive for FakeLive {
     }
 }
 
-/// How the controller answers `getSession` for this scenario.
 #[derive(Clone)]
 enum LiveSetup {
-    /// The controller is not wired at all, so it is never asked.
     NoController,
-    /// The controller has no session for this id.
     Absent,
     Present {
         active: bool,
@@ -163,7 +150,6 @@ impl RecreateHost for Fake {
     }
 }
 
-/// Counts the settle polls the route may make before the deadline passes.
 struct Budget(usize);
 
 impl SettleClock for Budget {
@@ -178,7 +164,6 @@ impl SettleClock for Budget {
     fn poll_wait(&mut self) {}
 }
 
-/// The wall-clock settle budget, in polls, that the JS route waits through.
 const SETTLE_POLLS: usize = 3;
 
 fn load() -> Result<Value, Box<dyn Error>> {
@@ -200,7 +185,6 @@ fn opt(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// The tenant: absent in the setup means the default viewer; `null` means no viewer.
 fn tenant_of(setup: &Value) -> Result<Option<HostTenant>, Box<dyn Error>> {
     match setup.get("tenant") {
         None => Ok(Some(HostTenant {
@@ -269,7 +253,6 @@ fn fake_of(setup: &Value) -> Result<Fake, Box<dyn Error>> {
     })
 }
 
-/// Drop consecutive `stream.isActive` entries, since the settle poll count depends on timing.
 fn collapse(calls: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for call in calls {

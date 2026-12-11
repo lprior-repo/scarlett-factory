@@ -1,4 +1,3 @@
-# Verbatim SQL from work-item-session-fixtures.sql. Usage: . sql/work-item-session-fixtures.sh; work_item_session_fixtures_sql | psql ...
 work_item_session_fixtures_sql() {
   cat <<'SQL'
 -- Independent disposable project: relationship shapes do not change unstarted counts elsewhere.

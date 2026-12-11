@@ -1,5 +1,3 @@
-//! Per-bead CUE validation schema written next to the repository's beads.
-
 use std::fs;
 use std::path::PathBuf;
 

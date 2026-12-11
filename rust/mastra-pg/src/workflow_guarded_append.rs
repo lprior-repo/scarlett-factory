@@ -1,5 +1,3 @@
-//! Occurrence-guarded, headerless workflow step appends.
-
 use mastra_contracts::{
     workflow_checkpoint::state_columns_write_json,
     workflow_write_inputs::{WorkflowWriteState, journal_entries},
@@ -21,7 +19,6 @@ use crate::{
 
 const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
 
-/// A predecessor that may be pruned only after this event has claimed its input.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowStepPreviousGuard<'a> {
     pub step_id: &'a str,
@@ -29,7 +26,6 @@ pub struct WorkflowStepPreviousGuard<'a> {
     pub result: &'a Value,
 }
 
-/// Guard for a delivery beginning or replaying a step occurrence.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowStepStartGuard<'a> {
     pub event_id: &'a str,
@@ -37,14 +33,12 @@ pub struct WorkflowStepStartGuard<'a> {
     pub previous_step: Option<WorkflowStepPreviousGuard<'a>>,
 }
 
-/// Guard for completion of a step occurrence.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowStepCompletionGuard<'a> {
     pub event_id: &'a str,
     pub prune_only: bool,
 }
 
-/// The reason a guarded delivery was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowStepConflictReason {
     Stale,
@@ -52,7 +46,6 @@ pub enum WorkflowStepConflictReason {
     Missing,
 }
 
-/// A typed occurrence conflict, optionally carrying the stored completion context.
 #[derive(Clone, Debug, Error)]
 #[error("workflow step delivery rejected ({reason:?})")]
 pub struct WorkflowStepConflictError {
@@ -63,7 +56,6 @@ pub struct WorkflowStepConflictError {
     pub stored_snapshot: Option<Value>,
 }
 
-/// Parameters for appending exactly one guarded step result.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowGuardedAppendRequest<'a> {
     pub workflow_name: &'a str,
@@ -80,7 +72,6 @@ pub struct WorkflowGuardedAppendRequest<'a> {
     pub fence: Option<RunWriteFence<'a>>,
 }
 
-/// Failures appending a guarded workflow step.
 #[derive(Debug, Error)]
 pub enum WorkflowGuardedAppendError {
     #[error(transparent)]
@@ -99,10 +90,6 @@ pub enum WorkflowGuardedAppendError {
     Conflict(#[from] Box<WorkflowStepConflictError>),
 }
 
-/// Atomically checks occurrence guards and appends one step without rewriting the run header.
-///
-/// The ownership fence is locked before the run row. A status mismatch returns `None`; a missing
-/// run with a guard is a typed `Missing` conflict. All checks and writes share one transaction.
 pub async fn append_guarded_workflow_step(
     pool: &PgPool,
     request: WorkflowGuardedAppendRequest<'_>,
@@ -233,7 +220,6 @@ fn check_missing_guard(
     Ok(())
 }
 
-/// Pure upstream guard decision, shared with v1 snapshot writers.
 pub(crate) fn decide_guard(
     stored: Option<&Value>,
     start_guard: Option<WorkflowStepStartGuard<'_>>,

@@ -1,11 +1,3 @@
-//! Regenerates the ICU4X collation data blob used by `mastra-pg`.
-//!
-//! Usage: collation-datagen <checksums.sha256> <input-root> <out.postcard>
-//!
-//! `input-root` is produced by `fetch.sh` and must contain the archives listed in
-//! `checksums.sha256` (sha256 of each is verified before any data is read). Pinned to
-//! CLDR 48.0.0, ICU 78.2 (Node 20 `process.versions`), Unicode 17.0.0, Han = Unihan.
-
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};

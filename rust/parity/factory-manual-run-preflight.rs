@@ -1,5 +1,3 @@
-//! Validate local run starts before handing accepted source sessions to the controller.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -28,8 +26,6 @@ use super::{ProjectReads, native_json};
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
-// A session ID selects the provider before project links do. Only the
-// connection's provider is checked during lookup; membership comes afterward.
 const SOURCE_CHECK: &str = "
     WITH session AS (
         SELECT s.org_id, s.user_id, c.factory_project_id,
@@ -83,8 +79,6 @@ struct Start<'a> {
     input: Map<String, Value>,
 }
 
-/// The preflight outcome: a refusal answered natively, the shipped route for legacy or
-/// orphan cards, or an accepted source and card for the native start.
 enum Verdict {
     Refused(Box<(StatusCode, RunRejection)>),
     Proxy,
@@ -106,8 +100,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // Native preflight requires enabled features; dry-run and disabled-feature
-    // modes remain on the shipped route (work-items.js:332-355).
     if !storage.native_features
         || !matches!(original, Original::Disabled)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
@@ -130,8 +122,6 @@ pub(super) async fn handle(
                 request.headers(),
             );
         }
-        // The deployed route cannot start a run after its project lookup fails;
-        // return its ordinary server error rather than retrying the request.
         Err(failure) => {
             eprintln!("Native run start project lookup failed: {failure}");
             return error(
@@ -166,9 +156,6 @@ pub(super) async fn handle(
     };
     let verdict = match check_run(&storage, &project, &start).await {
         Ok(verdict) => verdict,
-        // Never proceed to the shipped run-start action after a failed native
-        // preflight lookup; its route starts only after accepting the request
-        // contract and project scope (routes/contracts.js:1574-1581).
         Err(failure) => {
             eprintln!("Native run start preflight lookup failed: {failure}");
             return error(
@@ -199,8 +186,6 @@ pub(super) async fn handle(
             (source, accepted)
         }
     };
-    // The shipped start seeds the Work board on its first board load (project-boards.js
-    // #seed); until a Work definition is stored the shipped route must perform that write.
     match super::factory_intake_registry::work_definition_ready(&storage.pool, LOCAL, &project)
         .await
     {
@@ -221,8 +206,6 @@ pub(super) async fn handle(
             );
         }
     }
-    // The live controller journal is the coordinator's boundary; without it the shipped
-    // route still owns the start (work-items.js:332-355).
     let Some(controller) = JournalController::from_env(&storage.pool) else {
         return original::proxy(
             State(original),
@@ -286,7 +269,6 @@ async fn check_run(
     let (Some(provider), Some(link)) = (source.provider, source.link) else {
         return Ok(Verdict::Proxy);
     };
-    // The coordinator reads these from the request as-is (start-coordinator.js:139-168).
     let external_source = start.input.get("externalSource");
     let metadata = start.input.get("metadata");
     let draft_is_external = externally_authored(external_source, metadata);

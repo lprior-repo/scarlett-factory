@@ -1,4 +1,3 @@
--- Synthetic GitHub installations, repositories, and intake settings for the intake catalog reads.
 BEGIN;
 DELETE FROM source_control_repositories WHERE id::text LIKE 'd9200000-%';
 DELETE FROM source_control_installations WHERE id::text LIKE 'd9100000-%';

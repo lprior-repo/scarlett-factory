@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-models-fixtures.sql. Usage: . sql/factory-models-fixtures.sh; factory_models_fixtures_sql | psql ...
 factory_models_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-only fixture. The app migrates these fake plaintext values into the

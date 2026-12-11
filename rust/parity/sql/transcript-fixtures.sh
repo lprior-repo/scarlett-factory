@@ -1,4 +1,3 @@
-# Verbatim SQL from transcript-fixtures.sql. Usage: . sql/transcript-fixtures.sh; transcript_fixtures_sql | psql ...
 transcript_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic read-only transcript history for the guarded Rust browser runner.

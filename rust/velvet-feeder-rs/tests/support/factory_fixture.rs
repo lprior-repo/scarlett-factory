@@ -1,4 +1,3 @@
-//! Loopback Factory fixture for the feeder parity tests (test-only: panics are test failures).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::io::{Read, Write};
@@ -366,8 +365,6 @@ fn handle_request(request: &Request, state: &mut ServerState) -> (u16, Option<Va
     }
 }
 
-/// Applies a PATCH body like the real service: fields overwrite, `expectedRevision` is dropped
-/// and the stored revision advances.
 fn merge_with_next_revision(target: &mut Value, patch: &Value) {
     let revision = target["revision"].as_u64().unwrap_or(0);
     if let (Some(target), Some(patch)) = (target.as_object_mut(), patch.as_object()) {

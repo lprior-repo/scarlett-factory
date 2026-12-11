@@ -12,7 +12,6 @@ const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
 #[derive(Debug)]
 pub struct Failed {
     command: &'static str,
-    /// `program arg…`, as Node's `execFile` words it in its failure message.
     command_line: String,
     reason: Failure,
     stdout: Vec<u8>,
@@ -20,8 +19,6 @@ pub struct Failed {
 }
 
 impl std::fmt::Display for Failed {
-    /// A non-zero exit reads as Node's `Command failed: <cmd args>` followed by the raw
-    /// stderr; other failures keep the program name and the reason.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.reason {
             Failure::Status(_) => write!(

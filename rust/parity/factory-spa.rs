@@ -1,11 +1,3 @@
-//! Native same-origin static serving for a built Factory Dioxus/Wasm UI.
-//!
-//! GET and HEAD serve existing files or the SPA shell for navigation. API,
-//! authentication and health paths stay with their respective handlers.
-//! Linux resolves assets relative to a pinned distribution directory descriptor
-//! and opens them before inspection, so concurrent directory changes cannot
-//! redirect a request outside that directory.
-
 #![forbid(unsafe_code)]
 #![cfg(target_os = "linux")]
 
@@ -24,10 +16,8 @@ use rustix::io::Errno;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio_util::io::ReaderStream;
 
-/// Server-owned prefixes. A path matches when it equals a prefix or continues with `/`.
 const SERVER_OWNED_PREFIXES: [&str; 6] = ["api", "web", "auth", "connect", "health", "mcp"];
 
-/// OAuth protected-resource metadata. Owned by the server only while discovery is mounted.
 const MCP_DISCOVERY_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
 
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
@@ -35,7 +25,6 @@ const REVALIDATE_CACHE: &str = "no-cache";
 const DEFAULT_MIME: &str = "application/octet-stream";
 const INVALID_PATH_BODY: &str = "invalid request path";
 
-/// Extension (without dot, lower-case) to MIME type, as in `MIME` in the reference.
 const MIME_TYPES: &[(&str, &str)] = &[
     ("html", "text/html; charset=utf-8"),
     ("js", "text/javascript; charset=utf-8"),
@@ -58,33 +47,23 @@ const MIME_TYPES: &[(&str, &str)] = &[
     ("wasm", "application/wasm"),
 ];
 
-/// A pinned distribution directory. Publish new builds by replacing the tree, not by editing it.
 #[derive(Debug, Clone)]
 pub struct UiDist {
     root: Arc<File>,
 }
 
-/// Failure to accept a UI directory. Messages never include local paths.
 #[derive(Debug)]
 pub enum UiDistError {
-    /// The directory or index could not be opened.
     Asset(AssetError),
-    /// Opening the configured directory failed.
     Directory(io::Error),
-    /// No regular index file was found under the root.
     MissingIndex,
 }
 
-/// Failure while answering a request that the SPA layer owns.
 #[derive(Debug)]
 pub enum AssetError {
-    /// Reading an accepted file failed after it was resolved.
     Io(io::Error),
-    /// The blocking filesystem job did not finish normally.
     Task(JoinError),
-    /// `index.html` was present at startup but is no longer a contained file.
     IndexMissing,
-    /// The response could not be built.
     Response(axum::http::Error),
 }
 
@@ -131,7 +110,6 @@ impl std::error::Error for AssetError {
 }
 
 impl UiDist {
-    /// Open the distribution once and require a readable, regular `index.html`.
     pub async fn open(dir: impl AsRef<Path>) -> Result<Self, UiDistError> {
         let dir = dir.as_ref().to_owned();
         let root = spawn_blocking(move || {
@@ -158,10 +136,6 @@ impl UiDist {
         Ok(dist)
     }
 
-    /// Answer a request for the SPA.
-    ///
-    /// `Ok(None)` means the SPA layer does not own this request. `Ok(Some)` is
-    /// a complete response, including the generic 400 for malformed paths.
     pub async fn serve(
         &self,
         method: &Method,
@@ -279,8 +253,6 @@ fn is_mcp_segment(path: &str) -> bool {
 }
 
 fn is_server_owned(path: &str, discovery_mounted: bool) -> bool {
-    // The metadata route is registered only while discovery is mounted. Its trailing-slash form is
-    // not server-owned: the original serves the SPA shell for HTML navigation there.
     if discovery_mounted && path == MCP_DISCOVERY_PATH {
         return true;
     }
@@ -289,8 +261,6 @@ fn is_server_owned(path: &str, discovery_mounted: bool) -> bool {
         .is_some_and(is_server_prefix)
 }
 
-/// Strict percent-decoding. Returns `None` for a truncated or non-hex escape,
-/// bytes that are not UTF-8 after decoding, or an encoded NUL.
 pub(crate) fn percent_decode(raw: &str) -> Option<Cow<'_, str>> {
     if !raw.as_bytes().contains(&b'%') {
         return Some(Cow::Borrowed(raw));
@@ -392,7 +362,6 @@ mod tests {
 
     use tempfile::TempDir;
 
-    /// `<tree>/dist` is the UI root; `<tree>/outside/secret.txt` lies beside it.
     async fn fixture() -> Result<(TempDir, UiDist), Box<dyn Error>> {
         let tree = TempDir::new()?;
         let dist_dir = tree.path().join("dist");

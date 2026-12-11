@@ -1,5 +1,3 @@
-//! Deterministic structural checks for verus-reviewer eval suites (port of `check_eval_suite.py`).
-
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;

@@ -1,7 +1,3 @@
-// Captures createSlackConnectRoutes from the original @mastra/factory package.
-// Usage: node connect.mjs <lab>/@mastra/factory/dist/integrations/slack/connect-route.js < connect.inputs.jsonl > ../fixtures/slack_connect.jsonl
-// Each input step runs the registered route handler with `Date.now` pinned to
-// the step's `nowMs` (default NOW_MS) and `fetch` replaced by the step's mock.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 

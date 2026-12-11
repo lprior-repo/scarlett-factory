@@ -1,11 +1,3 @@
-// Captures the degenerate-repetition detector and observation-text sanitizers of the pinned @mastra/memory
-// dist as JSON for `tests/om_degenerate_replay.rs`:
-//   - `analyzeDegenerateRepetition` / `detectDegenerateRepetition` (dist src-CHDmfrJu.js: collapseBoundedLineRuns,
-//     analyzeDegenerateRepetition, detectDegenerateRepetition);
-//   - `sanitizeObservationLines` (truncates lines over MAX_OBSERVATION_LINE_CHARS with the ` … [truncated]` marker);
-//   - `stripEphemeralAnchorIds` (removes `[O1]` / `[O1-N2]` anchors at line starts).
-// The scratch copy of the dist gets one extra export line appended; the pinned dist is never written to.
-// Usage: node gen_om_degenerate.mjs <path-to-@mastra/memory/dist> <out-dir>
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,20 +30,13 @@ const LONG = [
 	"Agreed to revisit the observation budget once the reflector threshold settles.",
 ];
 
-// Analysis inputs. The detector only fires past 2000 chars; below that every flag is forced false.
 const analysisTexts = {
 	short: "a short observation\nanother line",
-	// Distinct long lines: no duplicates, no flag.
 	distinct: Array.from({ length: 60 }, (_, i) => `observation number ${String(i).padStart(3, "0")} recorded at step`).join("\n"),
-	// One long line repeated consecutively: collapsed to a single line, below the 2000-char eligibility.
 	collapsedRun: repeatLine(LONG[0], 60),
-	// Five long lines cycled non-consecutively: line detector fires (duplicates > 50%).
 	lineCycle: cycle(LONG, 60),
-	// Consecutive identical run plus a unique tail: collapse path with window detector quiet.
 	collapsible: repeatLine("header line for the collapse case, padded to be long enough", 3) + "\n" + "x".repeat(2100),
-	// Alternating short lines past the 10000-char run budget: short-line detector fires.
 	shortAlternating: cycle(["ok", "no"], 4000) + "\n" + "tail line that is long enough to count for the windowing logic here",
-	// Repeated long line with distinct neighbours, exercising window duplication.
 	windowRepeat: Array.from({ length: 50 }, (_, i) => `${LONG[i % 2]} variant ${i % 2}`).join("\n"),
 };
 const analysisOut = {};
@@ -74,7 +59,7 @@ for (const [name, text] of Object.entries(analysisTexts)) {
 }
 
 const longLine = "L".repeat(10_000 + 5);
-const surrogateLine = "a".repeat(9999) + "🙂".repeat(3); // index 9999 is a high surrogate: safeSlice backs up one unit.
+const surrogateLine = "a".repeat(9999) + "🙂".repeat(3);
 const sanitizeOut = [
 	{ name: "empty", input: "" },
 	{ name: "no long lines", input: "one\ntwo" },

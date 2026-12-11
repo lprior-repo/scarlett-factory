@@ -1,5 +1,3 @@
-//! Transactional repository-link patching matching the shipped Factory source-control domain.
-
 use std::collections::HashSet;
 
 use sqlx::{Postgres, Transaction};
@@ -16,12 +14,6 @@ const LINKS_SQL: &str = "SELECT pr.id::text FROM factory_project_source_control_
     JOIN factory_project_repositories pr ON pr.connection_id = c.id::text \
     WHERE c.factory_project_id = $1 AND c.integration_id = ANY($2::text[])";
 
-/// Applies validated repository-link changes in patch order.
-///
-/// The caller holds the project row `FOR UPDATE`, which serializes mutations for
-/// this project. Factory scopes links through project connections whose integration
-/// is enabled, checks all IDs before making writes, and requires `patches.len()` to
-/// equal the scoped link count whenever any position is supplied.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     _org_id: &str,

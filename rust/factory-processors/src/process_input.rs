@@ -1,26 +1,14 @@
-//! `TaskStateProcessor.processInput` for the `input` phase.
-//!
-//! Appends the fixed task-list notice to `systemMessages` and returns the serialized
-//! `messageList` skeleton. The skeleton is only verified for empty `messages` and empty
-//! `systemMessages` (oracle `workflow-list-partial`, `code-agent-input-processor`).
-//! Any other input fails closed until the MessageList serializer is ported.
-
 use serde_json::{Value, json};
 
 use crate::notice::TASK_NOTICE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessInputError {
-    /// Non-empty `messages`: the MessageList serializer for them is not ported.
     NonEmptyMessages,
-    /// Non-empty input `systemMessages`: the serialized shape is not verified.
     NonEmptySystemMessages,
-    /// `messages` or `systemMessages` missing or not an array.
     MalformedInput(&'static str),
 }
 
-/// Runs the input-phase hook over the step input object (`phase`, `messages`,
-/// `systemMessages`, `state`), returning the step output object.
 pub fn process_input(input: &Value) -> Result<Value, ProcessInputError> {
     let messages = input
         .get("messages")
@@ -47,7 +35,6 @@ pub fn process_input(input: &Value) -> Result<Value, ProcessInputError> {
     }))
 }
 
-/// Serialized empty-list MessageList with one system message. Key order is the oracle's.
 fn message_list_skeleton(system_messages: &Value) -> Value {
     json!({
         "messages": [],

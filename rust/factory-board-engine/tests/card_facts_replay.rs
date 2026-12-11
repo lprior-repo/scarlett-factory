@@ -2,8 +2,6 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::unnecessary_unwrap)]
 #![allow(clippy::vec_init_then_push)]
-//! Replays `cardRuleFacts` captured from the original (Node 20) over the full 1563-row fixture.
-//! Each case is an item and the rule facts it produces.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -15,8 +13,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/card_facts.json");
 
-/// Normalize a Value for comparison: convert all numbers to f64, then compare.
-/// JS JSON has one number type (f64); Rust's serde_json distinguishes i64 vs f64.
 fn value_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(na), Value::Number(nb)) => na.as_f64() == nb.as_f64(),
@@ -38,7 +34,6 @@ fn value_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Find and report the first differing leaf between two Values.
 fn first_diff(a: &Value, b: &Value, path: String) -> Option<String> {
     match (a, b) {
         (Value::Number(na), Value::Number(nb)) => {
@@ -49,7 +44,6 @@ fn first_diff(a: &Value, b: &Value, path: String) -> Option<String> {
             }
         }
         (Value::Object(oa), Value::Object(ob)) => {
-            // Check for missing keys in actual
             for k in ob.keys() {
                 if !oa.contains_key(k) {
                     return Some(format!(
@@ -60,7 +54,6 @@ fn first_diff(a: &Value, b: &Value, path: String) -> Option<String> {
                     ));
                 }
             }
-            // Check for extra keys in actual
             for k in oa.keys() {
                 if !ob.contains_key(k) {
                     return Some(format!(
@@ -71,7 +64,6 @@ fn first_diff(a: &Value, b: &Value, path: String) -> Option<String> {
                     ));
                 }
             }
-            // Check values for each key
             for k in oa.keys() {
                 if let Some(diff) = first_diff(
                     oa.get(k).unwrap(),
@@ -167,7 +159,6 @@ fn card_facts_match_original() -> TestResult {
         }
     }
     if !failures.is_empty() {
-        // Print failures grouped by pointer
         let mut pointers: Vec<(&String, &Vec<String>)> = by_pointer.iter().collect();
         pointers.sort_by(|a, b| a.0.cmp(b.0));
         for (pointer, cases) in pointers {

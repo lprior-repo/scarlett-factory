@@ -1,7 +1,3 @@
-//! Drives `drive_turn` over an async provider: a denied call never reaches its
-//! handler and the model sees the reason, a cancelled turn stops before its
-//! next model call, and each step's tool results reach the checkpoint.
-
 use std::error::Error;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -19,7 +15,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Serves scripted steps in order and records every request it was sent.
 struct ScriptedProvider {
     steps: Vec<Value>,
     sent: Mutex<Vec<WireRequest>>,
@@ -72,7 +67,6 @@ impl AsyncProvider for ScriptedProvider {
     }
 }
 
-/// Counts how often it runs, so a test can prove it did or did not.
 struct CountingEcho {
     calls: AtomicUsize,
 }
@@ -84,7 +78,6 @@ impl ToolHandler for CountingEcho {
     }
 }
 
-/// Lets a `'static` counter be boxed as a tool handler.
 struct Shared(&'static CountingEcho);
 
 impl ToolHandler for Shared {
@@ -137,8 +130,6 @@ impl ToolAuthorizer for DenyAll {
     }
 }
 
-/// Records checkpoints; when `cancel_on_checkpoint` is set, the first
-/// checkpoint also cancels the turn.
 #[derive(Default)]
 struct Recorder {
     checkpoints: Mutex<Vec<(usize, usize)>>,
@@ -285,7 +276,6 @@ fn cancelled_turn_stops_before_its_next_model_call() -> TestResult {
     Ok(())
 }
 
-/// Parks any call whose input text is "hold"; everything else is allowed.
 struct ParkOnHold;
 
 impl ToolAuthorizer for ParkOnHold {

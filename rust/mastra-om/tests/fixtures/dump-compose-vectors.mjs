@@ -1,12 +1,3 @@
-// Golden vectors for `ObservationStrategy.compose` (@mastra/memory dist src-CHDmfrJu.js:34497) and its
-// helpers `buildMessageRange` (:37946) and `messageHasVisibleContent` (:37933), generated from the dist.
-//
-// Declarations are extracted verbatim with acorn (transitive closure of the roots), evaluated, and the
-// prototype is used directly via Object.create(S), so every dist method resolves with the right `this`.
-// Shims: the xxhash singleton is the real xxhash-wasm package; generateAnchorId returns a fixed id.
-// Cases avoid the wall clock: every message has a positive `createdAt`, because the dist falls back to
-// `new Date()` when a message has none.
-//   TZ=UTC node rust/mastra-om/tests/fixtures/dump-compose-vectors.mjs <dist src-CHDmfrJu.js>
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -66,10 +57,8 @@ const factory = new Function(
 const hasher = await xxhash();
 const f = factory(Promise.resolve(hasher));
 const S = f.SyncObservationStrategy.prototype;
-// Stock TokenCounter.countString (:29455): if (!text) return 0; return estimateTokenCount(text). countObservations (:30046) delegates to it.
 const tokenCounter = { countObservations: (text) => (!text ? 0 : f.estimateTokenCount(text)) };
 
-// Context fields the dist reads through `this`: scope, retrieval, deps, opts, tokenCounter.
 function makeCtx({ scope, retrieval, obscureThreadIds, threadId, messages }) {
   const c = Object.create(S);
   Object.assign(c, {
@@ -109,7 +98,6 @@ const OBSERVATIONS = {
 };
 
 const EXISTING = [undefined, "", "* prior line", "<thread id=\"thread-1\">\n* old\n</thread>"];
-// baseRecord.observedMessageIds: an array, an absent field, and a non-array (dist falls back to []).
 const BASE_IDS = [undefined, ["old1", "m1"], "not-an-array"];
 
 function observerOutput(observations, overrides = {}) {

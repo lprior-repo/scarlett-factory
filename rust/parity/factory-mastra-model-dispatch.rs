@@ -1,8 +1,3 @@
-//! Native model dispatch shared by the agent and dataset handlers. A `provider/model` id maps to
-//! the HTTP call mastra's model router makes for it: `openai` uses the Responses API, `anthropic`
-//! and `google` their native APIs, `mastra/` ids the Mastra gateway, and other `models.dev`
-//! providers an OpenAI-compatible chat completions endpoint.
-
 use axum::http::{StatusCode, header};
 use serde_json::{Map, Value, json};
 
@@ -18,7 +13,6 @@ fn provider_failed() -> DispatchError {
     )
 }
 
-/// Splits `provider/model` like mastra's model router.
 pub(super) fn split_model_id(model: &str) -> Result<(&str, &str), DispatchError> {
     model
         .split_once('/')
@@ -33,7 +27,6 @@ pub(super) fn split_model_id(model: &str) -> Result<(&str, &str), DispatchError>
         })
 }
 
-/// Sends one json_schema-constrained request and returns the text the model produced, if any.
 pub(super) async fn structured_output_text(
     model: &str,
     system: &str,
@@ -81,7 +74,6 @@ pub(super) async fn structured_output_text(
     post_chat_completions(&base_url, &api_key, &body).await
 }
 
-/// POSTs a chat completions body and returns the first choice's message content, if any.
 async fn post_chat_completions(
     base_url: &str,
     api_key: &str,
@@ -101,12 +93,8 @@ async fn post_chat_completions(
         .map(str::to_owned))
 }
 
-/// Default Mastra model gateway base url, used when `MASTRA_GATEWAY_URL` is unset.
 const MASTRA_GATEWAY_DEFAULT_URL: &str = "https://gateway-api.mastra.ai";
 
-/// Mastra's gateway: `mastra/<model>` posts to `<gateway>/v1/chat/completions` with the model id
-/// after the prefix, authenticated by `MASTRA_GATEWAY_API_KEY`. A trailing `/v1` on the configured
-/// gateway url is not doubled.
 async fn mastra_gateway_text(
     model_id: &str,
     system: &str,
@@ -124,7 +112,6 @@ async fn mastra_gateway_text(
     post_chat_completions(&base_url, api_key, &body).await
 }
 
-/// The OpenRouter-style body the Mastra gateway receives: the system prompt as a text part.
 fn openrouter_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
     json!({
         "model": model_id,
@@ -140,11 +127,8 @@ fn openrouter_chat_body(model_id: &str, system: &str, user: &str, schema: &Value
     })
 }
 
-/// Default `@ai-sdk/google` base url, used when `GOOGLE_BASE_URL` is unset.
 const GOOGLE_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-/// `@ai-sdk/google` generateContent: `x-goog-api-key` auth, the system prompt as
-/// `systemInstruction`, and json output constrained by an OpenAPI-converted `responseSchema`.
 async fn gemini_generate_content(
     model_id: &str,
     system: &str,
@@ -182,7 +166,6 @@ async fn gemini_generate_content(
     Ok(gemini_text(&response))
 }
 
-/// Concatenates the non-thought text parts of the first generateContent candidate.
 fn gemini_text(response: &Value) -> Option<String> {
     let parts = response["candidates"][0]["content"]["parts"].as_array()?;
     let text: Vec<&str> = parts
@@ -193,9 +176,6 @@ fn gemini_text(response: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.concat())
 }
 
-/// `@ai-sdk/google`'s OpenAPI schema conversion: keeps the keywords Gemini accepts, converts
-/// `properties`, `items` and combinators recursively, and drops the rest (`additionalProperties`,
-/// `minItems`, `maxItems`).
 fn gemini_schema(schema: &Value) -> Value {
     const KEPT: &[&str] = &[
         "description",
@@ -233,7 +213,6 @@ fn gemini_schema(schema: &Value) -> Value {
     Value::Object(out)
 }
 
-/// The error mastra raises for a `provider/model` id whose provider has no usable config.
 fn missing_provider_config(provider: &str, model: &str) -> DispatchError {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -241,8 +220,6 @@ fn missing_provider_config(provider: &str, model: &str) -> DispatchError {
     )
 }
 
-/// Reads a provider response as JSON; a missing base url, transport error, or non-2xx status
-/// maps to the same 502 responses the original gives.
 async fn provider_json(
     sent: Option<reqwest::Result<reqwest::Response>>,
 ) -> Result<Value, DispatchError> {
@@ -268,8 +245,6 @@ async fn provider_json(
     })
 }
 
-/// Reads a Rig-transport reply as JSON; a missing base url, transport error, or non-2xx status
-/// maps to the same 502 responses the original gives.
 fn raw_provider_json(
     sent: Option<Result<factory_turn::rig_http::RawReply, factory_turn::FactoryError>>,
 ) -> Result<Value, DispatchError> {
@@ -291,7 +266,6 @@ fn raw_provider_json(
     })
 }
 
-/// The `apiKeyEnvVar` names of a models.dev provider config, in mastra's preference order.
 fn api_key_env_names(config: &Value) -> Vec<&str> {
     match config.get("apiKeyEnvVar") {
         Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
@@ -310,7 +284,6 @@ fn missing_api_key(names: &[&str], model: &str) -> DispatchError {
     )
 }
 
-/// Mastra's `ModelsDevGateway.getApiKey`: the first non-empty env var in `apiKeyEnvVar` wins.
 fn models_dev_api_key(provider: &str, model: &str) -> Result<String, DispatchError> {
     let config =
         models_dev_provider(provider).ok_or_else(|| missing_provider_config(provider, model))?;
@@ -321,9 +294,6 @@ fn models_dev_api_key(provider: &str, model: &str) -> Result<String, DispatchErr
         .ok_or_else(|| missing_api_key(&names, model))
 }
 
-/// The `getApiKey` failure for a models.dev provider whose key env vars are all unset. `None` when
-/// the provider has no models.dev config or a key is present, so the caller must decide what
-/// follows.
 pub(super) fn missing_models_dev_api_key(
     provider: &str,
     model: &str,
@@ -335,7 +305,6 @@ pub(super) fn missing_models_dev_api_key(
     (!any_set).then(|| missing_api_key(&names, model))
 }
 
-/// Mastra's `Could not find config` failure for a provider absent from the models.dev registry.
 pub(super) fn unknown_provider_error(provider: &str, model: &str) -> Option<(StatusCode, String)> {
     models_dev_provider(provider).is_none().then(|| {
         (
@@ -345,7 +314,6 @@ pub(super) fn unknown_provider_error(provider: &str, model: &str) -> Option<(Sta
     })
 }
 
-/// Mastra's `ModelsDevGateway.buildUrl`: `<PROVIDER>_BASE_URL` overrides the registry url.
 fn models_dev_base_url(provider: &str) -> Option<String> {
     let env_name = format!(
         "{}_BASE_URL",
@@ -362,8 +330,6 @@ fn models_dev_base_url(provider: &str) -> Option<String> {
         })
 }
 
-/// Mastra's `createDeepSeek` chat model has no json_schema support: it injects the schema into a
-/// leading system message and asks for `json_object`.
 fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
     json!({
         "model": model_id,
@@ -376,7 +342,6 @@ fn deepseek_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) 
     })
 }
 
-/// The json_schema chat completions body for openai-compatible models.
 fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
     json!({
         "model": model_id,
@@ -392,11 +357,8 @@ fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Valu
     })
 }
 
-/// Default `@ai-sdk/anthropic` base url, used when the registry has none.
 const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
 
-/// `@ai-sdk/anthropic` Messages API: `x-api-key` auth, the system prompt as a top-level field, and
-/// json_schema output through `output_config.format`.
 async fn anthropic_messages(
     model_id: &str,
     system: &str,
@@ -430,7 +392,6 @@ async fn anthropic_messages(
     Ok(anthropic_text(&response))
 }
 
-/// Concatenates the `text` content blocks of a Messages API response.
 fn anthropic_text(response: &Value) -> Option<String> {
     let blocks = response.get("content")?.as_array()?;
     let text: Vec<&str> = blocks
@@ -441,7 +402,6 @@ fn anthropic_text(response: &Value) -> Option<String> {
     (!text.is_empty()).then(|| text.concat())
 }
 
-/// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
 pub(super) fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
     const LIMITS: &[(&[&str], u64)] = &[
         (
@@ -475,22 +435,16 @@ pub(super) fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
         .map(|(_, limit)| *limit)
 }
 
-/// `@mastra/schema-compat`'s dialects: how array length bounds reach the provider.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dialect {
-    /// Anthropic: bounds become a leading `constraints:` note; `required` is kept.
     Anthropic,
-    /// OpenAI strict: bounds become a plain note; every property is required.
     OpenAiStrict,
 }
 
-/// Mirrors `@mastra/schema-compat`'s Anthropic layer: array length bounds are not sent as
-/// keywords; they become a `constraints:` note on the array's description.
 fn anthropic_schema(schema: &Value) -> Value {
     adapt_schema(schema, Dialect::Anthropic)
 }
 
-/// OpenAI strict json_schema: bounds become a note and `required` lists every property.
 fn openai_strict_schema(schema: &Value) -> Value {
     adapt_schema(schema, Dialect::OpenAiStrict)
 }
@@ -530,8 +484,6 @@ fn adapt_schema(schema: &Value, dialect: Dialect) -> Value {
     }
 }
 
-/// The length note for an array schema: `exact length N`, or the minimum and maximum parts; a
-/// zero minimum is no constraint.
 fn array_length_note(map: &Map<String, Value>, dialect: Dialect) -> Option<String> {
     if map.get("type").and_then(Value::as_str) != Some("array") {
         return None;

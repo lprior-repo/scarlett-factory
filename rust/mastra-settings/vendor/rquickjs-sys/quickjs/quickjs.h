@@ -39,69 +39,36 @@ extern "C" {
 
 #define QUICKJS_NG 1
 
-/* Helpers. */
 #if defined(_WIN32) || defined(__CYGWIN__)
 # define QUICKJS_NG_PLAT_WIN32 1
-#endif /* defined(_WIN32) || defined(__CYGWIN__) */
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 # define QUICKJS_NG_CC_GNULIKE 1
-#endif /* defined(__GNUC__) || defined(__clang__) */
+#endif
 
-/*
- * `JS_EXTERN` -- helper macro that must be used to mark the external
- * interfaces of libqjs.
- *
- * Define BUILDING_QJS_SHARED when building and USING_QJS_SHARED when using
- * shared libqjs.
- *
- * Windows note: The `__declspec` syntax is supported by both Clang and GCC.
- * If building qjs, the BUILDING_QJS_SHARED macro must be defined for libqjs
- * (and only for it) to properly export symbols.
- */
 #ifdef QUICKJS_NG_PLAT_WIN32
 # if defined(BUILDING_QJS_SHARED)
 #  define JS_EXTERN __declspec(dllexport)
 # elif defined(USING_QJS_SHARED)
 #  define JS_EXTERN __declspec(dllimport)
 # else
-#  define JS_EXTERN /* nothing */
+#  define JS_EXTERN
 # endif
 #else
 # if defined(BUILDING_QJS_SHARED) && defined(QUICKJS_NG_CC_GNULIKE)
 #  define JS_EXTERN __attribute__((visibility("default")))
 # else
-#  define JS_EXTERN /* nothing */
+#  define JS_EXTERN
 # endif
-#endif /* QUICKJS_NG_PLAT_WIN32 */
+#endif
 
-/*
- * `JS_LIBC_EXTERN` -- helper macro that must be used to mark the extern
- * interfaces of quickjs-libc specifically.
- */
 #if defined(QUICKJS_NG_BUILD) && !defined(QJS_BUILD_LIBC) && defined(QUICKJS_NG_PLAT_WIN32)
-/*
- * We are building QuickJS-NG, quickjs-libc is a static library and we are on
- * Windows. Then, make sure to not export any interfaces.
- */
-# define JS_LIBC_EXTERN /* nothing */
+# define JS_LIBC_EXTERN
 #else
-/*
- * Otherwise, if we are either (1) not building QuickJS-NG, (2) libc is built as
- * a part of libqjs, or (3) we are not on Windows, define JS_LIBC_EXTERN to
- * JS_EXTERN.
- */
 # define JS_LIBC_EXTERN JS_EXTERN
 #endif
 
-/*
- * `JS_MODULE_EXTERN` -- helper macro that must be used to mark `js_init_module`
- * and other public functions of the binary modules. See examples/ for examples
- * of the usage.
- *
- * Windows note: -DQUICKJS_NG_MODULE_BUILD must be set when building a binary
- * module to properly set __declspec.
- */
 #ifdef QUICKJS_NG_PLAT_WIN32
 # ifdef QUICKJS_NG_MODULE_BUILD
 #  define JS_MODULE_EXTERN __declspec(dllexport)
@@ -112,13 +79,11 @@ extern "C" {
 # if defined(QUICKJS_NG_MODULE_BUILD) && defined(QUICKJS_NG_CC_GNULIKE)
 #  define JS_MODULE_EXTERN __attribute__((visibility("default")))
 # else
-#  define JS_MODULE_EXTERN /* nothing */
+#  define JS_MODULE_EXTERN
 # endif
-#endif /* QUICKJS_NG_PLAT_WIN32 */
+#endif
 
-/* Borrowed from Folly */
 #ifndef JS_PRINTF_FORMAT
-/* Clang on Windows doesn't seem to support _Printf_format_string_ */
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <sal.h>
 #define JS_PRINTF_FORMAT _Printf_format_string_
@@ -135,10 +100,6 @@ extern "C" {
 #endif
 #endif
 
-/*
- * `JS_CALL_X` -- macro tree for calling a function with a variable number of arguments.
- * This is used for bulk operations such as freeing values or atoms.
- */
 #define JS_COUNT_ARGS_(_0, _8, _7, _6, _5, _4, _3, _2, _1, N, ...) N
 #define JS_COUNT_ARGS(...) JS_COUNT_ARGS_(0, __VA_ARGS__, 8, 7, 6, 5, 4, 3, 2, 1, 0)
 
@@ -163,28 +124,21 @@ typedef struct JSObject JSObject;
 typedef uint32_t JSClassID;
 typedef uint32_t JSAtom;
 
-/* Unless documented otherwise, C string pointers (`char *` or `const char *`)
-   are assumed to verify these constraints:
-   - unless a length is passed separately, the string has a null terminator
-   - string contents is either pure ASCII or is UTF-8 encoded.
- */
 
-/* Overridable purely for testing purposes; don't touch. */
 #ifndef JS_NAN_BOXING
 #if INTPTR_MAX < INT64_MAX
-#define JS_NAN_BOXING 1 /* Use NAN boxing for 32bit builds. */
+#define JS_NAN_BOXING 1
 #endif
 #endif
 
 enum {
-    /* all tags with a reference count are negative */
-    JS_TAG_FIRST       = -9, /* first negative tag */
+    JS_TAG_FIRST       = -9,
     JS_TAG_BIG_INT     = -9,
     JS_TAG_SYMBOL      = -8,
     JS_TAG_STRING      = -7,
     JS_TAG_STRING_ROPE = -6,
-    JS_TAG_MODULE      = -3, /* used internally */
-    JS_TAG_FUNCTION_BYTECODE = -2, /* used internally */
+    JS_TAG_MODULE      = -3,
+    JS_TAG_FUNCTION_BYTECODE = -2,
     JS_TAG_OBJECT      = -1,
 
     JS_TAG_INT         = 0,
@@ -196,30 +150,12 @@ enum {
     JS_TAG_EXCEPTION   = 6,
     JS_TAG_SHORT_BIG_INT = 7,
     JS_TAG_FLOAT64     = 8,
-    /* any larger tag is FLOAT64 if JS_NAN_BOXING */
 };
 
 #if !defined(JS_CHECK_JSVALUE)
 #define JSValueConst JSValue
 #endif
 
-// JS_CHECK_JSVALUE build mode does not produce working code but is here to
-// help catch reference counting bugs at compile time, by making it harder
-// to mix up JSValue and JSValueConst
-//
-// rules:
-//
-// - a function with a JSValue parameter takes ownership;
-//   caller must *not* call JS_FreeValue
-//
-// - a function with a JSValueConst parameter does not take ownership;
-//   caller *must* call JS_FreeValue
-//
-// - a function returning a JSValue transfers ownership to caller;
-//   caller *must* call JS_FreeValue
-//
-// - a function returning a JSValueConst does *not* transfer ownership;
-//   caller must *not* call JS_FreeValue
 #if defined(JS_CHECK_JSVALUE)
 
 typedef struct JSValue *JSValue;
@@ -261,7 +197,7 @@ typedef uint64_t JSValue;
 #define JS_MKVAL(tag, val) (((uint64_t)(tag) << 32) | (uint32_t)(val))
 #define JS_MKPTR(tag, ptr) (((uint64_t)(tag) << 32) | (uintptr_t)(ptr))
 
-#define JS_FLOAT64_TAG_ADDEND (0x7ff80000 - JS_TAG_FIRST + 1) /* quiet NaN encoding */
+#define JS_FLOAT64_TAG_ADDEND (0x7ff80000 - JS_TAG_FIRST + 1)
 
 static inline double JS_VALUE_GET_FLOAT64(JSValue v)
 {
@@ -284,7 +220,6 @@ static inline JSValue __JS_NewFloat64(double d)
     } u;
     JSValue v;
     u.d = d;
-    /* normalize NaN */
     if ((u.u64 & 0x7fffffffffffffff) > 0x7ff0000000000000)
         v = JS_NAN;
     else
@@ -294,7 +229,6 @@ static inline JSValue __JS_NewFloat64(double d)
 
 #define JS_TAG_IS_FLOAT64(tag) ((unsigned)((tag) - JS_TAG_FIRST) >= (JS_TAG_FLOAT64 - JS_TAG_FIRST))
 
-/* same as JS_VALUE_GET_TAG, but return JS_TAG_FLOAT64 with NaN boxing */
 static inline int JS_VALUE_GET_NORM_TAG(JSValue v)
 {
     uint32_t tag;
@@ -312,7 +246,7 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
     return tag == (JS_NAN >> 32);
 }
 
-#else /* !JS_NAN_BOXING */
+#else
 
 typedef union JSValueUnion {
     int32_t int32;
@@ -327,7 +261,6 @@ typedef struct JSValue {
 } JSValue;
 
 #define JS_VALUE_GET_TAG(v) ((int32_t)(v).tag)
-/* same as JS_VALUE_GET_TAG, but return JS_TAG_FLOAT64 with NaN boxing */
 #define JS_VALUE_GET_NORM_TAG(v) JS_VALUE_GET_TAG(v)
 #define JS_VALUE_GET_INT(v) ((v).u.int32)
 #define JS_VALUE_GET_BOOL(v) ((v).u.int32)
@@ -335,7 +268,6 @@ typedef struct JSValue {
 #define JS_VALUE_GET_SHORT_BIG_INT(v) ((v).u.short_big_int)
 #define JS_VALUE_GET_PTR(v) ((v).u.ptr)
 
-/* msvc doesn't understand designated initializers without /std:c++20 */
 #ifdef __cplusplus
 static inline JSValue JS_MKPTR(int64_t tag, void *ptr)
 {
@@ -358,10 +290,9 @@ static inline JSValue JS_MKNAN(void)
     v.tag = JS_TAG_FLOAT64;
     return v;
 }
-/* provide as macros for consistency and backward compat reasons */
 #define JS_MKPTR(tag, ptr) JS_MKPTR(tag, ptr)
 #define JS_MKVAL(tag, val) JS_MKVAL(tag, val)
-#define JS_NAN             JS_MKNAN() /* alas, not a constant expression */
+#define JS_NAN             JS_MKNAN()
 #else
 #define JS_MKPTR(tag, p)   (JSValue){ (JSValueUnion){ .ptr = p }, tag }
 #define JS_MKVAL(tag, val) (JSValue){ (JSValueUnion){ .int32 = val }, tag }
@@ -390,14 +321,13 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
     return (u.u64 & 0x7fffffffffffffff) > 0x7ff0000000000000;
 }
 
-#endif /* !JS_NAN_BOXING */
+#endif
 
 #define JS_VALUE_IS_BOTH_INT(v1, v2) ((JS_VALUE_GET_TAG(v1) | JS_VALUE_GET_TAG(v2)) == 0)
 #define JS_VALUE_IS_BOTH_FLOAT(v1, v2) (JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(v1)) && JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(v2)))
 
 #define JS_VALUE_HAS_REF_COUNT(v) ((unsigned)JS_VALUE_GET_TAG(v) >= (unsigned)JS_TAG_FIRST)
 
-/* special values */
 #define JS_NULL      JS_MKVAL(JS_TAG_NULL, 0)
 #define JS_UNDEFINED JS_MKVAL(JS_TAG_UNDEFINED, 0)
 #define JS_FALSE     JS_MKVAL(JS_TAG_BOOL, 0)
@@ -405,19 +335,17 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
 #define JS_EXCEPTION JS_MKVAL(JS_TAG_EXCEPTION, 0)
 #define JS_UNINITIALIZED JS_MKVAL(JS_TAG_UNINITIALIZED, 0)
 
-/* flags for object properties */
 #define JS_PROP_CONFIGURABLE  (1 << 0)
 #define JS_PROP_WRITABLE      (1 << 1)
 #define JS_PROP_ENUMERABLE    (1 << 2)
 #define JS_PROP_C_W_E         (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_ENUMERABLE)
-#define JS_PROP_LENGTH        (1 << 3) /* used internally in Arrays */
-#define JS_PROP_TMASK         (3 << 4) /* mask for NORMAL, GETSET, VARREF, AUTOINIT */
+#define JS_PROP_LENGTH        (1 << 3)
+#define JS_PROP_TMASK         (3 << 4)
 #define JS_PROP_NORMAL         (0 << 4)
 #define JS_PROP_GETSET         (1 << 4)
-#define JS_PROP_VARREF         (2 << 4) /* used internally */
-#define JS_PROP_AUTOINIT       (3 << 4) /* used internally */
+#define JS_PROP_VARREF         (2 << 4)
+#define JS_PROP_AUTOINIT       (3 << 4)
 
-/* flags for JS_DefineProperty */
 #define JS_PROP_HAS_SHIFT        8
 #define JS_PROP_HAS_CONFIGURABLE (1 << 8)
 #define JS_PROP_HAS_WRITABLE     (1 << 9)
@@ -426,39 +354,28 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
 #define JS_PROP_HAS_SET          (1 << 12)
 #define JS_PROP_HAS_VALUE        (1 << 13)
 
-/* throw an exception if false would be returned
-   (JS_DefineProperty/JS_SetProperty) */
 #define JS_PROP_THROW            (1 << 14)
-/* throw an exception if false would be returned in strict mode
-   (JS_SetProperty) */
 #define JS_PROP_THROW_STRICT     (1 << 15)
 
-#define JS_PROP_NO_ADD           (1 << 16) /* internal use */
-#define JS_PROP_NO_EXOTIC        (1 << 17) /* internal use */
-#define JS_PROP_DEFINE_PROPERTY  (1 << 18) /* internal use */
-#define JS_PROP_REFLECT_DEFINE_PROPERTY (1 << 19) /* internal use */
+#define JS_PROP_NO_ADD           (1 << 16)
+#define JS_PROP_NO_EXOTIC        (1 << 17)
+#define JS_PROP_DEFINE_PROPERTY  (1 << 18)
+#define JS_PROP_REFLECT_DEFINE_PROPERTY (1 << 19)
 
 #ifndef JS_DEFAULT_STACK_SIZE
 #define JS_DEFAULT_STACK_SIZE (1024 * 1024)
 #endif
 
-/* JS_Eval() flags */
-#define JS_EVAL_TYPE_GLOBAL   (0 << 0) /* global code (default) */
-#define JS_EVAL_TYPE_MODULE   (1 << 0) /* module code */
-#define JS_EVAL_TYPE_DIRECT   (2 << 0) /* direct call (internal use) */
-#define JS_EVAL_TYPE_INDIRECT (3 << 0) /* indirect call (internal use) */
+#define JS_EVAL_TYPE_GLOBAL   (0 << 0)
+#define JS_EVAL_TYPE_MODULE   (1 << 0)
+#define JS_EVAL_TYPE_DIRECT   (2 << 0)
+#define JS_EVAL_TYPE_INDIRECT (3 << 0)
 #define JS_EVAL_TYPE_MASK     (3 << 0)
 
-#define JS_EVAL_FLAG_STRICT   (1 << 3) /* force 'strict' mode */
-#define JS_EVAL_FLAG_UNUSED   (1 << 4) /* unused */
-/* compile but do not run. The result is an object with a
-   JS_TAG_FUNCTION_BYTECODE or JS_TAG_MODULE tag. It can be executed
-   with JS_EvalFunction(). */
+#define JS_EVAL_FLAG_STRICT   (1 << 3)
+#define JS_EVAL_FLAG_UNUSED   (1 << 4)
 #define JS_EVAL_FLAG_COMPILE_ONLY (1 << 5)
-/* don't include the stack frames before this eval in the Error() backtraces */
 #define JS_EVAL_FLAG_BACKTRACE_BARRIER (1 << 6)
-/* allow top-level await in normal script. JS_Eval() returns a
-   promise. Only allowed with JS_EVAL_TYPE_GLOBAL */
 #define JS_EVAL_FLAG_ASYNC (1 << 7)
 
 typedef JSValue JSCFunction(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -474,50 +391,39 @@ typedef struct JSMallocFunctions {
     size_t (*js_malloc_usable_size)(const void *ptr);
 } JSMallocFunctions;
 
-// Debug trace system: the debug output will be produced to the dump stream (currently
-// stdout) if dumps are enabled and JS_SetDumpFlags is invoked with the corresponding
-// bit set.
-#define JS_DUMP_BYTECODE_FINAL   0x01  /* dump pass 3 final byte code */
-#define JS_DUMP_BYTECODE_PASS2   0x02  /* dump pass 2 code */
-#define JS_DUMP_BYTECODE_PASS1   0x04  /* dump pass 1 code */
-#define JS_DUMP_BYTECODE_HEX     0x10  /* dump bytecode in hex */
-#define JS_DUMP_BYTECODE_PC2LINE 0x20  /* dump line number table */
-#define JS_DUMP_BYTECODE_STACK   0x40  /* dump compute_stack_size */
-#define JS_DUMP_BYTECODE_STEP    0x80  /* dump executed bytecode */
-#define JS_DUMP_READ_OBJECT     0x100  /* dump the marshalled objects at load time */
-#define JS_DUMP_FREE            0x200  /* dump every object free */
-#define JS_DUMP_GC              0x400  /* dump the occurrence of the automatic GC */
-#define JS_DUMP_GC_FREE         0x800  /* dump objects freed by the GC */
-#define JS_DUMP_MODULE_RESOLVE 0x1000  /* dump module resolution steps */
-#define JS_DUMP_PROMISE        0x2000  /* dump promise steps */
-#define JS_DUMP_LEAKS          0x4000  /* dump leaked objects and strings in JS_FreeRuntime */
-#define JS_DUMP_ATOM_LEAKS     0x8000  /* dump leaked atoms in JS_FreeRuntime */
-#define JS_DUMP_MEM           0x10000  /* dump memory usage in JS_FreeRuntime */
-#define JS_DUMP_OBJECTS       0x20000  /* dump objects in JS_FreeRuntime */
-#define JS_DUMP_ATOMS         0x40000  /* dump atoms in JS_FreeRuntime */
-#define JS_DUMP_SHAPES        0x80000  /* dump shapes in JS_FreeRuntime */
-#define JS_ABORT_ON_LEAKS    0x10C000  /* abort on atom/object/string leaks; for testing */
+#define JS_DUMP_BYTECODE_FINAL   0x01
+#define JS_DUMP_BYTECODE_PASS2   0x02
+#define JS_DUMP_BYTECODE_PASS1   0x04
+#define JS_DUMP_BYTECODE_HEX     0x10
+#define JS_DUMP_BYTECODE_PC2LINE 0x20
+#define JS_DUMP_BYTECODE_STACK   0x40
+#define JS_DUMP_BYTECODE_STEP    0x80
+#define JS_DUMP_READ_OBJECT     0x100
+#define JS_DUMP_FREE            0x200
+#define JS_DUMP_GC              0x400
+#define JS_DUMP_GC_FREE         0x800
+#define JS_DUMP_MODULE_RESOLVE 0x1000
+#define JS_DUMP_PROMISE        0x2000
+#define JS_DUMP_LEAKS          0x4000
+#define JS_DUMP_ATOM_LEAKS     0x8000
+#define JS_DUMP_MEM           0x10000
+#define JS_DUMP_OBJECTS       0x20000
+#define JS_DUMP_ATOMS         0x40000
+#define JS_DUMP_SHAPES        0x80000
+#define JS_ABORT_ON_LEAKS    0x10C000
 
-// Finalizers run in LIFO order at the very end of JS_FreeRuntime.
-// Intended for cleanup of associated resources; the runtime itself
-// is no longer usable.
 typedef void JSRuntimeFinalizer(JSRuntime *rt, void *arg);
 
 typedef struct JSGCObjectHeader JSGCObjectHeader;
 
 JS_EXTERN JSRuntime *JS_NewRuntime(void);
-/* info lifetime must exceed that of rt */
 JS_EXTERN void JS_SetRuntimeInfo(JSRuntime *rt, const char *info);
-/* use 0 to disable memory limit */
 JS_EXTERN void JS_SetMemoryLimit(JSRuntime *rt, size_t limit);
 JS_EXTERN void JS_SetDumpFlags(JSRuntime *rt, uint64_t flags);
 JS_EXTERN uint64_t JS_GetDumpFlags(JSRuntime *rt);
 JS_EXTERN size_t JS_GetGCThreshold(JSRuntime *rt);
 JS_EXTERN void JS_SetGCThreshold(JSRuntime *rt, size_t gc_threshold);
-/* use 0 to disable maximum stack size check */
 JS_EXTERN void JS_SetMaxStackSize(JSRuntime *rt, size_t stack_size);
-/* should be called when changing thread to update the stack top value
-   used to check stack overflow. */
 JS_EXTERN void JS_UpdateStackTop(JSRuntime *rt);
 JS_EXTERN JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque);
 JS_EXTERN void JS_FreeRuntime(JSRuntime *rt);
@@ -541,8 +447,6 @@ JS_EXTERN void JS_SetClassProto(JSContext *ctx, JSClassID class_id, JSValue obj)
 JS_EXTERN JSValue JS_GetClassProto(JSContext *ctx, JSClassID class_id);
 JS_EXTERN JSValue JS_GetFunctionProto(JSContext *ctx);
 
-/* the following functions are used to select the intrinsic object to
-   save memory */
 JS_EXTERN JSContext *JS_NewContextRaw(JSRuntime *rt);
 JS_EXTERN int JS_AddIntrinsicBaseObjects(JSContext *ctx);
 JS_EXTERN int JS_AddIntrinsicDate(JSContext *ctx);
@@ -560,14 +464,11 @@ JS_EXTERN int JS_AddPerformance(JSContext *ctx);
 JS_EXTERN int JS_AddIntrinsicDOMException(JSContext *ctx);
 JS_EXTERN int JS_AddIntrinsicAToB(JSContext *ctx);
 
-/* for equality comparisons and sameness */
 JS_EXTERN int JS_IsEqual(JSContext *ctx, JSValueConst op1, JSValueConst op2);
 JS_EXTERN bool JS_IsStrictEqual(JSContext *ctx, JSValueConst op1, JSValueConst op2);
 JS_EXTERN bool JS_IsSameValue(JSContext *ctx, JSValueConst op1, JSValueConst op2);
-/* Similar to same-value equality, but +0 and -0 are considered equal. */
 JS_EXTERN bool JS_IsSameValueZero(JSContext *ctx, JSValueConst op1, JSValueConst op2);
 
-/* Only used for running 262 tests. TODO(saghul) add build time flag. */
 JS_EXTERN JSValue js_string_codePointRange(JSContext *ctx, JSValueConst this_val,
                                            int argc, JSValueConst *argv);
 
@@ -606,7 +507,6 @@ typedef struct JSMemoryUsage {
 JS_EXTERN void JS_ComputeMemoryUsage(JSRuntime *rt, JSMemoryUsage *s);
 JS_EXTERN void JS_DumpMemoryUsage(FILE *fp, const JSMemoryUsage *s, JSRuntime *rt);
 
-/* atom support */
 #define JS_ATOM_NULL 0
 
 JS_EXTERN JSAtom JS_NewAtomLen(JSContext *ctx, const char *str, size_t len);
@@ -627,7 +527,6 @@ static inline const char *JS_AtomToCString(JSContext *ctx, JSAtom atom)
 }
 JS_EXTERN JSAtom JS_ValueToAtom(JSContext *ctx, JSValueConst val);
 
-/* object class support */
 
 typedef struct JSPropertyEnum {
     bool is_enumerable;
@@ -642,30 +541,18 @@ typedef struct JSPropertyDescriptor {
 } JSPropertyDescriptor;
 
 typedef struct JSClassExoticMethods {
-    /* Return -1 if exception (can only happen in case of Proxy object),
-       false if the property does not exists, true if it exists. If 1 is
-       returned, the property descriptor 'desc' is filled if != NULL. */
     int (*get_own_property)(JSContext *ctx, JSPropertyDescriptor *desc,
                              JSValueConst obj, JSAtom prop);
-    /* '*ptab' should hold the '*plen' property keys. Return 0 if OK,
-       -1 if exception. The 'is_enumerable' field is ignored.
-    */
     int (*get_own_property_names)(JSContext *ctx, JSPropertyEnum **ptab,
                                   uint32_t *plen, JSValueConst obj);
-    /* return < 0 if exception, or true/false */
     int (*delete_property)(JSContext *ctx, JSValueConst obj, JSAtom prop);
-    /* return < 0 if exception or true/false */
     int (*define_own_property)(JSContext *ctx, JSValueConst this_obj,
                                JSAtom prop, JSValueConst val,
                                JSValueConst getter, JSValueConst setter,
                                int flags);
-    /* The following methods can be emulated with the previous ones,
-       so they are usually not needed */
-    /* return < 0 if exception or true/false */
     int (*has_property)(JSContext *ctx, JSValueConst obj, JSAtom atom);
     JSValue (*get_property)(JSContext *ctx, JSValueConst obj, JSAtom atom,
                             JSValueConst receiver);
-    /* return < 0 if exception or true/false */
     int (*set_property)(JSContext *ctx, JSValueConst obj, JSAtom atom,
                         JSValueConst value, JSValueConst receiver, int flags);
 } JSClassExoticMethods;
@@ -679,17 +566,10 @@ typedef JSValue JSClassCall(JSContext *ctx, JSValueConst func_obj,
                             JSValueConst *argv, int flags);
 
 typedef struct JSClassDef {
-    const char *class_name; /* pure ASCII only! */
+    const char *class_name;
     JSClassFinalizer *finalizer;
     JSClassGCMark *gc_mark;
-    /* if call != NULL, the object is a function. If (flags &
-       JS_CALL_FLAG_CONSTRUCTOR) != 0, the function is called as a
-       constructor. In this case, 'this_val' is new.target. A
-       constructor call only happens if the object constructor bit is
-       set (see JS_SetConstructorBit()). */
     JSClassCall *call;
-    /* XXX: suppress this indirection ? It is here only to save memory
-       because only a few classes need these methods */
     JSClassExoticMethods *exotic;
 } JSClassDef;
 
@@ -700,19 +580,15 @@ typedef struct JSEvalOptions {
   int eval_flags;
   const char *filename;
   int line_num;
-  // can add new fields in ABI-compatible manner by incrementing JS_EVAL_OPTIONS_VERSION
 } JSEvalOptions;
 
 #define JS_INVALID_CLASS_ID 0
 JS_EXTERN JSClassID JS_NewClassID(JSRuntime *rt, JSClassID *pclass_id);
-/* Returns the class ID if `v` is an object, otherwise returns JS_INVALID_CLASS_ID. */
 JS_EXTERN JSClassID JS_GetClassID(JSValueConst v);
 JS_EXTERN int JS_NewClass(JSRuntime *rt, JSClassID class_id, const JSClassDef *class_def);
 JS_EXTERN bool JS_IsRegisteredClass(JSRuntime *rt, JSClassID class_id);
-/* Returns the class name or JS_ATOM_NULL if `id` is not a registered class. Must be freed with JS_FreeAtom. */
 JS_EXTERN JSAtom JS_GetClassName(JSRuntime *rt, JSClassID class_id);
 
-/* value handling */
 
 static inline JSValue JS_NewBool(JSContext *ctx, bool val)
 {
@@ -840,10 +716,6 @@ JS_EXTERN bool JS_IsError(JSValueConst val);
 JS_EXTERN bool JS_IsUncatchableError(JSValueConst val);
 JS_EXTERN void JS_SetUncatchableError(JSContext *ctx, JSValueConst val);
 JS_EXTERN void JS_ClearUncatchableError(JSContext *ctx, JSValueConst val);
-// Shorthand for:
-//  JSValue exc = JS_GetException(ctx);
-//  JS_ClearUncatchableError(ctx, exc);
-//  JS_Throw(ctx, exc);
 JS_EXTERN void JS_ResetUncatchableError(JSContext *ctx);
 JS_EXTERN JSValue JS_NewError(JSContext *ctx);
 JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewInternalError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
@@ -866,7 +738,7 @@ JS_EXTERN void JS_FreeValueRT(JSRuntime *rt, JSValue v);
 #define JS_FreeValuesRT(rt, ...) JS_CALLX_(JS_FreeValueRT, rt, JS_COUNT_ARGS(__VA_ARGS__), __VA_ARGS__)
 JS_EXTERN JSValue JS_DupValue(JSContext *ctx, JSValueConst v);
 JS_EXTERN JSValue JS_DupValueRT(JSRuntime *rt, JSValueConst v);
-JS_EXTERN int JS_ToBool(JSContext *ctx, JSValueConst val); /* return -1 for JS_EXCEPTION */
+JS_EXTERN int JS_ToBool(JSContext *ctx, JSValueConst val);
 static inline JSValue JS_ToBoolean(JSContext *ctx, JSValueConst val)
 {
     return JS_NewBool(ctx, JS_ToBool(ctx, val));
@@ -880,18 +752,14 @@ static inline int JS_ToUint32(JSContext *ctx, uint32_t *pres, JSValueConst val)
 JS_EXTERN int JS_ToInt64(JSContext *ctx, int64_t *pres, JSValueConst val);
 JS_EXTERN int JS_ToIndex(JSContext *ctx, uint64_t *plen, JSValueConst val);
 JS_EXTERN int JS_ToFloat64(JSContext *ctx, double *pres, JSValueConst val);
-/* return an exception if 'val' is a Number */
 JS_EXTERN int JS_ToBigInt64(JSContext *ctx, int64_t *pres, JSValueConst val);
 JS_EXTERN int JS_ToBigUint64(JSContext *ctx, uint64_t *pres, JSValueConst val);
-/* same as JS_ToInt64() but allow BigInt */
 JS_EXTERN int JS_ToInt64Ext(JSContext *ctx, int64_t *pres, JSValueConst val);
 
 JS_EXTERN JSValue JS_NewStringLen(JSContext *ctx, const char *str1, size_t len1);
 static inline JSValue JS_NewString(JSContext *ctx, const char *str) {
     return JS_NewStringLen(ctx, str, strlen(str));
 }
-// makes a copy of the input; does not check if the input is valid UTF-16,
-// that is the responsibility of the caller
 JS_EXTERN JSValue JS_NewStringUTF16(JSContext *ctx, const uint16_t *buf,
                                     size_t len);
 JS_EXTERN JSValue JS_NewAtomString(JSContext *ctx, const char *str);
@@ -906,10 +774,6 @@ static inline const char *JS_ToCString(JSContext *ctx, JSValueConst val1)
 {
     return JS_ToCStringLen2(ctx, NULL, val1, 0);
 }
-// returns a utf-16 version of the string in native endianness; the
-// string is not nul terminated and can contain unmatched surrogates
-// |*plen| is in uint16s, not code points; a surrogate pair such as
-// U+D834 U+DF06 has len=2; an unmatched surrogate has len=1
 JS_EXTERN const uint16_t *JS_ToCStringLenUTF16(JSContext *ctx, size_t *plen,
                                                JSValueConst val1);
 static inline const uint16_t *JS_ToCStringUTF16(JSContext *ctx,
@@ -927,11 +791,9 @@ JS_EXTERN JSValue JS_NewObjectProtoClass(JSContext *ctx, JSValueConst proto,
 JS_EXTERN JSValue JS_NewObjectClass(JSContext *ctx, JSClassID class_id);
 JS_EXTERN JSValue JS_NewObjectProto(JSContext *ctx, JSValueConst proto);
 JS_EXTERN JSValue JS_NewObject(JSContext *ctx);
-// takes ownership of the values
 JS_EXTERN JSValue JS_NewObjectFrom(JSContext *ctx, int count,
                                    const JSAtom *props,
                                    const JSValue *values);
-// takes ownership of the values
 JS_EXTERN JSValue JS_NewObjectFromStr(JSContext *ctx, int count,
                                       const char **props,
                                       const JSValue *values);
@@ -952,13 +814,8 @@ JS_EXTERN bool JS_IsWeakMap(JSValueConst val);
 JS_EXTERN bool JS_IsDataView(JSValueConst val);
 
 JS_EXTERN JSValue JS_NewArray(JSContext *ctx);
-// takes ownership of the values
 JS_EXTERN JSValue JS_NewArrayFrom(JSContext *ctx, int count,
                                   const JSValue *values);
-// reader beware: JS_IsArray used to "punch" through proxies and check
-// if the target object is an array but it no longer does; use JS_IsProxy
-// and JS_GetProxyTarget instead, and remember that the target itself can
-// also be a proxy, ad infinitum
 JS_EXTERN bool JS_IsArray(JSValueConst val);
 
 JS_EXTERN bool JS_IsProxy(JSValueConst val);
@@ -1000,9 +857,7 @@ JS_EXTERN int JS_FreezeObject(JSContext *ctx, JSValueConst obj);
 #define JS_GPN_STRING_MASK  (1 << 0)
 #define JS_GPN_SYMBOL_MASK  (1 << 1)
 #define JS_GPN_PRIVATE_MASK (1 << 2)
-/* only include the enumerable properties */
 #define JS_GPN_ENUM_ONLY    (1 << 4)
-/* set theJSPropertyEnum.is_enumerable field */
 #define JS_GPN_SET_ENUM     (1 << 5)
 
 JS_EXTERN int JS_GetOwnPropertyNames(JSContext *ctx, JSPropertyEnum **ptab,
@@ -1022,15 +877,7 @@ JS_EXTERN JSValue JS_CallConstructor(JSContext *ctx, JSValueConst func_obj,
 JS_EXTERN JSValue JS_CallConstructor2(JSContext *ctx, JSValueConst func_obj,
                                       JSValueConst new_target,
                                       int argc, JSValueConst *argv);
-/* Try to detect if the input is a module. Returns true if parsing the input
- * as a module produces no syntax errors. It's a naive approach that is not
- * wholly infallible: non-strict classic scripts may _parse_ okay as a module
- * but not _execute_ as one (different runtime semantics.) Use with caution.
- * |input| can be either ASCII or UTF-8 encoded source code.
- * Returns false if QuickJS was built with -DQJS_DISABLE_PARSER.
- */
 JS_EXTERN bool JS_DetectModule(const char *input, size_t input_len);
-/* 'input' must be zero terminated i.e. input[input_len] = '\0'. */
 JS_EXTERN JSValue JS_Eval(JSContext *ctx, const char *input, size_t input_len,
                           const char *filename, int eval_flags);
 JS_EXTERN JSValue JS_Eval2(JSContext *ctx, const char *input, size_t input_len,
@@ -1056,32 +903,18 @@ JS_EXTERN int JS_DefinePropertyValueStr(JSContext *ctx, JSValueConst this_obj,
 JS_EXTERN int JS_DefinePropertyGetSet(JSContext *ctx, JSValueConst this_obj,
                                       JSAtom prop, JSValue getter, JSValue setter,
                                       int flags);
-/* Only supported for custom classes, returns 0 on success < 0 otherwise. */
 JS_EXTERN int JS_SetOpaque(JSValueConst obj, void *opaque);
 JS_EXTERN void *JS_GetOpaque(JSValueConst obj, JSClassID class_id);
 JS_EXTERN void *JS_GetOpaque2(JSContext *ctx, JSValueConst obj, JSClassID class_id);
 JS_EXTERN void *JS_GetAnyOpaque(JSValueConst obj, JSClassID *class_id);
 
-/* 'buf' must be zero terminated i.e. buf[buf_len] = '\0'. */
 JS_EXTERN JSValue JS_ParseJSON(JSContext *ctx, const char *buf, size_t buf_len,
                                const char *filename);
 JS_EXTERN JSValue JS_JSONStringify(JSContext *ctx, JSValueConst obj,
                                    JSValueConst replacer, JSValueConst space0);
 
-/* Manages the backing memory of an externally created ArrayBuffer.
-   When 'size' is zero, 'ptr' must be freed and NULL returned. Otherwise the
-   block must be resized to 'size' bytes and the new pointer returned, or NULL
-   if that is not possible, indicating a memory error, in which case 'ptr' must
-   stay valid and the ArrayBuffer keeps its current size. */
 typedef void *JSReallocArrayBufferDataFunc(JSRuntime *rt, void *opaque,
                                            void *ptr, size_t size);
-/* Creates an ArrayBuffer backed by 'buf'. Pass a zero 'max_len' for a regular,
-   fixed length ArrayBuffer; a non-zero 'max_len' makes it resizable and is its
-   maxByteLength. 'realloc_func' may be NULL if the memory must not be managed
-   by quickjs at all; such an ArrayBuffer can neither be resized nor
-   transferred to a different length. It is required for resizable
-   ArrayBuffers, except for SharedArrayBuffers: those commit their maximum size
-   upfront and therefore need 'buf' to be at least 'max_len' bytes big. */
 JS_EXTERN JSValue JS_NewArrayBuffer(JSContext *ctx, uint8_t *buf, size_t len,
                                     size_t max_len,
                                     JSReallocArrayBufferDataFunc *realloc_func,
@@ -1090,9 +923,7 @@ JS_EXTERN JSValue JS_NewArrayBufferCopy(JSContext *ctx, const uint8_t *buf, size
 JS_EXTERN void JS_DetachArrayBuffer(JSContext *ctx, JSValueConst obj);
 JS_EXTERN uint8_t *JS_GetArrayBuffer(JSContext *ctx, size_t *psize, JSValueConst obj);
 JS_EXTERN bool JS_IsArrayBuffer(JSValueConst obj);
-// returns true or false if obj is an ArrayBuffer, -1 otherwise
 JS_EXTERN int JS_IsImmutableArrayBuffer(JSValueConst obj);
-// returns 0 if obj is an ArrayBuffer, -1 otherwise
 JS_EXTERN int JS_SetImmutableArrayBuffer(JSValueConst obj, bool immutable);
 JS_EXTERN uint8_t *JS_GetUint8Array(JSContext *ctx, size_t *psize, JSValueConst obj);
 
@@ -1120,7 +951,6 @@ JS_EXTERN JSValue JS_GetTypedArrayBuffer(JSContext *ctx, JSValueConst obj,
 JS_EXTERN JSValue JS_NewUint8Array(JSContext *ctx, uint8_t *buf, size_t len,
                                    JSReallocArrayBufferDataFunc *realloc_func,
                                    void *opaque, bool is_shared);
-/* returns -1 if not a typed array otherwise return a JSTypedArrayEnum value */
 JS_EXTERN int JS_GetTypedArrayType(JSValueConst obj);
 JS_EXTERN JSValue JS_NewUint8ArrayCopy(JSContext *ctx, const uint8_t *buf, size_t len);
 typedef struct {
@@ -1132,7 +962,6 @@ typedef struct {
 JS_EXTERN void JS_SetSharedArrayBufferFunctions(JSRuntime *rt, const JSSharedArrayBufferFunctions *sf);
 
 typedef enum JSPromiseStateEnum {
-    // argument to JS_PromiseState() was not in fact a promise
     JS_PROMISE_NOT_A_PROMISE = -1,
     JS_PROMISE_PENDING       =  0,
     JS_PROMISE_FULFILLED,
@@ -1153,40 +982,30 @@ JS_EXTERN JSValue JS_NewSettledPromise(JSContext *ctx, bool is_reject, JSValueCo
 JS_EXTERN JSValue JS_NewSymbol(JSContext *ctx, const char *description, bool is_global);
 
 typedef enum JSPromiseHookType {
-    JS_PROMISE_HOOK_INIT,     // emitted when a new promise is created
-    JS_PROMISE_HOOK_BEFORE,   // runs right before promise.then is invoked
-    JS_PROMISE_HOOK_AFTER,    // runs right after promise.then is invoked
-    JS_PROMISE_HOOK_RESOLVE,  // not emitted for rejected promises
+    JS_PROMISE_HOOK_INIT,
+    JS_PROMISE_HOOK_BEFORE,
+    JS_PROMISE_HOOK_AFTER,
+    JS_PROMISE_HOOK_RESOLVE,
 } JSPromiseHookType;
 
-// parent_promise is only passed in when type == JS_PROMISE_HOOK_INIT and
-// is then either a promise object or JS_UNDEFINED if the new promise does
-// not have a parent promise; only promises created with promise.then have
-// a parent promise
 typedef void JSPromiseHook(JSContext *ctx, JSPromiseHookType type,
                            JSValueConst promise, JSValueConst parent_promise,
                            void *opaque);
 JS_EXTERN void JS_SetPromiseHook(JSRuntime *rt, JSPromiseHook promise_hook,
                                  void *opaque);
 
-/* is_handled = true means that the rejection is handled */
 typedef void JSHostPromiseRejectionTracker(JSContext *ctx, JSValueConst promise,
                                            JSValueConst reason,
                                            bool is_handled, void *opaque);
 JS_EXTERN void JS_SetHostPromiseRejectionTracker(JSRuntime *rt, JSHostPromiseRejectionTracker *cb, void *opaque);
 
-/* return != 0 if the JS code needs to be interrupted */
 typedef int JSInterruptHandler(JSRuntime *rt, void *opaque);
 JS_EXTERN void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, void *opaque);
-/* if can_block is true, Atomics.wait() can be used */
 JS_EXTERN void JS_SetCanBlock(JSRuntime *rt, bool can_block);
-/* set the [IsHTMLDDA] internal slot */
 JS_EXTERN void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj);
 
 typedef struct JSModuleDef JSModuleDef;
 
-/* return the module specifier (allocated with js_malloc()) or NULL if
-   exception */
 typedef char *JSModuleNormalizeFunc(JSContext *ctx,
                                     const char *module_base_name,
                                     const char *module_name, void *opaque);
@@ -1198,42 +1017,33 @@ typedef char *JSModuleNormalizeFunc2(JSContext *ctx,
 typedef JSModuleDef *JSModuleLoaderFunc(JSContext *ctx,
                                         const char *module_name, void *opaque);
 
-/* module loader with import attributes support */
 typedef JSModuleDef *JSModuleLoaderFunc2(JSContext *ctx,
                                          const char *module_name, void *opaque,
                                          JSValueConst attributes);
 
-/* return -1 if exception, 0 if OK */
 typedef int JSModuleCheckSupportedImportAttributes(JSContext *ctx, void *opaque,
                                                    JSValueConst attributes);
 
-/* module_normalize = NULL is allowed and invokes the default module
-   filename normalizer */
 JS_EXTERN void JS_SetModuleLoaderFunc(JSRuntime *rt,
                                       JSModuleNormalizeFunc *module_normalize,
                                       JSModuleLoaderFunc *module_loader, void *opaque);
 
-/* same as JS_SetModuleLoaderFunc but with import attributes support */
 JS_EXTERN void JS_SetModuleLoaderFunc2(JSRuntime *rt,
                                        JSModuleNormalizeFunc *module_normalize,
                                        JSModuleLoaderFunc2 *module_loader,
                                        JSModuleCheckSupportedImportAttributes *module_check_attrs,
                                        void *opaque);
 
-/* Set an attributes-aware module normalizer. Call after JS_SetModuleLoaderFunc2. */
 JS_EXTERN void JS_SetModuleNormalizeFunc2(JSRuntime *rt,
                                           JSModuleNormalizeFunc2 *module_normalize);
 
-/* return the import.meta object of a module */
 JS_EXTERN JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);
 JS_EXTERN JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);
 JS_EXTERN JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m);
 
-/* associate a JSValue to a C module */
 JS_EXTERN int JS_SetModulePrivateValue(JSContext *ctx, JSModuleDef *m, JSValue val);
 JS_EXTERN JSValue JS_GetModulePrivateValue(JSContext *ctx, JSModuleDef *m);
 
-/* JS Job support */
 
 typedef JSValue JSJobFunc(JSContext *ctx, int argc, JSValueConst *argv);
 JS_EXTERN int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
@@ -1243,51 +1053,36 @@ JS_EXTERN bool JS_IsJobPending(JSRuntime *rt);
 JS_EXTERN JSContext *JS_GetPendingJobContext(JSRuntime *rt);
 JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
 
-/* Structure to retrieve (de)serialized SharedArrayBuffer objects. */
 typedef struct JSSABTab {
     uint8_t **tab;
     size_t len;
 } JSSABTab;
 
-/* Object Writer/Reader (currently only used to handle precompiled code) */
-#define JS_WRITE_OBJ_BYTECODE  (1 << 0) /* allow function/module */
-#define JS_WRITE_OBJ_BSWAP     (0)      /* byte swapped output (obsolete, handled transparently) */
-#define JS_WRITE_OBJ_SAB       (1 << 2) /* allow SharedArrayBuffer */
-#define JS_WRITE_OBJ_REFERENCE (1 << 3) /* allow object references to encode arbitrary object graph */
-#define JS_WRITE_OBJ_STRIP_SOURCE  (1 << 4) /* do not write source code information */
-#define JS_WRITE_OBJ_STRIP_DEBUG   (1 << 5) /* do not write debug information */
+#define JS_WRITE_OBJ_BYTECODE  (1 << 0)
+#define JS_WRITE_OBJ_BSWAP     (0)
+#define JS_WRITE_OBJ_SAB       (1 << 2)
+#define JS_WRITE_OBJ_REFERENCE (1 << 3)
+#define JS_WRITE_OBJ_STRIP_SOURCE  (1 << 4)
+#define JS_WRITE_OBJ_STRIP_DEBUG   (1 << 5)
 JS_EXTERN uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj, int flags);
 JS_EXTERN uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst obj,
                                    int flags, JSSABTab *psab_tab);
 
-/* WARNING: only enable JS_READ_OBJ_BYTECODE on input from a trusted
-   writer. The bytecode format is not designed to resist a hostile
-   producer; loading adversarial bytecode can lead to memory corruption. */
-#define JS_READ_OBJ_BYTECODE  (1 << 0) /* allow function/module */
-#define JS_READ_OBJ_ROM_DATA  (0)      /* avoid duplicating 'buf' data (obsolete, broken by ICs) */
-/* WARNING: serialized SharedArrayBuffers carry a literal host pointer in
-   the blob; only enable JS_READ_OBJ_SAB on input produced by a trusted
-   writer in the same process (e.g. another Worker on the same runtime). */
-#define JS_READ_OBJ_SAB       (1 << 2) /* allow SharedArrayBuffer */
-#define JS_READ_OBJ_REFERENCE (1 << 3) /* allow object references */
+#define JS_READ_OBJ_BYTECODE  (1 << 0)
+#define JS_READ_OBJ_ROM_DATA  (0)
+#define JS_READ_OBJ_SAB       (1 << 2)
+#define JS_READ_OBJ_REFERENCE (1 << 3)
 JS_EXTERN JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len, int flags);
 JS_EXTERN JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
                                  int flags, JSSABTab *psab_tab);
-/* instantiate and evaluate a bytecode function. Only used when
-   reading a script or module with JS_ReadObject() */
 JS_EXTERN JSValue JS_EvalFunction(JSContext *ctx, JSValue fun_obj);
-/* load the dependencies of the module 'obj'. Useful when JS_ReadObject()
-   returns a module. */
 JS_EXTERN int JS_ResolveModule(JSContext *ctx, JSValueConst obj);
 
-/* only exported for os.Worker() */
 JS_EXTERN JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels);
-/* only exported for os.Worker() */
 JS_EXTERN JSValue JS_LoadModule(JSContext *ctx, const char *basename,
                                 const char *filename);
 
-/* C function definition */
-typedef enum JSCFunctionEnum {  /* XXX: should rename for namespace isolation */
+typedef enum JSCFunctionEnum {
     JS_CFUNC_generic,
     JS_CFUNC_generic_magic,
     JS_CFUNC_constructor,
@@ -1349,7 +1144,6 @@ static inline JSValue JS_NewCFunctionMagic(JSContext *ctx, JSCFunctionMagic *fun
                                            const char *name, int length,
                                            JSCFunctionEnum cproto, int magic)
 {
-    /* Used to squelch a -Wcast-function-type warning. */
     JSCFunctionType ft;
     ft.generic_magic = func;
     return JS_NewCFunction2(ctx, ft.generic, name, length, cproto, magic);
@@ -1357,17 +1151,16 @@ static inline JSValue JS_NewCFunctionMagic(JSContext *ctx, JSCFunctionMagic *fun
 JS_EXTERN int JS_SetConstructor(JSContext *ctx, JSValueConst func_obj,
                                 JSValueConst proto);
 
-/* C property definition */
 
 typedef struct JSCFunctionListEntry {
-    const char *name;       /* pure ASCII or UTF-8 encoded */
+    const char *name;
     uint8_t prop_flags;
     uint8_t def_type;
     int16_t magic;
     union {
         struct {
-            uint8_t length; /* XXX: should move outside union */
-            uint8_t cproto; /* XXX: should move outside union */
+            uint8_t length;
+            uint8_t cproto;
             JSCFunctionType cfunc;
         } func;
         struct {
@@ -1382,7 +1175,7 @@ typedef struct JSCFunctionListEntry {
             const struct JSCFunctionListEntry *tab;
             int len;
         } prop_list;
-        const char *str;    /* pure ASCII or UTF-8 encoded */
+        const char *str;
         int32_t i32;
         int64_t i64;
         uint64_t u64;
@@ -1403,7 +1196,6 @@ typedef struct JSCFunctionListEntry {
 #define JS_DEF_PROP_SYMBOL   10
 #define JS_DEF_PROP_BOOL     11
 
-/* Note: c++ does not like nested designators */
 #define JS_CFUNC_DEF(name, length, func1) { name, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE, JS_DEF_CFUNC, 0, { .func = { length, JS_CFUNC_generic, { .generic = func1 } } } }
 #define JS_CFUNC_DEF2(name, length, func1, prop_flags) { name, prop_flags, JS_DEF_CFUNC, 0, { .func = { length, JS_CFUNC_generic, { .generic = func1 } } } }
 #define JS_CFUNC_MAGIC_DEF(name, length, func1, magic) { name, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE, JS_DEF_CFUNC, magic, { .func = { length, JS_CFUNC_generic_magic, { .generic_magic = func1 } } } }
@@ -1429,23 +1221,19 @@ JS_EXTERN int JS_SetPropertyFunctionList(JSContext *ctx, JSValueConst obj,
                                           const JSCFunctionListEntry *tab,
                                           int len);
 
-/* C module definition */
 
 typedef int JSModuleInitFunc(JSContext *ctx, JSModuleDef *m);
 
 JS_EXTERN JSModuleDef *JS_NewCModule(JSContext *ctx, const char *name_str,
                                      JSModuleInitFunc *func);
-/* can only be called before the module is instantiated */
 JS_EXTERN int JS_AddModuleExport(JSContext *ctx, JSModuleDef *m, const char *name_str);
 JS_EXTERN int JS_AddModuleExportList(JSContext *ctx, JSModuleDef *m,
                                       const JSCFunctionListEntry *tab, int len);
-/* can only be called after the module is instantiated */
 JS_EXTERN int JS_SetModuleExport(JSContext *ctx, JSModuleDef *m, const char *export_name,
                                  JSValue val);
 JS_EXTERN int JS_SetModuleExportList(JSContext *ctx, JSModuleDef *m,
                                      const JSCFunctionListEntry *tab, int len);
 
-/* Version */
 
 #define QJS_VERSION_MAJOR 0
 #define QJS_VERSION_MINOR 16
@@ -1454,11 +1242,10 @@ JS_EXTERN int JS_SetModuleExportList(JSContext *ctx, JSModuleDef *m,
 
 JS_EXTERN const char* JS_GetVersion(void);
 
-/* Integration point for quickjs-libc.c, not for public use. */
 JS_EXTERN uintptr_t js_std_cmd(int cmd, ...);
 
 #ifdef __cplusplus
-} /* extern "C" { */
+}
 #endif
 
-#endif /* QUICKJS_H */
+#endif

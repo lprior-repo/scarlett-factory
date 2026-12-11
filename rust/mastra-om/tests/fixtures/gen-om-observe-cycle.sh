@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Regenerates om-observe-cycle-dist-vectors.json: the real @mastra/memory observe cycle over a
-# private PostgreSQL started inside a network-less bwrap sandbox (no outbound traffic is possible).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/om-observe-cycle-dist-vectors.json"

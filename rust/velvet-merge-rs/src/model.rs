@@ -98,7 +98,6 @@ pub struct MainHealth {
 
 impl State {
     pub async fn load(path: &Path) -> Self {
-        // Like the original worker, absent or unreadable saved state starts empty.
         if let Ok(bytes) = fs::read(path).await
             && let Ok(state) = serde_json::from_slice(&bytes)
         {

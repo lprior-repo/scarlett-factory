@@ -1,5 +1,3 @@
-//! PostgreSQL projection of the trusted-org Factory project collection.
-
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
@@ -39,10 +37,6 @@ const PROJECT_SQL: &str = concat!(
     " FROM factory_projects WHERE org_id = $1 AND id = $2::uuid",
 );
 
-// Links are emitted only for connections whose installation belongs to the org and the
-// same integration. A repository is attached only when its installation is also an org
-// installation for that integration; otherwise its fields stay NULL, as in the source.
-// Ordering: integration handle order, then connection (created_at, id), then link (created_at, id).
 const LINKS_SQL: &str = "\
 SELECT c.factory_project_id AS project_id, \
        c.id::text AS connection_id, \
@@ -140,14 +134,11 @@ pub(super) async fn list(
     Ok(json!({ "projects": projects }))
 }
 
-/// `GET /projects/:id`: the org-scoped stored record only. Mirrors `#project`, which returns
-/// the store's project without the linked repositories that the collection route adds.
 pub(super) async fn get(
     pool: &PgPool,
     org_id: &str,
     id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    // The route's pathSchema is a plain regex; a non-match is a 404 without a query.
     if !is_uuid(id) {
         return Ok(None);
     }
@@ -356,8 +347,6 @@ pub(super) fn replace_default_model(
     Ok(())
 }
 
-// Matches `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`.
-// Byte length is checked first, so multi-byte input and trailing newlines are rejected.
 pub(super) fn is_uuid(id: &str) -> bool {
     let bytes = id.as_bytes();
     bytes.len() == 36
@@ -372,7 +361,6 @@ async fn linked_repositories(
     org_id: &str,
     integrations: &[&str],
 ) -> Result<HashMap<String, Vec<Value>>, sqlx::Error> {
-    // The route opens one handle per distinct integration, in first-seen order.
     let mut seen = HashSet::new();
     let integration_ids: Vec<String> = integrations
         .iter()
@@ -518,8 +506,6 @@ fn project_dto(row: ProjectRow) -> Value {
     })
 }
 
-// Mirrors `toFactoryProject`: a truthy `model_packs` wins; otherwise the legacy
-// `default_model_id` column yields a single "default" pack when it is non-empty.
 pub(super) fn pack_set(
     model_packs: Option<Value>,
     default_pack_id: Option<String>,
@@ -549,7 +535,6 @@ pub(super) fn legacy_pack_set(model_id: Option<&str>, thinking_level: &str) -> P
     }
 }
 
-// JS truthiness for a JSONB value: null, false, 0 and "" are falsy.
 fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -570,13 +555,10 @@ pub(super) fn default_model(set: &PackSet) -> Option<&Value> {
     pack.get("models")?.as_array()?.first()
 }
 
-// `?? fallback`: a missing or JSON-null value takes the fallback.
 fn nullish(value: Option<&Value>) -> Option<Value> {
     value.filter(|value| !value.is_null()).cloned()
 }
 
-// node-pg keeps the fraction as `1000 * parseFloat(".f")`, a double, and `Date` truncates it.
-// `micros / 1e6` is the correctly rounded value of the same decimal, so the result matches.
 fn iso(at: DateTime<Utc>) -> String {
     let micros = f64::from(at.timestamp_subsec_micros());
     let millis = (1000.0 * (micros / 1_000_000.0)).trunc() as u32;

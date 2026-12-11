@@ -68,7 +68,6 @@ void namelist_add(namelist_t *lp, const char *name, const char *short_name,
         size_t newsize = lp->size + (lp->size >> 1) + 4;
         namelist_entry_t *a =
             realloc(lp->array, sizeof(lp->array[0]) * newsize);
-        /* XXX: check for realloc failure */
         lp->array = a;
         lp->size = newsize;
     }
@@ -189,9 +188,8 @@ static void output_object_code(JSContext *ctx,
 
 static int js_module_dummy_init(JSContext *ctx, JSModuleDef *m)
 {
-    /* should never be called when compiling JS code */
     abort();
-    return -1; // pacify compiler
+    return -1;
 }
 
 static void find_unique_cname(char *cname, size_t cname_size)
@@ -200,8 +198,6 @@ static void find_unique_cname(char *cname, size_t cname_size)
     int suffix_num;
     size_t len, max_len;
     assert(cname_size >= 32);
-    /* find a C name not matching an existing module C name by
-       adding a numeric suffix */
     len = strlen(cname);
     max_len = cname_size - 16;
     if (len > max_len)
@@ -222,12 +218,9 @@ JSModuleDef *jsc_module_loader(JSContext *ctx,
     JSModuleDef *m;
     namelist_entry_t *e;
 
-    /* check if it is a declared C or system module */
     e = namelist_find(&cmodule_list, module_name);
     if (e) {
-        /* add in the static init module list */
         namelist_add(&init_module_list, e->name, e->short_name, 0);
-        /* create a dummy module */
         m = JS_NewCModule(ctx, module_name, js_module_dummy_init);
     } else if (js__has_suffix(module_name, ".so")) {
         JS_ThrowReferenceError(ctx, "%s: dynamically linking to shared libraries not supported",
@@ -246,7 +239,6 @@ JSModuleDef *jsc_module_loader(JSContext *ctx,
             return NULL;
         }
 
-        /* compile the module */
         func_val = JS_Eval(ctx, (char *)buf, buf_len, module_name,
                            JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
         js_free(ctx, buf);
@@ -258,7 +250,6 @@ JSModuleDef *jsc_module_loader(JSContext *ctx,
         }
         output_object_code(ctx, outfile, func_val, cname, true);
 
-        /* the module is already referenced, so we must free it */
         m = JS_VALUE_GET_PTR(func_val);
         JS_FreeValue(ctx, func_val);
     }
@@ -355,10 +346,9 @@ void help(void)
     exit(1);
 }
 
-// TODO(bnoordhuis) share with qjs.c maybe
 static int64_t parse_limit(const char *arg) {
     char *p;
-    unsigned long unit = 1; // bytes for backcompat; qjs defaults to kilobytes
+    unsigned long unit = 1;
     double d = strtod(arg, &p);
 
     if (p == arg) {
@@ -369,9 +359,9 @@ static int64_t parse_limit(const char *arg) {
     if (*p) {
         switch (*p++) {
         case 'b': case 'B': unit = 1UL <<  0; break;
-        case 'k': case 'K': unit = 1UL << 10; break; /* IEC kibibytes */
-        case 'm': case 'M': unit = 1UL << 20; break; /* IEC mebibytes */
-        case 'g': case 'G': unit = 1UL << 30; break; /* IEC gigibytes */
+        case 'k': case 'K': unit = 1UL << 10; break;
+        case 'm': case 'M': unit = 1UL << 20; break;
+        case 'g': case 'G': unit = 1UL << 30; break;
         default:
             fprintf(stderr, "qjsc: invalid limit: %s, unrecognized suffix, only k,m,g are allowed\n", arg);
             return -1;
@@ -421,7 +411,6 @@ int main(int argc, char **argv)
         char *arg = argv[optind] + 1;
         char *longopt = "";
         char *optarg = NULL;
-        /* a single - is not an option, it also stops argument scanning */
         if (!*arg)
             break;
         optind++;
@@ -431,7 +420,6 @@ int main(int argc, char **argv)
             if (optarg)
                 *optarg++ = '\0';
             arg += strlen(arg);
-            /* -- stops argument scanning */
             if (!*longopt)
                 break;
         }
@@ -542,7 +530,6 @@ int main(int argc, char **argv)
     }
 
     if (load_system_modules) {
-        /* add system modules */
         namelist_add(&cmodule_list, "qjs:std", "std", 0);
         namelist_add(&cmodule_list, "qjs:os", "os", 0);
         namelist_add(&cmodule_list, "qjs:bjson", "bjson", 0);
@@ -573,7 +560,6 @@ int main(int argc, char **argv)
     rt = JS_NewRuntime();
     ctx = JS_NewContext(rt);
 
-    /* loader for ES6 modules */
     JS_SetModuleLoaderFunc(rt, NULL, jsc_module_loader, NULL);
 
     if (output_type != OUTPUT_RAW) {
@@ -613,11 +599,8 @@ int main(int argc, char **argv)
                 "  JSContext *ctx = JS_NewContext(rt);\n"
                 "  if (!ctx)\n"
                 "    return NULL;\n");
-        /* add the precompiled modules (XXX: could modify the module
-           loader instead) */
         for(i = 0; i < init_module_list.count; i++) {
             namelist_entry_t *e = &init_module_list.array[i];
-            /* initialize the static C modules */
 
             fprintf(fo,
                     "  {\n"
@@ -644,7 +627,6 @@ int main(int argc, char **argv)
                     (unsigned int)stack_size);
         }
 
-        /* add the module loader */
         fprintf(fo, "  JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);\n");
 
         fprintf(fo,

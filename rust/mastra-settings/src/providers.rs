@@ -1,12 +1,9 @@
-//! `customProviders` sanitizing (`parseCustomProviders` / `parseCustomProviderHeaders`).
-
 use serde_json::{Value, json};
 
 use crate::headers::{custom_provider_header_problem, is_custom_provider_auth_scheme};
 use crate::js::{Obj, js_trim, string_value};
 use crate::parse::custom_provider_id;
 
-/// `parseCustomProviderHeaders`: drop malformed entries and any entry that makes the list invalid.
 fn parse_custom_provider_headers(
     raw_headers: Option<&Value>,
     auth_scheme: Option<&Value>,
@@ -46,7 +43,6 @@ fn parse_custom_provider_headers(
     }
 }
 
-/// `models`: trimmed strings, own `<providerId>/` prefix stripped, de-duplicated, empties dropped.
 fn parse_models(raw: Option<&Value>, provider_id: &str) -> Vec<Value> {
     let Some(Value::Array(raw)) = raw else {
         return Vec::new();
@@ -66,7 +62,6 @@ fn parse_models(raw: Option<&Value>, provider_id: &str) -> Vec<Value> {
     seen.into_iter().map(Value::String).collect()
 }
 
-/// `parseCustomProviders`: keep entries with a non-empty `name` and `url`, sanitizing the rest.
 pub fn parse_custom_providers(raw_providers: Option<&Value>) -> Vec<Value> {
     let Some(Value::Array(raw_providers)) = raw_providers else {
         return Vec::new();

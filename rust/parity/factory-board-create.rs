@@ -1,5 +1,3 @@
-//! Local POST of an ordinary stored board. Delegate unsupported inputs before taking the write.
-
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::rejection::PathRejection;
@@ -72,7 +70,6 @@ pub(super) async fn handle(
     let text = String::from_utf8_lossy(&bytes);
     let input: Value = match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
         Ok(input) => input,
-        // BoardRoutes.#body catches every JSON parse error and returns this refusal (boards.js:47-55).
         Err(_) => {
             return refusal(
                 StatusCode::BAD_REQUEST,
@@ -150,9 +147,6 @@ pub(super) async fn handle(
         Err(error) => return internal(error, headers),
     };
     let created = if board.key == "review" {
-        // takeReviewKey (board-writes.js:240-242) runs unless a board of the project's own holds
-        // the key; the factory's untouched seed under it is replaced in place, the vendor's
-        // `over` predicate (board-writes.js:113).
         if snapshot
             .stored
             .iter()
@@ -169,7 +163,6 @@ pub(super) async fn handle(
             Err(error) => return internal(error, headers),
         }
     } else {
-        // After this point, a storage failure may have occurred after the COMMIT reached Postgres.
         match create_custom_board(pool, LOCAL, &project, LOCAL, &board).await {
             Ok(created) => created,
             Err(error) => return internal(error, headers),
@@ -233,16 +226,11 @@ const OPEN_REVIEW_CARDS_SQL: &str = "WITH review_rows AS (SELECT b.id, b.stages 
                  WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL)), \
      COALESCE(array_agg(b.id::text), ARRAY[]::text[]) FROM review_rows b";
 
-/// The Review rows one transaction locked, and how many of them still hold open cards.
 pub(super) struct LockedReviewRows {
     pub(super) open: i64,
     pub(super) ids: Vec<String>,
 }
 
-/// Open cards left on the retired Review board: the vendor counts placements whose stage is
-/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83). The statement locks
-/// every Review row it sees and returns their ids, so the release that follows in the same
-/// transaction acts only on the rows checked, as legacy-review.js's snapshot-and-update does.
 pub(super) async fn open_review_cards(
     connection: &mut sqlx::PgConnection,
     org: &str,
@@ -256,9 +244,6 @@ pub(super) async fn open_review_cards(
     Ok(LockedReviewRows { open, ids })
 }
 
-/// Stores the Work placement of every card on the retired Review board, the way
-/// releaseLegacyReviewCards does (legacy-review.js:63-90, after its open check): `board` becomes
-/// `work`, and `review` stages and history entries read as `pr-review`. Returns the rows rewritten.
 const RELEASE_REVIEW_ROWS_SQL: &str = "UPDATE factory_board_items SET board = 'work', \
      stages = COALESCE((SELECT jsonb_agg(CASE WHEN s.stage = to_jsonb('review'::text) \
          THEN to_jsonb('pr-review'::text) ELSE s.stage END ORDER BY s.ord) \
@@ -285,17 +270,11 @@ pub(super) async fn release_review_rows(
 }
 
 enum ReviewTake {
-    /// The board was inserted, or replaced the factory's untouched seed under the key.
     Written,
-    /// A board of the project's own is stored under the key: board_exists.
     Exists,
-    /// The retired Review board still holds this many open cards.
     InUse(i64),
 }
 
-/// The vendor's `create` with takeReviewKey as its `before` (board-writes.js:113, :240-242): one
-/// transaction that refuses a project's own board under the key, refuses while the retired Review
-/// board holds open cards, releases its placements, then writes the board.
 async fn take_review_key(
     pool: &sqlx::PgPool,
     org: &str,

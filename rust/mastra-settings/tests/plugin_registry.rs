@@ -1,7 +1,3 @@
-//! Behavior checks for the plugin registry and loader status, transcribed from
-//! `plugins/registry.js` (`validatePluginRegistry`, `mergePluginRegistries`) and `plugins/loader.js`.
-//! Readable `.ts` entries are evaluated as ES modules and their plugin export is validated.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -12,7 +8,6 @@ use mastra_settings::plugin_registry::{
 };
 use serde_json::{Value, json};
 
-/// A scratch home and project tree under the temp dir, removed on drop.
 struct Fixture {
     root: PathBuf,
 }

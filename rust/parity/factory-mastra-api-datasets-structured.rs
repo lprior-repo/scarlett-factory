@@ -1,8 +1,3 @@
-//! Native structured-output generation for dataset generate-items and cluster-failures.
-//! Mirrors @mastra/server's datasets handlers: one `/responses` call carrying a json_schema
-//! text format, then zod-style validation of the parsed object. Generated items are returned
-//! for review and never persisted.
-
 use super::super::factory_mastra_model_dispatch::structured_output_text;
 use super::*;
 
@@ -39,10 +34,8 @@ Guidelines:
 - Items may already have tags — consider those when assigning new ones and avoid duplicating existing tags on an item.
 - The "reason" field should be 1-2 sentences explaining the specific evidence for each tag assignment."#;
 
-/// A zod-equivalent shape for a structured-output value.
 enum Shape {
     String,
-    /// A string with a `description`; `description_first` keeps the key order zod emits.
     DescribedString(Described),
     Array {
         min: Option<usize>,
@@ -122,7 +115,6 @@ impl Shape {
     }
 }
 
-/// The document sent to the model: the object schema under a draft-07 `$schema` header.
 fn root_json_schema(shape: &Shape) -> Value {
     let mut schema = serde_json::Map::new();
     schema.insert(
@@ -135,7 +127,6 @@ fn root_json_schema(shape: &Shape) -> Value {
     Value::Object(schema)
 }
 
-/// Zod issues as `(dotted path, zod message)`; an empty path is the root.
 type Issues = Vec<(String, String)>;
 
 fn join_path(path: &str, key: &str) -> String {
@@ -156,7 +147,6 @@ fn wrong_type(path: &str, expected: &str, value: Option<&Value>, issues: &mut Is
     ));
 }
 
-/// Zod's length checks; they also run on string values because zod reads JavaScript `.length`.
 fn push_length_issues(
     len: usize,
     min: usize,
@@ -305,9 +295,6 @@ fn clusters_shape() -> Shape {
     ])
 }
 
-/// Mirrors @mastra/core's object handler: crop to the `<|message|>` channel, unwrap a
-/// ```json fence, keep the last top-level object, escape raw control characters inside
-/// strings, then parse with partial-JSON repair as the fallback. `None` is JavaScript `undefined`.
 fn parse_structured_text(raw: &str) -> Option<Value> {
     let unfenced = strip_json_fence(crop_message(raw));
     let extracted = last_balanced_object(unfenced).unwrap_or(unfenced);
@@ -317,7 +304,6 @@ fn parse_structured_text(raw: &str) -> Option<Value> {
         .or_else(|| serde_json::from_str(&repair_partial_json(&text)).ok())
 }
 
-/// Keeps the text after the first `<|message|>` marker when anything follows it.
 fn crop_message(text: &str) -> &str {
     const MARKER: &str = "<|message|>";
     text.find(MARKER)
@@ -326,7 +312,6 @@ fn crop_message(text: &str) -> &str {
         .unwrap_or(text)
 }
 
-/// Unwraps a leading ```json fence; without a closing fence only the opener is dropped.
 fn strip_json_fence(text: &str) -> &str {
     let trimmed = text.trim_start();
     let Some(after) = trimmed.strip_prefix("```json") else {
@@ -342,7 +327,6 @@ fn strip_json_fence(text: &str) -> &str {
         .unwrap_or_else(|| after.trim_start())
 }
 
-/// The last top-level `{...}` block, unless the text already starts as JSON.
 fn last_balanced_object(text: &str) -> Option<&str> {
     if text.trim().starts_with(['{', '[']) {
         return None;
@@ -376,7 +360,6 @@ fn last_balanced_object(text: &str) -> Option<&str> {
     last
 }
 
-/// Escapes raw newlines, carriage returns and tabs that appear inside JSON string literals.
 fn escape_control_chars_in_strings(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_string = false;
@@ -402,7 +385,6 @@ fn escape_control_chars_in_strings(text: &str) -> String {
     out
 }
 
-/// Parser states of mastra's `fixJson` repair scanner.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Partial {
     Root,
@@ -422,7 +404,6 @@ enum Partial {
     Literal,
 }
 
-/// Port of mastra's `fixJson`: closes whatever a truncated JSON prefix left open.
 struct PartialScanner {
     stack: Vec<Partial>,
     last_valid: Option<usize>,
@@ -620,7 +601,6 @@ impl PartialScanner {
     }
 }
 
-/// Repairs a truncated JSON prefix the way mastra's `fixJson` does.
 fn repair_partial_json(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut scanner = PartialScanner {
@@ -634,7 +614,6 @@ fn repair_partial_json(input: &str) -> String {
     scanner.finish(&chars)
 }
 
-/// Runs one structured-output generation and returns the validated object.
 async fn generate_structured(
     model: &str,
     system: &str,
@@ -651,7 +630,6 @@ async fn generate_structured(
     }
 }
 
-/// Dataset fields the generator prompt is built from.
 pub(super) struct DatasetDetails {
     name: String,
     description: Option<String>,
@@ -719,7 +697,6 @@ fn schema_pretty(schema: &Value) -> String {
     serde_json::to_string_pretty(schema).unwrap_or_default()
 }
 
-/// Parses a JSON string when possible; otherwise keeps the raw text.
 fn parse_json_or_text(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }

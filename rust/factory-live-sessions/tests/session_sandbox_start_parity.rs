@@ -1,12 +1,3 @@
-//! Replays `parity/session_sandbox_start.json`, captured from the `POST
-//! /web/user-sessions/:sessionId/sandbox/start` route in `routes/source-control-sessions.js`
-//! (node 20, `/tmp/start-capture/capture.mjs`) with fake controller sessions, a fake workspace
-//! sandbox, and a `console.warn` spy.
-//!
-//! The fake host logs each host call in the fixture's format: `getSession`, `queryThreadById`,
-//! `createSession`, `state.get`, `state.set`, `sandbox.start`. A scenario matches when its
-//! response status and body, its warnings and its call order all equal the capture.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
@@ -30,7 +21,6 @@ enum Workspace {
     NoStart,
 }
 
-/// The workspace, start failure, and state-write failure of one live session.
 #[derive(Debug, Clone, Default)]
 struct FakeSetup {
     workspace: Workspace,

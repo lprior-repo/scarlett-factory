@@ -1,11 +1,5 @@
-// Runs the vendored Node 24.14.0 built-in sources (`node-lib/`, byte-identical upstream files) inside
-// the plugin runtime. Node's own wrapper parameters are supplied here: `primordials` from
-// `internal/per_context/primordials`, `internalBinding` from the table below. Plugin code cannot
-// import this module; `plugin_modules` only hands its exports to the `node:*` facades.
 import * as host from "scarlett-internal:node-host";
 
-// Captured before any plugin code runs, so later edits to built-in prototypes cannot change what
-// the brand probes below report.
 const ObjectToString = Object.prototype.toString;
 const ObjectGetPrototypeOf = Object.getPrototypeOf;
 const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
@@ -120,7 +114,6 @@ const types = {
     ObjectToString.call(value) === "[object Module]",
 };
 
-// Probes for the four keyed collections: `has` only throws when `this` is not that collection.
 function mapHasProbe(value) {
   ReflectApply(mapHas, value, [undefined]);
 }
@@ -188,8 +181,6 @@ const cliOptions = {
   "--no-deprecation": false,
 };
 
-// async_wrap state. Node's C++ owns these arrays and JS reads them through the binding object, so
-// each array is created once and shared by reference; `async_ids_stack` is replaced only when it grows.
 const asyncProviderNames = [
   "NONE", "DIRHANDLE", "DNSCHANNEL", "ELDHISTOGRAM", "FILEHANDLE", "FILEHANDLECLOSEREQ", "BLOBREADER",
   "FSEVENTWRAP", "FSREQCALLBACK", "FSREQPROMISE", "GETADDRINFOREQWRAP", "GETNAMEINFOREQWRAP",
@@ -232,8 +223,6 @@ function queueAsyncDestroy(asyncId) {
   }
 }
 
-// Node runs destroy hooks when the resource is collected; QuickJS reports that through a
-// finalization callback, which is the only collection signal available here.
 const asyncDestroyRegistry = new FinalizationRegistry(({ asyncId, destroyed }) => {
   if (destroyed?.destroyed !== true) queueAsyncDestroy(asyncId);
 });
@@ -252,8 +241,6 @@ const asyncWrap = {
   setupHooks(hooks) {
     asyncNativeHooks = hooks;
   },
-  // Native-initiated callbacks run through this trampoline. The host has none yet (its only call into JS is the
-  // top-level plugin load), so the function is recorded and not invoked.
   setCallbackTrampoline(trampoline) {
     asyncCallbackTrampoline = trampoline;
   },
@@ -295,7 +282,6 @@ const asyncWrap = {
     asyncExecutionResources.length = 0;
   },
   queueDestroyAsyncId: queueAsyncDestroy,
-  // The engine's promise events reach the hooks through the host; `asyncPromiseHooks` backs getPromiseHooks.
   setPromiseHooks(init, before, after, settled) {
     asyncPromiseHooks.splice(0, 4, init, before, after, settled);
     host.setPromiseHooks(init, before, after, settled);
@@ -348,15 +334,12 @@ const asyncContextFrame = {
   },
 };
 
-// `timers` binding: `internal/timers` schedules through these fields, and `runNodeTick` drives them. Times are
-// `monotonicMs` values, the clock `getLibuvNow` reports.
 const timerState = { nextTimerDue: 0, timerRefed: false, callbacks: undefined };
 const immediateInfo = new Uint32Array(3);
 const timeoutInfo = new Int32Array(1);
 const timersBinding = {
   immediateInfo,
   timeoutInfo,
-  // Immediate refs are counted in `immediateInfo[1]`, which `runNodeTick` reads directly.
   toggleImmediateRef() {},
   toggleTimerRef(refed) {
     timerState.timerRefed = refed;
@@ -372,9 +355,6 @@ function timerCallbacks() {
   return timerState.callbacks;
 }
 
-// Native-initiated calls go through the async_hooks trampoline once hooks are enabled. The queued ticks and
-// microtasks run afterwards, as Node's InternalCallbackScope does when it closes: `runNative` closes at once,
-// `runNativeOpen` leaves the scope open for the caller to close.
 function runNativeOpen(fn, ...args) {
   return asyncCallbackTrampoline === undefined
     ? fn(...args)
@@ -387,10 +367,7 @@ function runNative(fn, ...args) {
   return result;
 }
 
-// `task_queue` binding: `internal/process/task_queues` owns the tick queue. `closeScope` is the native side that
-// Node's InternalCallbackScope runs when a callback returns: drain microtasks, then the tick callback if ticks or
-// rejections are pending.
-const tickInfo = new Uint8Array(2); // [kHasTickScheduled, kHasRejectionToWarn]
+const tickInfo = new Uint8Array(2);
 let tickCallback;
 const taskQueueBinding = {
   tickInfo,
@@ -466,7 +443,6 @@ const bindings = {
     setTraceCategoryStateUpdateHandler() {},
   }),
   performance: () => {
-    // Milestones are nanoseconds on a wall-clock origin fixed when the loader starts; `now()` is ms from it.
     const originMs = Date.now();
     const milestones = new Float64Array(8).fill(-1);
     milestones[0] = originMs * 1e3;
@@ -509,7 +485,6 @@ function internalBinding(name) {
 }
 const cache = {};
 
-// `defineLazyProperties(target, id, keys, enumerable)`: each key resolves its builtin on first read.
 function defineLazyProperties(target, id, keys, enumerable = true) {
   for (const key of keys) {
     let value;
@@ -561,7 +536,6 @@ function primordialsObject() {
   return primordials;
 }
 
-// `internal/bootstrap/realm` is Node's module registry; the loader only answers `exists`.
 const realm = {
   BuiltinModule: {
     exists: (id) => host.builtinSource(id) !== undefined,
@@ -584,8 +558,6 @@ function requireBuiltin(id) {
   );
   run(module.exports, requireBuiltin, module, process, internalBinding, primordialsObject());
   if (id === "internal/async_hooks") internalBinding("async_wrap").setupHooks(module.exports.nativeHooks);
-  // Node's bootstrap runs `initializeDebugEnv(NODE_DEBUG)` before user code. `internal/timers` calls `debug()`
-  // on every insert, which throws until this runs.
   if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(host.nodeDebugEnv());
   return module.exports;
 }
@@ -594,14 +566,10 @@ export function loadNodeBuiltin(id) {
   return requireBuiltin(id);
 }
 
-// Called by the host once per loop turn. Returns -1 when nothing keeps the loop alive, 0 to run again without
-// waiting, or else the milliseconds until the next ref'd timer is due.
 export function runNodeTick() {
   const { processImmediate, processTimers } = timerCallbacks();
   const now = host.monotonicMs();
   if (timerState.nextTimerDue !== 0 && timerState.nextTimerDue <= now) {
-    // `RunTimers` reads processTimers' expiry before its callback scope closes, so a timer that a microtask schedules
-    // from the timer callback is kept.
     const ret = runNativeOpen(processTimers, now);
     timerState.nextTimerDue = ret === 0 ? 0 : Math.abs(ret);
     timerState.timerRefed = ret > 0;
@@ -616,8 +584,6 @@ export function runNodeTick() {
   return -1;
 }
 
-// Node installs the timer globals as writable, enumerable, configurable data properties, so they are
-// defined eagerly with the `timers` exports.
 {
   const timers = requireBuiltin("timers");
   for (const key of ["clearImmediate", "clearInterval", "clearTimeout", "setImmediate", "setInterval", "setTimeout"]) {
@@ -631,7 +597,6 @@ export function runNodeTick() {
   }
 }
 
-// Node's `process` global is a replaceable accessor: reads return the process object, writes replace it.
 Object.defineProperty(globalThis, "process", {
   __proto__: null,
   get() {
@@ -644,8 +609,6 @@ Object.defineProperty(globalThis, "process", {
   configurable: true,
 });
 
-// Node's bootstrap makes `process` an EventEmitter (promise rejections report through `process.emit`) and installs
-// `process.nextTick` from the task queue before user code runs.
 {
   const EventEmitter = requireBuiltin("events");
   Object.setPrototypeOf(process, EventEmitter.prototype);

@@ -1,5 +1,3 @@
-//! Native health handler for the isolated Scarlett front door.
-
 #![forbid(unsafe_code)]
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};

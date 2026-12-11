@@ -1,7 +1,3 @@
-//! Moving a card by the outcome its session reported (`rules/phase-outcome-move.js`
-//! `applyPhaseOutcome`): the pending outcome of the card's phase, the review shortcut when a
-//! linked pull request card already reviewed it, and the board engine's verdict on the move.
-
 use mastra_contracts::factory_phase_outcomes::{PendingPhaseOutcome, pending_phase_outcome};
 use serde::Serialize;
 use serde_json::Value;
@@ -11,16 +7,12 @@ use crate::factory_contract::work_item_branch_source;
 use crate::relocate::DEFAULT_BOARD;
 use crate::store::DependencyError;
 
-/// The name the original's `FactoryRuleRejectedError` carries.
 pub const REJECTED_ERROR_NAME: &str = "FactoryRuleRejectedError";
 
-/// Linked cards read per lookup (`listLinked({ limit: 100 })`).
 const LINKED_LIMIT: usize = 100;
 
-/// Attempts before a run of stale refusals or conflicts surfaces (`attempt < 3`).
 const MAX_ATTEMPTS: u32 = 3;
 
-/// The binding that ended a run: who acts, on which card.
 pub struct Binding<'a> {
     pub id: &'a str,
     pub org_id: &'a str,
@@ -37,14 +29,11 @@ pub struct ClearPhaseOutcome<'a> {
 }
 
 pub trait OutcomeStore {
-    /// The card as stored, `None` when it does not exist.
     fn get_card(&self, org_id: &str, id: &str) -> Result<Option<Value>, DependencyError>;
     fn list_linked(&self, card: &Value, limit: usize) -> Result<Vec<Value>, DependencyError>;
-    /// Clears the card's `phaseOutcome` metadata, guarded by the revision.
     fn clear_phase_outcome(&self, args: &ClearPhaseOutcome<'_>) -> Result<(), DependencyError>;
 }
 
-/// The installed boards of a binding's project (`toBoardSource(deps.boards).load(binding)`).
 pub trait BoardSource {
     fn load(&self, binding: &Binding<'_>) -> Result<Boards, DependencyError>;
 }
@@ -53,9 +42,6 @@ pub trait PullRequestDiscovery {
     fn discover(&self, org_id: &str, factory_project_id: &str) -> Result<(), DependencyError>;
 }
 
-/// The pull-request predicates of the original (`hasPullRequest`, `reviewedOnLinkedCard`). They
-/// read the card's sources and the linked cards' source kinds and phase outcomes, which belong to
-/// the factory-contract and board-semantics slices and are supplied by the caller.
 pub trait ReviewLinks {
     fn has_pull_request(&self, card: &Value) -> bool;
     fn reviewed_on_linked_card(&self, boards: &Boards, card: &Value, linked: &[Value]) -> bool;
@@ -104,8 +90,6 @@ pub trait BoardEngine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutcomeError {
     Dependency(DependencyError),
-    /// The board engine refused the move. `settled` is false only for a stale refusal, which the
-    /// card's next revision may clear.
     Rejected {
         code: String,
         message: String,
@@ -125,12 +109,9 @@ pub struct OutcomeDeps<'a> {
     pub boards: &'a dyn BoardSource,
     pub engine: &'a dyn BoardEngine,
     pub links: &'a dyn ReviewLinks,
-    /// Pull request discovery, when the caller wires it (`deps.discoverPullRequests`).
     pub discover: Option<&'a dyn PullRequestDiscovery>,
 }
 
-/// Moves the card by the outcome its session reported on the phase it still sits in. `Ok(false)`
-/// when the card is gone or holds no outcome for its phase.
 pub fn apply_phase_outcome(
     deps: &OutcomeDeps<'_>,
     binding: &Binding<'_>,
@@ -171,18 +152,12 @@ pub fn apply_phase_outcome(
     }
 }
 
-/// What the review shortcut decided for this attempt.
 enum ReviewStep {
-    /// A linked pull request card already reviewed the phase, and the card's outcome was cleared.
     Settled,
-    /// The clear raced another write; read the card again.
     Retry,
-    /// No shortcut applies; the card moves through the board engine.
     Pass,
 }
 
-/// The review shortcut of `applyPhaseOutcome`: on a review phase with no pull request of its own,
-/// a linked card that reviewed it settles the outcome without a move.
 fn review_step(
     deps: &OutcomeDeps<'_>,
     binding: &Binding<'_>,
@@ -218,7 +193,6 @@ fn review_step(
     }
 }
 
-/// The stage the card holds, which names the outcome's identity.
 fn held_stage(card: &Value) -> Result<&str, OutcomeError> {
     card.get("stages")
         .and_then(Value::as_array)
@@ -227,7 +201,6 @@ fn held_stage(card: &Value) -> Result<&str, OutcomeError> {
         .ok_or(OutcomeError::Malformed("card holds no stage"))
 }
 
-/// The board engine request that moves the card to the outcome's target phase.
 fn move_request<'a>(
     binding: &Binding<'a>,
     board: &'a str,
@@ -255,7 +228,6 @@ fn move_request<'a>(
     }
 }
 
-/// The refusal the board engine gave: a stale refusal may clear on a retry, any other settles.
 fn refusal(pending: &PendingPhaseOutcome<'_>, code: String, reason: &str) -> OutcomeError {
     let stale = code == "stale";
     OutcomeError::Rejected {
@@ -274,7 +246,6 @@ fn revision_of(card: &Value) -> Result<u64, OutcomeError> {
         .ok_or(OutcomeError::Malformed("card has no revision"))
 }
 
-/// The phase is a working phase in the review seat (`isReviewPhase`).
 fn is_review_phase(boards: &Boards, board_id: &str, stage: &str) -> bool {
     boards
         .get(board_id)
@@ -282,8 +253,6 @@ fn is_review_phase(boards: &Boards, board_id: &str, stage: &str) -> bool {
         == Some("review")
 }
 
-/// `reviewedOnLinkedCard`: a linked card whose parent is this card, whose source is a pull
-/// request, and that has not been canceled on its board.
 pub fn reviewed_on_linked_card(boards: &Boards, card: &Value, linked: &[Value]) -> bool {
     linked.iter().any(|linked| {
         linked.get("parentWorkItemId") == card.get("id")
@@ -292,12 +261,10 @@ pub fn reviewed_on_linked_card(boards: &Boards, card: &Value, linked: &[Value]) 
     })
 }
 
-/// `isPullRequestCard` of the source vocabulary (`github-pr`, `gitlab-pr`).
 fn is_pull_request_source(source: &str) -> bool {
     matches!(source, "github-pr" | "gitlab-pr")
 }
 
-/// `isCanceledCard`: the card sits in its board's canceled terminal phase.
 fn is_canceled_card(boards: &Boards, card: &Value) -> bool {
     let Some([stage]) = card
         .get("stages")
@@ -324,14 +291,12 @@ fn is_canceled_card(boards: &Boards, card: &Value) -> bool {
     }
 }
 
-/// The card's board (`boardForWorkItem`).
 fn board_id_of(card: &Value) -> &str {
     card.get("board")
         .and_then(Value::as_str)
         .unwrap_or(DEFAULT_BOARD)
 }
 
-/// The board's first terminal phase (`Object.keys(board.phases).find(isTerminal)`).
 fn first_terminal_phase(board: &Board) -> Option<&str> {
     board
         .phases()

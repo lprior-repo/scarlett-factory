@@ -1,12 +1,3 @@
-//! Local-only OpenAI-compatible oracle. Bind is fixed at 127.0.0.1:43932.
-//! Routes are selected by the first URL path segment: /success, /filter,
-//! /malformed, /json-error, /html-error, /redirect, /oversize, /cas,
-//! /hold/check, /hold/save.
-//! Each has GET /models; completion routes accept POST /chat/completions.
-//! /health is readiness-only and omitted from the argv[1] JSONL request log.
-//! /hold/{check,save}/models waits for a corresponding release file next to
-//! the request log, so the test can commit another edit before the response.
-
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

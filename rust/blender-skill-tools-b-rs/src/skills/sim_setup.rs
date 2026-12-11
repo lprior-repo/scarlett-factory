@@ -1,8 +1,3 @@
-//! Simulation setup and bake (port of `blender-simulation/scripts/sim_setup.py`): rigid bodies,
-//! classic cloth with Blender's built-in presets, node-based cloth and colliders (Blender 5.2+
-//! assets), then a frame-stepped bake, optionally turning rigid bodies into keyframes. Blender
-//! applies the settings and bakes; Rust validates options and builds the program.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -26,7 +21,6 @@ const SHAPES: [&str; 8] = [
     "COMPOUND",
 ];
 const DYN_BLEND: &str = "geometry_nodes_dynamics_assets.blend";
-/// Cloth settings written by a preset, in Blender's order.
 const CLOTH_KEYS: [&str; 8] = [
     "quality",
     "mass",
@@ -38,7 +32,6 @@ const CLOTH_KEYS: [&str; 8] = [
     "air_damping",
 ];
 
-/// A preset value, typed as the Python literal it was written with.
 #[derive(Debug, Clone, Copy)]
 enum Num {
     I(i64),
@@ -54,7 +47,6 @@ impl Num {
     }
 }
 
-/// Blender's built-in cloth presets (`scripts/presets/cloth`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     Cotton,
@@ -98,7 +90,6 @@ impl Preset {
     }
 }
 
-/// Splits one `--set Name=value` entry.
 pub fn parse_set(raw: &str) -> Result<(String, String)> {
     match raw.split_once('=') {
         Some((k, v)) => Ok((k.to_owned(), v.to_owned())),
@@ -109,31 +100,24 @@ pub fn parse_set(raw: &str) -> Result<(String, String)> {
 #[derive(Debug, Clone)]
 pub struct Options {
     pub rigid: bool,
-    /// Active rigid bodies; empty means selected meshes, else visible meshes.
     pub active: Vec<String>,
-    /// Passive rigid bodies; same selection rule as `active`.
     pub passive: Vec<String>,
     pub shape: String,
-    /// kg/m^3 for active bodies (wood 500, concrete 2400, steel 7850).
     pub density: f64,
     pub friction: f64,
     pub bounce: f64,
     pub cloth: Option<String>,
     pub preset: Preset,
-    /// Vertex group whose weight-1 vertices are pinned.
     pub pin: Option<String>,
     pub colliders: Vec<String>,
     pub gn_cloth: Option<String>,
-    /// Geometry-node cloth inputs as `(name, raw value)`; a leading `@` binds an attribute.
     pub set: Vec<(String, String)>,
     pub frames: Option<(i64, i64)>,
     pub bake: bool,
-    /// Convert baked active rigid bodies to keyframes (for export).
     pub to_keys: bool,
     pub save: Option<String>,
 }
 
-/// A `--set` value as Python's `_num` would type it: int, then float, then bool, else string.
 fn literal(raw: &str) -> Expr {
     if let Ok(v) = raw.parse::<i64>() {
         return int(v);
@@ -155,17 +139,14 @@ fn check(o: &Options) -> Result<()> {
     Ok(())
 }
 
-/// `bpy.data.objects[<name>]`.
 fn object_named(obj: &str) -> Expr {
     name("bpy").attr("data").attr("objects").at(s(obj))
 }
 
-/// `bpy.data.objects[<var>]`.
 fn object_var(var: &str) -> Expr {
     name("bpy").attr("data").attr("objects").at(name(var))
 }
 
-/// `_volume(ob)`: absolute world-space volume of the evaluated mesh.
 fn def_volume(b: &mut Block) {
     b.def("_volume", &["ob"], |d| {
         d.set("_bm", call("bmesh.new", vec![]));
@@ -191,8 +172,6 @@ fn def_volume(b: &mut Block) {
     });
 }
 
-/// `_asset_group(name_prefix)`: an existing node group with that prefix, else appended from the
-/// bundled dynamics asset file.
 fn def_asset_group(b: &mut Block) {
     b.def("_asset_group", &["name_prefix"], |d| {
         d.set(
@@ -254,8 +233,6 @@ fn def_asset_group(b: &mut Block) {
     });
 }
 
-/// `_set_inputs(mod, values)`: writes geometry-node modifier inputs by display name; a string
-/// starting with `@` binds an attribute instead of a value.
 fn def_set_inputs(b: &mut Block) {
     b.def("_set_inputs", &["mod", "values"], |d| {
         d.set(
@@ -312,7 +289,6 @@ fn def_set_inputs(b: &mut Block) {
     });
 }
 
-/// Rigid-body settings for the objects of one kind (`ACTIVE` or `PASSIVE`), bound to `var`.
 fn rigid_loop(b: &mut Block, o: &Options, var: &str, kind: &str) {
     helpers::select_objects(
         b,
@@ -337,7 +313,6 @@ fn rigid_loop(b: &mut Block, o: &Options, var: &str, kind: &str) {
         });
         f.set("_rb", name("_ob").attr("rigid_body"));
         f.assign(name("_rb").attr("type"), s(kind));
-        // A passive convex hull over more than six faces uses the exact mesh instead.
         let shape = if kind == "PASSIVE" && o.shape == "CONVEX_HULL" {
             ternary(
                 call("len", vec![pos(name("_ob").attr("data").attr("polygons"))]).gt(int(6)),
@@ -476,7 +451,6 @@ fn cloth_section(b: &mut Block, o: &Options, obj: &str) {
     );
 }
 
-/// `{k: str(v) for k, v in <pairs>}`.
 fn dict_of_str(pairs: Expr) -> Expr {
     call(
         "dict",
@@ -563,7 +537,6 @@ fn gn_section(b: &mut Block, o: &Options, obj: &str) {
 fn colliders_section(b: &mut Block, o: &Options) {
     helpers::select_objects(b, "_cols", &o.colliders, &["MESH"]);
     let gn = o.gn_cloth.is_some();
-    // Collision modifiers go on colliders for classic cloth, or whenever there is no node cloth.
     let classic = o.cloth.is_some() || !gn;
     if gn {
         b.set("_cg", call("_asset_group", vec![pos(s("Collider"))]));
@@ -662,7 +635,6 @@ fn bake_section(b: &mut Block, o: &Options) {
     let keyed = o.rigid && o.to_keys;
     b.set("_keyed", if keyed { name("_act") } else { list(vec![]) });
     b.set("_mats", comp(list(vec![]), name("_"), name("_keyed"), None));
-    // Step frame by frame: works for point caches and geometry-node simulation zones headless.
     b.for_(
         name("_f"),
         call(
@@ -690,7 +662,6 @@ fn bake_section(b: &mut Block, o: &Options) {
         },
     );
     if keyed {
-        // rigidbody.bake_to_keyframes needs a UI context, so keyframe the samples by hand.
         b.if_(name("_keyed"), |t| {
             t.for_(
                 tuple(vec![name("_o"), name("_samples")]),
@@ -785,7 +756,6 @@ fn bake_section(b: &mut Block, o: &Options) {
     b.assign(name("_out").at(s("result")), name("_res"));
 }
 
-/// Blender program: apply the requested rigid, cloth and collider settings, bake, save, emit.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     if o.rigid {
@@ -832,7 +802,6 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// `sim-setup` entry: validate the options, then run the Blender program.
 pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
     check(o)?;
     blender::execute(program(o), blend)

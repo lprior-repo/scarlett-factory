@@ -1,14 +1,3 @@
-//! Deployer and Factory middleware contract for the shipped `/api` server.
-//!
-//! Deployer `registerAuthMiddleware` is a no-op and its wildcard installs only timeout/CORS
-//! (`@mastra/deployer/dist/server/index.js:4136,5141-5150`). Factory separately installs
-//! `createFactoryAuthGate` before routing (`@mastra/factory/dist/factory.js:1654-1660`;
-//! `auth.js:657-684`), so non-loopback Host/Origin requests get its generic 401 before route
-//! matching. `registerRoute` body limits are `:3895-3915`, default 4,718,592 at `:5092-5095`.
-//! Factory's default CORS has MCP extras but no credentials unless origins are configured
-//! (`@mastra/factory/dist/factory.js:1611-1624`). Hono's method/path miss is 404
-//! (`hono/dist/hono-base.js:13-15,261-270`).
-
 use std::time::Duration;
 
 use axum::{
@@ -98,13 +87,6 @@ fn is_api_path(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
 }
 
-/// Requests the Factory auth gate lets through under `/api`. Mastra short-circuits user
-/// middleware for `createPublicRoute` entries (`requiresAuth: false`;
-/// `server-adapter-BiJgaEVB.js:1166-1194`) served at
-/// `@mastra/server/dist/server/handlers/auth.js:118-119,185-186,226-227,271-272,342-343,
-/// 382-383,416-417,453-454`; the two `requiresAuth: true` auth routes (`auth.js:500-501,
-/// 526-527`) stay gated. Factory itself skips the signature-verifying Slack channel webhook
-/// (`@mastra/factory/dist/auth.js:630,661-662`).
 fn is_public_route(method: &Method, path: &str) -> bool {
     match *method {
         Method::GET => matches!(
@@ -127,7 +109,6 @@ fn is_public_route(method: &Method, path: &str) -> bool {
     }
 }
 
-/// `^/api/agent-controllers/[^/]+/channels/slack/webhook$`
 fn is_slack_channel_webhook(path: &str) -> bool {
     path.strip_prefix("/api/agent-controllers/")
         .and_then(|rest| rest.strip_suffix("/channels/slack/webhook"))
@@ -200,8 +181,6 @@ fn apply_cors(request_headers: &HeaderMap, mut response: Response, is_options: b
     response
 }
 
-/// Hono's CORS appends `Origin` to any handler-set `Vary` (one combined value, e.g.
-/// `A2A-Version, Origin`) and never repeats it.
 fn append_vary_origin(headers: &mut HeaderMap) {
     let existing: Vec<&str> = headers
         .get_all(header::VARY)

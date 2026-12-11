@@ -1,8 +1,3 @@
-//! Replays the `attachJiraIssueReconciler` scenarios captured from the installed JS (see
-//! `rust/MAP.md`) against [`attach_jira`], with fake host domains driven by each scenario's input.
-//! The attach result, the summary and the full ordered host call log are compared exactly.
-//! The terminal check runs the real [`BoardTerminal`] over the default `work` board kinds.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -30,7 +25,6 @@ fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `$undefined` marks an absent value in the capture, as `enc` writes it.
 fn undefined() -> Value {
     json!({"$undefined": true})
 }
@@ -86,8 +80,6 @@ fn card_from(value: &Value) -> Result<Card, String> {
     })
 }
 
-/// The label rules of `storage/domains/intake/base.js` (`bindingLabelSlice`, `bindingTakesIssue`),
-/// transcribed because the intake domain is not ported. Stands in for that dependency here.
 struct Oracle;
 
 fn normalize(label: &str) -> String {
@@ -138,7 +130,6 @@ impl IntakeBindingRules for Oracle {
     }
 }
 
-/// `inPrecedenceOrder`: by createdAt, then factoryProjectId.
 fn precedes(left: &SourceBinding, right: &SourceBinding) -> bool {
     match left.created_at_ms.cmp(&right.created_at_ms) {
         std::cmp::Ordering::Equal => left.factory_project_id <= right.factory_project_id,
@@ -146,7 +137,6 @@ fn precedes(left: &SourceBinding, right: &SourceBinding) -> bool {
     }
 }
 
-/// The installed `work` board, as the default board registry ships it.
 struct WorkBoards {
     work: Board,
 }
@@ -171,7 +161,6 @@ impl BoardSource for WorkBoards {
     }
 }
 
-/// The scenario's fake host state. Every host call appends its JS-shaped entry to `log`.
 struct World {
     scenario: Value,
     log: Log,
@@ -259,8 +248,6 @@ impl WorkItemStore for Store {
     }
 }
 
-/// Cards of the factory projects: `workItems.listShared`, or `keptCards` when the runtime keeps
-/// them (`kept.projects`/`kept.cards`).
 struct Cards {
     world: Arc<World>,
     kept: bool,
@@ -494,7 +481,6 @@ fn error_json(error: &ReconcileError) -> Value {
     Value::Object(out)
 }
 
-/// Runs one scenario and returns its output in the fixture's shape and the host call log.
 async fn run_scenario(scenario: &Value) -> Result<(Value, Vec<Value>), String> {
     let world = Arc::new(World {
         scenario: scenario.clone(),

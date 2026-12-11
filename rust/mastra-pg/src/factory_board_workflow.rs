@@ -59,8 +59,6 @@ impl<'a> FactoryBoardWorkflow<'a> {
         Self { pool }
     }
 
-    /// Create a missing card run and suspend before applying any input.
-    /// Each drive attempt supplies a distinct ownership ID.
     pub async fn start_if_missing(
         &self,
         work_item_id: &str,
@@ -97,9 +95,6 @@ impl<'a> FactoryBoardWorkflow<'a> {
         settled(run)
     }
 
-    /// Apply one locally registered input and loop back to a fresh phase suspension. A missing
-    /// registration (`None`) leaves the card state unchanged. The same fence covers caller effects
-    /// and the snapshot write; the callback must carry it into any related durable workflow writes.
     pub async fn resume(
         &self,
         work_item_id: &str,
@@ -152,7 +147,6 @@ impl<'a> FactoryBoardWorkflow<'a> {
         Ok(load_workflow_snapshot_v1(self.pool, SCHEMA, WORKFLOW, run_id).await?)
     }
 
-    /// Delete the card run only after taking its lease, so deletion cannot race another drive.
     pub async fn delete(
         &self,
         work_item_id: &str,

@@ -415,7 +415,6 @@ async fn prune_only_preserves_context_and_state_and_conflict_rolls_back()
     let after_conflict = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).fetch_one(&pool).await?;
     assert_eq!(after_conflict, after.try_get::<i32, _>("lastSeq")?);
-    // A conflicting journal sequence must roll back the header update too.
     let collision = after_conflict - 1;
     sqlx::query("UPDATE public.mastra_workflow_runs SET \"lastSeq\" = $3 WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).bind(collision).execute(&pool).await?;

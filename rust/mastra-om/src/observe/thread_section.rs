@@ -1,19 +1,9 @@
-//! `replaceOrAppendThreadSection` (`@mastra/memory` dist `src-CHDmfrJu.js:34024`): the resource-scope
-//! splice that replaces one thread's `<thread id="…">` section in the observations text when its
-//! `Date:` group already exists, and appends it otherwise.
-//!
-//! The dist's two regexes are hand-matched, as the JavaScript matches them: `/<thread id="([^"]+)">/`
-//! and `/Date:\s*([A-Za-z]+\s+\d+,\s+\d+)/`, each the leftmost match. The caller supplies the
-//! separator the dist computes as `lastObservedAt ? createMessageBoundary(lastObservedAt) : "\n\n"`.
-
 use super::js_text::{is_js_space, js_trim, js_trim_end};
 
 const THREAD_OPEN_PREFIX: &str = "<thread id=\"";
 const THREAD_CLOSE: &str = "</thread>";
 const DATE_PREFIX: &str = "Date:";
 
-/// `/<thread id="([^"]+)">/`, leftmost match: the id of the first start that is followed by a
-/// non-empty run of non-quote characters, a quote and `>`. A failing start moves on to the next.
 fn thread_id(section: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(offset) = section[from..].find(THREAD_OPEN_PREFIX) {
@@ -29,8 +19,6 @@ fn thread_id(section: &str) -> Option<&str> {
     None
 }
 
-/// `/Date:\s*([A-Za-z]+\s+\d+,\s+\d+)/`, leftmost match: the captured `Month Day, Year` text.
-/// Every quantifier is deterministic (the classes are disjoint), so no backtracking is needed.
 fn date_capture(section: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(offset) = section[from..].find(DATE_PREFIX) {
@@ -43,8 +31,6 @@ fn date_capture(section: &str) -> Option<&str> {
     None
 }
 
-/// The capture that `[A-Za-z]+\s+\d+,\s+\d+` matches at the start of `text` after its leading
-/// `\s*`, or `None` when the pattern does not match there.
 fn date_body(text: &str) -> Option<&str> {
     let start = text.trim_start_matches(is_js_space);
     let after_month = start.trim_start_matches(|ch: char| ch.is_ascii_alphabetic());
@@ -69,11 +55,6 @@ fn date_body(text: &str) -> Option<&str> {
     Some(&start[..start.len() - after_year.len()])
 }
 
-/// `replaceOrAppendThreadSection`. Empty `existing` yields `new_section` unchanged. When the new
-/// section's id and date are found, and the existing section for that id already has the same
-/// `Date:` group, the new section's observations are merged into it; the new section's content
-/// starts after its first `Date:` line, or at its `<observation-group …>` if that comes first.
-/// Otherwise the new section is appended after `separator`.
 pub fn replace_or_append_thread_section(
     existing: &str,
     new_section: &str,
@@ -102,7 +83,6 @@ pub fn replace_or_append_thread_section(
         Some(group_idx) if group_idx < date_idx => group_idx,
         _ => date_line_end + 1,
     };
-    // `slice(start, end)` with `start > end` is empty in JavaScript.
     let new_observations = js_trim(new_section.get(content_start..new_close).unwrap_or(""));
     if new_observations.is_empty() {
         return append();
@@ -115,8 +95,6 @@ pub fn replace_or_append_thread_section(
     )
 }
 
-/// The byte range of `existing`'s `<thread id="…">…</thread>` section for `id`, when the section
-/// contains `Date: <date>` (with or without the space after the colon).
 fn existing_section(existing: &str, id: &str, date: &str) -> Option<(usize, usize)> {
     let start = existing.find(&format!("<thread id=\"{id}\">"))?;
     let close = existing[start..].find(THREAD_CLOSE)?;

@@ -1,6 +1,3 @@
-//! Replays `parity/om/degenerate.json`, captured from the pinned `@mastra/memory` dist by
-//! `parity/om/gen_om_degenerate.mjs`, against `mastra_memory::om::degenerate`: the repetition analysis,
-//! the detector, observation-line truncation, and ephemeral anchor stripping.
 use std::error::Error;
 
 use mastra_memory::om::degenerate::{
@@ -113,7 +110,6 @@ fn fixture_exercises_every_detector() -> TestResult {
         .as_object()
         .ok_or("fixture `analysis` is not an object")?;
     let fired = |key: &str| cases.values().any(|case| case[key] == Value::Bool(true));
-    // A fixture where no detector fires could not catch a detector that never fires in Rust.
     assert!(fired("windowFired"), "no case fires the window detector");
     assert!(fired("lineFired"), "no case fires the line detector");
     assert!(

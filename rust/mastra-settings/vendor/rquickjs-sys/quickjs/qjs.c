@@ -46,8 +46,6 @@ extern const uint8_t qjsc_standalone[];
 extern const uint32_t qjsc_standalone_size;
 
 #if defined(EMSCRIPTEN) || defined(__wasi__)
-// Standalone executables (the --compile option and detecting/running an
-// executable with appended bytecode) can't work in these environments.
 #define emscripten_or_wasi 1
 #else
 #define emscripten_or_wasi 0
@@ -56,7 +54,6 @@ extern const uint32_t qjsc_standalone_size;
 static int qjs__argc;
 static char **qjs__argv;
 
-// Must match standalone.js
 #define TRAILER_SIZE 12
 static const char trailer_magic[] = "quickjs2";
 static const int trailer_magic_size = sizeof(trailer_magic) - 1;
@@ -119,12 +116,9 @@ static int eval_buf(JSContext *ctx, const void *buf, int buf_len,
     int ret;
 
     if ((eval_flags & JS_EVAL_TYPE_MASK) == JS_EVAL_TYPE_MODULE) {
-        /* for the modules, we compile then run to be able to set
-           import.meta */
         val = JS_Eval(ctx, buf, buf_len, filename,
                       eval_flags | JS_EVAL_FLAG_COMPILE_ONLY);
         if (!JS_IsException(val)) {
-            // ex. "<cmdline>" pr "/dev/stdin"
             use_realpath =
                 !(*filename == '<' || !strncmp(filename, "/dev/", 5));
             if (js_module_set_import_meta(ctx, val, use_realpath, true) < 0) {
@@ -176,7 +170,7 @@ static int eval_file(JSContext *ctx, const char *filename, int module)
 
 static int64_t parse_limit(const char *arg) {
     char *p;
-    unsigned long unit = 1024; /* default to traditional KB */
+    unsigned long unit = 1024;
     double d = strtod(arg, &p);
 
     if (p == arg) {
@@ -187,9 +181,9 @@ static int64_t parse_limit(const char *arg) {
     if (*p) {
         switch (*p++) {
         case 'b': case 'B': unit = 1UL <<  0; break;
-        case 'k': case 'K': unit = 1UL << 10; break; /* IEC kibibytes */
-        case 'm': case 'M': unit = 1UL << 20; break; /* IEC mebibytes */
-        case 'g': case 'G': unit = 1UL << 30; break; /* IEC gigibytes */
+        case 'k': case 'K': unit = 1UL << 10; break;
+        case 'm': case 'M': unit = 1UL << 20; break;
+        case 'g': case 'G': unit = 1UL << 30; break;
         default:
             fprintf(stderr, "Invalid limit: %s, unrecognized suffix, only k,m,g are allowed\n", arg);
             return -1;
@@ -226,14 +220,12 @@ static const JSCFunctionListEntry global_obj[] = {
     JS_CFUNC_DEF("gc", 0, js_gc),
 };
 
-/* also used to initialize the worker context */
 static JSContext *JS_NewCustomContext(JSRuntime *rt)
 {
     JSContext *ctx;
     ctx = JS_NewContext(rt);
     if (!ctx)
         return NULL;
-    /* system modules */
     js_init_module_std(ctx, "qjs:std");
     js_init_module_os(ctx, "qjs:os");
     js_init_module_bjson(ctx, "qjs:bjson");
@@ -275,7 +267,6 @@ static void JS_PRINTF_FORMAT_ATTR(2, 3) js_trace_malloc_printf(void *opaque, JS_
     va_start(ap, fmt);
     while ((c = *fmt++) != '\0') {
         if (c == '%') {
-            /* only handle %p and %zd */
             if (*fmt == 'p') {
                 uint8_t *ptr = va_arg(ap, void *);
                 if (ptr == NULL) {
@@ -433,11 +424,9 @@ int main(int argc, char **argv)
     int64_t memory_limit = -1;
     int64_t stack_size = -1;
 
-    /* save for later */
     qjs__argc = argc;
     qjs__argv = argv;
 
-    /* check if this is a standalone executable */
     if (!emscripten_or_wasi &&
             !js_exepath(exebuf, &exebuf_size) && is_standalone(exebuf)) {
         standalone = 1;
@@ -447,13 +436,10 @@ int main(int argc, char **argv)
     dump_flags_str = getenv("QJS_DUMP_FLAGS");
     dump_flags = dump_flags_str ? strtol(dump_flags_str, NULL, 16) : 0;
 
-    /* cannot use getopt because we want to pass the command line to
-       the script */
     while (optind < argc && *argv[optind] == '-') {
         char *arg = argv[optind] + 1;
         char *longopt = "";
         char *optarg = NULL;
-        /* a single - is not an option, it also stops argument scanning */
         if (!*arg)
             break;
         optind++;
@@ -463,7 +449,6 @@ int main(int argc, char **argv)
             if (optarg)
                 *optarg++ = '\0';
             arg += strlen(arg);
-            /* -- stops argument scanning */
             if (!*longopt)
                 break;
         }
@@ -634,16 +619,13 @@ start:
         exit(2);
     }
 
-    /* loader for ES6 modules */
     JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);
 
-    /* exit on unhandled promise rejections */
     JS_SetHostPromiseRejectionTracker(rt, js_std_promise_rejection_tracker, NULL);
 
     if (!empty_run) {
         js_std_add_helpers(ctx, argc - optind, argv + optind);
 
-        /* make 'std' and 'os' visible to non module code */
         if (load_std) {
             const char *str =
                 "import * as bjson from 'qjs:bjson';\n"
@@ -692,7 +674,6 @@ start:
             if (eval_buf(ctx, expr, strlen(expr), "<cmdline>", flags))
                 goto fail;
         } else if (optind >= argc) {
-            /* interactive mode */
             interactive = 1;
         } else {
             const char *filename;

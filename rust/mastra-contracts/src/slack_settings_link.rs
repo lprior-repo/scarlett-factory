@@ -1,5 +1,3 @@
-//! Links used by Factory's Slack reply processor. No Slack I/O or project resolution.
-
 use crate::js_whitespace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,8 +7,6 @@ pub enum SettingsPage {
     VoiceInput,
 }
 
-/// Returns the settings link for the selected Factory project, not the Slack team.
-/// The configured public origin is treated as text, just as in Factory.
 pub fn settings_link(origin: Option<&str>, project_id: &str, page: SettingsPage) -> Option<String> {
     let origin = origin?.trim_matches(js_whitespace).trim_end_matches('/');
     if origin.is_empty() {

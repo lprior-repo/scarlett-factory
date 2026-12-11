@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Fetches the pinned upstream archives for collation-datagen, verifies them against
-# checksums.sha256, and extracts the Unicode 17 UCD tree the generator reads.
-# Usage: fetch.sh <input-root>   (then run the generator; see SOURCES.md)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

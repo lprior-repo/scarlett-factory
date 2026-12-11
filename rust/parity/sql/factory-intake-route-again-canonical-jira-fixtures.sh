@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-intake-route-again-canonical-jira-fixtures.sql. Usage: . sql/factory-intake-route-again-canonical-jira-fixtures.sh; factory_intake_route_again_canonical_jira_fixtures_sql | psql ...
 factory_intake_route_again_canonical_jira_fixtures_sql() {
   cat <<'SQL'
 -- True canonical Jira linked-origin fill-only Route Again case. Disposable parity DB only.

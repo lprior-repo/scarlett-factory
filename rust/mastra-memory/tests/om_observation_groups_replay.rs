@@ -1,5 +1,3 @@
-//! Replays `parity/om/observation_groups.json`, captured from the pinned `@mastra/memory` bundle,
-//! against the native observation-group strip, parse, wrap and reflector-prompt functions.
 use std::{error::Error, io};
 
 use mastra_memory::om::observation_groups::{

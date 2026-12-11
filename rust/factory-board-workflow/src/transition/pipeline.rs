@@ -1,6 +1,3 @@
-//! The route checks, busy check, approval gate, policy, and rule decision of a transition
-//! (`#evaluateAndCommit` before its commit). A refusal is the code and reason the commit records.
-
 use serde_json::{Map, Value, json};
 
 use super::actor::TransitionActor;
@@ -15,19 +12,15 @@ use super::request::TransitionRequest;
 use super::service::{InstalledBoard, TransitionCall, item_card_shape};
 use super::store::WorkItem;
 
-/// The longest causal chain a transition may carry before it is refused.
 const MAX_CAUSAL_CHAIN: usize = 8;
-/// The refusal when a card-moving request meets a card whose run is busy (`BUSY_CARD_MOVE_REFUSAL`).
 pub(super) const BUSY_CARD_MOVE_REFUSAL: &str = "Another run can't start while this card is busy.";
 
-/// A code and reason a transition is refused with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Refusal {
     pub code: String,
     pub reason: String,
 }
 
-/// Builds a refusal from a code and reason.
 pub(super) fn refuse(code: &str, reason: impl Into<String>) -> Refusal {
     Refusal {
         code: code.to_owned(),
@@ -35,7 +28,6 @@ pub(super) fn refuse(code: &str, reason: impl Into<String>) -> Refusal {
     }
 }
 
-/// The boards and phases a transition moves between.
 pub(super) struct Route<'b> {
     pub from_board: &'b TransitionBoard,
     pub board: &'b TransitionBoard,
@@ -44,7 +36,6 @@ pub(super) struct Route<'b> {
     pub crosses: bool,
 }
 
-/// A transition the rules accept: its decisions and what its move means for consent.
 pub(super) struct Accepted {
     pub decisions: Vec<Decision>,
     pub accepted_intent: bool,
@@ -52,17 +43,14 @@ pub(super) struct Accepted {
     pub human_move: bool,
 }
 
-/// Looks up an installed board by id.
 pub(super) fn find_board<'b>(boards: &'b [InstalledBoard], id: &str) -> Option<&'b InstalledBoard> {
     boards.iter().find(|installed| installed.board.id == id)
 }
 
-/// Whether a person (not an agent, system, or forge user) made the request (`actor.type === "human"`).
 fn is_person(request: &TransitionRequest) -> bool {
     matches!(request.actor, TransitionActor::Human { .. })
 }
 
-/// Checks the request against the card and both boards, and resolves the target board.
 pub(super) fn route<'b>(
     boards: &'b [InstalledBoard],
     call: &TransitionCall,
@@ -118,7 +106,6 @@ pub(super) fn route<'b>(
     })
 }
 
-/// Checks that the card's board is the request's board, or that a legacy card falls back to `work`.
 fn check_card_board(
     boards: &[InstalledBoard],
     item: &WorkItem,
@@ -143,7 +130,6 @@ fn check_card_board(
     Ok(())
 }
 
-/// The card's one phase, which must be a phase of its board.
 fn canonical_stage(from_board: &TransitionBoard, item: &WorkItem) -> Result<String, Refusal> {
     match item.stages.as_slice() {
         [only] if from_board.has_phase(only) => Ok(only.clone()),
@@ -154,7 +140,6 @@ fn canonical_stage(from_board: &TransitionBoard, item: &WorkItem) -> Result<Stri
     }
 }
 
-/// Whether the target phase exists and the declared transitions allow the move.
 fn check_transition(
     board: &TransitionBoard,
     request: &TransitionRequest,
@@ -194,7 +179,6 @@ fn check_transition(
     ))
 }
 
-/// A move across boards may not leave a finished card or land on a finished phase.
 fn check_crossing(
     from_board: &TransitionBoard,
     board: &TransitionBoard,
@@ -222,15 +206,12 @@ fn check_crossing(
     Ok(())
 }
 
-/// Whether a phase may start a run when the card moves into it (`phaseMayStartRun`).
 fn may_start_run(board: &TransitionBoard, stage: &str) -> bool {
     board
         .phase(stage)
         .is_some_and(|phase| !matches!(phase.kind, PhaseKind::Resting | PhaseKind::Terminal))
 }
 
-/// Whether a person's move needs the busy check: it crosses boards, or it moves the card into
-/// a phase that may start a run (`#evaluateAndCommit`'s `card_busy` condition).
 pub(super) fn busy_check_applies(call: &TransitionCall, route: &Route<'_>) -> bool {
     let request = &call.request;
     if !request.is_human_transition() || request.initial_entry {
@@ -247,11 +228,8 @@ pub(super) fn busy_check_applies(call: &TransitionCall, route: &Route<'_>) -> bo
         && may_start_run(route.board, &request.stage)
 }
 
-/// The card metadata key recording the last phase an exit tool finished (`PHASE_EXIT_METADATA_KEY`).
 const PHASE_EXIT_METADATA_KEY: &str = "phaseExit";
 
-/// Whether the exit tool of `stage` succeeded since the card last entered it (`exitToolSucceeded`).
-/// Timestamps are the store's fixed-width UTC ISO strings, so they compare as text.
 pub(super) fn exit_tool_succeeded(item: &WorkItem, stage: &str, tool: &str) -> bool {
     let Some(exit) = item.metadata.get(PHASE_EXIT_METADATA_KEY) else {
         return false;
@@ -275,7 +253,6 @@ pub(super) fn exit_tool_succeeded(item: &WorkItem, stage: &str, tool: &str) -> b
         .is_some_and(|entered_at| at >= entered_at)
 }
 
-/// Refuses a move that would leave the card's exit tool unfinished (`approval_required`).
 fn check_approval(
     call: &TransitionCall,
     route: &Route<'_>,
@@ -320,7 +297,6 @@ fn check_approval(
     Err(refuse("approval_required", reason))
 }
 
-/// Runs the board's policy on the move, mapping its verdict and failures to a refusal.
 fn check_policy(call: &TransitionCall, route: &Route<'_>, item: &WorkItem) -> Result<(), Refusal> {
     let Some(policy) = route.policy else {
         return Ok(());
@@ -354,7 +330,6 @@ fn check_policy(call: &TransitionCall, route: &Route<'_>, item: &WorkItem) -> Re
     }
 }
 
-/// The run the entry into the target phase starts, minus one the card's run already covers.
 fn run_decisions(call: &TransitionCall, item: &WorkItem, route: &Route<'_>) -> Vec<Decision> {
     let request = &call.request;
     let entry = PhaseEntry {
@@ -381,7 +356,6 @@ fn run_decisions(call: &TransitionCall, item: &WorkItem, route: &Route<'_>) -> V
     decisions
 }
 
-/// A skill run or a prepared binding message from an untrusted pull request event is marked as such.
 fn mark_untrusted(decision: &mut Decision) {
     let kind = decision.body.get("type").and_then(Value::as_str);
     let prepared = decision.body.get("prepareBinding") == Some(&json!(true));
@@ -392,7 +366,6 @@ fn mark_untrusted(decision: &mut Decision) {
     }
 }
 
-/// A `sendMessage` decision that announces the stage move ahead of the run (`factory-stage:`).
 fn stage_message_decision(
     transition_id: &str,
     message: String,
@@ -428,7 +401,6 @@ fn stage_message_decision(
     }
 }
 
-/// Adds the stage-move message: onto the skill when one runs, else as its own decision.
 fn add_stage_message(
     decisions: &mut Vec<Decision>,
     transition_id: &str,
@@ -454,7 +426,6 @@ fn add_stage_message(
     );
 }
 
-/// Decides a transition the route admits: the approval gate, the policy, then its run decisions.
 pub(super) fn decide(
     call: &TransitionCall,
     transition_id: &str,

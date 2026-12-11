@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Legacy transitions under MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run: an unsplit work_items row moves in place.
-# The shipped original and the native binary run the same requests against identical fixtures; their
-# normalized responses, final rows, and audit rows must match. Ineligible and lock-contended cards are
-# outside this replay: both fall back to the shipped engine, which native-only mode cannot serve.
 set -euo pipefail
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
       ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
@@ -82,12 +78,11 @@ INSERT INTO work_items (
 SQL
 }
 
-# req REQUEST_ID OVERRIDES: a valid move from queued at revision 5 unless OVERRIDES says otherwise.
 req() {
   jq -cn --arg id "$1" --argjson o "$2" '
     {board:"triage-lab",stage:"held",expectedRevision:5,requestId:("\uFEFF"+$id+" "),cause:"legacy"} + $o'
 }
-post() { # NAME EXPECTED_STATUS(or *) BODY [CARD]
+post() {
   local name=$1 expected=$2 input=$3 target=${4:-$card} seen
   seen=$(curl -sS --max-time 8 -H 'Content-Type: application/json' --data-binary "$input" \
     -o "$root/$mode.$name.raw" -w '%{http_code}' "$base/web/factory/projects/$project/work-items/$target/transition")
@@ -129,7 +124,6 @@ norm() {
     else . end)' "$1"
 }
 
-# The shipped server creates the schema on first boot; stop it before the fixture reset.
 mode=original
 start
 stop

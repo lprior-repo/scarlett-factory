@@ -1,8 +1,3 @@
-//! Related-card projection over the project's full ordered card list.
-//!
-//! This mirrors `list-related-cards`, `closing-pull-requests`, and the shared
-//! `relatedCardIndex` contract. Indices are the list's stable ordering, not board ordering.
-
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -42,8 +37,6 @@ impl<'a> RelationIndex<'a> {
         index
     }
 
-    /// Related cards in listed-card order, plus the exact unique count.
-    /// `limit` applies separately to each listed card before output deduplication.
     pub(super) fn related_cards(&self, listed: &[usize], limit: usize) -> (Vec<usize>, usize) {
         let listed_set = listed.iter().copied().collect::<HashSet<_>>();
         let mut named = HashSet::new();

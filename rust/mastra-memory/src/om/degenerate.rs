@@ -1,9 +1,3 @@
-//! Degenerate-repetition detection and observation-text sanitizing ported from `@mastra/memory`
-//! (`dist/src-CHDmfrJu.js`: `collapseBoundedLineRuns` 27665, `analyzeDegenerateRepetition` 27759,
-//! `detectDegenerateRepetition` 27832, `sanitizeObservationLines` 27687, `stripEphemeralAnchorIds` 25455).
-//!
-//! Lengths are JavaScript UTF-16 code-unit counts, and windows are sliced over UTF-16 units, so the
-//! duplicate-window statistics match the original exactly even for astral characters.
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -18,10 +12,8 @@ const WINDOW_SIZE: usize = 200;
 const ELIGIBLE_LEN: usize = 2_000;
 const TRUNCATED_MARKER: &str = " \u{2026} [truncated]";
 
-/// ECMAScript `\s` without the line feed, as a regex character-class body.
 const JS_SPACE_NO_NL: &str = r"\t\x{0B}\x{0C}\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
 
-/// `/^<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?>$/` with JavaScript's ASCII `\w` and `\s`.
 static TAG_LINE: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = format!(r"^</?[A-Za-z][A-Za-z0-9_-]*(?:[{JS_SPACE_NO_NL}][^<>]*)?>$");
     match Regex::new(&pattern) {
@@ -30,7 +22,6 @@ static TAG_LINE: LazyLock<Regex> = LazyLock::new(|| {
     }
 });
 
-/// `/(^|\n)([^\S\n]*)\[(O\d+(?:-N\d+)?)\][^\S\n]*/g`, with `\d` spelled as ASCII digits.
 static EPHEMERAL_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     let pattern =
         format!(r"(^|\n)([{JS_SPACE_NO_NL}]*)\[(O[0-9]+(?:-N[0-9]+)?)\][{JS_SPACE_NO_NL}]*");
@@ -40,8 +31,6 @@ static EPHEMERAL_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     }
 });
 
-/// Result of `analyzeDegenerateRepetition`. The three flags are already gated on the text being at
-/// least 2000 UTF-16 units long, as in the original.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Analysis {
     pub window_text: String,
@@ -56,8 +45,6 @@ pub struct Analysis {
     pub short_line_fired: bool,
 }
 
-/// `collapseBoundedLineRuns`: a run of identical consecutive lines collapses to one line when that
-/// line occurs in exactly one run and the run fits the line budget; otherwise the run is kept whole.
 fn collapse_bounded_line_runs<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     let mut runs: Vec<(&str, usize)> = Vec::new();
     for &line in lines {
@@ -83,7 +70,6 @@ fn collapse_bounded_line_runs<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     result
 }
 
-/// `analyzeDegenerateRepetition`.
 pub fn analyze_degenerate_repetition(text: &str) -> Analysis {
     let raw: Vec<&str> = text.split('\n').collect();
     let lines = collapse_bounded_line_runs(&raw);
@@ -183,7 +169,6 @@ pub fn analyze_degenerate_repetition(text: &str) -> Analysis {
     }
 }
 
-/// The short-line run budget: repeated short-line characters, less one, must not exceed the line cap.
 fn run_exceeds_budget(counts: &HashMap<&str, (usize, i64)>) -> bool {
     let repeated_chars: i64 = counts
         .values()
@@ -193,7 +178,6 @@ fn run_exceeds_budget(counts: &HashMap<&str, (usize, i64)>) -> bool {
     repeated_chars - 1 > MAX_OBSERVATION_LINE_CHARS as i64
 }
 
-/// `detectDegenerateRepetition`: whether any of the three detectors fires.
 pub fn detect_degenerate_repetition(text: &str) -> bool {
     if text.is_empty() || js::utf16_len(text) < ELIGIBLE_LEN {
         return false;
@@ -202,8 +186,6 @@ pub fn detect_degenerate_repetition(text: &str) -> bool {
     analysis.window_fired || analysis.line_fired || analysis.short_line_fired
 }
 
-/// The longest prefix of `text` whose UTF-16 length does not exceed `max`, never splitting a
-/// surrogate pair. This is the original `safeSlice(line, max)`.
 fn prefix_within_utf16(text: &str, max: usize) -> &str {
     let mut units = 0_usize;
     for (index, ch) in text.char_indices() {
@@ -216,7 +198,6 @@ fn prefix_within_utf16(text: &str, max: usize) -> &str {
     text
 }
 
-/// `sanitizeObservationLines`: truncates each line over the budget with the ` … [truncated]` marker.
 pub fn sanitize_observation_lines(observations: &str) -> Cow<'_, str> {
     if !observations
         .split('\n')
@@ -239,7 +220,6 @@ pub fn sanitize_observation_lines(observations: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// `stripEphemeralAnchorIds`: removes `[O1]` / `[O1-N2]` anchors that open a line.
 pub fn strip_ephemeral_anchor_ids(observations: &str) -> Cow<'_, str> {
     EPHEMERAL_ANCHOR.replace_all(observations, "${1}${2}")
 }

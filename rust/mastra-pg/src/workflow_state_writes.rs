@@ -1,5 +1,3 @@
-//! Atomic PostgreSQL writes for storage-v2 workflow state journal entries.
-
 use mastra_contracts::{
     workflow_checkpoint::{StoredStateColumns, WorkflowStateWrite, state_columns_write},
     workflow_journal::StateVersion,
@@ -38,7 +36,6 @@ pub enum WorkflowStateWriteError {
     },
 }
 
-/// A full state snapshot, or a patch draft based on a particular state version.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(untagged)]
 pub enum WorkflowRunStateDraft<'a> {
@@ -52,11 +49,6 @@ pub enum WorkflowRunStateDraft<'a> {
     },
 }
 
-/// Append a full state checkpoint only if `state_seq` is still the run's latest state write.
-/// The update and journal append are a single SQL statement; header timestamps are untouched.
-///
-/// # Errors
-/// Returns database failures or a sequence/size outside the PostgreSQL integer range.
 pub async fn write_state_checkpoint(
     pool: &PgPool,
     workflow_name: &str,
@@ -104,11 +96,6 @@ pub async fn write_state_checkpoint(
     Ok(())
 }
 
-/// Append a state draft and advance the journal sequence atomically.
-/// A provided fence is checked and held in the same transaction as the append.
-///
-/// # Errors
-/// Returns database/fence failures, an absent run, or a sequence outside PostgreSQL's range.
 pub async fn append_workflow_run_state_draft(
     pool: &PgPool,
     workflow_name: &str,
@@ -150,12 +137,6 @@ pub async fn append_workflow_run_state_draft(
     Ok(seq)
 }
 
-/// Checkpoint state after a committed append when its persisted summary is due.
-/// Rebuilds the exact state version outside the write lock; a concurrent later state write makes
-/// the checkpoint update a no-op through its state-sequence predicate.
-///
-/// Returns `true` only when checkpointing was due and the run still existed for the read.
-/// Errors are returned to the caller so the caller can log them without hiding them here.
 pub async fn checkpoint_state_if_due(
     pool: &PgPool,
     workflow_name: &str,

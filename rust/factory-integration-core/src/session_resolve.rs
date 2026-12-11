@@ -1,10 +1,3 @@
-//! Port of `resolveSubscriptionSession` and `createSessionAsRowOwner` in
-//! `integrations/subscription-session.js`: the live session a provider-triggered
-//! run is bound to, or the session created as its row owner.
-//!
-//! The controller, session and thread runtime are narrow traits here. Their
-//! effects are replayed from the original in `tests/session_resolve_replay.rs`.
-
 use mastra_memory::js::truthy;
 use mastra_memory::org_seed::{ORG_SEED_WARNING, SessionState, has_resolved_org, seed_session_org};
 use serde_json::{Map, Value};
@@ -12,15 +5,11 @@ use serde_json::{Map, Value};
 use crate::Failure;
 use crate::subscription_session::{RequestUser, SessionLookup, SessionRow, non_empty};
 
-/// The thread fields the resolver reads (`queryThreadById` result).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ThreadRecord {
     pub resource_id: Option<String>,
 }
 
-/// The exact `createSession` inputs passed by `createSessionAsRowOwner`.
-/// `organization_id` is the request-context user's tenant organization;
-/// `owner_id` is both the session owner and request-context user's workos ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession<'a> {
     pub id: &'a str,
@@ -31,18 +20,15 @@ pub struct NewSession<'a> {
     pub organization_id: Option<&'a str>,
 }
 
-/// Typed arguments for creating a session as the owner recorded on its row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowOwnedSessionCreateArgs<'a> {
     pub session_id: &'a str,
     pub owner_resource_id: &'a str,
     pub row: &'a SessionRow,
     pub tags: &'a Map<String, Value>,
-    /// Empty thread IDs are omitted just as JavaScript's falsy check omits them.
     pub thread_id: Option<&'a str>,
 }
 
-/// The session controller (`controller.queryThreadById`, `getSession`, `createSession`).
 pub trait SessionController {
     type Session: ControllerSession;
 
@@ -51,20 +37,14 @@ pub trait SessionController {
     fn create_session(&self, session: NewSession<'_>) -> Result<Self::Session, Failure>;
 }
 
-/// A live session: its thread, its state object and its thread switch.
 pub trait ControllerSession {
     type State: SessionState<Error = Failure>;
 
-    /// `session.thread.getId()`.
     fn thread_id(&self) -> String;
-    /// `session.state`; `None` when the session has no state object.
     fn state(&mut self) -> Option<&mut Self::State>;
-    /// `session.thread.switch({ threadId, emitEvent: false, requestContext })`.
     fn switch_thread(&mut self, thread_id: &str, user: &RequestUser) -> Result<(), Failure>;
 }
 
-/// The subscription fields the resolver reads. A missing or empty field is a
-/// binding error, as the JavaScript falsy checks treat it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubscriptionBinding<'a> {
     pub id: &'a str,
@@ -73,7 +53,6 @@ pub struct SubscriptionBinding<'a> {
     pub thread_id: Option<&'a str>,
 }
 
-/// The ids a resolution is bound to, after the presence checks.
 #[derive(Clone, Copy)]
 struct Bound<'a> {
     session_id: &'a str,
@@ -81,10 +60,6 @@ struct Bound<'a> {
     thread_id: &'a str,
 }
 
-/// Port of `resolveSubscriptionSession`. `Ok(None)` means the bound thread no
-/// longer exists. `run_context` is the JS `runContext` option, called only when
-/// the session must switch thread. `warn` receives the messages the JS writes
-/// with `console.warn`.
 pub fn resolve_subscription_session<C: SessionController>(
     controller: &C,
     subscription: &SubscriptionBinding<'_>,
@@ -131,8 +106,6 @@ pub fn resolve_subscription_session<C: SessionController>(
     Ok(Some(session))
 }
 
-/// Creates a session with its Factory row owner, tenant, caller-provided tags,
-/// and optional non-empty thread ID, then best-effort seeds its organization.
 pub fn create_session_as_row_owner<C: SessionController>(
     controller: &C,
     args: RowOwnedSessionCreateArgs<'_>,
@@ -150,8 +123,6 @@ pub fn create_session_as_row_owner<C: SessionController>(
     Ok(created)
 }
 
-/// Looks up the Factory row and constructs the resolver's standard tags before
-/// delegating row-owned creation to the reusable adapter.
 fn create_row_owned<C: SessionController>(
     controller: &C,
     sessions: Option<&dyn SessionLookup>,
@@ -194,8 +165,6 @@ fn create_row_owned<C: SessionController>(
     )
 }
 
-/// Switches the session to the bound thread when it is on another one, then
-/// checks that the switch took.
 fn bind_thread<S: ControllerSession>(
     session: &mut S,
     (subscription_id, label): (&str, &str),
@@ -219,8 +188,6 @@ fn bind_thread<S: ControllerSession>(
     Ok(())
 }
 
-/// The organization checks on a live session: an unresolved session looks its
-/// row up again; a session with a marker and a resolved org clears the marker.
 fn refresh_org<S: ControllerSession>(
     session: &mut S,
     sessions: Option<&dyn SessionLookup>,
@@ -257,7 +224,6 @@ fn refresh_org<S: ControllerSession>(
     Ok(())
 }
 
-/// `seedSessionOrg` is best-effort, and a session without state is left alone.
 fn seed<S: ControllerSession>(session: &mut S, org_id: Option<&str>, warn: &dyn Fn(&str)) {
     let Some(state) = session.state() else {
         return;

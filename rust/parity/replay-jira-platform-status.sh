@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Compare the recorded Jira platform-mode status oracles against the native candidate, with Node absent.
-# Starts its own disposable PostgreSQL cluster; run it in a loopback-only network namespace (run-all-replays.sh or netns-run.sh).
 set -euo pipefail
 
 if (($# != 3)); then
@@ -20,7 +18,6 @@ fixture=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
-# The CLI is a Node script; the clean replay PATH has no node, so the absolute node runs it.
 node_bin=$(realpath -e -- "$(command -v node)") || { printf 'Missing node.\n' >&2; exit 2; }
 for tool in curl jq realpath ss tail initdb pg_ctl createdb; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
@@ -45,7 +42,6 @@ if ss -Hln 'sport = :4208' | grep -q . || ss -Hln 'sport = :44208' | grep -q .; 
 fi
 
 script_dir=$(dirname -- "${BASH_SOURCE[0]}")
-# shellcheck source=jira-platform-status-postgres.sh
 source "$script_dir/jira-platform-status-postgres.sh"
 work=
 fixture_pid=
@@ -68,7 +64,6 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/jira-platform-status-replay.XXXXXX")
 mkdir -p -- "$work/home" "$work/tmp" "$work/bin"
 fixture_log=$work/fixture.jsonl
 : >"$fixture_log"
-# The only PATH given to app replay: curl is whitelisted and Node is absent.
 ln -s -- "$(command -v curl)" "$work/bin/curl"
 if PATH="$work/bin" command -v node >/dev/null 2>&1; then
     printf 'Refusing: replay PATH unexpectedly contains Node.\n' >&2

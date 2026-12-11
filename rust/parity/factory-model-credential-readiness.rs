@@ -1,10 +1,3 @@
-//! PostgreSQL readiness for the installed Factory model-credentials domain.
-//!
-//! Call `ensure_ready` before listing credentials. Readiness errors are
-//! intentionally independent from catalog reads: the HTTP layer may treat
-//! initialization as best-effort, but a subsequent list query still returns its
-//! real database/decryption failure rather than an empty credential catalog.
-
 use sqlx::PgPool;
 use thiserror::Error;
 
@@ -25,16 +18,12 @@ pub(super) enum ReadinessError {
 }
 const INIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Per-storage handle retry gate matching the Factory provider-credentials
-/// route: failures are suppressed for 15 seconds; success is not cached.
 #[derive(Default)]
 pub(super) struct ReadinessGate {
     failed_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl ReadinessGate {
-    /// `Ok(false)` means readiness is still in the retry window. Keep the
-    /// subsequent list operation separate so real list failures still escape.
     pub(super) async fn ensure_ready_soft(
         &self,
         pool: &PgPool,
@@ -62,8 +51,6 @@ impl ReadinessGate {
     }
 }
 
-/// Ensure both shipped collections and migrate every legacy credential value.
-/// Failed calls are not cached; each later request retries initialization.
 pub(super) async fn ensure_ready(pool: &PgPool, key: &SecretKey) -> Result<(), ReadinessError> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('factory:model-credentials:schema'))")
@@ -75,9 +62,6 @@ pub(super) async fn ensure_ready(pool: &PgPool, key: &SecretKey) -> Result<(), R
     Ok(())
 }
 
-/// Read catalog grants only after the caller's readiness policy has run.
-/// Storage/decryption failures here are actual list failures, not readiness
-/// failures that can safely be converted to an empty result.
 pub(super) async fn list_initialized(
     pool: &PgPool,
     org: &str,

@@ -1,33 +1,4 @@
 #!/usr/bin/env bash
-# Source-language gate for the standalone Rust / Dioxus / Bash migration.
-#
-# Usage: check-source-languages.sh [REPO_ROOT]
-#
-# Lists paths with `git ls-files -z --cached --others --exclude-standard` under
-# REPO_ROOT (default: the repository holding this script). Ignored untracked
-# outputs are not listed. Tracked files are always scanned, even in directories
-# normally used for build output or unpacked dependencies.
-#
-# Output (stdout): one line per offending path, `<reason>\t<shell-quoted path>`,
-# sorted in the C locale, each path reported once. Counts go to stderr.
-# Exit: 0 clean, 1 offenders found, 2 usage or environment error.
-#
-# Reasons (first matching rule wins):
-#   disallowed-language:<lang>  a file-name extension component (x.ts, x.ts.bak,
-#                               .py) or a Ruby build name (Rakefile)
-#   non-bash-shebang:<interp>   #! interpreter other than bash/cargo/rust-script
-#   unparseable-shebang         #! line with no interpreter
-#   embedded-script             html/htm/svg text containing <script, javascript:
-#                               or an inline on<event>= attribute
-#   unknown-text:<ext|none>     text file outside the allow list (fails closed)
-#   unscanned-directory         directory entry or symlink to a directory
-#   dangling-symlink, external-symlink, not-regular-file, unreadable
-#
-# Allowed text: Rust (.rs), Bash (.sh/.bash or a bash shebang), declarative
-# configuration and data (toml, lock, json, yaml, csv, ini, xml, unit files,
-# env, dotfile ignore lists), Markdown and CSS. Non-text files (images, fonts,
-# wasm, archives) are skipped unless their name is a disallowed language.
-# Empty and whitespace-only files are skipped.
 
 set -euo pipefail
 export LC_ALL=C
@@ -75,11 +46,8 @@ scanned=0
 skipped_nontext=0
 
 
-# $1: lowercase base name. Prints the disallowed language and returns 0, else returns 1.
 name_language() {
   local name=$1 rest part stem
-  # Dot-led names (.py, .env.ts): every component is an extension candidate, the
-  # leading dot is not a separator. Other names: only components after the stem.
   rest=${name#.}
   stem=${rest%%.*}
   case $stem in
@@ -143,7 +111,6 @@ scan_one() {
   fi
 
 
-  # Tracked in the index but absent from the worktree: nothing on disk to scan.
   if [[ ! -e $rel && ! -L $rel ]]; then
     return 0
   fi
@@ -179,7 +146,6 @@ scan_one() {
     return 0
   fi
 
-  # Shebang first, so an entrypoint is judged even when it holds NUL bytes.
   IFS= read -r -n 512 first <"$rel" 2>/dev/null || true
   first=${first#$'\xef\xbb\xbf'}
   first=${first%$'\r'}
@@ -238,7 +204,6 @@ scan_one() {
   else
     ext=none
   fi
-  # rust-anything records HTTP response bodies as <case>.body beside the case toml; the tool fixes the name.
   if [[ $ext == body && $rel == rust/app-cases/http/* ]]; then
     return 0
   fi
@@ -257,7 +222,6 @@ scan_one() {
   return 0
 }
 
-# fd 3 keeps the NUL-separated list separate from any stdin the checks use.
 while IFS= read -r -d '' -u 3 rel; do
   scan_one "$rel"
 done 3<"$list"

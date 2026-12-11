@@ -1,20 +1,3 @@
-//! Storage read behind the Factory Overview metrics (`GET .../metrics`).
-//!
-//! Port of the vendor data path: `workItems.ensureReady()` and `listShared()` (cards.js `#join`,
-//! base.js `#listWithOps`, `toWorkItem`), `boards.load()`, and `boardPhaseOutcomes`
-//! (boards/semantics.js). The arithmetic lives in `factory_metrics`; the route owns the window
-//! and the HTTP shape.
-//!
-//! The native slice uses previously seeded Factory Work boards whose migrations
-//! have completed. Stored/custom boards and rows requiring legacy migration
-//! or more permissive JavaScript timestamp parsing go through the original.
-//!
-//! Fidelity notes:
-//! - Stage history and stages are parsed only for cards with a factory run, as the vendor filters
-//!   before it reads them. Work-item and source linkage is checked for every row, as the vendor's
-//!   join does.
-//! - Timestamps are epoch milliseconds, floored (JS `Date` precision).
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +13,6 @@ use super::factory_metrics::{
 
 const WORK_BOARD_KEY: &str = "work";
 
-/// Factory's code phase kinds (boards/work.js), with optional legacy Triage.
 const WORK_PHASES: &[(&str, &str)] = &[
     ("intake", "resting"),
     ("planning", "working"),
@@ -105,7 +87,6 @@ struct SourceRow {
 struct StoredCard {
     created_at_ms: i64,
     has_factory_run: bool,
-    /// `(integration_id, source_type)` of the origin source; `None` renders as "manual".
     source: Option<(String, String)>,
     stages: Vec<String>,
     stage_history: Vec<HistoryEntry>,
@@ -116,20 +97,15 @@ fn work_outcome(stage: &str) -> PhaseOutcome {
         "intake" => PhaseOutcome::Queued,
         "done" => PhaseOutcome::Completed,
         "canceled" => PhaseOutcome::Canceled,
-        // Includes undeclared phases and legacy Triage.
         _ => PhaseOutcome::Pipeline,
     }
 }
 
-/// Everything the Overview metrics read, owned. Build with `load_overview_inputs`, then call
-/// `overview_metrics` once per window.
 #[derive(Debug)]
 pub(super) struct OverviewInputs {
     cards: Vec<StoredCard>,
 }
 
-/// Reads the project's cards, sources, and boards in the same scope as the vendor's
-/// `listShared` and `boards.load`, after the split-migration guard.
 pub(super) async fn load_overview_inputs(
     pool: &PgPool,
     org_id: &str,
@@ -147,7 +123,6 @@ pub(super) async fn load_overview_inputs(
     for row in &rows {
         let id: String = row.try_get("id")?;
         if !row.try_get::<bool, _>("has_work")? {
-            // The vendor drops a board row whose work item is gone when it was tombstoned.
             if row.try_get::<bool, _>("tombstoned")? {
                 continue;
             }
@@ -188,7 +163,6 @@ pub(super) async fn load_overview_inputs(
 }
 
 impl OverviewInputs {
-    /// `computeFactoryMetrics` over the loaded Factory Work cards.
     pub(super) fn overview_metrics(
         &self,
         window: Window,
@@ -241,9 +215,6 @@ const FINISHED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_split
      WHERE id = 'work_item_split' AND legacy_id = $1 \
      AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)";
 
-/// The original's `init` decides pending once for the whole legacy table (base.js:905-955): no
-/// legacy rows, or a marker that names the newest legacy row, means done. Project scope does not
-/// apply, so the arguments are kept only for the callers' signature.
 pub(super) async fn legacy_split_pending(
     connection: &mut PgConnection,
 ) -> Result<bool, sqlx::Error> {
@@ -273,9 +244,6 @@ pub(super) async fn legacy_split_pending(
     Ok(!finished)
 }
 
-/// The split window memo, owned by the storage instance. Set once at boot from
-/// `legacy_split_pending`, the original's init rule, and cleared when the boot backfill finishes.
-/// Copy-on-lookup helpers read it; nothing re-queries per request.
 #[derive(Clone, Default)]
 pub(crate) struct SplitWindow(Arc<AtomicBool>);
 
@@ -305,7 +273,6 @@ const SOURCES_SQL: &str = "SELECT s.work_item_id, s.integration_id, s.source_typ
          WHERE b.org_id = $1 AND b.factory_project_id = $2) \
      ORDER BY s.created_at, s.id";
 
-/// Sources per work item in `created_at, id` order, as the vendor's join reads them.
 async fn load_sources(
     pool: &PgPool,
     org_id: &str,
@@ -331,7 +298,6 @@ async fn load_sources(
     Ok(by_item)
 }
 
-/// The origin source (`role` not `attached`), else the first source: `joinCard`'s choice.
 fn primary_source(sources: &[SourceRow]) -> Option<&SourceRow> {
     sources
         .iter()
@@ -339,9 +305,6 @@ fn primary_source(sources: &[SourceRow]) -> Option<&SourceRow> {
         .or_else(|| sources.first())
 }
 
-// Do not bypass seeding, board migrations, custom board compilation, or editing.
-// An unedited built-in board is written by Factory itself. Some old installs
-// have an extra Triage phase; its meaning is Pipeline in either definition.
 const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
     FROM factory_board_phases p \
     JOIN factory_boards b USING (org_id, factory_project_id, board_key) \
@@ -358,7 +321,6 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
           WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work') \
     ORDER BY p.position";
 
-/// The guard of every Work-board read that needs the board migrations applied.
 pub(super) async fn require_seeded_work<'c>(
     executor: impl Executor<'c, Database = Postgres>,
     org_id: &str,
@@ -367,11 +329,6 @@ pub(super) async fn require_seeded_work<'c>(
     work_phases_ready(executor, org_id, project_id, true).await
 }
 
-/// The guard of the activity read, which needs only the stored Work board's completed phase.
-/// A project whose first card has non-array `stages` never finishes its board migrations: the
-/// migration transaction throws reading that card (`occupiedPhasesOf`, project-boards.js:72-84),
-/// and the seed's catch leaves the marker unset (project-boards.js:318-322). The stored Work
-/// board still answers, and no board migration moves its terminal phase (work-migrations.js).
 pub(super) async fn require_stored_work<'c>(
     executor: impl Executor<'c, Database = Postgres>,
     org_id: &str,
@@ -409,7 +366,6 @@ async fn work_phases_ready<'c>(
     }
 }
 
-/// Epoch milliseconds, floored, for an RFC 3339 timestamp.
 fn parse_ms(id: &str, field: &'static str, text: &str) -> Result<i64, MetricsStorageError> {
     DateTime::parse_from_rfc3339(text)
         .ok()
@@ -421,7 +377,6 @@ fn parse_ms(id: &str, field: &'static str, text: &str) -> Result<i64, MetricsSto
         })
 }
 
-/// `Object.keys(sessions).length > 0`.
 fn has_factory_run(id: &str, sessions: &Value) -> Result<bool, MetricsStorageError> {
     match sessions {
         Value::Object(map) => Ok(!map.is_empty()),

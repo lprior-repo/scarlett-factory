@@ -1,9 +1,3 @@
-//! In-process broker with the same delivery rules as the original's
-//! `EventEmitterPubSub`: publish hands each event to every live subscriber of
-//! the topic in publish order, nothing is kept for later subscribers, and an
-//! unsubscribed receiver is removed. `set_unavailable` makes publishes fail,
-//! so the fire-and-forget failure paths can be exercised.
-
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -18,7 +12,6 @@ struct State {
     subscribers: HashMap<String, Vec<(u64, Sender<Event>)>>,
 }
 
-/// Clones share one bus.
 #[derive(Clone, Default)]
 pub struct MemoryBroker {
     state: Arc<Mutex<State>>,
@@ -33,12 +26,10 @@ impl MemoryBroker {
         Self::default()
     }
 
-    /// While `Some`, every publish fails with `BrokerError::Unavailable(reason)`.
     pub fn set_publish_failure(&self, reason: Option<&str>) {
         lock(&self.state).publish_failure = reason.map(str::to_owned);
     }
 
-    /// Live subscribers on a topic.
     pub fn subscriber_count(&self, topic: &str) -> usize {
         lock(&self.state).subscribers.get(topic).map_or(0, Vec::len)
     }
@@ -52,8 +43,6 @@ impl Broker for MemoryBroker {
         }
         if let Some(subscribers) = state.subscribers.get(topic) {
             for (_, sender) in subscribers {
-                // A receiver that is gone is an unsubscribe in progress; its
-                // drop removes it, so the send error is not a delivery failure.
                 let _ = sender.send(event.clone());
             }
         }

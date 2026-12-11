@@ -11,21 +11,18 @@ function makeAsyncIter(log) {
     }; } };
 }
 
-/* normal completion must NOT call return() */
 {
     const log = { returned: 0 };
     for await (const x of makeAsyncIter(log)) {}
     assert(log.returned, 0);
 }
 
-/* break is an abrupt completion and must call return() */
 {
     const log = { returned: 0 };
     for await (const x of makeAsyncIter(log)) break;
     assert(log.returned, 1);
 }
 
-/* throw is an abrupt completion and must call return() */
 {
     const log = { returned: 0 };
     try {
@@ -34,7 +31,6 @@ function makeAsyncIter(log) {
     assert(log.returned, 1);
 }
 
-/* leaving the loop via break must await the result of return() */
 {
     const order = [];
     const it = { [Symbol.asyncIterator]() { let i = 0; return {

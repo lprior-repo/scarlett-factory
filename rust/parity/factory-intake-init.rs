@@ -1,20 +1,3 @@
-//! Native port of `IntakeStorage.init()` (`@mastra/factory` storage/domains/intake/base.js),
-//! the work the original's `intake.ensureReady()` does before an intake read.
-//!
-//! Order, as the original runs it:
-//! 1. `ensureCollections` for `intake_org_settings`, `intake_source_subscriptions`, and
-//!    `intake_data_migrations` (`PgFactoryStorage` DDL, `@mastra/pg` `#ensureCollection`).
-//! 2. For each legacy table that exists (`ensureLegacyCollections`), the same DDL over the
-//!    legacy schema. A database without the table never gets it.
-//! 3. Fold legacy `intake_settings` into `intake_org_settings` for each org without a row
-//!    (`mergeIntakeSelections`).
-//! 4. Copy legacy `intake_source_bindings` into `intake_source_subscriptions` once, in a
-//!    serializable transaction that also writes the marker row.
-//!
-//! The original caches a successful `ensureReady` per FactoryStorage instance, so this does too,
-//! keyed by database: each database initializes once per process. A failure is returned to the
-//! caller and not cached, so the next request runs the work again.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,7 +8,6 @@ use sqlx::postgres::PgConnectOptions;
 use tokio::sync::OnceCell;
 
 const COPY_LEGACY_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
-/// `@mastra/pg` retries a serializable transaction that fails with 40001 up to this many attempts.
 const SERIALIZABLE_ATTEMPTS: u32 = 3;
 
 #[derive(Clone, Copy)]
@@ -209,18 +191,12 @@ WHERE NOT EXISTS ( \
   WHERE s.org_id = b.org_id AND s.integration_id = b.integration_id \
     AND s.source_id = b.source_id AND s.factory_project_id = b.factory_project_id)";
 
-/// `ensureReady` results, one cell per database. The original caches per FactoryStorage instance,
-/// so a process that talks to two databases initializes each of them.
 static READY: Mutex<BTreeMap<String, Arc<OnceCell<()>>>> = Mutex::new(BTreeMap::new());
 
-/// Run the intake domain's `init()` once per database per process. Callers run this before any
-/// intake read that the original would have preceded with `intake.ensureReady()`.
 pub(super) async fn ensure_intake_ready(pool: &PgPool) -> Result<(), sqlx::Error> {
     initialize_once(&READY, database_key(&pool.connect_options()), || init(pool)).await
 }
 
-/// Run `run` for `key` unless it already succeeded for that key. Concurrent callers for one key
-/// wait on the same cell, and a failure leaves the cell empty for the next caller.
 async fn initialize_once<F, Fut>(
     registry: &Mutex<BTreeMap<String, Arc<OnceCell<()>>>>,
     key: String,
@@ -238,8 +214,6 @@ where
     Ok(())
 }
 
-/// Identifies the endpoint a pool connects to: role, host, port, Unix socket path, and database.
-/// Endpoints that differ in any of these are separate databases for readiness.
 fn database_key(options: &PgConnectOptions) -> String {
     let socket = options.get_socket().map(|path| path.display().to_string());
     format!(
@@ -284,7 +258,6 @@ async fn ensure_legacy_collection(
     Ok(exists)
 }
 
-/// `PgFactoryStorage.#ensureCollection`: additive and idempotent, so it is safe on every boot.
 async fn ensure_collection(pool: &PgPool, collection: &Collection) -> Result<(), sqlx::Error> {
     let table = collection.name;
     let defs: Vec<String> = collection.columns.iter().map(Column::ddl).collect();
@@ -332,7 +305,6 @@ async fn ensure_collection(pool: &PgPool, collection: &Collection) -> Result<(),
     Ok(())
 }
 
-/// Columns that are NOT NULL and not part of the primary key, as `@mastra/pg` finds them.
 const REQUIRED_COLUMNS_SQL: &str = "\
 SELECT c.column_name FROM information_schema.columns c \
 WHERE c.table_schema = current_schema() AND c.table_name = $1 AND c.is_nullable = 'NO' \
@@ -377,8 +349,6 @@ async fn execute(pool: &PgPool, sql: &str) -> Result<(), sqlx::Error> {
     sqlx::query(sql).execute(pool).await.map(|_| ())
 }
 
-/// `mergeIntakeSelections`: an integration is enabled if any member enabled it, and its source
-/// ids are the ordered union of every enabled member's sources, or null when there are none.
 fn merge_selections(configs: &[Value]) -> Result<Map<String, Value>, sqlx::Error> {
     let mut merged: BTreeMap<&str, (bool, Vec<&str>)> = BTreeMap::new();
     for config in configs {
@@ -453,14 +423,10 @@ async fn fold_legacy_selections(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// `#copyLegacyBindings`: a unique violation is swallowed, as the original does. The transaction
-/// rolls back, so the marker stays unwritten and the next start retries.
 async fn copy_legacy_bindings(pool: &PgPool) -> Result<(), sqlx::Error> {
     run_serializable(|| copy_legacy_bindings_once(pool)).await
 }
 
-/// Retry `run` while it fails with a serialization conflict (`SERIALIZABLE_ATTEMPTS` in all), and
-/// treat a unique violation as done: the transaction rolled back, and the next start retries.
 pub(super) async fn run_serializable<F, Fut>(run: F) -> Result<(), sqlx::Error>
 where
     F: Fn() -> Fut,
@@ -478,8 +444,6 @@ where
     }
 }
 
-/// `enabled` of one integration's selection. The original reads it as a truthy value; both shapes
-/// Factory writes are booleans.
 pub(super) fn selection_enabled(selection: &Value) -> Result<bool, sqlx::Error> {
     selection
         .get("enabled")
@@ -514,7 +478,6 @@ fn has_sqlstate(error: &sqlx::Error, expected: &str) -> bool {
         .is_some_and(|code| code == expected)
 }
 
-/// `^[A-Za-z_][A-Za-z0-9_]*$`, the identifier rule `@mastra/pg` applies to names it reads back.
 fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars

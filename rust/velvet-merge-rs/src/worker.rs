@@ -12,7 +12,6 @@ use crate::process::{self, Failed};
 
 const FACTORY_DEFAULT: &str = "http://127.0.0.1:4111";
 const REPOSITORY: &str = "lprior-repo/velvet-ballistics";
-// The active and retired boards, in the order the TypeScript worker visits them.
 const PROJECTS: [&str; 2] = [
     "25f2524e-439f-4a78-b524-c13801228534",
     "21db83eb-7ae8-4284-a973-e454bb48c0ef",
@@ -204,7 +203,6 @@ impl Worker {
             let reason = format!("fails `moon ci` merged onto main:\n{}", error.report_tail());
             return Ok(MergeOutcome::GateFailed { reason, main });
         }
-        // No force: a concurrent main advance must reject this push.
         self.git(&self.workspace, &["push", "origin", "HEAD:refs/heads/main"])
             .await?;
         Ok(MergeOutcome::Merged)

@@ -1,6 +1,3 @@
-// Generates src/observe/prompt_consts.rs: the observer prompt's static template literals, evaluated
-// by JS from the shipped @mastra/memory dist (so escapes like \u{1F534} resolve exactly as in JS).
-//   node rust/mastra-om/tests/fixtures/gen-observer-prompt-consts.mjs <dist src-CHDmfrJu.js> <out.rs>
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 

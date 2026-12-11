@@ -3,16 +3,12 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_channels_config.jsonl`, captured from
-//! `createSlackChannelsConfig` in the original JS (adapter option defaults).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::channels_config::resolve_slack_options;
 use serde_json::Value;
 
 const FIXTURES: &str = include_str!("fixtures/slack_channels_config.jsonl");
 
-/// Stand-ins for the run error card; the replay only tells them apart.
 const DEFAULT_CARD: &str = "default-card";
 const CUSTOM_CARD: &str = "custom-card";
 

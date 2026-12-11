@@ -1,14 +1,3 @@
-//! The Linear intake integration reachable without host persistence: `listSources`,
-//! `listItems` and `resolveIntakeDispatch`, which load the org's connection, fetch a
-//! fresh access token (single-flight, [`crate::refresh`]), and then run GraphQL. Port
-//! of `LinearIntegration.intake` in `integrations/linear/integration.js`.
-//!
-//! Each function is the JS method minus the host: the connection row comes from the
-//! [`ConnectionStoreAsync`] port (the JS `storage.connections`), the token from the
-//! [`RefreshCoordinator`] (the JS `getFreshAccessToken`), and GraphQL from the
-//! [`LinearHttp`] seam through a [`Client`]. With no connection the JS returns `[]`,
-//! an empty page, or `null` before any further request; the ports mirror that.
-
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -19,8 +8,6 @@ use crate::intake::{list_items, list_sources};
 use crate::refresh::{ConnectionStoreAsync, Fut, RefreshCoordinator};
 use crate::transport::LinearHttp;
 
-/// `intake.listSources`: the Settings source picker — every project, then every team
-/// as `linear-team:<id>`. With no connection the JS returns `[]` before any request.
 pub fn list_sources_integration(
     coordinator: Rc<RefreshCoordinator>,
     store: Rc<dyn ConnectionStoreAsync>,
@@ -43,8 +30,6 @@ pub fn list_sources_integration(
     })
 }
 
-/// `intake.listItems`: one page of routed intake items for `source_ids`. An empty
-/// source set, or no connection, returns an empty page before any request.
 pub fn list_items_integration(
     coordinator: Rc<RefreshCoordinator>,
     store: Rc<dyn ConnectionStoreAsync>,
@@ -79,9 +64,6 @@ pub fn list_items_integration(
     })
 }
 
-/// `#resolveIntakeDispatch`: the background-dispatch context — the org's OAuth
-/// connection with a fresh token, plus the issue id. A non-issue source, or no
-/// connection, resolves to `null`.
 pub fn resolve_intake_dispatch_integration(
     coordinator: Rc<RefreshCoordinator>,
     store: Rc<dyn ConnectionStoreAsync>,
@@ -107,7 +89,6 @@ pub fn resolve_intake_dispatch_integration(
     })
 }
 
-/// The JS `{ items: [], nextCursor: null }` early return.
 fn empty_page() -> Value {
     json!({ "items": [], "nextCursor": null })
 }

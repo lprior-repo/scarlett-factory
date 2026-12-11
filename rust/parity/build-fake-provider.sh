@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Builds the Rust fake provider and prints its release binary path on stdout.
-# Honors FAKE_PROVIDER_SERVER as an explicit prebuilt override.
 set -euo pipefail
 
 if [[ -n ${FAKE_PROVIDER_SERVER:-} ]]; then

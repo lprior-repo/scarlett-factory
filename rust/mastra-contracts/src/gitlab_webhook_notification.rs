@@ -1,14 +1,8 @@
-//! Pure projection of GitLab merge-request webhook deliveries into notifications.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`,
-//! `classifyGitLabWebhook` (38–122) and `notificationTargetUrl` (123–127).
-
 use serde_json::{Map, Value, json};
 
 use crate::gitlab_subscription_key::merge_request_url;
 use crate::gitlab_webhook_host::gitlab_webhook_host;
 
-/// Classifies synthetic parsed GitLab event data, returning `None` for unsupported events/actions.
 pub fn classify_gitlab_webhook(parsed: &Value) -> Option<Value> {
     let event = parsed.get("event")?.as_str()?;
     let payload = parsed.get("payload")?.as_object()?;
@@ -126,7 +120,6 @@ pub fn classify_gitlab_webhook(parsed: &Value) -> Option<Value> {
     }))
 }
 
-/// Returns the comment URL when present, otherwise the canonical merge-request URL.
 pub fn notification_target_url(notification: &Value) -> Option<String> {
     let attributes = notification
         .get("payload")?

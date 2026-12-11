@@ -1,14 +1,3 @@
-//! Native, root-confined filesystem reads for Factory's local filesystem routes.
-//!
-//! Session-backed workspace operations remain delegated to the shipped Factory
-//! implementation, which authorizes sessions through its store and reads the
-//! live sandbox controller. It shells out to Git for NUL-delimited status and
-//! name/status and numstat queries, uses `merge-base` against `origin/<base>`
-//! (falling back to `HEAD`), and uses a throwaway index/object directory for
-//! untracked patches; the native HTTP process has no session sandbox executor.
-//! The shared request gate reproduces loopback auth and CORS; controller/session
-//! operations remain delegated to the shipped implementation.
-
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -458,9 +447,6 @@ fn is_session_id(value: &str) -> bool {
 }
 
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
-    // The filesystem routes authenticate through LocalFactoryAuth; match its
-    // loopback Host + Origin check, rather than falling through to a 501
-    // (local-auth.js:19-27,37-47).
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -481,9 +467,6 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                 | "/web/workspace/files"
         )
     {
-        // These routes inspect the authorized session sandbox; the native
-        // server has no sandbox executor (fs.js:275-312, 332-374, 498-547,
-        // 677-746, 968-1090).
         return original::proxy(State(original_state), request).await;
     }
     let root = match resolve_fs_root() {
@@ -588,8 +571,6 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                     &request,
                 );
             };
-            // The shipped route returns this empty projection for non-session
-            // workspaces (fs.js:1185-1199).
             Ok(json!({"workspacePath":workspace, "available":false, "changes":[]}))
         }
         "/web/workspace/changes/patches" => {
@@ -611,7 +592,6 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                     &request,
                 );
             }
-            // The non-session fallback adds empty patch maps (fs.js:1201-1216).
             Ok(json!({
                 "workspacePath":workspace,
                 "available":false,
@@ -629,7 +609,6 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                     &request,
                 );
             };
-            // Without a resolved session, neither route can inspect a sandbox (fs.js:1219-1249).
             return response_error(
                 StatusCode::FORBIDDEN,
                 "Session workspace is not available",

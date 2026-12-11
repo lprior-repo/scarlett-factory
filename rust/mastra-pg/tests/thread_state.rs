@@ -1,7 +1,3 @@
-//! Thread-state store against PostgreSQL. Run with
-//! `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
-//! The variable must be set: the test is `#[ignore]`d and fails loudly without it. Each run uses its own schema.
-
 use std::error::Error;
 
 use mastra_pg::thread_state::{ThreadStateStore, initialize_thread_state_in};

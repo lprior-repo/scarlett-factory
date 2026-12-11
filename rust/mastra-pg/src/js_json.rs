@@ -1,11 +1,7 @@
-//! `JSON.parse` for stored content: like serde_json, but `\uXXXX` escapes are kept as raw
-//! code units so lone surrogates (which JS produces from astral characters) parse.
-
 use indexmap::IndexMap;
 
 use crate::js_value::{JsStr, JsValue};
 
-/// Parses a whole JSON document; `None` where `JSON.parse` would throw.
 pub fn parse_js(text: &str) -> Option<JsValue> {
     let mut parser = Parser { src: text, pos: 0 };
     parser.skip_ws();
@@ -76,7 +72,6 @@ impl Parser<'_> {
         Some(JsValue::Number(number))
     }
 
-    /// One or more decimal digits; a leading zero must stand alone, as in JSON.
     fn digits(&mut self) -> Option<()> {
         let start = self.pos;
         if self.peek() == Some(b'0') {

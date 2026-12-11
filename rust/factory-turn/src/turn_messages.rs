@@ -1,14 +1,9 @@
-//! The turn's assistant and tool messages. One list feeds both the next
-//! provider request (wire form) and the outcome (Mastra response form).
-
 use serde_json::{Value, json};
 
-/// What a tool produced: its JSON value, or the error text the model sees.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToolOutput {
     Json(Value),
     ErrorText(String),
-    /// The call was refused before it ran; the reason is what the model sees.
     Denied(String),
 }
 
@@ -41,7 +36,6 @@ pub struct Message {
 }
 
 impl Message {
-    /// The tool-call id that identifies this message: its first call or result.
     fn key(&self) -> Option<&str> {
         self.parts.iter().find_map(|part| match part {
             Part::ToolCall { id, .. } | Part::ToolResult { id, .. } => Some(id.as_str()),
@@ -50,10 +44,6 @@ impl Message {
     }
 }
 
-/// Appends a message, or replaces the message of the same role already holding
-/// the same tool-call id. The original's message list does this: a stub that
-/// reuses one tool-call id on every step leaves one assistant/tool pair, not
-/// one pair per step (see `MAP.md`, step-limit replay).
 pub fn upsert(messages: &mut Vec<Message>, message: Message) {
     let existing = message.key().and_then(|key| {
         messages
@@ -66,7 +56,6 @@ pub fn upsert(messages: &mut Vec<Message>, message: Message) {
     }
 }
 
-/// The message in the outcome's response form.
 pub fn to_outcome(message: &Message) -> Value {
     let role = match message.role {
         Role::Assistant => "assistant",

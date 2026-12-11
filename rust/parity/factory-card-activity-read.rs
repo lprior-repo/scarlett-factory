@@ -1,5 +1,3 @@
-//! Read-only Factory card activity over a shared board snapshot.
-
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use serde_json::{Value, json};
 
@@ -22,8 +20,6 @@ pub(super) fn since(input: Option<&str>) -> Option<i64> {
         .map(|time| time.timestamp_millis())
 }
 
-/// The `findLast` of `card.stageHistory` for an entry whose `stage` is `done`, from the end, as
-/// `doneAt` reads it (routes/work-item-activity.js:5-8). A null entry throws on its `stage` read.
 fn done_entry(history: Option<&Value>) -> Result<Option<&Value>, JsFault> {
     let entries = match history {
         None => return Err(JsFault::UndefinedProperty("findLast")),
@@ -39,11 +35,6 @@ fn done_entry(history: Option<&Value>) -> Result<Option<&Value>, JsFault> {
     Ok(None)
 }
 
-/// Use only after the storage guard proves the built-in Work definition, whose completed stage
-/// is `done`. A card on a missing board has no completed phase. Sessions are irrelevant.
-/// `Ok(None)` is a shape the native body does not model, so the Node route answers it. `work_done`
-/// is whether the stored Work board has its completed phase; an absent Work board (a failed seed)
-/// gives its cards no completed phase (`boardFlow(undefined)`, semantics.js:37-38).
 pub(super) fn body<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     since: i64,
@@ -80,8 +71,6 @@ pub(super) fn body<'a>(
         let Some(done) = done_entry(card.get("stageHistory"))? else {
             continue;
         };
-        // `Date.parse(doneAt)` (routes/work-item-activity.js:19-20): null and booleans give NaN, so the
-        // entry never passes the cursor. Strings are parsed in the forms `js_date_parse` models.
         let date = match done.get("enteredAt") {
             None | Some(Value::Null | Value::Bool(_)) => continue,
             Some(Value::String(date)) => date.as_str(),
@@ -99,9 +88,6 @@ pub(super) fn body<'a>(
     ))
 }
 
-/// `Date.parse` for the string forms modelled here: an offset date-time, a date-only (UTC), a
-/// date-time without offset (local time, as V8 reads it), and RFC 2822. Any other string is `None`
-/// so the original answers it.
 fn js_date_parse(raw: &str) -> Option<i64> {
     if let Ok(at) = DateTime::parse_from_rfc3339(raw) {
         return Some(at.timestamp_millis());

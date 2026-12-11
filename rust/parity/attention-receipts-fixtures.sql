@@ -1,5 +1,3 @@
--- After project-storage-fixtures.sql and after the original has created its storage tables,
--- in the disposable Factory recording database. Rows are keyed by the parity-attention prefix.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DELETE FROM factory_attention_receipts
@@ -34,11 +32,6 @@ VALUES
      NULL, NULL, '2026-01-01T00:00:00Z',
      '2026-01-05T00:00:00Z', '2026-01-05T00:00:00Z', '2026-01-05T01:00:00Z');
 
--- Receipts. The unique key is (org, project, user, kind, source, occurrence). Seeded rows:
---   c7...01 local user, own read row on d1 occurrence 1 (read_at fixed, not archived)
---   c7...02 other user, same source and occurrence, archived (must never change)
---   c7...03 other org, same user, same source and occurrence, archived (must never change)
---   c7...04 local user, archived proposed row on d2 occurrence 0 with a fixed archive stamp
 INSERT INTO factory_attention_receipts (
     id, org_id, factory_project_id, user_id, kind, source_id, occurrence,
     state, read_at, archived_at, created_at, updated_at

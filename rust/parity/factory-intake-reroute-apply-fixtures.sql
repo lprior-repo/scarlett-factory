@@ -1,10 +1,8 @@
--- Load after the reroute preview fixture, in the disposable database only.
 BEGIN;
 UPDATE factory_intake_routes SET id = ('e3130000-0000-4000-8000-' ||
     right(factory_project_id,1) || lpad(position::text,11,'0'))::uuid
 WHERE factory_project_id LIKE 'e3100000-%';
 
--- A new arrival would be filed at a later phase. Reroute goes to the initial phase instead.
 INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name,
     kind, next_phases, auto_start)
 VALUES ('e3130001-0000-4000-8000-000000000001', 'local', 'e3100000-0000-4000-8000-000000000001',

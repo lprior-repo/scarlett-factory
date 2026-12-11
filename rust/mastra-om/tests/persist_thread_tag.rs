@@ -1,7 +1,3 @@
-//! Replays the observe-side thread tagging of `ObservationStrategy` against
-//! `fixtures/persist-thread-tag-dist-vectors.json`. Each `output` is produced by the dist's own
-//! methods (see `dump-persist-thread-tag-vectors.mjs`), never typed by hand.
-
 use mastra_memory::om::observation_groups::{ObservationGroup, wrap_observation_group};
 use mastra_om::observe::thread_tag::{
     ObservationScope, create_observation_group, obscure_thread_id, strip_thread_tags,

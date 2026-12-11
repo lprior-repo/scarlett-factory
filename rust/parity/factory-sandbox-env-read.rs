@@ -1,14 +1,3 @@
-//! Read-only projection of Factory's sandbox environment variable names.
-//!
-//! Mirrors `SandboxEnvRoutes` (routes/sandbox-envs.js) for
-//! GET `/web/factory/projects/:id/sandbox-envs`, `SandboxEnvHandlers.list`
-//! (environment/handlers.js), and `SandboxEnvsStorage.list`
-//! (storage/domains/sandbox-envs/base.js). Only public metadata columns are selected:
-//! the encrypted `value` column is never queried or serialized.
-//!
-//! The caller sets `Cache-Control: no-store` on every response from this route, including
-//! the 404, and passes `writable` as `!secretsUnencrypted` from the factory wiring.
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -24,14 +13,10 @@ pub(super) struct SandboxEnv {
 }
 
 pub(super) enum Read {
-    /// Malformed id, or no project with this id in the organization. Same body for both,
-    /// so cross-organization probes learn nothing new.
     NotFound,
     Native(Value),
 }
 
-// The project must belong to the caller's organization. The id is bound as received:
-// the env rows are keyed by the raw path parameter, exactly as SandboxEnvRoutes passes it on.
 const PROJECT_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects \
     WHERE org_id = $1 AND id = $2::uuid)";
 
@@ -80,7 +65,6 @@ pub(super) fn env_dto(env: SandboxEnv) -> Value {
     })
 }
 
-/// `Date.prototype.toISOString()`: UTC with exactly three fractional digits.
 fn iso_millis(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Millis, true)
 }

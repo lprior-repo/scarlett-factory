@@ -1,12 +1,9 @@
-//! Notification classification (`classifyGithubWebhook`): which deliveries wake a session, and how urgently.
-
 use serde_json::{Map, Value};
 
 use crate::js::js_number_string;
 use crate::metadata::{Metadata, get_object, get_string, normalize};
 use crate::request::ParsedWebhook;
 
-/// Notification priority, matching the original string values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
     Urgent,
@@ -26,7 +23,6 @@ impl Priority {
     }
 }
 
-/// The pull request a notification targets, with the required identifiers present.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub repository: String,
@@ -35,7 +31,6 @@ pub struct Target {
     pub pull_request_number: f64,
 }
 
-/// A classified delivery, borrowing the parsed payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notification<'a> {
     pub action: String,
@@ -61,7 +56,6 @@ fn notification_summary(metadata: &Metadata, target: &Target, label: &str) -> St
     )
 }
 
-/// Classifies a delivery into a notification, or `None` when no rule covers it.
 pub fn classify(parsed: &ParsedWebhook) -> Option<Notification<'_>> {
     let payload = &parsed.payload;
     let metadata = normalize(&parsed.event, &parsed.delivery_id, payload);
@@ -180,7 +174,6 @@ pub fn classify(parsed: &ParsedWebhook) -> Option<Notification<'_>> {
     })
 }
 
-/// `Some(value)` when truthy in JavaScript: present and non-zero.
 fn nonzero(value: Option<f64>) -> Option<f64> {
     value.filter(|number| *number != 0.0)
 }

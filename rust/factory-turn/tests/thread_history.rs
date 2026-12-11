@@ -1,5 +1,3 @@
-//! Refusal paths for reading stored thread rows back as chat history.
-
 use factory_turn::thread_history::chat_history;
 use serde_json::{Value, json};
 

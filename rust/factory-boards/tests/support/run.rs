@@ -1,6 +1,3 @@
-//! Replays one captured scenario: builds the cache from the scenario's setup, feeds its steps
-//! verbatim and returns the journal the run produced.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,7 +18,6 @@ use super::ports::{Script, ScriptProjects, Skills, Storage, ops_json};
 const FLUSH_ROUNDS: usize = 40;
 const SETTLE_ROUNDS: usize = 400;
 
-/// What the fixture records about the code boards a scenario may register.
 pub struct Library {
     pub code_boards: Value,
     pub definitions: Value,
@@ -110,7 +106,6 @@ fn behaviour_of(value: &Value) -> Res<Behaviour> {
     })
 }
 
-/// The console the capture replaced: every line goes into the journal.
 struct JournalConsole {
     script: Rc<Script>,
 }
@@ -220,8 +215,6 @@ fn hooks_of(setup: &Value, script: &Rc<Script>, options: &mut ProjectBoardCacheO
     }
 }
 
-/// The scripted `[board, phases]` list as the driver builds it: a `Map` of boards to `Set`s of
-/// phases, so a repeated phase is kept once and a repeated board keeps its first position.
 fn occupied_of(value: &Value) -> Res<Option<OccupiedPhases>> {
     if value.is_null() {
         return Ok(None);
@@ -249,7 +242,6 @@ fn occupied_of(value: &Value) -> Res<Option<OccupiedPhases>> {
 
 type Done = Rc<RefCell<Option<Result<Value, String>>>>;
 
-/// The state one run threads through its steps.
 struct Run {
     lp: Rc<Loop>,
     script: Rc<Script>,
@@ -466,8 +458,6 @@ impl Run {
             .map_or(Value::Null, definition_json))
     }
 
-    /// Records the synchronous read, then keeps the cold load it started running as a background
-    /// task (the original's un-awaited `load(scope).catch()`).
     fn for_project(&self, scope: &Scope) {
         let read = self.cache.for_project(scope);
         let mut shown = self.ids.borrow_mut().registry(&read.registry);

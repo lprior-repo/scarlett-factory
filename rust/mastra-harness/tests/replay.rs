@@ -1,6 +1,3 @@
-//! Replays the recorded harness sessions through the native turn loop and compares the emitted
-//! events, stored rows and provider requests with the recorder fixture.
-
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
@@ -38,7 +35,6 @@ impl Env for FakeEnv {
     fn sleep_ms(&self, _ms: u64) {}
 }
 
-/// Serves the recorded exchanges in order and keeps the request bodies it received.
 struct FakeProvider {
     script: RefCell<VecDeque<Value>>,
     seen: RefCell<Vec<Value>>,
@@ -54,8 +50,6 @@ impl Provider for FakeProvider {
         if status == 200 {
             return ProviderResponse::Ok { body: text };
         }
-        // The recorder keeps only the headers the fake server set; the client also sees the
-        // framing and date headers that the wire adds.
         let mut headers: BTreeMap<String, String> = response["headers"]
             .as_object()
             .into_iter()
@@ -73,7 +67,6 @@ impl Provider for FakeProvider {
     }
 }
 
-/// Records each turn's `agent_end(suspended)` flag.
 struct Lifecycle {
     ends: Rc<RefCell<Vec<bool>>>,
 }
@@ -109,8 +102,6 @@ fn is_uuid(s: &str) -> bool {
         })
 }
 
-/// Maps a string onto the fixture's placeholders: uuids become `id-N` by first appearance,
-/// and the provider port is elided.
 fn normalize_string(s: &str, ids: &mut Vec<String>) -> String {
     if is_uuid(s) {
         let index = match ids.iter().position(|known| known == s) {

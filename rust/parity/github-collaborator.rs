@@ -1,7 +1,3 @@
-//! GitHub App collaborator lookup for author-gated webhooks: App JWT, installation token,
-//! and `GET /repos/{repo}/collaborators/{login}/permission`. Any failure resolves to `None`,
-//! which the sender gate treats as unauthorized, as the original's octokit path does.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,15 +20,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const JWT_CLOCK_SKEW_SECS: u64 = 60;
 const JWT_LIFETIME_SECS: u64 = 600;
 
-/// The original's collaborator cache lifetime and size bound.
 const COLLABORATOR_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const COLLABORATOR_CACHE_MAX_ENTRIES: usize = 1000;
-/// Octokit's installation-token cache lifetime: one minute inside GitHub's one-hour token.
 const INSTALLATION_TOKEN_CACHE_TTL: Duration = Duration::from_secs(59 * 60);
-/// The original's installation-token cache bound (`integration.js`), evicted least-recently-used.
 const INSTALLATION_TOKEN_CACHE_MAX_ENTRIES: usize = 1000;
 
-/// The GitHub App credentials the collaborator lookup signs with. Clones share one lookup cache.
 #[derive(Clone)]
 pub(crate) struct GithubAppAuth {
     app_id: String,
@@ -42,8 +34,6 @@ pub(crate) struct GithubAppAuth {
     lookups: Arc<CollaboratorLookups>,
 }
 
-/// Successful collaborator answers and the lookups still running, keyed by
-/// `installation:repository:login-lowercase`.
 #[derive(Default)]
 struct CollaboratorLookups {
     cache: Mutex<IndexMap<String, CachedPermission>>,
@@ -51,15 +41,12 @@ struct CollaboratorLookups {
     tokens: Mutex<TokenCache>,
 }
 
-/// Installation tokens by installation id: at most `INSTALLATION_TOKEN_CACHE_MAX_ENTRIES`,
-/// least-recently-used evicted first. Expired entries are dropped when a lookup finds them.
 #[derive(Default)]
 struct TokenCache {
     entries: IndexMap<String, CachedToken>,
 }
 
 impl TokenCache {
-    /// The token for `key` if still fresh at `now`; a hit becomes the most recently used.
     fn get(&mut self, key: &str, now: Instant) -> Option<String> {
         let entry = self.entries.shift_remove(key)?;
         if entry.expires_at <= now {
@@ -70,7 +57,6 @@ impl TokenCache {
         Some(token)
     }
 
-    /// Stores `key` as the most recently used entry, evicting the least recently used beyond the bound.
     fn insert(&mut self, key: String, token: CachedToken) {
         self.entries.shift_remove(&key);
         self.entries.insert(key, token);
@@ -126,9 +112,6 @@ impl GithubAppAuth {
         })
     }
 
-    /// The collaborator's permission level on `repository` (`owner/name`), or `None`. A
-    /// successful answer is cached for 30 minutes. Concurrent lookups for one key share a
-    /// single request, which runs to completion even if this caller stops waiting.
     pub(crate) async fn collaborator_permission(
         &self,
         installation_id: f64,
@@ -162,7 +145,6 @@ impl GithubAppAuth {
         pending.await
     }
 
-    /// Runs the lookup on its own task, so the cache is filled even when every waiter gives up.
     fn spawn_lookup(
         &self,
         key: &str,
@@ -197,8 +179,6 @@ impl GithubAppAuth {
         async move { task.await.ok().flatten() }.boxed().shared()
     }
 
-    /// One uncached lookup: the installation's token (shared by every login on it), then the
-    /// collaborator's permission. A 401 drops the cached token so the next lookup mints one.
     async fn fetch_permission(
         &self,
         installation_id: f64,
@@ -226,8 +206,6 @@ impl GithubAppAuth {
         Some(permission.permission)
     }
 
-    /// The installation's access token. Octokit's auth-app reuses a minted token until its
-    /// 59-minute cache TTL lapses (`cache.js`), and this also stops at GitHub's `expires_at`.
     pub(crate) async fn installation_access_token(&self, installation_id: f64) -> Option<String> {
         self.installation_token(installation_id).await
     }
@@ -265,7 +243,6 @@ impl GithubAppAuth {
         Some(issued.token)
     }
 
-    /// An RS256 App JWT: `iss` is the App ID, valid from a minute ago for ten minutes.
     fn app_jwt(&self) -> Option<String> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
@@ -297,13 +274,10 @@ impl GithubAppAuth {
     }
 }
 
-/// Locks `mutex`, recovering from poisoning: the cache only ever holds completed answers.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Sends `request` and parses a successful JSON body; any transport, status, or parse
-/// failure resolves to `None`.
 async fn send_json<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Option<T> {
     let body = request
         .send()
@@ -317,8 +291,6 @@ async fn send_json<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Opt
     serde_json::from_slice(&body).ok()
 }
 
-/// The DER body of a PEM private key. Keys stored in env files often keep literal `\n`
-/// escapes, which are restored to line breaks first.
 fn pem_der(pem: &str) -> Option<Vec<u8>> {
     let normalized = pem.replace("\\n", "\n");
     let body: String = normalized

@@ -1,6 +1,3 @@
-//! The few JavaScript value semantics the start coordinator leans on:
-//! truthiness, `undefined` (an absent key) versus `null`, and string coercion.
-
 use serde_json::{Map, Value};
 
 use super::hydration::ModelPick;
@@ -8,7 +5,6 @@ use super::ports::Failure;
 
 static NULL: Value = Value::Null;
 
-/// JavaScript truthiness of a JSON value.
 pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -19,28 +15,22 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-/// `value.key`, with an absent key reading as `null` (both are nullish).
 pub fn get<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&NULL)
 }
 
-/// `value.a.b.c` through optional chaining: any missing step reads as `null`.
 pub fn path<'a>(value: &'a Value, keys: &[&str]) -> &'a Value {
     keys.iter().fold(value, |at, key| get(at, key))
 }
 
-/// The key as an own property, cloned: `None` when the key is absent
-/// (`undefined`), `Some(Null)` when it is explicitly `null`.
 pub fn field(value: &Value, key: &str) -> Option<Value> {
     value.get(key).cloned()
 }
 
-/// `null` and an absent key are both nullish (`??` falls through them).
 pub fn nullish(value: &Value) -> bool {
     value.is_null()
 }
 
-/// An object literal: `None` entries are `undefined` and drop out, as they do in `JSON.stringify`.
 pub fn object(pairs: Vec<(&str, Option<Value>)>) -> Value {
     let mut map = Map::new();
     for (key, value) in pairs {
@@ -51,7 +41,6 @@ pub fn object(pairs: Vec<(&str, Option<Value>)>) -> Value {
     Value::Object(map)
 }
 
-/// JavaScript `String(value)` for the JSON shapes that reach it.
 pub fn to_js_string(value: &Value) -> String {
     match value {
         Value::Null => "null".to_string(),
@@ -73,7 +62,6 @@ pub fn to_js_string(value: &Value) -> String {
     }
 }
 
-/// JavaScript `Number::toString` for a finite number.
 fn number_string(x: f64) -> String {
     if x == 0.0 {
         return "0".to_string();
@@ -105,8 +93,6 @@ fn number_string(x: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// V8's message for calling `method` on `value`, the callee written `callee` in
-/// the source and followed by `tail` (what the call's context adds).
 pub fn not_a_function(value: &Value, callee: &str, method: &str, tail: &str) -> String {
     if value.is_null() {
         format!("Cannot read properties of null (reading '{method}')")
@@ -115,13 +101,10 @@ pub fn not_a_function(value: &Value, callee: &str, method: &str, tail: &str) -> 
     }
 }
 
-/// A template literal's text for a value that may be `undefined` (`None`).
 pub fn template(value: Option<&Value>) -> String {
     value.map_or_else(|| "undefined".to_string(), to_js_string)
 }
 
-/// JavaScript `===` between values read from two different objects: an object
-/// or an array is only ever identical to itself, so two reads never are.
 pub fn strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(Value::Object(_) | Value::Array(_)), _)
@@ -130,8 +113,6 @@ pub fn strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
-/// `target.key` where `target` may be `undefined` (`None`) or `null`: V8's
-/// `TypeError` for those, else the property (`None` is `undefined`).
 pub fn read<'a>(target: Option<&'a Value>, key: &str) -> Result<Option<&'a Value>, Failure> {
     match target {
         None => Err(Failure::type_error(format!(
@@ -144,8 +125,6 @@ pub fn read<'a>(target: Option<&'a Value>, key: &str) -> Result<Option<&'a Value
     }
 }
 
-/// The `Object.prototype` members an own-property lookup falls through to: a
-/// function (truthy, and `null` in a journal) or the prototype object itself.
 const PROTOTYPE_FUNCTIONS: [&str; 11] = [
     "constructor",
     "toString",
@@ -160,13 +139,10 @@ const PROTOTYPE_FUNCTIONS: [&str; 11] = [
     "__lookupSetter__",
 ];
 
-/// Whether `Object.prototype` has a function member of this name.
 pub fn is_prototype_function(key: &str) -> bool {
     PROTOTYPE_FUNCTIONS.contains(&key)
 }
 
-/// `models[role] ?? <next>`: the own non-nullish value, else an inherited
-/// `Object.prototype` member (an own `null` does not fall through to one).
 pub fn lookup(models: &Map<String, Value>, role: &str) -> Option<ModelPick> {
     match models.get(role) {
         Some(value) if value.is_null() => None,
@@ -183,7 +159,6 @@ pub fn lookup(models: &Map<String, Value>, role: &str) -> Option<ModelPick> {
     }
 }
 
-/// `value.length` of an array, a string (UTF-16 units), or an object.
 pub fn length_of(value: Option<&Value>) -> Result<Option<Value>, Failure> {
     let length = |n: usize| Some(Value::from(u64::try_from(n).unwrap_or(0)));
     match read(value, "length")? {

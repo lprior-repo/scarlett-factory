@@ -1,6 +1,3 @@
-//! One phase of a board: the per-phase checks of `buildBoard()` in the original's order
-//! (runner, autoStart, autoStartWhen, exitTool, tools, exit-needs-next, outcomes, name).
-
 use crate::board::{BoardResult, is_board_identifier, refuse};
 use crate::decl::{Flag, GoalDecl, OutcomeDecl, PhaseDecl};
 use crate::exit_tool::{ExitTool, resolve_exit_tool};
@@ -12,9 +9,7 @@ pub(crate) const MAX_INSTRUCTIONS_LENGTH: usize = 1000;
 pub(crate) const MAX_GOAL_OBJECTIVE_LENGTH: usize = 2000;
 const MAX_GOAL_RUNS: u32 = 50;
 const MAX_OUTCOMES: usize = 20;
-/// The session context a working phase runs in when it names none.
 const DEFAULT_PHASE_CONTEXT: &str = "work";
-/// The Factory tools a working phase may list.
 const FACTORY_PHASE_TOOLS: [&str; 2] = ["factory_record_review_verdict", "factory_review_source"];
 
 const MAX_RULE_GROUP_DEPTH: usize = 3;
@@ -54,7 +49,6 @@ const CARD_RULE_FIELDS: [&str; 16] = [
     "item.hasIssue",
 ];
 
-/// The three phase kinds a board may declare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhaseKind {
     Resting,
@@ -81,7 +75,6 @@ impl PhaseKind {
     }
 }
 
-/// One outcome of a working phase, resolved to the phase it moves the card to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub key: String,
@@ -89,7 +82,6 @@ pub struct Outcome {
     pub to: String,
 }
 
-/// A resolved phase. `runner` is set only for working phases, as `role` is in the original.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase {
     pub key: String,
@@ -105,7 +97,6 @@ pub struct Phase {
     pub outcomes: Vec<Outcome>,
 }
 
-/// A working phase's runner: its seat, and the skill, instructions and goal it runs with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseRunner {
     pub context: String,
@@ -114,7 +105,6 @@ pub struct PhaseRunner {
     pub goal: Option<Goal>,
 }
 
-/// `runner.goal`: the objective a skill's run pursues, and at most how many runs it may take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Goal {
     pub objective: String,
@@ -122,13 +112,11 @@ pub struct Goal {
 }
 
 impl Phase {
-    /// The seat a working phase runs in (`runner.context`); `None` for resting and terminal phases.
     pub fn role(&self) -> Option<&str> {
         self.runner.as_ref().map(|runner| runner.context.as_str())
     }
 }
 
-/// `name`, falling back to the deprecated `title`; both may be set only to the same text.
 pub(crate) fn resolve_name(
     name: Option<&str>,
     title: Option<&str>,
@@ -147,12 +135,10 @@ pub(crate) fn resolve_name(
     }
 }
 
-/// Non-blank and at most `max` UTF-16 units, as the original measures length.
 pub(crate) fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.encode_utf16().count() <= max
 }
 
-/// The role check and the working-only fields of a non-working phase, in the original's order.
 pub(crate) fn validate_semantics(key: &str, phase: &PhaseDecl) -> BoardResult<PhaseKind> {
     let Some(kind) = PhaseKind::parse(&phase.kind) else {
         return refuse(format!(
@@ -186,7 +172,6 @@ pub(crate) fn validate_semantics(key: &str, phase: &PhaseDecl) -> BoardResult<Ph
     Ok(kind)
 }
 
-/// Resolves one phase whose kind is validated and whose targets are checked to exist.
 pub(crate) fn resolve_phase(
     key: &str,
     phase: &PhaseDecl,
@@ -235,7 +220,6 @@ pub(crate) fn resolve_phase(
     })
 }
 
-/// `description`, when declared, is non-blank text of at most `MAX_DESCRIPTION_LENGTH`.
 fn check_phase_description(label: &str, phase: &PhaseDecl) -> BoardResult<()> {
     match &phase.description {
         Some(text) if !valid_text(text, MAX_DESCRIPTION_LENGTH) => refuse(format!(
@@ -245,8 +229,6 @@ fn check_phase_description(label: &str, phase: &PhaseDecl) -> BoardResult<()> {
     }
 }
 
-/// `resolveRunner` of the original, in its order: context, skill, instructions, goal, then the
-/// goal needs a skill.
 fn resolve_runner(key: &str, phase: &PhaseDecl) -> BoardResult<PhaseRunner> {
     let label = format!("Phase \"{key}\"");
     let context = resolve_context(key, phase)?;
@@ -281,7 +263,6 @@ fn resolve_runner(key: &str, phase: &PhaseDecl) -> BoardResult<PhaseRunner> {
     })
 }
 
-/// `SKILL_NAME_RE`: lowercase letters and digits in hyphen-separated words, at most 128 long.
 fn is_skill_name(name: &str) -> bool {
     name.len() <= 128
         && name.split('-').all(|word| {
@@ -292,7 +273,6 @@ fn is_skill_name(name: &str) -> bool {
         })
 }
 
-/// `resolveGoal`: an objective of text, then `maxRuns` as a whole number from 1 to 50 when given.
 fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     let Some(objective) = goal.objective.clone() else {
         return refuse(format!("{label} runner.goal must state an objective."));
@@ -319,7 +299,6 @@ fn resolve_goal(label: &str, goal: &GoalDecl) -> BoardResult<Goal> {
     })
 }
 
-/// Validates and normalizes a condition group with the schema shared by phase rules.
 pub(crate) fn resolve_rule_group(
     label: &str,
     field: &str,
@@ -336,7 +315,6 @@ pub(crate) fn resolve_rule_group(
     }
 }
 
-/// `autoStart` must be boolean; a declared `autoStartWhen` must be a valid group and needs `true`.
 fn resolve_auto_start(label: &str, phase: &PhaseDecl) -> BoardResult<(bool, Option<Value>)> {
     let auto_start = match phase.auto_start {
         None => false,
@@ -509,7 +487,6 @@ fn invalid_type(expected: &str, received: Option<&Value>) -> String {
     format!("Invalid input: expected {expected}, received {received}")
 }
 
-/// Each listed tool must be a Factory phase tool; duplicates collapse, first occurrence kept.
 fn resolve_tools(label: &str, phase: &PhaseDecl) -> BoardResult<Vec<String>> {
     let mut tools: Vec<String> = Vec::new();
     for tool in phase.tools.iter().flatten() {
@@ -525,8 +502,6 @@ fn resolve_tools(label: &str, phase: &PhaseDecl) -> BoardResult<Vec<String>> {
     Ok(tools)
 }
 
-/// `runner.context`, else the deprecated `role`, else the default seat. Both set and different is
-/// refused, and the seat must be an identifier of at most 32 characters.
 fn resolve_context(key: &str, phase: &PhaseDecl) -> BoardResult<String> {
     let label = format!("Phase \"{key}\"");
     let declared = phase

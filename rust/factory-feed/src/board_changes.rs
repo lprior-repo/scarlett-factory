@@ -1,17 +1,11 @@
-//! Cross-replica board-change notices (`board-changes.js`). One topic carries
-//! every project; a replica skips its own echo because it already handled
-//! the change.
-
 use serde_json::json;
 
 use crate::broker::{Broker, BrokerError, Subscription};
 use crate::event::Event;
 use crate::topic::{BOARD_CHANGED_EVENT, BOARD_CHANGES_TOPIC, Scope};
 
-/// The console line the original logs when a board change fails to publish.
 pub const PUBLISH_WARNING: &str = "[Factory] Failed to publish a board change";
 
-/// `publishBoardChange`. `origin` is the publishing replica's id.
 pub fn publish_board_change(
     broker: &dyn Broker,
     origin: &str,
@@ -30,13 +24,11 @@ pub fn publish_board_change(
     )
 }
 
-/// Board changes made on other replicas. Dropping it unsubscribes.
 pub struct BoardChangeSubscription {
     subscription: Subscription,
     origin: String,
 }
 
-/// `subscribeBoardChanges` from the latest point, skipping this replica's own.
 pub fn subscribe_board_changes(
     broker: &dyn Broker,
     origin: &str,
@@ -48,9 +40,6 @@ pub fn subscribe_board_changes(
 }
 
 impl BoardChangeSubscription {
-    /// The scopes changed on other replicas since the last drain, in publish
-    /// order. An event whose data lacks a string `orgId` or `factoryProjectId`
-    /// is dropped silently, as in the original.
     pub fn drain(&self) -> Vec<Scope> {
         self.subscription
             .drain()

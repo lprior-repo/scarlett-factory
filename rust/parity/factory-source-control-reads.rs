@@ -1,5 +1,3 @@
-//! Database-only source-control project reads.
-
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};

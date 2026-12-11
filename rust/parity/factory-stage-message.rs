@@ -1,5 +1,3 @@
-//! Drain only the interactive stage messages that have no live delivery target.
-
 use chrono::{TimeDelta, Utc};
 use sqlx::PgPool;
 use tokio::sync::{Notify, OnceCell, watch};
@@ -7,8 +5,6 @@ use tokio::sync::{Notify, OnceCell, watch};
 use super::Feed;
 use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
 
-// The receipt, not merely a similar decision type or key, proves the message came from a human
-// transition. No active binding is the original no-target branch of dispatcher #messageBinding.
 const CLAIM: &str = "WITH candidate AS (
     SELECT d.id FROM factory_deferred_decisions d
     JOIN factory_rule_evaluations e ON e.id::text = d.evaluation_id
@@ -79,8 +75,6 @@ async fn dispatch(
 
 async fn dispatch_one(pool: &PgPool, owner: &str) -> Result<Option<String>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    // No external calls take place after the recipient check. Keep the claim and fenced
-    // completion in the same transaction so shutdown cannot leave a partial attempt.
     sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
         .execute(&mut *tx)
         .await?;

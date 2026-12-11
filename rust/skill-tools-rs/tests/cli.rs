@@ -1,4 +1,3 @@
-//! End-to-end checks of the `skill-tools` binary against the contracts of the Python helpers it replaced.
 #![allow(clippy::panic)]
 
 use std::fs;

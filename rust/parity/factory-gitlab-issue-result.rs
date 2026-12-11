@@ -1,6 +1,3 @@
-//! GitLab issue response projection.
-//! Pinned Factory: `integration.js:420–438,521–542,700–702`; `api.js:280–288`.
-
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Map, Value};
 

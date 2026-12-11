@@ -1,8 +1,3 @@
-//! Manual integration test for the full work-item lifecycle against a running server.
-//!
-//! Run with: cargo test --locked --test factory_work_item_lifecycle
-//! Requires a running server at PORT (default 4127) and SCARLETT_PARITY_DISPOSABLE_DB=yes.
-
 #![forbid(unsafe_code)]
 
 use reqwest::{Client, Method};
@@ -33,7 +28,6 @@ async fn work_item_lifecycle() {
 
     let client = Client::new();
 
-    // Given a fresh project with a seeded Work board.
     let (status, body) = request(
         &client,
         Method::POST,
@@ -45,7 +39,6 @@ async fn work_item_lifecycle() {
     let project = body["project"].clone();
     assert_eq!(project["name"], "Rust parity lifecycle");
 
-    // Verify the project is listed.
     let (status, body) = request(&client, Method::GET, "/web/factory/projects", None).await;
     assert_eq!(status, 200);
     let projects = body["projects"].as_array().expect("projects array");
@@ -59,14 +52,12 @@ async fn work_item_lifecycle() {
     let project_id = project["id"].as_str().expect("project ID is a string");
     let root = format!("/web/factory/projects/{}", project_id);
 
-    // Verify the seeded Work board.
     let (status, body) = request(&client, Method::GET, &format!("{}{}", root, "/boards/work"), None).await;
     assert_eq!(status, 200);
     assert_eq!(body["board"]["key"], "work");
     let phases = body["board"]["phases"].as_array().expect("phases array");
     assert_eq!(phases[0]["key"], "intake");
 
-    // Create a work item.
     let (status, body) = request(
         &client,
         Method::POST,
@@ -90,7 +81,6 @@ async fn work_item_lifecycle() {
         urlencoding::encode(item_id)
     );
 
-    // Move the card to canceled.
     let (status, body) = request(
         &client,
         Method::POST,
@@ -106,7 +96,6 @@ async fn work_item_lifecycle() {
     assert_eq!(body["stage"], "canceled");
     assert!(body["revision"] > work_item["revision"]);
 
-    // Verify the card is now canceled.
     let (status, body) = request(
         &client,
         Method::GET,
@@ -117,7 +106,6 @@ async fn work_item_lifecycle() {
     assert_eq!(status, 200);
     assert_eq!(body["stages"], json!(["canceled"]));
 
-    // A stale transition should be rejected.
     let (status, body) = request(
         &client,
         Method::POST,
@@ -132,7 +120,6 @@ async fn work_item_lifecycle() {
     assert_eq!(body["status"], "rejected");
     assert_eq!(body["code"], "stale");
 
-    // An illegal transition should be rejected.
     let (status, body) = request(
         &client,
         Method::POST,

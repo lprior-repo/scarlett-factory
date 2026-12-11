@@ -1,12 +1,5 @@
-//! Tag sections of observer output, hand-matched to the JavaScript regexes in
-//! `parseMemorySectionXml` (`@mastra/memory` `dist/src-CHDmfrJu.js:27614`) and the
-//! `<thread-title>` match of `parseObserverOutput` (`dist/src-CHDmfrJu.js:27591`).
-//! Those regexes use the `m` flag (`^`/`$` at JS line terminators) and `i` (ASCII folding only,
-//! since without `u` a non-ASCII character never canonicalises to an ASCII one).
-
 use super::js_text::{is_js_space, js_trim_start};
 
-/// JS line terminators: where `^` (after) and `$` (before) match under the `m` flag.
 fn is_line_terminator(ch: char) -> bool {
     matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
@@ -19,7 +12,6 @@ fn at_line_start(content: &str, index: usize) -> bool {
             .is_some_and(is_line_terminator)
 }
 
-/// ASCII case-insensitive test that `needle` (ASCII) occurs at byte `index`.
 fn starts_with_ci(content: &str, index: usize, needle: &str) -> bool {
     content
         .as_bytes()
@@ -27,7 +19,6 @@ fn starts_with_ci(content: &str, index: usize, needle: &str) -> bool {
         .is_some_and(|bytes| bytes.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
-/// Byte offset of the first ASCII case-insensitive occurrence of `needle` in `haystack`.
 fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
     haystack
         .as_bytes()
@@ -35,7 +26,6 @@ fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
         .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
-/// Index just past `[ \t]*<open>` when that opener starts at `start`.
 fn opener_end(content: &str, start: usize, open: &str) -> Option<usize> {
     let bytes = content.as_bytes();
     let mut index = start;
@@ -45,9 +35,6 @@ fn opener_end(content: &str, start: usize, open: &str) -> Option<usize> {
     starts_with_ci(content, index, open).then_some(index + open.len())
 }
 
-/// Alternative 1, `([^\r\n]*?)</tag>[ \t]*$`: the first closer on the opener's physical line
-/// (`[^\r\n]` may cross U+2028/U+2029) that is followed only by `[ \t]*` and a line end.
-/// Returns `(capture_end, match_end)`.
 fn same_line_close(content: &str, from: usize, close: &str) -> Option<(usize, usize)> {
     for (offset, ch) in content[from..].char_indices() {
         if matches!(ch, '\n' | '\r') {
@@ -68,8 +55,6 @@ fn same_line_close(content: &str, from: usize, close: &str) -> Option<(usize, us
     None
 }
 
-/// Alternative 2, `([\s\S]*?)^[ \t]*</tag>`: the first line-start closer after the opener.
-/// Returns `(capture_end, match_end)`.
 fn line_start_close(content: &str, from: usize, close: &str) -> Option<(usize, usize)> {
     content[from..]
         .char_indices()
@@ -90,8 +75,6 @@ fn line_start_close(content: &str, from: usize, close: &str) -> Option<(usize, u
         })
 }
 
-/// Captured bodies of every (`global`) or the first `<tag>…</tag>` section, as
-/// `m[1] ?? m[2]` in `parseMemorySectionXml`. Bodies are untrimmed.
 pub fn section_bodies<'a>(content: &'a str, tag: &str, global: bool) -> Vec<&'a str> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
@@ -120,8 +103,6 @@ pub fn section_bodies<'a>(content: &'a str, tag: &str, global: bool) -> Vec<&'a 
     bodies
 }
 
-/// `extractListItemsOnly` (`dist/src-CHDmfrJu.js:27638`): lines matching `/^\s*[-*]\s/` or
-/// `/^\s*\d+\.\s/`, joined by `\n`, then trimmed. Lines split on `\n` only.
 pub fn extract_list_items_only(content: &str) -> String {
     let lines: Vec<&str> = content
         .split('\n')
@@ -144,9 +125,6 @@ fn is_list_item(line: &str) -> bool {
             .is_some_and(is_js_space)
 }
 
-/// First `<tag>…</tag>` match at or after `from`, unanchored and ASCII case-insensitive, as
-/// `/<tag>([\s\S]*?)<\/tag>/i`. Returns `(opener_start, body_start, body_end, match_end)`. An
-/// opener without a later closer cannot match, and neither can any later opener.
 fn tag_match(
     text: &str,
     from: usize,
@@ -159,7 +137,6 @@ fn tag_match(
     Some((opener_start, body_start, body_end, body_end + close.len()))
 }
 
-/// Every non-overlapping `<tag>…</tag>` capture, left to right, as `matchAll` with the `gi` flags.
 pub fn tag_bodies<'a>(text: &'a str, tag: &str) -> Vec<&'a str> {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     let mut bodies = Vec::new();
@@ -171,14 +148,12 @@ pub fn tag_bodies<'a>(text: &'a str, tag: &str) -> Vec<&'a str> {
     bodies
 }
 
-/// Capture of the first `<tag>…</tag>` match, unanchored and case-insensitive.
 pub fn first_tag_body<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     tag_match(text, 0, &open, &close)
         .map(|(_, body_start, body_end, _)| &text[body_start..body_end])
 }
 
-/// `text.replace(/<tag>[\s\S]*?<\/tag>/i, "")`: removes only the first match.
 pub fn remove_first_tag_block(text: &str, tag: &str) -> String {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     match tag_match(text, 0, &open, &close) {
@@ -189,8 +164,6 @@ pub fn remove_first_tag_block(text: &str, tag: &str) -> String {
     }
 }
 
-/// `text.replace(/[ \t]*<tag>[\s\S]*?<\/tag>\s*/gi, "")`: every block with its leading blanks
-/// and trailing JS whitespace removed.
 pub fn strip_tag_blocks(text: &str, tag: &str) -> String {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     let mut out = String::with_capacity(text.len());
@@ -209,8 +182,6 @@ pub fn strip_tag_blocks(text: &str, tag: &str) -> String {
     out
 }
 
-/// `/^[ \t]*<tag>([\s\S]*?)^[ \t]*<\/tag>/im`: the first line-start opener with a line-start
-/// closer after it. A same-line closer does not count, unlike `section_bodies`.
 pub fn line_start_body<'a>(content: &'a str, tag: &str) -> Option<&'a str> {
     let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
     content

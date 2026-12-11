@@ -1,7 +1,3 @@
-//! Native board decision pages for a migrated project with the persisted built-in Work board.
-//! Reference: the shipped Factory's `routes/board-live-state.js`, `routes/decision-wire.js`,
-//! `rules/decision-applicability.js`, and `storage/domains/work-items/base.js`.
-
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -118,7 +114,6 @@ impl Serialize for WireText<'_> {
             }
             let width = character.len_utf16();
             if width > remaining {
-                // JS slice may retain the high half at the limit. JSON.stringify escapes it.
                 let mut raw = serde_json::to_string(&self.0[..index]).map_err(S::Error::custom)?;
                 raw.pop();
                 let high = 0xd800 + ((u32::from(character) - 0x10000) >> 10);
@@ -283,8 +278,6 @@ async fn decision_rows(
             .push(")");
     }
     if let Some(before) = &query.before {
-        // The browser cursor carries millisecond precision; keep the stored timestamp's
-        // microseconds for the comparison, as the original ordered query does.
         let days = before.millis.div_euclid(MILLIS_PER_DAY) as i32;
         let millis = before.millis.rem_euclid(MILLIS_PER_DAY) as i32;
         sql.push(" AND (created_at, id) < ((TIMESTAMP 'epoch' + make_interval(days => ")
@@ -401,7 +394,6 @@ impl Decision {
     }
 }
 
-/// Return `None` when native Work-board data cannot establish applicability.
 pub(super) async fn retry_phase_overtaken(
     connection: &mut PgConnection,
     org: &str,

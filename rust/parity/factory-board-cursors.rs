@@ -1,5 +1,3 @@
-//! Versioned board snapshots: one process-local cache and one refresh at a time per shard.
-
 use std::collections::{HashSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -113,8 +111,6 @@ impl Board {
         }
     }
 
-    /// Whether a card sits on the Review board a project keeps. Such cards move without a write,
-    /// so the board is listed whole, without a cursor (base.js:1445, base.js:1502).
     pub(super) fn shows_review(&self) -> bool {
         self.shows_review
     }
@@ -129,7 +125,6 @@ impl Board {
         }))
     }
 
-    /// `Err` is a JavaScript fault the original throws (a 500).
     pub(super) fn filter_options(&self) -> Result<Arc<Snapshot>, JsFault> {
         self.filter_options
             .get_or_init(|| {
@@ -153,7 +148,6 @@ impl Board {
     }
 
     pub(super) fn merge(&self, mut changed: Vec<Arc<Card>>, removed: &[String]) -> Vec<Arc<Card>> {
-        // An empty application preserves the original SQL order, even for sub-ms ties.
         if changed.is_empty() && removed.is_empty() {
             return self.cards.clone();
         }
@@ -201,7 +195,6 @@ impl Card {
     }
 
     pub(super) fn id(&self) -> &str {
-        // The wire projection preserves the non-null UUID from the board row.
         self.wire["id"].as_str().unwrap_or_default()
     }
 }

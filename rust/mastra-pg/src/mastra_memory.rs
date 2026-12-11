@@ -1,26 +1,16 @@
-//! Mastra memory threads and messages (`mastra_threads`, `mastra_messages`).
-//!
-//! Every read and write is scoped by resource. A message ID must not be used
-//! to move an existing message to another thread or resource.
-
 use serde_json::Value;
 use sqlx::PgPool;
 
-/// Failure of a memory storage operation.
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
-    /// A message named a thread that does not exist for this resource.
     #[error("Thread {0} not found")]
     ThreadNotFound(String),
-    /// The given message ID is already owned by another thread or resource.
     #[error("Message belongs to a different thread")]
     MessageScope,
-    /// The underlying query or transaction failed.
     #[error("memory storage query failed: {0}")]
     Database(#[from] sqlx::Error),
 }
 
-/// Parameters for [`create_thread`].
 #[derive(Clone, Copy, Debug)]
 pub struct NewThread<'a> {
     pub id: &'a str,
@@ -29,9 +19,6 @@ pub struct NewThread<'a> {
     pub metadata: &'a Value,
 }
 
-/// A message to persist with [`save_messages`]. `content` is the already-serialized
-/// text stored in the `content` column. `created_at` is an ISO-8601 timestamp, or
-/// `None` for the database clock.
 #[derive(Clone, Copy, Debug)]
 pub struct NewMessage<'a> {
     pub id: &'a str,
@@ -42,7 +29,6 @@ pub struct NewMessage<'a> {
     pub created_at: Option<&'a str>,
 }
 
-/// Direction of the `createdAt, id` ordering used by [`list_messages`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Asc,
@@ -58,9 +44,6 @@ impl Order {
     }
 }
 
-/// Upserts a thread. An existing thread with the same id is updated only when it
-/// belongs to `new.resource_id` (`dist/index.js:13968-14035`). Returns the thread JSON,
-/// or `None` when the id is owned by another resource.
 pub async fn create_thread(
     pool: &PgPool,
     new: NewThread<'_>,
@@ -81,8 +64,6 @@ pub async fn create_thread(
     .map_err(Into::into)
 }
 
-/// Creates an empty thread if needed without overwriting existing thread metadata.
-/// Returns false if another resource owns the ID.
 pub async fn ensure_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -103,7 +84,6 @@ pub async fn ensure_thread(
     thread_exists(pool, thread_id, resource_id).await
 }
 
-/// Reads a thread owned by `resource_id` as thread JSON.
 pub async fn get_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -120,7 +100,6 @@ pub async fn get_thread(
     .map_err(Into::into)
 }
 
-/// Whether a thread with `thread_id` exists for `resource_id`.
 pub async fn thread_exists(
     pool: &PgPool,
     thread_id: &str,
@@ -136,8 +115,6 @@ pub async fn thread_exists(
     .map_err(Into::into)
 }
 
-/// Saves the full batch in one transaction. Updating the scoped thread rows first
-/// locks their ownership for the write; a conflict elsewhere rolls back the batch.
 pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result<(), MemoryError> {
     if messages.is_empty() {
         return Ok(());
@@ -184,7 +161,6 @@ pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result
     Ok(())
 }
 
-/// Counts the messages of a thread owned by `resource_id`.
 pub async fn count_messages(
     pool: &PgPool,
     thread_id: &str,
@@ -200,9 +176,6 @@ pub async fn count_messages(
     .map_err(Into::into)
 }
 
-/// Lists one page of messages of a thread owned by `resource_id` as message JSON,
-/// ordered by `createdAt` then `id` in `order`. `type` is included only when it is not
-/// the default `v2`.
 pub async fn list_messages(
     pool: &PgPool,
     thread_id: &str,
@@ -212,7 +185,6 @@ pub async fn list_messages(
     order: Order,
 ) -> Result<Vec<Value>, MemoryError> {
     let direction = order.sql();
-    // Keep the original content's property order for serialized part fingerprints.
     let statement = format!(
         r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
     );

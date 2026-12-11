@@ -1,6 +1,3 @@
-//! The transition service (`FactoryTransitionService` in `rules/transition-service.js`):
-//! replays a stored answer, reconciles a stale move, decides the move and commits it.
-
 use serde_json::{Map, Value, json};
 
 use super::audit::{AuditEntry, AuditRecorder, AuditTarget, audit_actor_of};
@@ -19,17 +16,13 @@ use super::store::{
     TransitionStore, WorkItem,
 };
 
-/// The rejection reason for a move whose work item the store does not hold.
 const ITEM_NOT_FOUND: &str = "Work item not found.";
 
-/// A board the service routes moves over, with the policy its phases answer to.
 pub struct InstalledBoard {
     pub board: TransitionBoard,
     pub policy: Option<Box<dyn TransitionPolicy>>,
 }
 
-/// One transition request as the service receives it: the move, its storage scope, and the
-/// facts the rules read beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransitionCall {
     pub org_id: String,
@@ -41,13 +34,10 @@ pub struct TransitionCall {
     pub plans_auto_approved: bool,
     pub completed_tool: Option<String>,
     pub run_interrupted: bool,
-    /// The move files the card past its board's edges (`routeFiling`).
     pub route_filing: bool,
-    /// The move came from an untrusted pull request event (`untrustedPullRequestEvent`).
     pub untrusted_pull_request_event: bool,
 }
 
-/// The transition service over the installed boards and a store.
 pub struct TransitionService<'s> {
     boards: Vec<InstalledBoard>,
     store: &'s dyn TransitionStore,
@@ -57,8 +47,6 @@ pub struct TransitionService<'s> {
 }
 
 impl<'s> TransitionService<'s> {
-    /// A service over `boards`, committing through `store`; `mint_id` names a transition the
-    /// ingress did not.
     pub fn new(
         boards: Vec<InstalledBoard>,
         store: &'s dyn TransitionStore,
@@ -73,21 +61,16 @@ impl<'s> TransitionService<'s> {
         }
     }
 
-    /// Sets an optional audit recorder.
     pub fn with_audit(&mut self, audit: &'s dyn AuditRecorder) -> &mut Self {
         self.audit = Some(audit);
         self
     }
 
-    /// Sets the config version the service runs under (`configVersion`), recorded on each audit
-    /// entry's metadata.
     pub fn with_config_version(&mut self, version: String) -> &mut Self {
         self.config_version = Some(version);
         self
     }
 
-    /// Answers a transition request (`transition`). Records the transition exactly once. An `Err`
-    /// is the exception JS throws instead of answering; nothing is recorded for it.
     pub fn transition(&self, mut call: TransitionCall) -> TransitionResult {
         let identity = call.request.ingress.identity.clone();
         if let Some(stored) =
@@ -138,7 +121,6 @@ impl<'s> TransitionService<'s> {
         result
     }
 
-    /// Routes and decides the move, then commits it (`#evaluateAndCommit`).
     fn decide_and_commit(
         &self,
         call: &TransitionCall,
@@ -179,7 +161,6 @@ impl<'s> TransitionService<'s> {
         self.commit(call, transition_id, evaluation, consent)
     }
 
-    /// Commits a refusal, which carries no consent.
     fn refused(
         &self,
         call: &TransitionCall,
@@ -193,8 +174,6 @@ impl<'s> TransitionService<'s> {
         self.commit(call, transition_id, evaluation, no_consent())
     }
 
-    /// Hands the evaluation to the store (`#commit`). A missing work item is the
-    /// `invalid_transition` rejection JS returns.
     fn commit(
         &self,
         call: &TransitionCall,
@@ -234,7 +213,6 @@ impl<'s> TransitionService<'s> {
         }
     }
 
-    /// Constructs an audit entry for a transition.
     fn build_audit_entry(
         &self,
         call: &TransitionCall,
@@ -271,7 +249,6 @@ impl<'s> TransitionService<'s> {
         }
     }
 
-    /// JS skips audit when an accepted move doesn't actually move the card.
     fn no_move_for_record(
         &self,
         call: &TransitionCall,
@@ -288,7 +265,6 @@ impl<'s> TransitionService<'s> {
         }
     }
 
-    /// Records the transition in the audit log (`#recordTransition`).
     fn record_transition(
         &self,
         call: &TransitionCall,
@@ -304,7 +280,6 @@ impl<'s> TransitionService<'s> {
     }
 }
 
-/// The consent of a move that files nothing new: a refusal, or a reached-target retry.
 fn no_consent() -> ConsentEffect {
     ConsentEffect {
         autonomy: None,
@@ -312,7 +287,6 @@ fn no_consent() -> ConsentEffect {
     }
 }
 
-/// The card's stage when it has exactly one stage (JS `item.stages.length === 1`).
 fn single_stage(stages: &[String]) -> Option<&str> {
     match stages {
         [only] => Some(only.as_str()),
@@ -320,7 +294,6 @@ fn single_stage(stages: &[String]) -> Option<&str> {
     }
 }
 
-/// JavaScript truthiness of a request value: `null`, `false`, `0`, and `""` are falsy.
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -331,8 +304,6 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
-/// Moves a human's card-board request onto the card's own board (`isHumanTransition` branch of
-/// `transition`): the request asked for the board it was on, the card lives on another.
 fn adopt_card_board(request: &mut TransitionRequest, item: &WorkItem) {
     if !(request.is_human_transition() && !request.event_route && request.to_board.is_none()) {
         return;
@@ -344,7 +315,6 @@ fn adopt_card_board(request: &mut TransitionRequest, item: &WorkItem) {
     }
 }
 
-/// The audit metadata of a transition (`#recordTransition`), with the JS value types.
 fn transition_metadata(
     call: &TransitionCall,
     result: &TransitionResult,
@@ -388,7 +358,6 @@ fn transition_metadata(
     metadata
 }
 
-/// The rejection of a commit that lost the card's revision race, if this is one.
 fn conflict_of(result: &TransitionResult) -> Option<&Rejection> {
     match result {
         TransitionResult::Rejected(r) if is_revision_conflict(r) => Some(r),
@@ -396,7 +365,6 @@ fn conflict_of(result: &TransitionResult) -> Option<&Rejection> {
     }
 }
 
-/// The stale rejection that names where the card is now (`staleRejection`).
 fn stale(result: &Rejection, current: &WorkItem) -> TransitionResult {
     let position = CurrentPosition {
         revision: current.revision,
@@ -409,7 +377,6 @@ fn stale(result: &Rejection, current: &WorkItem) -> TransitionResult {
     ))
 }
 
-/// The card's pull request shape (`hasPullRequest`, `isPullRequestCard`, `pullRequestSources`).
 pub(super) fn item_card_shape(item: &WorkItem) -> CardShape {
     let source = &item.external_source;
     let is_pr = matches!(

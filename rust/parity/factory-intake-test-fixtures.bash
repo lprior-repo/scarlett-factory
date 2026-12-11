@@ -1,4 +1,3 @@
-# Extends the isolated intake dry-run fixture; sourced only after the lab guard.
 load_test_fixtures() {
     sql <<'SQL'
 BEGIN;

@@ -1,8 +1,3 @@
-//! Replays `tests/fixtures/kickoff.json`. Each case is a recording of the kickoff leg of
-//! `#dispatchPendingStart` running against the shipped `@mastra/factory` dist
-//! (`tests/capture/capture-kickoff.mjs`). The host below answers the sends and responds the recording
-//! answered and records the same ops, so the trace and the outcome must match the recording exactly.
-
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::pin;
@@ -21,13 +16,9 @@ use mastra_contracts::factory_dispatch_errors::{
 };
 use serde_json::{Value, json};
 
-/// Cases that need the binding and session lookup (`requireSession`), recorded and replayed with
-/// the session source instead.
 const GATE_CASES: [&str; 3] = ["session_missing", "binding_missing", "no_owner"];
-/// The clock every recording starts from; only deltas leave the replay.
 const BASE_MS: i64 = 1_000_000;
 
-/// The fake's futures never pend, so one poll resolves each.
 fn run<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
     let mut cx = Context::from_waker(Waker::noop());
@@ -40,14 +31,11 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 
 struct ReplayHost {
     now: i64,
-    /// Events the scripted send or respond emitted, in order; `next_event` drains them first.
     events: VecDeque<WatchEvent>,
     sends: VecDeque<Value>,
-    /// One entry per `respond_approved` the recording made.
     responds: VecDeque<Value>,
     run_still_active: bool,
     stop_requested: bool,
-    /// `consumeError` of the last send's wake output: the stream error `consumeStream` throws.
     consume_error: Option<String>,
     trace: Vec<Value>,
 }
@@ -75,7 +63,6 @@ impl ReplayHost {
     }
 }
 
-/// One recorded session event. Unknown shapes are dropped, and the trace then fails to match.
 fn watch_event(value: &Value) -> Option<WatchEvent> {
     match value["type"].as_str()? {
         "agent_start" => Some(WatchEvent::AgentStart),
@@ -101,7 +88,6 @@ fn watch_event(value: &Value) -> Option<WatchEvent> {
     }
 }
 
-/// The reply the recorded send gave, after its events were emitted.
 fn reply(step: &Value) -> Result<Option<SignalAccepted>, SendError> {
     let accepted = |action, has_output| Ok(Some(SignalAccepted { action, has_output }));
     match step["reply"].as_str().unwrap_or_default() {
@@ -228,7 +214,6 @@ impl RunHost for ReplayHost {
     }
 
     fn auto_approving(&mut self, _change: AutoApproving) {
-        // The recording does not observe the shared auto-approving set; it is covered by unit tests.
     }
 
     fn abort(&mut self) {
@@ -242,7 +227,6 @@ impl RunHost for ReplayHost {
     }
 }
 
-/// The `requestContext` the dispatcher builds from the session it resolved (`factoryRequestContext`).
 fn request_context(context: &Value) -> Value {
     let field = |name: &str| context[name].as_str().unwrap_or_default();
     factory_request_context(&ContextInput {
@@ -259,8 +243,6 @@ fn request_context(context: &Value) -> Value {
     })
 }
 
-/// The exit tool `autoApprovedExitTool` returns for the recorded stages: the capture board's `exec`
-/// phase exits through `submit`, which is auto-approved.
 fn auto_approved_tool(input: &Value) -> Option<String> {
     let exec = input["stages"]
         .as_array()?
@@ -269,8 +251,6 @@ fn auto_approved_tool(input: &Value) -> Option<String> {
     exec.then(|| "submit".to_owned())
 }
 
-/// The recording's `outcome` shape, built from the run's result the way `#dispatchPendingStart`
-/// settles it: a stop completes, a failure records its code, sanitized message, and retry delay.
 fn outcome(result: Result<(), StartError>, attempts: i64) -> Result<Value, String> {
     let (code, message) = match result {
         Ok(_) | Err(StartError::Stopped) => return Ok(json!({"outcome": "complete"})),

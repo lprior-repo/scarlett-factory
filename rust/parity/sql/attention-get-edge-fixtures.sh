@@ -1,4 +1,3 @@
-# Verbatim SQL from attention-get-edge-fixtures.sql. Usage: . sql/attention-get-edge-fixtures.sh; attention_get_edge_fixtures_sql | psql ...
 attention_get_edge_fixtures_sql() {
   cat <<'SQL'
 -- Supplemental rows for GET attention edge cases absent from the frozen 63-case oracle.

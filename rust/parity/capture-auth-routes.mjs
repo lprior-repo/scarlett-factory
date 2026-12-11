@@ -18,8 +18,6 @@ async function send(name, method, path, {data, raw, origin, headers = {}} = {}) 
   rows.push({name, status: response.status, headers: compared, body});
 }
 
-// GET /auth/me is the factory's only registered root auth route for LocalFactoryAuth.
-// It is origin-aware: loopback hosts/origins authenticate, foreign origins do not.
 await send("auth_me_get_no_origin", "GET", "/auth/me", {origin: null});
 await send("auth_me_get_origin_loopback", "GET", "/auth/me", {origin: base});
 await send("auth_me_get_origin_localhost", "GET", "/auth/me", {origin: "http://localhost:5173"});
@@ -27,9 +25,6 @@ await send("auth_me_get_origin_foreign", "GET", "/auth/me", {origin: "https://ex
 await send("auth_me_post", "POST", "/auth/me", {origin: base});
 await send("auth_me_options", "OPTIONS", "/auth/me", {origin: base});
 
-// LocalFactoryAuth is neither an SSO provider nor an HTTP auth handler, so the factory
-// registers no /auth/login, /auth/callback, /auth/logout, or /auth/api/* routes. Those
-// paths fall through to the deployer HTML catch-all (GET/HEAD) or a plain 404 (other methods).
 await send("auth_login_get", "GET", "/auth/login", {origin: base});
 await send("auth_login_get_returnto", "GET", "/auth/login?returnTo=/dashboard", {origin: base});
 await send("auth_login_post", "POST", "/auth/login", {origin: base});

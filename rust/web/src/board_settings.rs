@@ -1,11 +1,3 @@
-//! Board settings: one board's name, description and phase names and descriptions,
-//! written at the revision it was read at. Every other field of every phase is sent
-//! back exactly as Factory returned it. Reset restores Factory's version, and delete removes
-//! a stored board other than Work; both happen only after an explicit confirmation.
-//!
-//! Contract: `node_modules/@mastra/factory/dist/routes/{contracts,boards}.js`,
-//! `packages/_internals/factory-contract/dist/index.js` and `boards/board-writes.js`.
-
 use dioxus::prelude::*;
 use gloo_net::http::{Request, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -20,8 +12,6 @@ use crate::{
 const PROJECTS: &str = "/web/factory/projects";
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const REVISION_MISMATCH: &str = "revision_mismatch";
-
-// ---- Wire shapes (contracts.js, factory-contract) ----
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +28,6 @@ struct StoredBoard {
     name: String,
     description: Option<String>,
     phases: Vec<Phase>,
-    /// `None` when Factory has no revision for the board; such a board cannot be written here.
     revision: Option<i64>,
     source: Source,
     #[serde(default)]
@@ -61,8 +50,6 @@ enum PhaseKind {
     Terminal,
 }
 
-/// A phase. The edited fields are typed; everything else (runner, nextPhases, autoStart,
-/// autoStartWhen, exitTool, tools, outcomes, ...) travels in `rest` untouched.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Phase {
@@ -75,7 +62,6 @@ struct Phase {
     rest: Map<String, Value>,
 }
 
-/// A replace: the editable fields plus the revision they were read at. Phases are sent whole.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BoardPatch {
@@ -91,14 +77,11 @@ struct ResetBody {
     expected_revision: i64,
 }
 
-/// Factory's refusal body: `{ error, message?, phases? }`.
 #[derive(Deserialize)]
 struct Failure {
     error: Option<String>,
     message: Option<String>,
 }
-
-// ---- Errors and notices ----
 
 enum SaveError {
     Stale,
@@ -120,8 +103,6 @@ impl SaveError {
     }
 }
 
-// ---- Transport ----
-
 fn encode(value: &str) -> String {
     utf8_percent_encode(value, URI_COMPONENT).to_string()
 }
@@ -134,8 +115,6 @@ fn transport(error: gloo_net::Error) -> SaveError {
     SaveError::Failed(error.to_string())
 }
 
-/// Sends a write. A `revision_mismatch` refusal means someone saved first; any other refusal
-/// keeps Factory's message.
 async fn checked(request: Result<Request, gloo_net::Error>) -> Result<Response, SaveError> {
     let response = request
         .map_err(transport)?
@@ -160,7 +139,6 @@ async fn checked(request: Result<Request, gloo_net::Error>) -> Result<Response, 
     }
 }
 
-/// Sends a write and decodes the board it returns.
 async fn send(request: Result<Request, gloo_net::Error>) -> Result<BoardResponse, SaveError> {
     checked(request).await?.json().await.map_err(transport)
 }
@@ -192,7 +170,6 @@ async fn reset_board(
     send(request).await
 }
 
-/// Deletes a stored board at the revision it was read at. Factory answers 204 with no body.
 async fn delete_board(project: &str, board: &str, expected_revision: i64) -> Result<(), SaveError> {
     let url = format!(
         "{}?expectedRevision={expected_revision}",
@@ -204,9 +181,6 @@ async fn delete_board(project: &str, board: &str, expected_revision: i64) -> Res
     checked(request).await.map(drop)
 }
 
-// ---- Form reading and pure helpers ----
-
-/// The edited values: board name and description, and every phase with its name and description replaced.
 struct Edits {
     name: String,
     description: Option<String>,
@@ -220,13 +194,11 @@ fn field(event: &Event<FormData>, name: &str) -> String {
     }
 }
 
-/// Blank text is no description at all, so it is sent as `null`.
 fn optional(value: &str) -> Option<String> {
     let trimmed = value.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Reads the form onto a copy of the board's phases; only name and description change.
 fn read_edits(event: &Event<FormData>, base: &StoredBoard) -> Result<Edits, String> {
     let name = field(event, "name").trim().to_owned();
     if name.is_empty() {
@@ -274,8 +246,6 @@ fn phase_class(phase: &Phase, selected: Option<&str>) -> &'static str {
     }
 }
 
-// ---- Components ----
-
 #[component]
 pub(super) fn BoardSettingsPage(
     project_id: String,
@@ -305,8 +275,6 @@ pub(super) fn BoardSettingsPage(
     }
 }
 
-/// One loaded revision of a board. It is keyed by revision, so a saved or reset board
-/// mounts afresh with the values Factory now holds.
 #[component]
 fn BoardForm(
     project_id: String,

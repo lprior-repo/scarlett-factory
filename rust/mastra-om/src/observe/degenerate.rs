@@ -1,8 +1,3 @@
-//! Degenerate-repetition gate of the observer (`dist/src-CHDmfrJu.js:27760-27880`):
-//! `analyzeDegenerateRepetition` and `detectDegenerateRepetition`. Windows are sampled over
-//! UTF-16 code units, as the JavaScript `slice` does, so window keys can hold lone surrogates
-//! exactly as in the original.
-
 use std::collections::HashMap;
 
 use super::js_text::{is_js_space, js_trim, utf16_len};
@@ -10,16 +5,11 @@ use super::observation_lines::{
     MAX_OBSERVATION_LINE_UNITS, collapse_bounded_line_runs, sanitize_observation_lines,
 };
 
-/// `windowSize` in `analyzeDegenerateRepetition`.
 const WINDOW_UNITS: usize = 200;
-/// The window step is `max(1, floor(windowText.length / 50))`.
 const WINDOW_SAMPLES: usize = 50;
-/// `MIN_DUPLICATE_LINE_CHARS` (`dist/src-CHDmfrJu.js:27685`).
 const MIN_DUPLICATE_LINE_UNITS: usize = 24;
-/// Texts shorter than this are never judged degenerate.
 const MIN_ELIGIBLE_UNITS: usize = 2_000;
 
-/// The fields of `analyzeDegenerateRepetition` that the detector and the diagnostic read.
 pub struct Analysis {
     pub window_text_units: usize,
     pub total_windows: usize,
@@ -33,7 +23,6 @@ pub struct Analysis {
     pub short_line_fired: bool,
 }
 
-/// `/^<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?>$/` on an already trimmed line.
 fn is_tag_line(text: &str) -> bool {
     let Some(inner) = text
         .strip_prefix('<')
@@ -57,7 +46,6 @@ fn is_tag_line(text: &str) -> bool {
     after_name.is_empty() || after_name.starts_with(is_js_space)
 }
 
-/// `runExceedsBudget`: repeated short-line characters, less one, exceed one maximum line.
 fn run_exceeds_budget(counts: &HashMap<&str, (usize, usize)>) -> bool {
     let repeated: usize = counts
         .values()
@@ -67,7 +55,6 @@ fn run_exceeds_budget(counts: &HashMap<&str, (usize, usize)>) -> bool {
     repeated > MAX_OBSERVATION_LINE_UNITS + 1
 }
 
-/// `analyzeDegenerateRepetition` (`dist/src-CHDmfrJu.js:27759`) on sanitized text.
 pub fn analyze(text: &str) -> Analysis {
     let split: Vec<&str> = text.split('\n').collect();
     let lines = collapse_bounded_line_runs(&split);
@@ -161,7 +148,6 @@ pub fn analyze(text: &str) -> Analysis {
     }
 }
 
-/// `detectDegenerateRepetition` (`dist/src-CHDmfrJu.js:27836`) on sanitized text.
 pub fn detect_degenerate_repetition(text: &str) -> bool {
     if utf16_len(text) < MIN_ELIGIBLE_UNITS {
         return false;
@@ -170,8 +156,6 @@ pub fn detect_degenerate_repetition(text: &str) -> bool {
     analysis.window_fired || analysis.line_fired || analysis.short_line_fired
 }
 
-/// `JSON.stringify` of a UTF-16 string: lone surrogates escape as `\uXXXX` (lowercase), so the
-/// snippets of a degenerate output survive a split pair the way the dist's log lines do.
 fn json_string_units(units: &[u16]) -> String {
     let mut out = String::with_capacity(units.len() + 2);
     out.push('"');
@@ -205,8 +189,6 @@ fn json_string_units(units: &[u16]) -> String {
     out
 }
 
-/// `Number.prototype.toFixed(2)` for a ratio in `[0, 1]`. An exact tie rounds to the larger
-/// candidate, where Rust's formatter would round to even (`0.125` is `0.13` in JavaScript).
 fn to_fixed_2(value: f64) -> String {
     let exact = format!("{value:.40}");
     let is_tie = exact
@@ -222,9 +204,6 @@ fn to_fixed_2(value: f64) -> String {
     format!("{value:.2}")
 }
 
-/// `describeDegenerateOutput` (`dist/src-CHDmfrJu.js:27850`): one diagnostic line for output the
-/// detector flags. The analysis runs on the sanitized text; `length`, `longestLine` and the
-/// snippets describe the raw output, with snippets sliced by UTF-16 code unit.
 pub fn describe_degenerate_output(text: &str) -> String {
     const SNIPPET_UNITS: usize = 400;
     let analysis = analyze(&sanitize_observation_lines(text));

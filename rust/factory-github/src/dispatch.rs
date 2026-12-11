@@ -1,9 +1,3 @@
-//! Pure dispatch plan for one classified delivery (`dispatchGithubWebhook`, minus I/O).
-//!
-//! Session resolution, signal send, retirement, and merged announcements are I/O owned by
-//! the adapter. This module decides what each subscription should receive and which
-//! post-delivery effects apply.
-
 use std::borrow::Cow;
 
 use serde_json::{Map, Value};
@@ -15,7 +9,6 @@ use crate::metadata::get_string;
 use crate::sender::{GithubContext, is_authorized_sender};
 use crate::verdict::requests_changes_verdict;
 
-/// Subscription sources that mark a Factory-managed authoring pull request.
 pub fn is_managed_authoring_subscription(subscription: &PullRequestSubscription) -> bool {
     matches!(
         subscription.data.source.as_str(),
@@ -23,7 +16,6 @@ pub fn is_managed_authoring_subscription(subscription: &PullRequestSubscription)
     )
 }
 
-/// Subscription data relevant to dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubscriptionData {
     pub source: String,
@@ -32,7 +24,6 @@ pub struct SubscriptionData {
     pub change_request_id: String,
 }
 
-/// A pull request subscription as the dispatcher sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSubscription {
     pub id: String,
@@ -41,7 +32,6 @@ pub struct PullRequestSubscription {
     pub data: SubscriptionData,
 }
 
-/// Lookup target for subscriptions on the notification's pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubscriptionTarget {
     pub installation_external_id: String,
@@ -49,7 +39,6 @@ pub struct SubscriptionTarget {
     pub change_request_id: String,
 }
 
-/// Retirement status applied after a successful send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetireStatus {
     Merged,
@@ -67,7 +56,6 @@ impl RetireStatus {
     }
 }
 
-/// Signal draft produced for one subscription.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalDraft<'a> {
     pub kind: String,
@@ -80,12 +68,9 @@ pub struct SignalDraft<'a> {
     pub metadata: Map<String, Value>,
 }
 
-/// What to do for one subscription.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action<'a> {
-    /// Factory's own non-verdict comment on a managed authoring pull request.
     SkipIgnoredFactoryComment,
-    /// Send this signal, then apply the effects.
     Deliver {
         draft: Box<SignalDraft<'a>>,
         retire: Option<RetireStatus>,
@@ -93,17 +78,14 @@ pub enum Action<'a> {
     },
 }
 
-/// One subscription and its planned action.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planned<'a> {
     pub subscription: &'a PullRequestSubscription,
     pub action: Action<'a>,
 }
 
-/// Result of planning a delivery.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plan<'a> {
-    /// No classification, or the sender is not authorized. Nothing is listed.
     Ignored,
     Dispatch {
         target: SubscriptionTarget,
@@ -112,7 +94,6 @@ pub enum Plan<'a> {
     },
 }
 
-/// Lookup target and options for the subscriptions a notification should reach.
 pub fn subscription_target(notification: &Notification<'_>) -> SubscriptionTarget {
     SubscriptionTarget {
         installation_external_id: js_number_string(notification.target.installation_id),
@@ -121,7 +102,6 @@ pub fn subscription_target(notification: &Notification<'_>) -> SubscriptionTarge
     }
 }
 
-/// Target URL for the notification (`notificationTargetUrl`).
 pub fn notification_target_url<'a>(
     event: &str,
     payload: &'a Map<String, Value>,
@@ -138,7 +118,6 @@ pub fn notification_target_url<'a>(
     }
 }
 
-/// Whether the subscription is Factory's own non-verdict comment echo (`isIgnoredFactoryAppComment`).
 fn is_ignored_factory_app_comment(
     notification: &Notification<'_>,
     subscription: &PullRequestSubscription,
@@ -165,8 +144,6 @@ fn is_ignored_factory_app_comment(
     !requests_changes_verdict(body)
 }
 
-/// Inline review comments from the reviewer bot on managed authoring subscriptions wake the
-/// session with an imperative summary and an allowlisted payload.
 fn managed_inline_review_override(
     notification: &Notification<'_>,
     subscription: &PullRequestSubscription,
@@ -220,10 +197,6 @@ fn managed_inline_review_override(
     Some((summary, payload))
 }
 
-/// Plans one delivery against its listed subscriptions.
-///
-/// `subscriptions` are the rows the adapter listed for [`subscription_target`]. Sender
-/// authorization runs before any listing, so an unauthorized sender yields [`Plan::Ignored`].
 pub fn plan<'a>(
     notification: &'a Notification<'a>,
     event: &str,

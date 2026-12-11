@@ -1,7 +1,3 @@
-//! Replays `fixtures/version_control.json`, captured from the original `version-control.js`
-//! (narrow surface) against a fake GitLab. Each case records the GitLab requests, the context
-//! resolutions and storage calls, and the outcome, which must match the capture exactly.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::rc::Rc;
@@ -23,7 +19,6 @@ const CONN_HOST: &str = "gitlab.example.com";
 
 type Log = Rc<RefCell<Vec<Value>>>;
 
-/// Answers the one GitLab request a case expects and records every request sent.
 #[derive(Default)]
 struct FakeGitLab {
     reply: RefCell<Option<HttpResponse>>,
@@ -42,7 +37,6 @@ impl HttpTransport for FakeGitLab {
     }
 }
 
-/// Resolves every connection to the same instance, recording the host it was asked for.
 struct FakeContexts<'t> {
     gitlab: &'t FakeGitLab,
     log: Log,
@@ -75,7 +69,6 @@ impl VersionControlContexts for FakeContexts<'_> {
     }
 }
 
-/// Storage that serves the case's stored rows and records each call with its arguments.
 struct FakeStore {
     log: Log,
     existing: Option<StoredInstallation>,
@@ -166,7 +159,6 @@ fn dispatch(vc: &VersionControl<'_>, case: &Value) -> Result<Value, Box<dyn Erro
     })
 }
 
-/// Runs one captured case and returns the same `{requests, log, outcome}` shape the capture wrote.
 fn run_case(case: &Value) -> Result<Value, Box<dyn Error>> {
     let gitlab = FakeGitLab::default();
     if let Some(reply) = case["gitlab"].as_object() {

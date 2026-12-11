@@ -1,20 +1,3 @@
-// Capture driver: runs the installed `@mastra/factory` ProjectBoardCache
-// (`dist/boards/project-boards.js`) through scripted scenarios and prints the fixture
-// `tests/fixtures/project_board_cache_capture.json`.
-//
-// Run (MASTRA_LAB points at a node_modules holding @mastra/factory; cwd must hold none of the
-// `factory-skills` folders `resolveLocalFactorySkillsPath` looks for, which the driver checks):
-//   MASTRA_LAB=/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules \
-//     /home/lewis/.local/share/mise/installs/node/24.14.0/bin/node tests/capture_board_cache.mjs \
-//     > tests/fixtures/project_board_cache_capture.json
-//
-// Every port the cache calls (storage, projects, project skills, review hooks) is a fake that
-// records the call and its arguments in a journal, then answers from the scenario's scripted
-// responses. Each fake yields one macrotask before answering and may park on a named gate that a
-// `release` step opens, so concurrency and generation cases are deterministic. The clock is
-// scripted (`advance`). The console and the `warn` option are recorded in the same journal.
-// A scenario's recorded `events` are the only expected values; the Rust replay feeds `setup`,
-// `ports` and `steps` verbatim to the port and compares the journal exactly.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -38,9 +21,6 @@ if (resolveLocalFactorySkillsPath() !== undefined) {
 }
 const factoryPackage = JSON.parse(readFileSync(join(LAB, "@mastra/factory/package.json"), "utf8"));
 
-// ---------------------------------------------------------------------------------------------
-// The code boards scenarios register, and their definitions.
-// ---------------------------------------------------------------------------------------------
 const appBoard = compileBoardDefinition({
   id: "app",
   name: "App",
@@ -121,7 +101,6 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 const REF_BY_CANONICAL = new Map(Object.entries(DEFINITIONS).map(([name, definition]) => [canonical(definition), name]));
-/** Replaces any value equal to a library definition with `{ "$ref": name }` (keeps the fixture small). */
 function compact(value) {
   if (value === null || typeof value !== "object") return value;
   const ref = REF_BY_CANONICAL.get(canonical(value));
@@ -129,9 +108,6 @@ function compact(value) {
   return Array.isArray(value) ? value.map(compact) : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, compact(v)]));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Scenario builders.
-// ---------------------------------------------------------------------------------------------
 const ok = (value, extra = {}) => ({ value, ...extra });
 const err = (error, extra = {}) => ({ error, ...extra });
 const S1 = { orgId: "o1", factoryProjectId: "p1" };
@@ -165,7 +141,6 @@ const SETUP_DEFAULTS = {
   occupiedPhases: false,
 };
 
-/** A stored row: the code board's definition as a project stores it, with row metadata. */
 function row(boardName, over = {}) {
   const definition = typeof boardName === "string" ? DEFINITIONS[boardName] : boardName;
   return {
@@ -181,7 +156,6 @@ function row(boardName, over = {}) {
 const snapshot = (boards, version = "v1", extra = {}) => ok({ version, boards }, extra);
 const rowWithout = (boardName, ...keys) => row(boardName, { phases: DEFINITIONS[boardName].phases.filter((p) => !keys.includes(p.key)) });
 
-/** describe/load/... as start + flush + settle. */
 let autoId = 0;
 const run = (call, scope = S1, id = `t${++autoId}`) => [
   { op: "start", id, call, scope },
@@ -193,7 +167,6 @@ const describeOnce = (scope = S1) => run("describe", scope);
 const SCENARIOS = [];
 const scenario = (name, spec) => SCENARIOS.push({ name, spec });
 
-// --- first loads and seeding -------------------------------------------------------------------
 scenario("first-load-empty-registry-stores-nothing", {
   setup: { boards: [] },
   steps: [...describeOnce()],
@@ -262,7 +235,6 @@ scenario("migration-failure-warns-and-leaves-project-unseeded", {
   steps: [...describeOnce(), { op: "advance", ms: 1000 }, ...describeOnce()],
 });
 
-// --- migrations ------------------------------------------------------------------------------
 scenario("migrations-report-what-they-filled", {
   ports: {
     seededBoardKeys: [ok(["work"])],
@@ -330,7 +302,6 @@ scenario("migration-context-failure-fails-the-seed", {
   steps: [...describeOnce()],
 });
 
-// --- compiling a project's boards ------------------------------------------------------------
 scenario("compile-stored-work-and-app-boards-in-code-order", {
   setup: { boards: ["work", "app"] },
   ports: { seededBoardKeys: [ok(["work", "app"])], snapshot: [snapshot([row("app"), row("work")])] },
@@ -486,7 +457,6 @@ scenario("compile-untouched-review-seed-row-is-hidden-when-not-in-use", {
   steps: [...describeOnce()],
 });
 
-// --- skills ----------------------------------------------------------------------------------
 scenario("project-skills-unreadable-flags-skills-and-is-not-cached", {
   setup: { boards: ["work", "skilly"], projectSkills: true },
   ports: {
@@ -604,7 +574,6 @@ scenario("load-of-a-fresh-entry-and-describe-of-it", {
   ],
 });
 
-// --- cache timing and reuse ------------------------------------------------------------------
 scenario("cache-serves-within-recheck-and-reuses-unchanged-version", {
   steps: [
     ...describeOnce(),
@@ -674,7 +643,6 @@ scenario("load-returns-the-registry", {
   steps: [...run("load"), ...run("load")],
 });
 
-// --- concurrency and generations ------------------------------------------------------------
 scenario("concurrent-describes-share-one-refresh", {
   ports: { readVersion: [ok("v1", { gate: "g" })] },
   steps: [
@@ -765,7 +733,6 @@ scenario("invalidate-before-any-load-is-harmless", {
   steps: [{ op: "invalidate", scope: S1 }, ...describeOnce(), ...describeOnce()],
 });
 
-// --- seeding a new project ------------------------------------------------------------------
 scenario("seed-new-project-stores-todays-boards-then-describes", {
   steps: [...run("seedNewProject")],
 });
@@ -786,7 +753,6 @@ scenario("seed-new-project-for-app-owned-work", {
   steps: [...run("seedNewProject")],
 });
 
-// --- preload -------------------------------------------------------------------------------
 const PROJECTS = (count) => Array.from({ length: count }, (_, index) => ({ orgId: "o1", id: `p${index + 1}` }));
 scenario("preload-without-projects-source-does-nothing", {
   steps: [...run("preload", null)],
@@ -825,7 +791,6 @@ scenario("preload-gated-projects-interleave", {
   steps: [{ op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "pending" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "settle", id: "p" }],
 });
 
-// --- sync reads ----------------------------------------------------------------------------
 scenario("for-project-without-ids-serves-code-boards", {
   steps: [{ op: "forProject", scope: { orgId: "", factoryProjectId: "p1" } }, { op: "forProject", scope: { orgId: "o1", factoryProjectId: "" } }, { op: "pending" }],
 });
@@ -860,9 +825,6 @@ scenario("default-warn-goes-to-the-console", {
   steps: [...describeOnce()],
 });
 
-// --- the order of overlapping preload and project loads ------------------------------------------------
-// Scenarios whose journals depend on which promise continuation runs first: gates shared by many
-// projects, failures among workers, and loads a project's own reads or `describe` started first.
 const projectScope = (index) => ({ orgId: "o1", factoryProjectId: `p${index}` });
 scenario("order-three-gated-first-fails", {
   setup: { projects: true },
@@ -1059,13 +1021,9 @@ scenario("order-cold-reads-of-two-projects-one-failing-then-preload", {
   ],
 });
 
-// Found by a randomized search over gated preloads (thousands of random scenarios captured from
-// the original and replayed): the ones whose order the port first got wrong. Kept as written by the search.
 scenario("order-public-describes-resume-in-the-order-their-loads-finish", { setup: {"projects":true,"reviewBoardInUse":false,"projectSkills":true,"retiredAutomationSettings":false}, ports: { listAll: [ok([{ orgId: "o1", id: "p1" }, { orgId: "o1", id: "p2" }, { orgId: "o1", id: "p3" }, { orgId: "o1", id: "p4" }, { orgId: "o1", id: "p5" }, { orgId: "o1", id: "p6" }, { orgId: "o1", id: "p1" }])], seededBoardKeys: [ok(["work"], { gate: "g" }), ok([]), ok([], { gate: "g" }), ok([], { gate: "g" }), ok([]), err("sk", { gate: "g" })], seedBoards: [ok(null, { gate: "g" })], readVersion: [ok("v1", { gate: "h" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "g" }), ok("v1", { gate: "h" }), ok("v1"), ok("v1")], snapshot: [ok({ version: "v1", boards: [row("work")] })], revision: [ok(1), ok(1, { gate: "g" }), ok(1), ok(1, { gate: "h" })], names: [ok(["a"], { gate: "h" }), ok(["a"], { gate: "g" }), ok(["a"], { gate: "h" }), ok(["a"]), err("nm"), ok(["a"]), ok(["a"], { gate: "g" })] }, steps: [{ op: "start", id: "a0", call: "describe", scope: projectScope(6) }, { op: "start", id: "a1", call: "describe", scope: projectScope(2) }, { op: "flush" }, { op: "start", id: "p", call: "preload" }, { op: "start", id: "q", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "a0" }, { op: "settle", id: "a1" }, { op: "settle", id: "p" }, { op: "advance", ms: 5000 }, { op: "forProject", scope: projectScope(2) }, { op: "invalidate", scope: projectScope(6) }, { op: "forProject", scope: projectScope(6) }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "q" }] });
 scenario("order-failed-names-read-warns-after-two-turns-amid-nine-projects", { setup: {"projects":true,"reviewBoardInUse":true,"projectSkills":true,"retiredAutomationSettings":false}, ports: { listAll: [ok([{ orgId: "o1", id: "p1" }, { orgId: "o1", id: "p2" }, { orgId: "o1", id: "p3" }, { orgId: "o1", id: "p4" }, { orgId: "o1", id: "p5" }, { orgId: "o1", id: "p6" }, { orgId: "o1", id: "p7" }, { orgId: "o1", id: "p8" }, { orgId: "o1", id: "p9" }])], seededBoardKeys: [ok(["work"], { gate: "g" }), ok(["work"], { gate: "g" }), ok([], { gate: "g" }), ok(["work"], { gate: "h" })], seedBoards: [ok(null), ok(null), ok(null, { gate: "g" }), ok(null), ok(null, { gate: "g" }), ok(null)], readVersion: [ok("v1"), ok("v1"), ok("v1", { gate: "g" })], reviewBoardInUse: [ok(false), ok(false)], revision: [ok(1, { gate: "g" }), ok(1), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1, { gate: "g" }), ok(1)], names: [err("nm", { gate: "h" }), err("nm", { gate: "h" })], applyBoardMigrations: [ok([]), ok([], { gate: "g" }), ok([], { gate: "h" }), ok([], { gate: "h" })] }, steps: [{ op: "start", id: "a0", call: "describe", scope: projectScope(6) }, { op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "a0" }, { op: "settle", id: "p" }, { op: "advance", ms: 5000 }, { op: "start", id: "b1", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "b1" }] });
 scenario("order-failed-names-read-warns-after-two-turns-amid-dups", { setup: {"projects":true,"reviewBoardInUse":true,"projectSkills":true,"retiredAutomationSettings":false}, ports: { listAll: [ok([{ orgId: "o1", id: "p1" }, { orgId: "o1", id: "p2" }, { orgId: "o1", id: "p3" }])], seededBoardKeys: [ok(["work"]), err("sk"), ok([])], readVersion: [err("rv"), err("rv"), ok("v1")], reviewBoardInUse: [ok(false), ok(false, { gate: "g" }), ok(false, { gate: "g" })], revision: [err("rev")], names: [err("nm", { gate: "g" }), ok(["a"], { gate: "g" }), err("nm")], applyBoardMigrations: [ok([]), ok([], { gate: "g" }), ok([], { gate: "g" })] }, steps: [{ op: "start", id: "a0", call: "load", scope: projectScope(2) }, { op: "flush" }, { op: "start", id: "a1", call: "describe", scope: projectScope(1) }, { op: "flush" }, { op: "start", id: "a2", call: "load", scope: projectScope(2) }, { op: "start", id: "p", call: "preload" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "a0" }, { op: "settle", id: "a1" }, { op: "settle", id: "a2" }, { op: "settle", id: "p" }, { op: "advance", ms: 5000 }, { op: "forProject", scope: projectScope(2) }, { op: "start", id: "b3", call: "describe", scope: projectScope(3) }, { op: "flush" }, { op: "release", gate: "g" }, { op: "release", gate: "h" }, { op: "flush" }, { op: "settle", id: "b3" }] });
-// Own differential probes (AtFinish): public call layers (seedNewProject/load/describe) sharing one flight, invalidate mid-flight,
-// forProject warm-ups against preload, recheck windows, mixed failures.
 const PGATE = { setup: { projects: true }, ports: { seededBoardKeys: [ok(["work"])] } };
 const gated = (n, over = {}) => ({ setup: { projects: true, ...(over.setup ?? {}) }, ports: { listAll: [ok(PROJECTS(n))], seededBoardKeys: [ok(["work"])], readVersion: [ok("v1", { gate: "g" })], ...(over.ports ?? {}) } });
 const fin = [{ op: "flush" }, { op: "release", gate: "g" }, { op: "flush" }];
@@ -1133,11 +1091,7 @@ scenario("probe-names-and-revision-failures-amid-preload-of-five", {
   steps: [{ op: "start", id: "p", call: "preload" }, { op: "start", id: "n", call: "projectSkillNames", scope: projectScope(2) }, ...fin, { op: "settle", id: "p" }, { op: "settle", id: "n" }],
 });
 
-// ---------------------------------------------------------------------------------------------
-// The runner.
-// ---------------------------------------------------------------------------------------------
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-/** Lets every pending microtask run (not a macrotask): what a step's synchronous effects trigger. */
 const drainMicrotasks = async () => {
   for (let round = 0; round < MICROTASK_ROUNDS; round++) await Promise.resolve();
 };
@@ -1182,7 +1136,6 @@ async function runScenario({ name, spec }) {
   const counters = {};
   const json = (value) => JSON.parse(JSON.stringify(value, (_k, v) => (typeof v === "function" ? "<fn>" : v)) ?? "null");
 
-  /** One port call: journal it, yield a macrotask, honour a gate, answer from the script. */
   async function port(portName, args, hooks = {}) {
     rec({ t: "call", port: portName, args: json(args) });
     const responses = sc.ports[portName];
@@ -1375,8 +1328,6 @@ async function runScenario({ name, spec }) {
 }
 
 const scenarios = [];
-// Generated scenarios (tests/fuzz_board_cache.mjs) kept because they separate a flight's `finally` window from a
-// call that lands in it; captured from the real class like every other scenario.
 const KEPT = JSON.parse(readFileSync(new URL("./fuzz_kept.json", import.meta.url), "utf8"));
 if (process.env.FUZZ_COUNT) {
   const { generate } = await import("./fuzz_board_cache.mjs");

@@ -1,16 +1,10 @@
-//! Slack event normalization: team id, typed text, mute commands, thread branch
-//! names, and pre-dispatch error details (`integrations/slack/slack.js`).
-
 use serde_json::Value;
 
 use crate::js::{js_trim, js_trim_end};
 
-/// Status shown while a reply is being prepared (`EARLY_TYPING_STATUS`).
 pub const EARLY_TYPING_STATUS: &str = "is thinking...";
-/// Key under which a thread's mute flag is stored (`MUTED_KEY`).
 pub const MUTED_KEY: &str = "factory_muted";
 
-/// The Slack team id on the raw Events API envelope (`rawTeamId`).
 pub fn raw_team_id(raw: &Value) -> Option<&str> {
     let object = raw.as_object()?;
     if let Some(id) = object
@@ -35,8 +29,6 @@ pub fn raw_team_id(raw: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
-/// What the sender typed, with mentions removed (`typedText`). `raw_text` is
-/// Slack's raw text; without it the normalized `text` is used.
 pub fn typed_text(text: &str, raw_text: Option<&str>) -> String {
     let source = raw_text.unwrap_or(text);
     let without_mentions = strip_slack_tokens(source);
@@ -44,7 +36,6 @@ pub fn typed_text(text: &str, raw_text: Option<&str>) -> String {
     js_trim(&without_handles).to_owned()
 }
 
-/// `mute` or `unmute` when that word is all the sender typed (`muteCommand`).
 pub fn mute_command(text: &str, raw_text: Option<&str>) -> Option<&'static str> {
     let typed = typed_text(text, raw_text);
     let rest = js_trim_end(&typed)
@@ -57,8 +48,6 @@ pub fn mute_command(text: &str, raw_text: Option<&str>) -> Option<&'static str> 
     }
 }
 
-/// Replaces `<@…>` and `<!here|channel|everyone|subteam^…>` tokens with a space,
-/// matching the first alternative at each position, as the JS regex does.
 fn strip_slack_tokens(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut index = 0;
@@ -75,11 +64,9 @@ fn strip_slack_tokens(source: &str) -> String {
     out
 }
 
-/// End (exclusive) of a token starting at `index`, if one matches there.
 fn slack_token_end(source: &str, index: usize) -> Option<usize> {
     let rest = &source[index..];
     if let Some(after) = rest.strip_prefix("<@") {
-        // `<@[^>]+>`: at least one non-`>` character, then `>`.
         let close = after.find('>')?;
         return (close > 0).then(|| index + 2 + close + 1);
     }
@@ -90,13 +77,10 @@ fn slack_token_end(source: &str, index: usize) -> Option<usize> {
     if !matched {
         return None;
     }
-    // `[^>]*>` after the keyword.
     let close = after.find('>')?;
     Some(index + 2 + close + 1)
 }
 
-/// Replaces `(?<!\w)@[\w.-]+` with a space. Word characters are ASCII, as in a
-/// JS regex without the `u` flag.
 fn strip_handles(source: &str) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
@@ -129,8 +113,6 @@ fn char_len_at(source: &str, index: usize) -> usize {
     source[index..].chars().next().map_or(1, char::len_utf8)
 }
 
-/// Branch name for a thread (`threadBranch`): the last non-empty segment of the
-/// thread id, with every UTF-16 code unit outside `[A-Za-z0-9_/-]` mapped to `-`.
 pub fn thread_branch(thread_id: &str) -> String {
     let segment = thread_id
         .split(':')
@@ -150,8 +132,6 @@ pub fn thread_branch(thread_id: &str) -> String {
     branch
 }
 
-/// A value thrown during dispatch, reduced to the shape `preDispatchErrorDetails`
-/// reads: a string, or an object with an optional string `message` and `cause`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Thrown {
     Text(String),
@@ -162,7 +142,6 @@ pub enum Thrown {
     Other,
 }
 
-/// Error details posted for a failed dispatch (`preDispatchErrorDetails`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorDetails {
     pub message: String,

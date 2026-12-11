@@ -5,8 +5,6 @@ use serde_json::{Value, json};
 
 const VECTORS: &str = include_str!("fixtures/cyber-refusal-handler-vectors.json");
 
-/// Runs one dist vector. API-error output is `{signal, result}`; output-step output is
-/// `{abort, returned}`, with `returned` the message list the dist passes through.
 fn run_vector(kind: &str, input: &Value) -> Value {
     match kind {
         "api_error" => {

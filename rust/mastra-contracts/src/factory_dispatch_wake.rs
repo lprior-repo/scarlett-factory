@@ -1,14 +1,9 @@
-//! Dispatch wake topic and the local loop's coalescing state. Ported from `dispatch-wake.js` and the
-//! `wake`/`#runLoop` handshake in `rules/dispatcher.js`.
-
 pub const DISPATCH_WAKE_TOPIC: &str = "factory.dispatch";
 pub const DISPATCH_WAKE_EVENT_TYPE: &str = "factory.dispatch.wake";
 
-/// The payload published to other replicas when claimable work is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchWakeEvent {
     pub event_type: &'static str,
-    /// The publishing replica's origin id; receivers drop their own echoes.
     pub origin: String,
 }
 
@@ -19,23 +14,17 @@ pub fn publish_dispatch_wake(origin: &str) -> DispatchWakeEvent {
     }
 }
 
-/// `subscribeDispatchWakes`: a wake from another replica, never from this one's own echo.
 pub fn should_wake_for(event: &DispatchWakeEvent, own_origin: &str) -> bool {
     event.origin != own_origin
 }
 
-/// What a wake asks of the loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WakeAction {
-    /// Start a cycle now; the loop was idle and no timer is pending.
     StartCycle,
-    /// A cycle is running; it will run once more when it finishes.
     Coalesced,
-    /// The dispatcher is not started or is stopping; the wake is dropped.
     Ignored,
 }
 
-/// The loop's coalescing state (`#wakeRequested`, `#loop`, `#timer`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DispatchLoop {
     started: bool,
@@ -55,7 +44,6 @@ impl DispatchLoop {
         self.started = false;
     }
 
-    /// `wake()`: a wake during a running cycle makes the loop run once more rather than start a second.
     pub fn wake(&mut self) -> WakeAction {
         if !self.started || self.stopping {
             return WakeAction::Ignored;
@@ -68,7 +56,6 @@ impl DispatchLoop {
         WakeAction::StartCycle
     }
 
-    /// Called after each cycle. `true` means another cycle runs immediately (a wake arrived meanwhile).
     pub fn finish_cycle(&mut self) -> bool {
         let again = self.wake_requested && !self.stopping;
         self.wake_requested = false;

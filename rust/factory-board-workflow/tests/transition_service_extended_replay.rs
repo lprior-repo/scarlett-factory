@@ -1,6 +1,3 @@
-//! Replays extended transition service scenarios (auto-approval, PR rejection, audit)
-//! captured from the original JS FactoryTransitionService.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -262,7 +259,6 @@ fn call_from_json(
     }
 }
 
-/// Runs one captured scenario and asserts the accept/reject outcome matches JS.
 fn run_extended_scenario(scenario: &Value) -> Result<(), String> {
     let name = str_field(scenario, "name");
     let item_value = scenario.get("item").ok_or("scenario has no item")?;

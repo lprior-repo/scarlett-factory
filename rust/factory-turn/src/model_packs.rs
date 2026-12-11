@@ -1,9 +1,3 @@
-//! Model packs: stored model selection, pack resolution, legacy pack set and
-//! default-model rewrite. Port of the pack logic in
-//! `packages/_internals/factory-contract/dist/index.js` (`model-packs.js`
-//! re-exports it). Values stay `serde_json::Value` so replay compares the
-//! exact JSON the original emits (absent keys stay absent).
-
 use serde_json::{Map, Value, json};
 
 pub const FACTORY_MODEL_SELECTION_SETTING: &str = "factoryModelSelection";
@@ -35,7 +29,6 @@ pub struct ModelPackSet {
     pub default_model_pack_id: Option<String>,
 }
 
-/// A stored per-session selection (`factoryModelSelection` thread setting).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoredModelSelection {
     Default,
@@ -43,7 +36,6 @@ pub enum StoredModelSelection {
     Model,
 }
 
-/// A client model-selection request body (zod `modelSelectionRequestSchema`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelSelectionRequest {
     Default,
@@ -61,7 +53,6 @@ impl ModelPackSet {
         Self::default()
     }
 
-    /// The original JSON shape: `{ modelPacks, defaultModelPackId }`.
     pub fn to_value(&self) -> Value {
         json!({
             "modelPacks": self.model_packs.iter().map(ModelPack::to_value).collect::<Vec<_>>(),
@@ -122,14 +113,11 @@ impl ModelSelectionRequest {
     }
 }
 
-/// The default pack: the one whose id equals `defaultModelPackId`.
 pub fn default_model_pack(set: &ModelPackSet) -> Option<&ModelPack> {
     let default_id = set.default_model_pack_id.as_deref()?;
     set.model_packs.iter().find(|pack| pack.id == default_id)
 }
 
-/// Parse a stored selection. Unknown kinds, a non-object value, or an empty
-/// `packId` yield `None`; extra keys are ignored (zod strips them).
 pub fn parse_stored_model_selection(value: &Value) -> Option<StoredModelSelection> {
     let object = value.as_object()?;
     match object.get("kind")?.as_str()? {
@@ -142,8 +130,6 @@ pub fn parse_stored_model_selection(value: &Value) -> Option<StoredModelSelectio
     }
 }
 
-/// Resolve which pack a request runs on. With no stored selection, the default
-/// pack applies only while its first model is the session's current model.
 pub fn resolve_model_selection<'a>(
     set: &'a ModelPackSet,
     stored: Option<&StoredModelSelection>,
@@ -166,7 +152,6 @@ pub fn resolve_model_selection<'a>(
     }
 }
 
-/// A one-pack set built from a bare model, or the empty set for no model.
 pub fn legacy_model_pack_set(model_id: Option<&str>, thinking_level: Option<&str>) -> ModelPackSet {
     match model_id {
         Some(model_id) if !model_id.is_empty() => ModelPackSet {
@@ -184,8 +169,6 @@ pub fn legacy_model_pack_set(model_id: Option<&str>, thinking_level: Option<&str
     }
 }
 
-/// Make `model_id` the default pack's first model, keeping its thinking level
-/// (or `new_pack_thinking_level`) and dropping any other copy of it.
 pub fn with_default_model(
     set: &ModelPackSet,
     model_id: &str,
@@ -229,7 +212,6 @@ pub fn with_default_model(
     }
 }
 
-/// Parse a client model-selection body (zod `modelSelectionRequestSchema`).
 pub fn parse_model_selection_request(value: &Value) -> Option<ModelSelectionRequest> {
     let object = value.as_object()?;
     match object.get("kind")?.as_str()? {
@@ -255,9 +237,6 @@ pub fn parse_model_selection_request(value: &Value) -> Option<ModelSelectionRequ
     }
 }
 
-/// Trim, then accept `provider/model`: the provider is non-empty and free of
-/// whitespace, the model starts with a non-space character, ends with one, and
-/// has no line terminators. At most 256 UTF-16 units. Returns the trimmed id.
 pub fn parse_model_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim_matches(js_is_space);
     if trimmed.encode_utf16().count() > MODEL_ID_MAX_UTF16 {
@@ -285,7 +264,6 @@ fn non_empty_string(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// JavaScript `\s`, which is also what `String.prototype.trim` strips.
 pub(crate) fn js_is_space(c: char) -> bool {
     matches!(
         c,
@@ -300,7 +278,6 @@ pub(crate) fn js_is_space(c: char) -> bool {
     )
 }
 
-/// Line terminators a JavaScript regex `.` does not match.
 fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }

@@ -1,18 +1,8 @@
 #!/usr/bin/env node
-// Writes rust/mastra-om/src/observe/zone_footers.rs: each zone's offset rule from 2038-01-01 through 2400-01-01, read from
-// the ICU that @mastra/memory's dist formats with (Node's Intl), not from host tzdata.
-//
-// Each zone is either a POSIX-style footer whose expansion must equal the ICU transitions exactly over the window, or,
-// when no footer fits (a date that moves with a calendar, such as Ramadan), an explicit transition list (ZONE_TRANSITIONS)
-// for 2038-01-01 through 2100-01-01 plus the footer that fits ICU from 2100-01-01 on.
-//
-// Footer dates are `Mm.w.d` (POSIX: weekday d of week w, 5 = last) or `Mm>dd.d` (weekday d on or after day dd).
-//
-// Usage: node gen-zone-footers.mjs <existing zone_footers.rs, for the zone names> > src/observe/zone_footers.rs
 
 import { readFileSync } from "node:fs";
 
-const DAY = 86400; // seconds
+const DAY = 86400;
 const FIT = { start: Date.UTC(2038, 0, 1) / 1000, end: Date.UTC(2400, 0, 1) / 1000 };
 const EXPLICIT_END = Date.UTC(2100, 0, 1) / 1000;
 const TAIL = { start: EXPLICIT_END, end: FIT.end };
@@ -26,7 +16,6 @@ const yearOf = (seconds) => new Date(seconds * 1000).getUTCFullYear();
 const monthLength = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate();
 const byName = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 
-// Offset in seconds east of UTC at `seconds`, from ICU's wall clock.
 function offsetter(zone) {
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -46,8 +35,6 @@ function offsetter(zone) {
   };
 }
 
-// Every offset change in (win.start, win.end]: daily samples, each change bisected to the second. `before` is the offset
-// in force just before the change, which is the clock its local time is read on.
 function icuTransitions(offset, win) {
   const initial = offset(win.start);
   const list = [];
@@ -55,7 +42,6 @@ function icuTransitions(offset, win) {
   for (let t = win.start + DAY; t <= win.end; t += DAY) {
     const current = offset(t);
     if (current === prev) continue;
-    // Invariant: offset(lo) === prev and offset(hi) === current.
     let lo = t - DAY;
     let hi = t;
     while (hi - lo > 1) {
@@ -69,8 +55,6 @@ function icuTransitions(offset, win) {
   return { initial, list };
 }
 
-// A transition as POSIX writes it: weekday `weekday` of week `week` of `month`, read on the local date `shift` days before
-// the one it lands on. `shift` 1 names the day before with the time past 24:00 ("last Thursday 26:00" is Friday 02:00).
 function weekRule(at, clock, shift) {
   const local = at + clock;
   const day = Math.floor(local / DAY) - shift;
@@ -80,14 +64,12 @@ function weekRule(at, clock, shift) {
   return {
     kind: "week",
     month,
-    // POSIX "5" means the last such weekday, so a day whose next week leaves the month is week 5.
     week: dom + 7 > monthLength(date.getUTCFullYear(), month) ? 5 : Math.floor((dom - 1) / 7) + 1,
     weekday: date.getUTCDay(),
     time: local - day * DAY,
   };
 }
 
-// A transition as "weekday on or after day `day` of `month`", read on the local date it lands on.
 function dayRule(at, clock) {
   const local = at + clock;
   const day = Math.floor(local / DAY);
@@ -101,8 +83,6 @@ function dayRule(at, clock) {
   };
 }
 
-// The on-or-after rule every transition entering offset `entering` follows in the window, or null when they disagree on
-// month, weekday or time. The day is the earliest one seen; the expansion check below rejects a window it does not fit.
 function dayModel(list, entering) {
   const rules = list.filter((t) => t.offset === entering).map((t) => dayRule(t.at, t.before));
   if (rules.length === 0) return null;
@@ -114,7 +94,7 @@ function dayModel(list, entering) {
 function dayCount(rule, year) {
   if (rule.kind === "day") {
     const first = Date.UTC(year, rule.month - 1, rule.day) / (DAY * 1000);
-    return first + mod(rule.weekday - mod(first + 4, 7), 7); // 1970-01-01 was a Thursday.
+    return first + mod(rule.weekday - mod(first + 4, 7), 7);
   }
   const first = Date.UTC(year, rule.month - 1, 1) / (DAY * 1000);
   const firstWeekday = mod(first + 4, 7);
@@ -124,7 +104,6 @@ function dayCount(rule, year) {
   return first + day - 1;
 }
 
-// The transitions a footer model produces in years [fromYear, toYear], in time order.
 function footerTransitions(model, fromYear, toYear) {
   if (model.dst === null) return [];
   const list = [];
@@ -136,7 +115,6 @@ function footerTransitions(model, fromYear, toYear) {
   return list.sort((a, b) => a.at - b.at);
 }
 
-// Whether a footer model reproduces the ICU transitions of `win` exactly, and the offset in force at its start.
 function fits(model, icu, win) {
   const expanded = footerTransitions(model, yearOf(win.start) - 1, yearOf(win.end));
   const inWindow = expanded.filter((t) => t.at > win.start && t.at <= win.end);
@@ -148,9 +126,6 @@ function fits(model, icu, win) {
   return same && enteringOffset === icu.initial;
 }
 
-// Fits a footer to the ICU transitions of `win`: the daylight pair in the window's first year names the rules, each tried
-// as POSIX week dates (both representations of a 24:00 transition) and then as on-or-after days; the first that matches
-// ICU in every year of the window is taken.
 function fitFooter(icu, win) {
   if (icu.list.length === 0) return { std: icu.initial, dst: null };
   const first = yearOf(win.start);
@@ -218,7 +193,6 @@ for (const zone of zones) {
     footers.push([zone, footerText(model)]);
     continue;
   }
-  // Irregular rule: explicit transitions up to 2100, then the footer that fits ICU from 2100 on.
   const icu = icuTransitions(offset, FIT);
   const table = { initial: icu.initial, list: icu.list.filter((t) => t.at < EXPLICIT_END) };
   const tail = fitFooter(icuTransitions(offset, TAIL), TAIL);

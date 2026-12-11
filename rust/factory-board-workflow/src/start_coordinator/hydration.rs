@@ -1,15 +1,9 @@
-//! What a run's session is given before it starts: the model policy
-//! (`resolveFactorySessionModel`), the organization seed (`seedSessionOrg`),
-//! and the default model with its subagents (`hydrateFactorySession`).
-
 use serde_json::{Map, Value};
 
 use super::credentials::TenantStore;
 use super::js::{get, nullish, object, strict_eq, truthy};
 use super::ports::{Failure, StartPorts, call_array, warn};
 
-/// The model scope and default model a run's session works under; `None` is
-/// JavaScript's `undefined`.
 #[derive(Debug, Clone)]
 pub struct SessionModel {
     pub scope: Option<Value>,
@@ -27,7 +21,6 @@ fn with_model(scope: &str, model_id: &Value) -> SessionModel {
     }
 }
 
-/// `resolveFactorySessionModel` for a run.
 pub fn resolve_session_model(
     ports: &dyn StartPorts,
     request: &Value,
@@ -107,7 +100,6 @@ fn seed_org_inner(ports: &dyn StartPorts, org_id: &str) -> Result<(), Failure> {
     ports.call("session.state.set", object(updates)).map(|_| ())
 }
 
-/// `seedSessionOrg`: best effort, never fails the run.
 fn seed_session_org(ports: &dyn StartPorts, org_id: &Value) -> Result<(), Failure> {
     match seed_org_inner(ports, org_id.as_str().unwrap_or("")) {
         Ok(()) => Ok(()),
@@ -125,7 +117,6 @@ fn seed_session_org(ports: &dyn StartPorts, org_id: &Value) -> Result<(), Failur
     }
 }
 
-/// What `hydrateFactorySession` is given.
 pub struct HydrateArgs<'a> {
     pub org_id: &'a Value,
     pub model_scope: Option<Value>,
@@ -133,9 +124,6 @@ pub struct HydrateArgs<'a> {
     pub default_model_id: Option<ModelPick>,
 }
 
-/// A default model as the coordinator's value: `truthy` says whether it passes
-/// `if (model)`. A callable inherited from `Object.prototype` is truthy yet
-/// serializes as `null`.
 #[derive(Debug, Clone)]
 pub struct ModelPick {
     pub value: Value,
@@ -167,7 +155,6 @@ fn pick_default_model(ports: &dyn StartPorts, store: &TenantStore) -> Result<Val
 }
 
 fn apply_subagent_models(ports: &dyn StartPorts, model_id: &Value) -> Result<(), Failure> {
-    // A callable model has no JSON form: it drops out of every record.
     let model = (!model_id.is_null()).then(|| model_id.clone());
     for agent_type in ["explore", "plan", "execute"] {
         let args = object(vec![
@@ -189,8 +176,6 @@ fn apply_subagent_models(ports: &dyn StartPorts, model_id: &Value) -> Result<(),
     Ok(())
 }
 
-/// `hydrateFactorySession`: apply the scope, owner, and default model to the
-/// session. The model switch is best effort.
 pub fn hydrate_factory_session(
     ports: &dyn StartPorts,
     store: &TenantStore,

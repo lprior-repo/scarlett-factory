@@ -1,5 +1,3 @@
-//! Native no-model validation and configuration routes for Mastra builders.
-//! Factory's auth middleware gates `/api` before route dispatch (`factory.js:1654-1660`; `auth.js:657-684`).
 use axum::{
     extract::{Extension, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -242,8 +240,6 @@ pub(crate) async fn handle(
                 return native_json(StatusCode::BAD_REQUEST, issue, &headers);
             }
         };
-        // `merge-template` is the registration key but its workflow storage ID is
-        // `agent-builder-template` (agent-builder-BzgkZkc7.js:32-41; dist-dUeGFGe5.js:57220-57223, 61158-61162).
         let workflow_id = match action.as_str() {
             "merge-template" => "agent-builder-template",
             _ => action.as_str(),
@@ -272,7 +268,6 @@ pub(crate) async fn handle(
     let headers: HeaderMap = request.headers().clone();
     match response_for(method, path, query) {
         Some((status, body)) => native_json(status, body, &headers),
-        // These are the server's complete builder route registrations; unmatched paths/methods miss (agent-builder-BzgkZkc7.js:45-74; editor-builder-BadnzqFM.js:78-223; workflow-builder-C13VjvPi.js:17-42; builder-registry-DvnU_YM0.js:168-291).
         None => not_found(),
     }
 }

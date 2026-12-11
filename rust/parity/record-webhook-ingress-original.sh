@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Records what the shipped Node original does for signed GitHub webhook payloads
-# against seeded integration_subscriptions rows: HTTP response plus per-request
-# table diffs (row_to_json per table, sorted). Runs inside a bwrap --unshare-net lab
-# with its own PG on 54339 (disposable), never the host PG.
 set -euo pipefail
 SECRET=oracle-github-secret
 run_inner() {

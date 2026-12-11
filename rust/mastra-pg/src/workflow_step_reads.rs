@@ -1,8 +1,3 @@
-//! Native PostgreSQL reads for selected workflow step results.
-//!
-//! Each public read is one SQL statement, so the run header and entries share a PostgreSQL
-//! statement snapshot. The selected-entry query mirrors Mastra PG's `#stepEntriesSql`.
-
 use std::collections::HashSet;
 
 use mastra_contracts::workflow_journal::WorkflowRunEntry;
@@ -31,19 +26,14 @@ const STEP_ENTRIES: &str = r#"
 )
 "#;
 
-/// Failures loading or reconstructing PostgreSQL workflow step results.
 #[derive(Debug, Error)]
 pub enum WorkflowStepReadError {
-    /// PostgreSQL query or row decoding failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-    /// A selected journal row could not be decoded as a workflow step entry.
     #[error("invalid workflow step journal row: {0}")]
     Entry(#[from] serde_json::Error),
-    /// A step patch could not be applied to its result.
     #[error(transparent)]
     Steps(#[from] WorkflowStepsError),
-    /// A database sequence was outside the workflow contracts' unsigned sequence range.
     #[error("workflow sequence is negative or out of range")]
     Sequence,
     #[error("workflow step row is missing required field {0}")]
@@ -52,11 +42,6 @@ pub enum WorkflowStepReadError {
     AbsentPatch(String),
 }
 
-/// Load selected current step results, optionally as of an inclusive sequence cutoff.
-///
-/// Returns `None` for a missing run or a failed supplied sequence/token guard, and `Some({})`
-/// for an existing guarded run with no matching entries (including an empty step ID list).
-/// Duplicate and unknown step IDs have no effect.
 pub async fn load_workflow_run_steps(
     pool: &PgPool,
     workflow_name: &str,
@@ -88,10 +73,6 @@ pub async fn load_workflow_run_steps(
     project_step_entries(&row).map(Value::Object).map(Some)
 }
 
-/// Load one step result together with the workflow run header from one query snapshot.
-///
-/// Returns `None` only when the run is missing; an existing run with no matching step returns
-/// its header and an empty `steps` object. `resourceId` is omitted when SQL NULL.
 pub async fn load_workflow_run_step(
     pool: &PgPool,
     workflow_name: &str,
@@ -121,7 +102,6 @@ pub async fn load_workflow_run_step(
     Ok(Some(Value::Object(header)))
 }
 
-/// Read current selected steps without leaving the caller's run-locked transaction.
 pub(crate) async fn load_steps_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     workflow_name: &str,

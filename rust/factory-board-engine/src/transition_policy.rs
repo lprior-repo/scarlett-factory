@@ -1,10 +1,6 @@
-//! Board transition policy results, validated the way `boards/transition-policy.js` (zod) does:
-//! strict objects, a closed triage-type and reject-code set, and a trimmed 1..=512 code-point reason.
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// `FACTORY_TRIAGE_TYPES` from the factory contract.
 pub const TRIAGE_TYPES: [&str; 11] = [
     "bug",
     "feature request",
@@ -48,7 +44,6 @@ pub enum TransitionPolicyResult {
     },
 }
 
-/// The policy result did not match the schema (zod would reject it).
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidPolicyResult;
 
@@ -60,8 +55,6 @@ impl std::fmt::Display for InvalidPolicyResult {
 
 impl std::error::Error for InvalidPolicyResult {}
 
-/// Validates a policy result. `None` (an undefined result) is accepted and means "no policy";
-/// JSON `null` and anything else that fails the schema is an error.
 pub fn parse_policy_result(
     value: Option<&Value>,
 ) -> Result<Option<TransitionPolicyResult>, InvalidPolicyResult> {
@@ -108,7 +101,6 @@ fn parse_reject(
         .and_then(Value::as_str)
         .ok_or(InvalidPolicyResult)?;
     let reason = trim_js(reason);
-    // zod 4 counts code points for string min/max, not UTF-16 units.
     let length = reason.chars().count();
     if length == 0 || length > MAX_REASON_LENGTH {
         return Err(InvalidPolicyResult);
@@ -127,8 +119,6 @@ fn strict(object: &Map<String, Value>, allowed: &[&str]) -> Result<(), InvalidPo
     }
 }
 
-/// `String.prototype.trim`: WhiteSpace and LineTerminator code points. Unlike `char::is_whitespace`
-/// it keeps U+0085 and U+180E and strips U+FEFF.
 fn trim_js(text: &str) -> &str {
     text.trim_matches(|c: char| {
         matches!(

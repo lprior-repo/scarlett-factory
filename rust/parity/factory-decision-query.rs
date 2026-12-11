@@ -1,5 +1,3 @@
-//! Query transforms from the shipped Factory's `routes/contracts.js` decision list.
-
 use std::borrow::Cow;
 
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose};
@@ -99,7 +97,6 @@ fn decode_cursor(value: &str) -> Option<Cursor> {
 }
 
 pub(super) fn decode_base64url(value: &str) -> Option<Vec<u8>> {
-    // Buffer accepts both alphabets, ignores non-alphabet bytes, and stops at the first pad.
     let mut encoded: Vec<_> = value
         .bytes()
         .take_while(|&byte| byte != b'=')
@@ -120,8 +117,6 @@ pub(super) fn encode_cursor(time: &str, id: &str) -> Result<String, serde_json::
     Ok(general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&(time, id))?))
 }
 
-/// Dates issued by the route are UTC ISO timestamps. The original also accepts hand-built
-/// cursors as dates (including common legacy date spellings and signed ISO years).
 pub(super) fn date_millis(value: &str) -> Option<i64> {
     parse_iso(value)
         .or_else(|| parse_text_date(value))
@@ -153,7 +148,6 @@ fn parse_iso(value: &str) -> Option<i64> {
     if fields.next().is_some() || !(1..=31).contains(&day) {
         return None;
     }
-    // Shift into a 400-year Gregorian cycle representable by Chrono, then shift back.
     let cycles = year.div_euclid(400);
     let date = NaiveDate::from_ymd_opt(year.rem_euclid(400), month, 1)?
         .checked_add_signed(TimeDelta::days(i64::from(day - 1)))?;

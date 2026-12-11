@@ -1,10 +1,3 @@
-// Golden vectors for the observational-memory features temporalMarkers, observeAttachments and
-// threadTitle, taken from the shipped @mastra/memory dist (not re-typed by hand).
-//
-// The requested functions are extracted from the dist with acorn: the transitive closure of
-// top-level declarations they reference is copied verbatim and evaluated. Names in STUBS are not
-// copied; they are supplied by the shim below (only where the dist body is outside this feature).
-//   TZ=UTC node rust/mastra-om/tests/fixtures/dump-om-features-vectors.mjs <dist src-CHDmfrJu.js>
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -16,7 +9,6 @@ const acorn = require("acorn");
 const src = readFileSync(distPath, "utf8");
 const ast = acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" });
 
-// name -> [start, end) of its top-level declaration
 const decls = new Map();
 for (const node of ast.body) {
   if (node.type === "FunctionDeclaration") decls.set(node.id.name, node);
@@ -34,7 +26,6 @@ const ROOTS = [
   "currentTaskInstructions", "suggestedResponseInstructions", "threadTitleInstructions",
   "buildThreadMetadataFromExtractedValues", "getLastObservedMessageCursor", "createThreadUpdateMarker",
 ];
-// Not copied: replaced by the shim, or the OBSERVER_SYSTEM_PROMPT default constant (unused by vectors).
 const STUBS = new Set([
   "OBSERVER_SYSTEM_PROMPT", "isThreadTitlePinned", "formatTemporalTimestamp",
   "getDateTimeFormat", "getObservableMessages",
@@ -51,7 +42,7 @@ function refs(node) {
   return names;
 }
 
-const included = new Map(); // decl node -> name order
+const included = new Map();
 const queue = [...ROOTS];
 const seen = new Set();
 while (queue.length) {
@@ -148,7 +139,6 @@ const TITLE_UPDATES = [
 ];
 const titleUpdates = TITLE_UPDATES.map((c) => ({ ...c, update: f.resolveThreadTitleUpdate(c.thread, c.generated) ?? null }));
 
-// Temporal gap markers: run the dist's insertTemporalGapMarkers and record each sendSignal payload.
 const MIN = 60_000;
 const HOUR = 3_600_000;
 const T0 = 1_765_120_000_000;
@@ -185,8 +175,6 @@ for (const sc of TEMPORAL_SCENARIOS) {
   });
 }
 
-// Observer system prompts: the dist's buildObserverSystemPrompt over every config axis the runtime uses.
-// Extractor sets follow the dist's built-in Extractor shape (dist 24432) and composeObservationExtractors (dist 33429).
 const SCARLETT_OM = JSON.parse(readFileSync(new URL("scarlett-factory-om-config.json", import.meta.url), "utf8"))[0].observationalMemory;
 const BUILT_INS = [
   { slug: "current-task", mode: "inline", required: false, instructions: f.currentTaskInstructions },
@@ -221,9 +209,6 @@ for (const [multiThread, multiName] of [[false, "single"], [true, "multi"]])
           extractors: extractors?.map(({ slug, mode, required, instructions }) => ({ slug, mode, required, instructions })) ?? null,
           prompt: f.buildObserverSystemPrompt(multiThread, instruction, includeThreadTitle, extractors),
         });
-// parseObserverOutput / parseMultiThreadObserverOutput over extracted-values blocks, inline tags,
-// structured extractors, degenerate repetition and batched multi-thread calls (withoutRequiredSections).
-// Extractors carry the built-in z.string() schema the dist reads via extractor.schema.safeParse.
 const { z } = require("zod");
 const withSchema = (list) => list.map((e) => ({ ...e, schema: z.string() }));
 const PARSE_SETS = {
@@ -282,7 +267,6 @@ for (const output of MULTI_PARSE_OUTPUTS)
       threads: [...r.threads.entries()].map(([id, t]) => [id, toParsed(t)]),
     });
   }
-// describeDegenerateOutput over degenerate and non-degenerate text (dist 24xxx: strategy, ratios, head/tail).
 const DEGENERATE_TEXTS = [
   REPEAT,
   `<observations>\n${Array.from({ length: 80 }, (_, i) => `* 🟡 (09:${String(i % 60).padStart(2, "0")}) distinct observation number ${i}`).join("\n")}\n</observations>`,
@@ -295,9 +279,6 @@ const degenerateDescriptions = DEGENERATE_TEXTS.map((text) => ({
 }));
 console.log("wrote om-features-dist-vectors.json; closure decls:", ordered.length);
 
-// Thread metadata persisted after an observation cycle (persist, dist 34520-34575). Extracted
-// values are strings (the observer parser yields only strings). The om update always lists all
-// five keys, as persist does; `undefined` is dropped by JSON, which removes the key from the record.
 const core = await import(join(dirname(distPath), "../../core/dist/memory/index.js"));
 const plain = (value) => (value === undefined ? "<undefined>" : JSON.parse(JSON.stringify(value)));
 const EXTRACTOR_CASES = [

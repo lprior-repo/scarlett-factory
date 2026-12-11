@@ -1,7 +1,3 @@
-//! Pure projections for GitLab items returned by the polling routes.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/routes.js` lines 49–134.
-
 use serde_json::{Map, Number, Value};
 
 use crate::gitlab_reference::decode_source_id;
@@ -9,8 +5,6 @@ use crate::gitlab_reference::decode_source_id;
 const POLLED_ACTOR: &str = "__factory_poll__";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// Mirrors JavaScript `positiveId`: accepts only truthy, canonical positive decimal IDs
-/// whose numeric value is a safe integer.
 pub fn positive_id(value: &Value) -> Option<u64> {
     if !js_truthy(value) {
         return None;
@@ -27,7 +21,6 @@ pub fn positive_id(value: &Value) -> Option<u64> {
     (id > 0 && id <= MAX_SAFE_INTEGER).then_some(id)
 }
 
-/// Projects a listed merge request to its polling event representation.
 pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Value {
     let iid = js_number(merge_request.get("id"));
     let host = get_or_null(project, "host");
@@ -128,7 +121,6 @@ pub fn listed_merge_request_event(project: &Value, merge_request: &Value) -> Val
     Value::Object(event)
 }
 
-/// Projects an issue into an optional polling event; invalid or non-host source IDs are skipped.
 pub fn listed_issue_event(issue: &Value) -> Option<Value> {
     let source_id = issue
         .get("sourceId")
@@ -197,7 +189,6 @@ pub fn listed_issue_event(issue: &Value) -> Option<Value> {
     Some(Value::Object(event))
 }
 
-/// Emits the open event first and, when a new head exists, the head update second.
 pub fn listed_merge_request_events(project: &Value, merge_request: &Value) -> Vec<Value> {
     let opened = listed_merge_request_event(project, merge_request);
     let has_new_head = merge_request.get("headSha").is_some_and(js_truthy)

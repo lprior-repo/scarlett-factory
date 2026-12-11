@@ -1,7 +1,3 @@
-//! Pure outputs of the provider registry refresh: the registry JSON, the
-//! generated `.d.ts`, and per-provider capability files. The filesystem shell
-//! lives in the parity crate; these functions only compute bytes.
-
 use serde_json::{Map, Value, json};
 
 const TYPES_HEADER: &str = "/**
@@ -54,7 +50,6 @@ export type ModelForProvider<P extends Provider> = ProviderModelsMap[P][number];
 const SINGLE_LINE_LIMIT: usize = 120;
 const CAPABILITY_KEYS: [&str; 4] = ["attachment", "temperature", "structuredOutput", "reasoning"];
 
-/// Lowercase-free `encodeURIComponent` for a capability file stem, plus `.json`.
 pub fn capability_file_name(provider: &str) -> String {
     let mut name = String::with_capacity(provider.len() + 5);
     for byte in provider.bytes() {
@@ -101,8 +96,6 @@ fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// Render the `ProviderModelsMap` body. Each provider is one line unless that
-/// line would exceed 120 UTF-16 units, in which case the models wrap one per line.
 fn provider_model_lines(models: &[(String, Vec<String>)]) -> String {
     models
         .iter()
@@ -124,7 +117,6 @@ fn provider_model_lines(models: &[(String, Vec<String>)]) -> String {
         .join("\n")
 }
 
-/// The generated `provider-types.generated.d.ts` for the given provider model lists.
 pub fn generate_types_content(models: &[(String, Vec<String>)]) -> String {
     let mut out = String::with_capacity(TYPES_HEADER.len() + TYPES_FOOTER.len() + 256);
     out.push_str(TYPES_HEADER);
@@ -133,7 +125,6 @@ pub fn generate_types_content(models: &[(String, Vec<String>)]) -> String {
     out
 }
 
-/// `JSON.stringify(value, null, 2)` for the registry file. Keys keep insertion order.
 pub fn registry_json(
     providers: &Map<String, Value>,
     models: Option<&Map<String, Value>>,
@@ -147,8 +138,6 @@ pub fn registry_json(
     serde_json::to_string_pretty(&Value::Object(root))
 }
 
-/// One capability file per provider present in any of the four maps, as
-/// `(file name, contents)`. Empty when no map has entries.
 pub fn capability_files(
     attachment: &Map<String, Value>,
     temperature: &Map<String, Value>,

@@ -5,7 +5,6 @@ use mastra_contracts::vector_filter::{
 use serde_json::{Value, json};
 use std::{error::Error, io};
 
-// Rust Anything recordings of the original filters at Mastra f342fd8c07f68339b254d15efa4ce91028efb116.
 type Translate = fn(Option<&Value>) -> Result<Option<Value>, String>;
 
 #[derive(Clone, Copy)]
@@ -113,8 +112,6 @@ fn equivalent(actual: &Value, expected: &Value) -> bool {
     true
 }
 
-// The original Elasticsearch recorder wraps the translator in JSON.parse/JSON.stringify.
-// Decode both sides so this test exercises the Rust translator's JSON contract, not the bridge.
 #[test]
 fn elastic_matches_original_json() -> Result<(), Box<dyn Error>> {
     replay(
@@ -124,8 +121,6 @@ fn elastic_matches_original_json() -> Result<(), Box<dyn Error>> {
     )
 }
 
-// Keep the source text of each input until it reaches the Rust JSON parser,
-// because the capture tool's JSON argument log otherwise erases negative zero.
 #[test]
 fn libsql_preserves_original_values_including_signed_zero() -> Result<(), Box<dyn Error>> {
     replay(
@@ -201,7 +196,6 @@ fn lance_matches_original_scalar_filters_and_refuses_inline_objects() -> Result<
     for line in tape.lines() {
         let record: Value = serde_json::from_str(line)?;
         if record["args"] == json!([{"metadata": {"$eq": {"a": 1}}}]) {
-            // Upstream writes the JSON object into the SQL; native filters require a scalar there.
             assert_eq!(record["ok"], "metadata = {\"a\":1}");
             assert_eq!(
                 lance::translate(record["args"].get(0)),

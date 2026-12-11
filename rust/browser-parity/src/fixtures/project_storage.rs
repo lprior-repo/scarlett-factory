@@ -1,5 +1,3 @@
-//! Verbatim SQL for the project-storage parity fixture.
-
 pub const SQL: &str = r#"-- Disposable-lab fixtures for the populated GET /web/factory/projects differential.
 -- Run only through the Rust project-storage-parity binary, which guards the database.
 -- Requires the server to have created its schema once (factory_projects and source-control tables).

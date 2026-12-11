@@ -1,6 +1,3 @@
-//! SQL for message listing: the shared row filter, ordered fetches and counts.
-//! Metadata filters are applied in Rust after fetching, as the list contract requires.
-
 use crate::js_value::{JsValue, same_as_json};
 use crate::memory_messages::{
     MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, RAW_CREATED_AT, message_from_row,
@@ -9,7 +6,6 @@ use crate::memory_threads::{MESSAGES, MemoryThreadError};
 use serde_json::{Map, Value};
 use sqlx::{Postgres, QueryBuilder, Row};
 
-/// Inclusive or exclusive bounds on `createdAt`; each bound is optional.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DateRange<'a> {
     pub start: Option<&'a str>,
@@ -18,7 +14,6 @@ pub struct DateRange<'a> {
     pub end_exclusive: bool,
 }
 
-/// The rows a list request selects, before paging.
 #[derive(Clone, Copy, Debug)]
 pub struct MessageFilter<'a> {
     pub thread_ids: &'a [String],
@@ -27,9 +22,6 @@ pub struct MessageFilter<'a> {
     pub desc: bool,
 }
 
-/// One ordered page of `filter`. With `with_total`, the filter's row count rides on the same
-/// statement as a scalar subquery, so page and total share one snapshot; it is `None` when
-/// the page is empty and the caller must count separately.
 pub(crate) async fn fetch_page<'e>(
     executor: impl sqlx::Executor<'e, Database = Postgres>,
     filter: &MessageFilter<'_>,
@@ -65,7 +57,6 @@ pub(crate) async fn fetch_page<'e>(
     Ok((messages, total))
 }
 
-/// Number of rows matching `filter`, ignoring paging.
 pub(crate) async fn count_rows<'e>(
     executor: impl sqlx::Executor<'e, Database = Postgres>,
     filter: &MessageFilter<'_>,
@@ -100,7 +91,6 @@ fn push_bound<'a>(qb: &mut QueryBuilder<'a, Postgres>, bound: Option<&'a str>, o
     }
 }
 
-/// True when every key of `filter` equals the matching `content.metadata` entry.
 pub(crate) fn matches_metadata(message: &MemoryMessage, filter: &Map<String, Value>) -> bool {
     let Some(metadata @ JsValue::Object(_)) = message.content.get("metadata") else {
         return false;

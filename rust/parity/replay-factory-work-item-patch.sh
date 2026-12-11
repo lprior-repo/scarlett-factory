@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run only with a warmed, disposable Factory database and unshared loopback.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -234,8 +233,6 @@ WHERE b.org_id = 'local' AND b.id = '$1';
 SQL
 }
 
-# Hold a real PostgreSQL row lock until the app has done its route read and is
-# waiting to write. This distinguishes a late conflict from an early rejection.
 check_late_assignment() {
     local mode=$1 label=$2 card=$3 external_board=$4 error=$5 blocker request blocked=false i
     local prefix="$root/$mode.$label"
@@ -493,8 +490,6 @@ for step in assign assign-custom assign-race; do
 done
 for step in before title repeat clear source merge null rollback race; do
     filter='.cards |= map(del(.updated_at, .changed_at)) | .work |= map(del(.updated_at))'
-    # Either writer can go first. The per-mode audit target was checked against
-    # the card seen by that request, including its title at the time.
     if [[ $step == race ]]; then
         filter+=' | (.audit[] | select(.context.userAgent == "scarlett-patch-replay/race-description").targets[0]) |= del(.name) | .audit |= sort'
     fi

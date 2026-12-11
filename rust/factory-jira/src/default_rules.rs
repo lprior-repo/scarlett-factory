@@ -1,24 +1,15 @@
-//! Port of `integrations/jira/default-rules.js` (`issueObserved`, `issueClosed`) and of the
-//! board-event mapping in `integrations/jira/rules.js` (`boardEventFor`).
-//!
-//! Each rule returns the decision the original returns, as JSON, or `None` where the original
-//! returns `undefined` (no decision). The rule engine that runs them is not ported.
-
 use serde_json::{Value, json};
 
 use crate::issue_ingress::IngressIssue;
 
-/// The item `source` the Jira rules act on.
 pub const JIRA_ISSUE_SOURCE: &str = "jira-issue";
 
-/// The intake target an observed issue is filed under.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntakeTarget {
     pub board: Value,
     pub initial_phase: String,
 }
 
-/// Context of `issueObserved`. `item_present` is whether a linked work item already exists.
 #[derive(Debug, Clone, Copy)]
 pub struct ObservedContext<'a> {
     pub ingress_id: &'a str,
@@ -27,7 +18,6 @@ pub struct ObservedContext<'a> {
     pub intake: Option<&'a IntakeTarget>,
 }
 
-/// `jiraIssueObserved`: files an issue that has no card yet, on the intake board's first phase.
 pub fn issue_observed(ctx: &ObservedContext<'_>) -> Option<Value> {
     if ctx.item_present {
         return None;
@@ -64,14 +54,12 @@ pub fn issue_observed(ctx: &ObservedContext<'_>) -> Option<Value> {
     }))
 }
 
-/// A closure target: the phase a card moves to and its display title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosureTarget {
     pub phase: String,
     pub title: String,
 }
 
-/// The board's closure plan for a linked card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardClosure {
     pub board_title: String,
@@ -80,7 +68,6 @@ pub struct BoardClosure {
     pub canceled: ClosureTarget,
 }
 
-/// Context of `issueClosed`. `item_source` is the linked item's source, `None` without an item.
 #[derive(Debug, Clone, Copy)]
 pub struct ClosedContext<'a> {
     pub ingress_id: &'a str,
@@ -90,8 +77,6 @@ pub struct ClosedContext<'a> {
     pub closure: Option<&'a BoardClosure>,
 }
 
-/// `jiraIssueClosed`: a completed or canceled issue moves its linked card to the matching closure
-/// phase. A terminal card, a card on another source, or a missing board or plan gets no decision.
 pub fn issue_closed(ctx: &ClosedContext<'_>) -> Option<Value> {
     if ctx.item_source != Some(JIRA_ISSUE_SOURCE) {
         return None;
@@ -129,21 +114,18 @@ pub fn issue_closed(ctx: &ClosedContext<'_>) -> Option<Value> {
     }))
 }
 
-/// The rule events the Jira adapter reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleEvent {
     IssueObserved,
     IssueClosed,
 }
 
-/// The close reason of a `work_item.closed` event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseReason {
     Completed,
     Canceled,
 }
 
-/// The board event a sync reports, as `boardEventFor` decides it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardEvent {
     Opened,
@@ -171,9 +153,6 @@ impl CloseReason {
     }
 }
 
-/// `boardEventFor`: a close event reports its reason from the issue's state type alone (canceled
-/// when it is `canceled`, otherwise completed). Otherwise a first sighting opens the item and later
-/// sightings of an open issue report nothing.
 pub fn board_event_for(
     event: RuleEvent,
     issue_state_type: &str,

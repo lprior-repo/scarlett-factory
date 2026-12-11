@@ -1,12 +1,3 @@
-//! Create a custom board: its key, name, optional description and one or more resting or
-//! terminal phases, each entered by the user. Nothing is created or run until the form is
-//! submitted; Factory validates the board and its refusals are shown as written.
-//!
-//! Contract: `node_modules/@mastra/factory/dist/routes/{contracts,boards}.js`,
-//! `packages/_internals/factory-contract/dist/index.js` and `boards/board-writes.js`.
-//! The write is `POST /web/factory/projects/:id/boards` with `storedBoardInputSchema`.
-//! Access is gated on `canEdit` from `GET /web/factory/projects/:id/boards/work`.
-
 use dioxus::prelude::*;
 use gloo_net::http::Request;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -17,9 +8,6 @@ use crate::{ErrorNotice, Route, api, board_route, form_text};
 const PROJECTS: &str = "/web/factory/projects";
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
-// ---- Wire shapes ----
-
-/// The `canEdit` flag of the Work board detail, which is the caller's organization-admin gate.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkResponse {
@@ -34,8 +22,6 @@ struct CreateBody {
     phases: Vec<PhaseInput>,
 }
 
-/// One phase as the user entered it. `nextPhases` is left out so Factory derives it:
-/// a resting phase moves to every other phase, a terminal phase moves nowhere.
 #[derive(Serialize)]
 struct PhaseInput {
     key: String,
@@ -61,14 +47,11 @@ struct CreatedBoard {
     key: String,
 }
 
-/// Factory's refusal body: `{ error, message? }`.
 #[derive(Deserialize)]
 struct Failure {
     error: Option<String>,
     message: Option<String>,
 }
-
-// ---- Transport ----
 
 fn encode(value: &str) -> String {
     utf8_percent_encode(value, URI_COMPONENT).to_string()
@@ -79,7 +62,6 @@ async fn load_can_edit(project: String) -> Result<bool, api::ApiError> {
     Ok(api::get::<WorkResponse>(&url).await?.can_edit)
 }
 
-/// Sends the create. On 201 returns the new board's key; any refusal keeps Factory's message.
 async fn create_board(project: &str, body: &CreateBody) -> Result<String, String> {
     let url = format!("{PROJECTS}/{}/boards", encode(project));
     let request = Request::post(&url)
@@ -109,19 +91,14 @@ fn refused(reason: String) -> String {
     format!("The board was not created. {reason}")
 }
 
-// ---- Form reading ----
-
 fn field(event: &FormEvent, name: &str) -> String {
     form_text(event, name).unwrap_or_default().trim().to_owned()
 }
 
-/// Blank text is no description at all, so it is sent as `null`.
 fn optional(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-/// Reads the whole form. Only presence is checked here; identifiers, duplicate keys and
-/// every other rule are Factory's and come back as its refusal message.
 fn read_board(event: &FormEvent, rows: &[u64]) -> Result<CreateBody, String> {
     let key = field(event, "key");
     if key.is_empty() {
@@ -165,8 +142,6 @@ fn read_phase(event: &FormEvent, row: u64, number: usize) -> Result<PhaseInput, 
     })
 }
 
-// ---- Components ----
-
 #[component]
 pub(super) fn CreateBoardScreen(project_id: String) -> Element {
     let gate = use_resource(use_reactive!(|project_id| load_can_edit(project_id)));
@@ -185,8 +160,6 @@ pub(super) fn CreateBoardScreen(project_id: String) -> Element {
     }
 }
 
-/// The form, with one row per phase. Rows are keyed by a stable id so inputs keep their
-/// values when another row is added or removed.
 #[component]
 fn CreateBoardForm(project_id: String) -> Element {
     let navigator = use_navigator();

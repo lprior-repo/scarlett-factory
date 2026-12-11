@@ -1,7 +1,3 @@
-//! `compose` (`dist/src-CHDmfrJu.js:34497`), `buildMessageRange` (`:37946`) and
-//! `messageHasVisibleContent` (`:37933`), checked against vectors executed from the dist by
-//! `fixtures/dump-compose-vectors.mjs`. No database is involved.
-
 use std::error::Error;
 
 use mastra_memory::om::message::OmMessage;
@@ -14,7 +10,6 @@ use mastra_om::observe::thread_tag::ObservationScope;
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("fixtures/compose-dist-vectors.json");
-/// Clock fallback for messages without `createdAt`; every oracle message carries one.
 const NOW_MS: i64 = 42;
 const COMPOSE_CASES: usize = 85;
 const RANGE_CASES: usize = 7;
@@ -59,7 +54,6 @@ fn scope(raw: &str) -> Result<ObservationScope, Box<dyn Error>> {
     }
 }
 
-/// The `extractors` echo: `null` is the dist's `undefined`; `metadataKeyPath: false` is `None`.
 type Extractors = Vec<(String, Option<String>)>;
 fn extractors(raw: Option<&Value>) -> Result<Option<Extractors>, Box<dyn Error>> {
     let Some(list) = raw.filter(|value| !value.is_null()) else {

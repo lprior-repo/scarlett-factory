@@ -1,12 +1,9 @@
-//! Shared SSE framing and step-finish message split for stream error replays.
 use super::request::Turn;
 use super::{STABLE_UUID, native_raw_json};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-/// Mastra's step-finish `messages` split: system turns never reach the message list, and `user`
-/// mirrors `all` with `nonUser` empty.
 pub(super) fn message_split(turns: &[Turn<'_>]) -> Value {
     let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let messages: Vec<Value> = turns
@@ -35,8 +32,6 @@ pub(super) fn sse_response(events: &[Value], done: bool, headers: &HeaderMap) ->
     response
 }
 
-/// A stream whose provider key is unset: Mastra resolves the model inside the stream, so the
-/// failure is an `error` event after `step-start`, followed by `step-finish` and `finish`.
 pub(super) fn missing_key_stream_error(
     turns: &[Turn<'_>],
     agent_id: &str,

@@ -1,5 +1,3 @@
-//! Native Factory card reads over split storage, including shared versioned snapshots.
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -32,17 +30,12 @@ const MAX_FILTER_VALUES: usize = 100;
 const BOARD_ORDER: &str = "b.created_at DESC, b.id DESC";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
-/// Split dry-run serves cards from the frozen legacy table instead of the split tables
-/// (base.js:906, base.js:1006, cards.js:227-229); native reads only the split tables.
 const SPLIT_MODE: &str = "MASTRA_FACTORY_WORK_ITEM_SPLIT";
 const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
-// The original joins the whole project before applying read filters, so the first board row
-// without its work row fails the read (`joinCard`, cards.js:57); a delta read joins only the rows
-// changed since the cursor (`#listDelta`). Board order picks which row the error names.
 const MISSING_WORK: &str = "SELECT b.id::text, b.work_item_id \
     FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
@@ -163,7 +156,6 @@ fn parse_filter<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Result<Filter<
             "limit" => {
                 limit.get_or_insert(value);
             }
-            // The oracle ignores unrecognized keys and disregards `since` without a version.
             _ => {}
         }
     }
@@ -225,8 +217,6 @@ fn valid_scoped_name(value: &str) -> bool {
 }
 
 fn unstarted_limit(value: Option<&str>) -> usize {
-    // The schema uses Number.parseInt(value, 10), clamps any finite value, and defaults on NaN
-    // or Infinity. Parse only the decimal prefix, including the optional sign.
     let text = value.unwrap_or_default().trim_start_matches(is_whitespace);
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     let width = digits.bytes().take_while(u8::is_ascii_digit).count();
@@ -294,8 +284,6 @@ async fn read(
     if !is_uuid(project_id) {
         return Ok(WorkItemRead::ProjectNotFound);
     }
-    // Project lookups are UUID-typed, but the board scope compares the raw text, so an
-    // uppercase id matches no boards; the original answers that empty scope with 200.
     let scope = (org_id, project_id);
     let refresh_lock = cache.lock(scope).await;
     let mut tx = begin_read(pool).await?;
@@ -314,34 +302,17 @@ async fn read(
     } else {
         None
     };
-    // Split dry-run serves a whole list from the legacy table (`#listWithOps`, base.js:1381-1385);
-    // filtered reads stay with the original, which copies legacy rows for id and source-key
-    // lookups (cards.js:146-147).
     let legacy = split_dry_run();
     if legacy && !matches!(filter, Filter::Whole) {
         return Ok(WorkItemRead::Delegate);
     }
-    // The original builds the full activity board before applying `since`; an orphan therefore
-    // fails even when it predates the cursor and the seeded-board fast path cannot serve it.
     let mut activity_work_done = true;
     if matches!(filter, Filter::Activity(_)) {
-        // The original's board load seeds a project whose Work board is not stored yet
-        // (boards/project-boards.js describe), before it reads the cards. The seed commits
-        // outside this read's snapshot, so the snapshot is reopened after it.
         let cold = match require_seeded_work(&mut *tx, org_id, project_id).await {
             Ok(()) => false,
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-            // The board migrations throw on a non-iterable `stages` after the seed step
-            // (project-boards.js:326-328). The failed seed is logged and the stored rows still
-            // compile, so the cold path below serves the read; a card whose `stages` is not an
-            // array fails there on `stages.includes` where the original does
-            // (routes/work-item-activity.js:7).
             Err(_) => true,
         };
-        // A failed seed is logged and the rows still stored compile (project-boards.js:328-330,
-        // `#refresh` continues to `#consistentSnapshot`). The Work board is then the stored row,
-        // or absent: a card on an absent board has no completed phase (work-item-activity.js:5-8,
-        // `boardFlow(undefined)`).
         let mut seed_failed = false;
         let mut work_stored = true;
         if cold {
@@ -360,9 +331,6 @@ async fn read(
         match require_seeded_work(&mut *tx, org_id, project_id).await {
             Ok(()) => {}
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-            // The board migrations iterate every card's `stages` (project-boards.js:82). A
-            // non-iterable one throws inside their transaction, which rolls back and leaves the
-            // marker unset, so the stored Work board answers (project-boards.js:318-322).
             Err(_) => {
                 if !seed_failed {
                     return Ok(WorkItemRead::Delegate);
@@ -392,12 +360,8 @@ async fn read(
         let board = match previous {
             Some(board) if board.version == version => board,
             previous => {
-                // Review cards move without a write, so a board showing one is read whole
-                // (`#listCached`, base.js:1502).
                 let previous = previous.filter(|previous| !previous.shows_review());
                 if legacy {
-                    // The legacy table has no `changed_at`: a refresh within the TTL is a delta
-                    // that throws before it touches the cache (base.js:1398-1412, 1501).
                     if previous.is_some() {
                         return Err(WorkItemReadError::LegacyChangedAt);
                     }
@@ -415,8 +379,6 @@ async fn read(
                 }
             }
         };
-        // A board showing Review cards answers only with the whole list: they move without a
-        // write (base.js:1445).
         let since = since.filter(|_| !board.shows_review());
         let removed = if let Some(since) =
             since.filter(|since| !since.canonical || since.millis != board.cursor)
@@ -426,15 +388,11 @@ async fn read(
             Vec::new()
         };
         tx.commit().await?;
-        // The rows and cursor are now fixed; serialization doesn't need a database connection
-        // or to block another request for this board.
         drop(refresh_lock);
         return Ok(read_cached(&board, filter, since, removed)?);
     }
     cache.remove(scope);
     if legacy {
-        // Without a board version the original reads the legacy table whole and caches nothing
-        // (`#listCached`, base.js:1486-1491); the response carries no cursor.
         let cards = project_cards(&mut tx, scope.0, scope.1).await?;
         let id = snapshot_id(&mut tx).await?;
         tx.commit().await?;
@@ -460,8 +418,6 @@ async fn read(
         _ => false,
     };
     let (limit, search) = match &filter {
-        // A non-object `sessions` anywhere makes the unstarted read whole: the original throws or
-        // counts per card (see factory-js-fault), which the SQL predicate cannot express.
         Filter::Unstarted { query, limit } if !bad_sessions => {
             let search = (!query.chars().all(is_whitespace)).then(|| CardSearch::new(query));
             (Some(*limit), search)
@@ -492,7 +448,6 @@ async fn read(
     }
     sql.push(" ORDER BY ");
     if limit.is_some() {
-        // The oracle sorts by JS milliseconds, stably preserving board order for ties.
         sql.push("date_trunc('milliseconds', b.updated_at) DESC, ");
     }
     sql.push(BOARD_ORDER);
@@ -606,8 +561,6 @@ async fn missing_work(
     activity_orphan_error(card)
 }
 
-/// Whether the project keeps the rows stored on Review there, asked only when the joined rows
-/// include one (`#projectsUsingReview`, cards.js:125-141).
 async fn review_in_use(
     tx: &mut PgConnection,
     (org_id, project_id): (&str, &str),
@@ -688,8 +641,6 @@ async fn refresh(
     )))
 }
 
-/// The legacy table's whole list as a board (`#listWithOps`, base.js:1381-1386). Never a delta:
-/// the original's delta orders and filters by `changed_at`, a column the legacy table lacks.
 async fn legacy_refresh(
     tx: &mut PgConnection,
     (org_id, project_id): (&str, &str),
@@ -710,8 +661,6 @@ async fn legacy_refresh(
     )))
 }
 
-/// One joined card (`#join`, cards.js:183-200). Sources join by work item alone, whatever their
-/// own scope.
 fn wire_row(row: &PgRow, review_in_use: bool) -> Result<Value, WorkItemReadError> {
     let board = row.try_get("board")?;
     let work = row.try_get("work")?;
@@ -799,7 +748,6 @@ fn unstarted<'a>(
         }
     }
     let total = found.len();
-    // Four-digit UTC ISO timestamps sort by their JS millisecond value.
     found.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
     found.truncate(limit);
     Ok(part(found, Some(total), false))
@@ -845,14 +793,11 @@ fn from_sources(card: &Value, wanted: &[&str]) -> bool {
                     .any(|key| wanted.contains(&key))
             })
 }
-/// Result of assembling the scoped board cards for the board-phases collection.
 pub(super) enum BoardPhaseCards {
     Cards(Vec<Value>),
     ProjectNotFound,
 }
 
-/// Assemble the scoped project card wires used for phase placement and cross-board relations.
-/// The phase envelope selects its board from this full, stable list.
 pub(super) async fn cards_for_board_phases(
     pool: &PgPool,
     org_id: &str,
@@ -861,8 +806,6 @@ pub(super) async fn cards_for_board_phases(
     if !is_uuid(project_id) {
         return Ok(BoardPhaseCards::ProjectNotFound);
     }
-    // Board rows compare the raw text, so an uppercase id matches no cards; the original answers
-    // that empty scope with 200 (see `read`).
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -887,8 +830,6 @@ pub(super) async fn scoped_project_exists(
         .await
 }
 
-/// Read a project's complete card list (`#listWithOps`, base.js:1381-1385) in the caller's
-/// transaction. Split dry-run serves the legacy table (base.js:906, 1006).
 pub(super) async fn project_cards(
     connection: &mut PgConnection,
     org_id: &str,
@@ -1010,7 +951,6 @@ mod tests {
         assert_eq!(kept["stages"], serde_json::json!(["review", "done"]));
         assert_eq!(kept["stageHistory"], history);
 
-        // A board-less pull request sat on Review, but only rows stored on it stay there.
         let source = serde_json::json!({
             "id": "source-id", "org_id": "local", "factory_project_id": "project",
             "work_item_id": "work-id", "provider": "github", "integration_id": "github",

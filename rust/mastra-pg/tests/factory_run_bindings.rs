@@ -1,9 +1,3 @@
-//! Stale run-binding sweep against a real PostgreSQL server, replaying the rows and outputs that
-//! the shipped `revokeStaleRunBindings` produced (`parity/factory-run-bindings-sweep.json`).
-//!
-//! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
-//! The variable must be set: the test is `#[ignore]`d and fails loudly without it. Each run uses its own schema.
-
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Mutex;
@@ -83,8 +77,6 @@ CREATE TABLE factory_attention_receipts (
 const FIXTURE: &str = include_str!("../parity/factory-run-bindings-sweep.json");
 const TERMINAL_FIXTURE: &str = include_str!("../parity/factory-terminal-cleanup.json");
 
-/// The original's keep predicate in the capture: keeps only the `keep-me` role, and records each call.
-/// Card reads return no card, as `WorkItemsStorage.get` does for items absent from the store.
 struct CapturedJudge {
     keep_calls: Mutex<Vec<String>>,
 }
@@ -298,8 +290,6 @@ async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i6
 
 const LIVE_FIXTURE: &str = include_str!("../parity/factory-run-bindings-live-cards.json");
 
-/// Keeps only the `keep-me` role and answers card reads from the fixture's cards. A card is terminal
-/// when it sits in the `done` stage, the predicate the capture installed with `useTerminalPhasePredicate`.
 struct LiveCardJudge {
     cards: HashMap<(String, String), CardState>,
     keep_calls: Mutex<Vec<String>>,

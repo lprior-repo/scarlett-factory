@@ -1,5 +1,3 @@
-//! Persist and reuse the issue source associated with a Work card.
-
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, types::Json};

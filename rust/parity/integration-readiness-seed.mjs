@@ -1,6 +1,3 @@
-// Seal one GitHub stored-settings value with the original's own secret-encryption module.
-// Usage: node integration-readiness-seed.mjs LAB_DIR healthy|mismatch|corrupt
-// Prints the JSON string to store in integration_settings.config. Writes nothing to LAB_DIR.
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 

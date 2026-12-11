@@ -1,22 +1,13 @@
-//! `#withLease` of `rules/dispatcher.js`: renews a dispatch lease every `lease_ms / 3` while an
-//! effect runs. A renewal that is refused or fails is remembered and the effect still runs to its
-//! end. A renewal in flight when the effect ends is awaited, never cancelled. The lease failure is
-//! reported only when the effect itself succeeded, as the JS rethrow does.
-
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval_at};
 
-/// Why a lease stopped being renewed while the effect ran.
 #[derive(Debug)]
 pub enum LeaseFailure<R> {
-    /// The renewal ran and the store refused it.
     Lost,
-    /// The renewal itself failed.
     Renewal(R),
 }
 
-/// The outcome of `with_lease` when it does not return the effect's value.
 #[derive(Debug)]
 pub enum LeaseError<R, X> {
     Effect(X),
@@ -30,8 +21,6 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Renews through `renew(expires_at_ms)` every `lease_ms / 3` while `effect` runs, then reports
-/// the effect's result, or the last lease failure if the effect succeeded.
 pub async fn with_lease<T, X, R, Renew, RenewFut, Effect>(
     lease_ms: i64,
     renew: Renew,

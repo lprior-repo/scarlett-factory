@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Replays the 12 original GET/OPTIONS /web/github/status captures (CORS origin and auth states,
-# healthy/mismatch/corrupt stored settings) against the native candidate and diffs status, headers
-# (order-insensitive, Date excluded) and exact body bytes.
 set -euo pipefail
 
 if (($# != 3)); then
@@ -31,7 +28,6 @@ stop_server() {
 }
 trap 'stop_server; rm -rf -- "$work"' EXIT
 
-# Same launch environment the recorder gave the original app, so the seeded ciphertext decrypts.
 start_server() {
   stop_server
   setsid env -i "PATH=$PATH" "HOME=$work" "TMPDIR=$work" LANG=C.UTF-8 TZ=UTC \
@@ -63,10 +59,6 @@ seed_variant() {
     -c "insert into integration_settings (id,integration_id,org_id,user_id,config,created_at,updated_at) values (gen_random_uuid(),'github','local','local','$seeded'::jsonb,now(),now());" >/dev/null
 }
 
-# One response as {variant,method,label,status,headers,body}. Headers are the CRLF-split lines
-# after the status line, blank lines, Date, and the Node transport hop-by-hop headers
-# (Connection, Keep-Alive) dropped, the rest sorted. Those hop-by-hop headers are set by the
-# Node recorder's HTTP server, not by the route contract.
 normalise_jq='
   (split("\r\n") | map(select(. != ""))) as $lines
   | {status: $lines[0],

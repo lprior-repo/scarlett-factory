@@ -1,9 +1,5 @@
-//! Port of `connectorSessionId` in `dist/mcp/routes.js`.
-
 use sha2::{Digest, Sha256};
 
-/// The connector session a user's MCP client acts from: a stable UUID-shaped id per
-/// `(org, user, Factory)`, derived from `sha256("mcp\0org\0user\0project")`.
 pub fn connector_session_id(org_id: &str, user_id: &str, factory_project_id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"mcp\0");

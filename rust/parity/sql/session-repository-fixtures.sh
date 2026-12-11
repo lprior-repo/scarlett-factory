@@ -1,4 +1,3 @@
-# Verbatim SQL from session-repository-fixtures.sql. Usage: . sql/session-repository-fixtures.sh; session_repository_fixtures_sql | psql ...
 session_repository_fixtures_sql() {
   cat <<'SQL'
 -- Disposable source-control fixtures for GET work-items/:id/session-repository.

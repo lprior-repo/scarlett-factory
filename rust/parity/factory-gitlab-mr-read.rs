@@ -1,5 +1,3 @@
-//! Native direct read of a linked GitLab merge request.
-
 use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};

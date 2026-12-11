@@ -1,5 +1,3 @@
-//! Split joined card metadata, writing only provider facts the PATCH changed.
-
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
@@ -13,7 +11,6 @@ struct SourcePatch {
     state: Option<Option<String>>,
     labels: Option<Vec<String>>,
     author: Option<Option<String>>,
-    // An object adds or replaces provider keys on the raw row; null clears it.
     metadata: Option<Value>,
     identity: Option<Identity>,
 }
@@ -26,7 +23,6 @@ pub(super) struct Identity {
 }
 
 impl Identity {
-    // The request's identity replaces the matched origin row's identity columns (cards.js updateAtomic).
     pub(super) fn apply(&self, source: &mut Value) {
         source["provider"] = self.provider.into();
         source["integration_id"] = self.integration_id.into();
@@ -210,7 +206,6 @@ fn plan_edit(
         board["metadata"].clone()
     } else {
         next.map_or(Value::Null, |mut metadata| {
-            // `splitCardMetadata` assigns into ordinary JS objects; __proto__ is not an own key.
             metadata.retain(|key, _| key != "__proto__" && !owns(key));
             Value::Object(metadata)
         })
@@ -421,7 +416,6 @@ pub(super) fn json_changed(prior: Option<&Value>, next: Option<&Value>) -> bool 
     match (prior, next) {
         (None, None) => false,
         (Some(prior), Some(next)) => {
-            // JS numbers compare by string form and objects by order, including nested ones.
             if !matches!(prior, Value::Object(_) | Value::Array(_)) && prior == next {
                 return false;
             }

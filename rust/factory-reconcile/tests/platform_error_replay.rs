@@ -1,5 +1,3 @@
-//! Replays `fixtures/platform_error_capture.jsonl`, captured from the installed JS exports under Node 24.14.0.
-
 use factory_reconcile::platform_error::{
     JavaScriptDetail, JavaScriptOptionalNumber, MastraConnectError, NonErrorThrownValue,
     PlatformError, platform_error_message, platform_error_status, platform_retry_delay_ms,

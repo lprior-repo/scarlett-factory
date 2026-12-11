@@ -1,4 +1,3 @@
-//! Local, read-only intake test with arrival and recent card-event traces.
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Extension, Path, Request};
 use axum::http::{HeaderMap, StatusCode};
@@ -33,7 +32,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(project)) = path else {
-        // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
             StatusCode::NOT_FOUND,
             project_not_found_body(),

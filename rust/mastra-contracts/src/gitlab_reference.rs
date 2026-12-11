@@ -1,9 +1,3 @@
-//! GitLab source, issue, and merge-request opaque reference codecs.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/integration.js`,
-//! `encodeSourceId`/`encodeIssueReference`/`decode*Reference` (611–638),
-//! `encodeOpaque`/`decodeOpaque` and the three validators (649–679).
-
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Map, Number, Value};
 
@@ -12,8 +6,6 @@ const ISSUE_PREFIX: &str = "gitlab-issue:";
 const MERGE_REQUEST_PREFIX: &str = "gitlab-pr:";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// A validated source payload. `raw_payload` retains legacy fields and unknown
-/// properties so callers can preserve their exact decoded JSON representation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceReference {
     pub project_id: String,
@@ -24,13 +16,11 @@ pub struct SourceReference {
 }
 
 impl SourceReference {
-    /// `Boolean(reference.host)` from the pinned reconciler, even for legacy payloads.
     pub fn has_host(&self) -> bool {
         self.raw_payload.get("host").is_some_and(js_truthy)
     }
 }
 
-/// A validated issue payload, including its complete source payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IssueReference {
     pub source: SourceReference,
@@ -38,17 +28,14 @@ pub struct IssueReference {
     pub raw_payload: Value,
 }
 
-/// A validated canonical merge-request payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergeRequestReference {
-    /// The host as encoded in the token; consumers normalize it for comparison.
     pub host: String,
     pub project_id: u64,
     pub merge_request_iid: u64,
     pub raw_payload: Value,
 }
 
-/// Invalid input to an encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodeError {
     NotObject,
@@ -58,7 +45,6 @@ pub enum EncodeError {
     MissingIssueIid,
 }
 
-/// Encode the v2 identity used when a provider lists a project.
 pub fn encode_canonical_source_id(host: &str, project_id: &str) -> String {
     use crate::js_json::write_js_string;
 
@@ -72,10 +58,6 @@ pub fn encode_canonical_source_id(host: &str, project_id: &str) -> String {
     encode_json(SOURCE_PREFIX, &json)
 }
 
-/// Encodes a legacy or canonical GitLab source ID.
-///
-/// Canonical payloads contain only v2 identity fields. Legacy payloads are
-/// serialized as provided after requiring their legacy connection/path fields.
 pub fn encode_source_id(reference: &Value) -> Result<String, EncodeError> {
     let fields = object_fields(reference)?;
     let host = canonical_host(fields.get("host"))?;
@@ -93,7 +75,6 @@ pub fn encode_source_id(reference: &Value) -> Result<String, EncodeError> {
     Ok(encode_prefixed(SOURCE_PREFIX, &payload))
 }
 
-/// Encodes a legacy or canonical GitLab issue ID.
 pub fn encode_issue_reference(reference: &Value) -> Result<String, EncodeError> {
     let fields = object_fields(reference)?;
     let host = canonical_host(fields.get("host"))?;
@@ -129,14 +110,12 @@ pub fn encode_issue_reference(reference: &Value) -> Result<String, EncodeError> 
     Ok(encode_prefixed(ISSUE_PREFIX, &payload))
 }
 
-/// Decodes and validates a source ID, returning its full JSON payload.
 pub fn decode_source_id(value: &str) -> Option<SourceReference> {
     let raw_payload = decode_prefixed(value, SOURCE_PREFIX)?;
     validate_source(&raw_payload).then_some(())?;
     source_from_payload(raw_payload)
 }
 
-/// Decodes and validates an issue ID. Issue IDs must be positive safe integers.
 pub fn decode_issue_reference(value: &str) -> Option<IssueReference> {
     let raw_payload = decode_prefixed(value, ISSUE_PREFIX)?;
     let fields = raw_payload.as_object()?;
@@ -152,7 +131,6 @@ pub fn decode_issue_reference(value: &str) -> Option<IssueReference> {
     })
 }
 
-/// Decodes and validates a canonical v1 merge-request ID.
 pub fn decode_merge_request_reference(value: &str) -> Option<MergeRequestReference> {
     let raw_payload = decode_prefixed(value, MERGE_REQUEST_PREFIX)?;
     let fields = raw_payload.as_object()?;
@@ -173,7 +151,6 @@ pub fn decode_merge_request_reference(value: &str) -> Option<MergeRequestReferen
     })
 }
 
-/// Matches the pinned integration's trim/lowercase/remove-one-trailing-dot rule.
 pub fn normalize_gitlab_host(host: &str) -> String {
     let trimmed = host.trim_matches(crate::js_whitespace).to_lowercase();
     match trimmed.strip_suffix('.') {
@@ -242,9 +219,6 @@ pub(super) fn decode_prefixed(value: &str, prefix: &str) -> Option<Value> {
     serde_json::from_str(&json).ok()
 }
 
-// Buffer.from(string, "base64url") accepts both alphabets, ignores non-alphabet
-// characters and stops at the first "=". It takes the low byte of each UTF-16
-// code unit, and discards unconsumed trailing bits.
 fn decode_base64url(value: &str) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(value.len() / 4 * 3);
     let mut pending = 0_u8;

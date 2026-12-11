@@ -1,6 +1,3 @@
-//! Replays the original Mastra Factory behavior captured once from the installed original under Node (script not kept)
-//! against the Rust port. Each section compares the port's output with the JS output.
-
 #![expect(
     clippy::expect_used,
     reason = "the captured fixture must parse for any replay to mean anything"

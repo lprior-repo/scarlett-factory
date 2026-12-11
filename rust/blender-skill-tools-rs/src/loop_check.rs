@@ -1,9 +1,3 @@
-//! `loop-check`: does a cycle loop? Compares per-bone armature-space poses at the first and last
-//! frame (pops) and the motion across the seam (hitches: kinks and speed dips). `--fix` keys every
-//! F-curve's first-frame value onto the last frame when the cycle pops. Blender samples the seam
-//! poses; Rust removes root travel and judges them, so the thresholds and classification are
-//! unit-tested without Blender.
-
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -16,34 +10,25 @@ use crate::runner::run_program;
 
 #[derive(Debug, Clone, Args)]
 pub struct LoopArgs {
-    /// Armature (or plain object) to check.
     #[arg(long)]
     pub object: String,
-    /// Action to check (default: the object's current action).
     #[arg(long)]
     pub action: Option<String>,
-    /// First and last frame (default: the action's frame range).
     #[arg(long, num_args = 2, value_names = ["FIRST", "LAST"])]
     pub frames: Option<Vec<i64>>,
-    /// Angular tolerance in degrees.
     #[arg(long, default_value_t = 0.5)]
     pub tol_deg: f64,
-    /// Translation tolerance in metres.
     #[arg(long, default_value_t = 0.001)]
     pub tol_m: f64,
-    /// Root bone whose ground (X/Y) travel is ignored; its children inherit the removal.
     #[arg(long)]
     pub root_motion: Option<String>,
-    /// Key every F-curve's first-frame value onto the last frame when the cycle pops.
     #[arg(long)]
     pub fix: bool,
-    /// Save the .blend to this path after running.
     #[arg(long)]
     pub save: Option<String>,
 }
 
 impl LoopArgs {
-    /// Rejects requests that cannot run before Blender is launched.
     pub fn validate(&self) -> Result<()> {
         if self.tol_deg < 0.0 || self.tol_m < 0.0 {
             bail!("tolerances must be non-negative");
@@ -64,7 +49,6 @@ impl LoopArgs {
         }
     }
 
-    /// The JSON the Blender-side program reads as `A`, for one pass.
     fn pass(
         &self,
         fix: bool,
@@ -84,14 +68,12 @@ impl LoopArgs {
     }
 }
 
-/// A bone's armature-space pose: quaternion `[w, x, y, z]` and translation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
     pub q: [f64; 4],
     pub t: [f64; 3],
 }
 
-/// Poses of every bone at one frame, keyed by bone name.
 pub type Bones = BTreeMap<String, Pose>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,7 +108,6 @@ fn qmul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     ]
 }
 
-/// Rotation taking `a` to `b`, as `conj(a) * b` (Blender's `rotation_difference`).
 fn rot_diff(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     qmul([a[0], -a[1], -a[2], -a[3]], b)
 }
@@ -151,14 +132,11 @@ fn vscale(a: V3, s: f64) -> V3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 
-/// Smallest rotation angle between two poses, in degrees (0..=180).
 fn angle_deg(a: &Pose, b: &Pose) -> f64 {
     let d = rot_diff(a.q, b.q);
     (2.0 * vlen([d[1], d[2], d[3]]).atan2(d[0].abs())).to_degrees()
 }
 
-/// Signed angular velocity `a -> b` as an exponential-map vector in degrees per frame.
-/// The quaternion is taken on the short side (w >= 0), so direction reversals stay visible.
 fn angular_velocity(a: &Pose, b: &Pose) -> V3 {
     let mut d = rot_diff(a.q, b.q);
     if d[0] < 0.0 {
@@ -174,13 +152,10 @@ fn angular_velocity(a: &Pose, b: &Pose) -> V3 {
     vscale(v, k.to_degrees())
 }
 
-/// Frames the judgement needs: the first three and last three frames of the cycle.
 pub fn seam_frames(f0: i64, f1: i64) -> [i64; 6] {
     [f0, f0 + 1, f0 + 2, f1 - 2, f1 - 1, f1]
 }
 
-/// Removes the root's ground (X/Y) travel from the root and the `moved` bones, which inherit it.
-/// Frames where the root is absent are left unchanged.
 pub fn remove_root_travel(samples: &mut BTreeMap<i64, Bones>, root: &str, moved: &[String]) {
     for bones in samples.values_mut() {
         let Some(r) = bones.get(root).copied() else {
@@ -195,7 +170,6 @@ pub fn remove_root_travel(samples: &mut BTreeMap<i64, Bones>, root: &str, moved:
     }
 }
 
-/// Judges the cycle from samples at the frames of [`seam_frames`].
 pub fn judge(
     samples: &BTreeMap<i64, Bones>,
     f0: i64,
@@ -232,7 +206,6 @@ pub fn judge(
                 loc_m: round_to(t, 5),
             });
         }
-        // signed velocities over the four frame steps around the seam (f1-2 .. f1 == f0 .. f0+2)
         let (v1, v2) = (
             angular_velocity(&get(m1, bone)?, &get(n1, bone)?),
             angular_velocity(&get(n1, bone)?, &a1),
@@ -244,7 +217,6 @@ pub fn judge(
         let (a_before, a_seam, a_after) = (vsub(v2, v1), vsub(v3, v2), vsub(v4, v3));
         let jerk = vlen(vsub(a_seam, vscale(vadd(a_before, a_after), 0.5)));
         let kink = jerk > tol_deg && jerk > vlen(a_before).max(vlen(a_after));
-        // ease-out/ease-in at the seam: speed dips without the motion reversing
         let same_dir = vdot(v1, v2) > 0.0 && vdot(v2, v3) > 0.0 && vdot(v3, v4) > 0.0;
         let (lo, hi) = (vlen(v2).min(vlen(v3)), vlen(v1).min(vlen(v4)));
         let dip = same_dir && hi - lo > tol_deg && lo < 0.5 * hi;
@@ -267,8 +239,6 @@ pub fn judge(
     Ok(out)
 }
 
-/// Run the check in Blender and judge it. `--fix` runs a second pass only when the cycle pops,
-/// then re-samples after keying and judges that result.
 pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &LoopArgs) -> Result<Value> {
     args.validate()?;
     let go = |pass: Value| -> Result<Value> {
@@ -302,7 +272,6 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &LoopArgs) 
     Ok(out)
 }
 
-/// Parses one pass's samples, removes root travel when requested, and judges them.
 fn judge_pass(facts: &Value, f0: i64, f1: i64, args: &LoopArgs) -> Result<Judgement> {
     let mut samples = parse_samples(facts.get("samples").context("pass returned no samples")?)?;
     if let Some(root) = args.root_motion.as_deref() {
@@ -418,8 +387,6 @@ fn parse_samples(v: &Value) -> Result<BTreeMap<i64, Bones>> {
     Ok(out)
 }
 
-/// Blender-side program: resolves the action, optionally keys the first-frame values onto the last
-/// frame, samples the seam poses (armature space, or the object matrix), and optionally saves.
 const MAIN: &str = r##"
 object_mode()
 from bpy_extras import anim_utils
@@ -494,7 +461,6 @@ except Exception as e:
 mod tests {
     use super::*;
 
-    /// Rotation of `deg` about Z, no translation.
     fn zrot(deg: f64) -> Pose {
         let h = deg.to_radians() / 2.0;
         Pose {
@@ -503,7 +469,6 @@ mod tests {
         }
     }
 
-    /// Single bone `B` at the given Z angles (degrees), keyed by frame.
     fn bone_samples(angles: &[(i64, f64)]) -> BTreeMap<i64, Bones> {
         angles
             .iter()
@@ -539,7 +504,6 @@ mod tests {
 
     #[test]
     fn speed_jump_across_the_seam_is_a_kink() -> Result<()> {
-        // ends match (no pop); 1 deg/frame before the seam, 2 deg/frame after it
         let s = bone_samples(&[(0, 0.0), (1, 2.0), (2, 4.0), (8, -1.0), (9, 0.0), (10, 0.0)]);
         let j = judge(&s, 0, 10, 0.5, 0.001)?;
         assert!(j.pops.is_empty());
@@ -553,7 +517,6 @@ mod tests {
 
     #[test]
     fn slowing_into_the_seam_is_a_dip() -> Result<()> {
-        // speed 4 -> 1 -> [seam] -> 1 -> 4 deg/frame, same direction, ends equal
         let s = bone_samples(&[
             (0, 0.0),
             (1, 1.0),

@@ -4,11 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/side_sessions.json`, captured from the installed dist's real
-//! `listSideSessions` against recording fakes: each case runs the ported store-read
-//! orchestration over a recording world scripted from the capture, and both the
-//! produced listing and the port call journal must match the real dist exactly.
-//! Capture method: rust/MAP.md ("side sessions list").
 
 use std::cell::RefCell;
 
@@ -74,8 +69,6 @@ fn answer_map(value: &Value) -> Vec<(String, Option<String>)> {
         .unwrap_or_default()
 }
 
-/// Window records carry `fromSession` directly; pre-read option records carry it as
-/// the `attributes["from-session"]` the original reads. Both shapes parse here.
 fn parse_record(value: &Value) -> SessionNotification {
     let from_session = value
         .get("attributes")
@@ -138,8 +131,6 @@ fn parse_wiring(value: &Value) -> OptionalWiring {
     }
 }
 
-/// The recording world a case scripts: it answers from the capture's world and
-/// journals every port call in the order the original makes them.
 struct World {
     wiring: OptionalWiring,
     records: Vec<SessionNotification>,

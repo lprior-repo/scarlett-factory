@@ -1,5 +1,3 @@
-//! The native-only human transition route for resting phases on a custom board.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -68,12 +66,10 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
     if !matches!(original, Original::Disabled) && !split_requires_original() {
         return original::proxy(State(original), request).await;
     }
     if !storage.native_features {
-        // The shipped route returns 503 when its board engine is unavailable (board-work-items.js:317).
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "factory_transition_unavailable",
@@ -81,7 +77,6 @@ pub(super) async fn handle(
         );
     }
     let Ok(Path((project, card))) = path else {
-        // The shipped transition route rejects an invalid project/card path as 404 (board-work-items.js:309-313).
         return error(
             StatusCode::NOT_FOUND,
             "Work item not found",
@@ -124,9 +119,6 @@ pub(super) async fn handle(
             headers,
         );
     };
-    // board-work-items.js:318 ensures WorkItemsStorage before asking the board engine to move.
-    // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603); dry-run
-    // evaluates the legacy row in place instead (factory-work-item-transition-store.rs commit_legacy).
     if !split_requires_original()
         && let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await
     {
@@ -147,7 +139,6 @@ pub(super) async fn handle(
             Request::from_parts(parts, Body::from(bytes)),
         )
     };
-    // When the board engine cannot serve a transition, the shipped route returns this 503 (board-work-items.js:317).
     let unavailable = || {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -159,7 +150,6 @@ pub(super) async fn handle(
         Ok(registry) => registry,
         Err(failure) => return internal(failure, headers),
     };
-    // Retired Review has no stored board definition; its implicit projection is only used to route arrivals (review.js:3-7; factory-intake-registry.rs:255-268).
     if !registry.prepared
         || (registry.keeps_review_placements()
             && input.board != "work"
@@ -189,9 +179,6 @@ pub(super) async fn handle(
     };
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let is_terminal = |stage: &str| phase_kind(stage) == Some("terminal");
-    // The installed Work board allows explicit intake-to-terminal moves (work.js:24-32).
-    // Unknown stages reach the commit, whose revision check reports a stale card before the stage is judged (transition-service.js:194-214).
-    // Known working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
     if phase_kind(input.stage).is_some_and(|kind| kind != "resting")
         && !(input.board == "work" && is_terminal(input.stage))
     {
@@ -223,7 +210,6 @@ pub(super) async fn handle(
     })
     .await
     {
-        // Outside this local-card subset, preserve the shipped engine's provider/rule path and rejections (board-work-items.js:335-363; transition-service.js:294-330).
         Ok(Outcome::OutsideContract) => fallback(parts, bytes).await,
         Ok(Outcome::Replay(result)) => respond(result, headers),
         Ok(Outcome::Rejected {
@@ -294,7 +280,6 @@ fn allowed(board: &Value, from: &str, to: &str) -> bool {
     })
 }
 
-/// The shipped refusal for a move the board's declared next phases do not allow (transition-service.js:319-323).
 fn refusal(board: &Value, from: &str, to: &str) -> String {
     let mut declared: Vec<&str> = Vec::new();
     let phase = board["phases"]

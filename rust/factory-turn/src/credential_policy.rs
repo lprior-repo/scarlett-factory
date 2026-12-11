@@ -1,8 +1,3 @@
-//! Billing authority for a turn: who a provider credential is read for and which
-//! Factory project's model policy applies. Port of `session/credential-policy.js`
-//! and the `tenantOrgId` / `effectiveModelScope` / authenticated-tenant helpers it
-//! imports.
-
 use serde_json::Value;
 
 use crate::FactoryError;
@@ -12,7 +7,6 @@ use crate::ports::{
 };
 use crate::request::RequestContext;
 
-/// The policy a turn runs under when it has an authenticated principal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FactoryModelPolicy {
     pub factory_project_id: Option<String>,
@@ -24,8 +18,6 @@ const OWNERSHIP_UNAVAILABLE: &str = "Factory session ownership is unavailable.";
 const NOT_AVAILABLE: &str = "Factory session is not available to the current user.";
 const POLICY_UNAVAILABLE: &str = "Factory model policy is unavailable.";
 
-/// `effectiveModelScope`: a hybrid scope resolves to the Factory's for a run and
-/// to the user's for a session; every other scope is returned unchanged.
 pub fn effective_model_scope(scope: CredentialScope, context: ScopeContext) -> CredentialScope {
     match (scope, context) {
         (CredentialScope::Hybrid, ScopeContext::Run) => CredentialScope::Factory,
@@ -34,7 +26,6 @@ pub fn effective_model_scope(scope: CredentialScope, context: ScopeContext) -> C
     }
 }
 
-/// `tenantOrgId`: the tenant's organization, or the per-user rung for personal accounts.
 pub fn tenant_org_id(tenant: &Tenant) -> String {
     tenant
         .org_id
@@ -42,7 +33,6 @@ pub fn tenant_org_id(tenant: &Tenant) -> String {
         .unwrap_or_else(|| format!("user:{}", tenant.user_id))
 }
 
-/// Whether `value` is a canonical UUID (`UUID_PATTERN`, anchored, case-insensitive hex).
 pub fn is_factory_project_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
@@ -56,9 +46,6 @@ fn is_js_object(value: &Value) -> bool {
     value.is_object() || value.is_array()
 }
 
-/// `resolveAuthenticatedCredentialTenant`: the principal from the raw `user`
-/// request value. Accepts either a bare user or a `{ user, session }` wrapper.
-/// A present but non-string organization id refuses the principal.
 pub fn resolve_authenticated_credential_tenant(user: Option<&Value>) -> Option<Tenant> {
     let raw = user?;
     if !is_js_object(raw) {
@@ -102,7 +89,6 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
-/// `threadRunBinding`: no lookup without a thread id.
 pub(crate) fn thread_run_binding(
     deps: &Deps<'_>,
     org_id: &str,
@@ -121,9 +107,6 @@ pub(crate) fn thread_run_binding(
     })
 }
 
-/// `resolveFactoryModelPolicy`: the shared invocation and model-picker policy.
-/// Client-supplied owner or scope is never trusted; ownership is read from the
-/// source session, the project, and the durable run binding.
 pub fn resolve_factory_model_policy(
     ctx: &RequestContext<'_>,
     deps: &Deps<'_>,
@@ -161,8 +144,6 @@ pub fn resolve_factory_model_policy(
     }
 }
 
-/// A session with no source row: a principal's own resource, or a Factory project
-/// whose id is the session id, both only when no run binding exists.
 fn unsourced_policy(
     deps: &Deps<'_>,
     principal: Tenant,
@@ -192,8 +173,6 @@ fn unsourced_policy(
     }
 }
 
-/// A session with a source row: ownership is checked against the principal, and
-/// the project comes from the run binding when one exists, else from the source.
 fn sourced_policy(
     deps: &Deps<'_>,
     principal: Tenant,
@@ -231,8 +210,6 @@ fn sourced_policy(
     })
 }
 
-/// `routedPersonalDefaults`: the personal defaults a tenant runs on; none on
-/// Factory routing.
 pub fn routed_personal_defaults(
     tenant: &Tenant,
     deps: &Deps<'_>,

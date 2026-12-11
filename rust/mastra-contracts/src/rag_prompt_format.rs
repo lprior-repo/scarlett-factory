@@ -1,14 +1,5 @@
-//! Literal port of the pinned Mastra RAG prompt formatter.
-//!
-//! Reference: `packages/rag/src/document/prompts/format.ts` at
-//! `f342fd8c07f68339b254d15efa4ce91028efb116`.
 use std::borrow::Cow;
 
-/// Replaces each ASCII `\w+` placeholder with its parameter value, or with
-/// an empty string when the parameter is absent. Values are inserted literally.
-///
-/// `params` models own string-valued record keys only; JavaScript prototype
-/// properties (for example `toString`) are outside this typed contract.
 pub fn format_prompt<'a>(template: &'a str, params: &[(&str, &str)]) -> Cow<'a, str> {
     let Some((mut start, mut end, mut key)) = find_placeholder(template, 0) else {
         return Cow::Borrowed(template);
@@ -31,7 +22,6 @@ pub fn format_prompt<'a>(template: &'a str, params: &[(&str, &str)]) -> Cow<'a, 
     }
 }
 
-/// Finds the next match of JavaScript's default-mode `/{(\w+)}/g`.
 fn find_placeholder(template: &str, from: usize) -> Option<(usize, usize, &str)> {
     let bytes = template.as_bytes();
     let mut cursor = from;

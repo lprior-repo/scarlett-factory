@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_owner_context.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `prepareExistingSessionOwnerContext`).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::association::{
     RunBindings, SessionRow, SessionStore, ThreadRef, ThreadStore, Visibility,
@@ -19,11 +16,8 @@ use serde_json::{Value, json};
 
 const FIXTURES: &str = include_str!("fixtures/slack_owner_context.jsonl");
 
-/// The Slack thread every fixture case answers.
 const SLACK_THREAD_ID: &str = "slack:C1:1";
 
-/// Session rows as the source-control store holds them. Every row has a
-/// source-control entry, so `has_source_control` is membership.
 struct Rows(Vec<SessionRow>);
 
 impl SessionStore for Rows {
@@ -38,7 +32,6 @@ impl SessionStore for Rows {
     }
 }
 
-/// The fixtures have no memory threads.
 struct NoThreads;
 
 impl ThreadStore for NoThreads {
@@ -47,7 +40,6 @@ impl ThreadStore for NoThreads {
     }
 }
 
-/// The fixtures have no run bound to a session, so `has_run_binding` is false.
 struct NoRunBindings;
 
 impl RunBindings for NoRunBindings {
@@ -56,7 +48,6 @@ impl RunBindings for NoRunBindings {
     }
 }
 
-/// The fixture's thread-run binding project, when one exists.
 struct Binding(Option<String>);
 
 impl ThreadRunBindings for Binding {
@@ -71,8 +62,6 @@ impl ThreadRunBindings for Binding {
     }
 }
 
-/// Mirrors the organization checks of `prepareSessionRunContext` that the
-/// owner check depends on; its tenant-credential side effects are not ported.
 struct Preparer<'a>(&'a Rows);
 
 impl SessionRunPreparer for Preparer<'_> {
@@ -105,7 +94,6 @@ fn row_from(json: &Value) -> SessionRow {
     }
 }
 
-/// The JS result shape: `{status, runFactory?}`, or the error message.
 fn observed(
     outcome: Result<OwnerStatus, OwnerError>,
     binding: &Binding,

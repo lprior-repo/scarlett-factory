@@ -1,10 +1,3 @@
-// Golden vectors for the observer transcript formatter, taken from the shipped @mastra/memory dist.
-// Step 1 covers formatObserverLines (line/date/time layout) and createObserverToolFormattingState
-// (which tool invocation starts an exchange, which one is its outcome, and the call signature).
-//
-// The requested functions are extracted from the dist with acorn: the transitive closure of the
-// top-level declarations they reference is copied verbatim and evaluated.
-//   node rust/mastra-om/tests/fixtures/dump-observer-format-vectors.mjs <dist src-CHDmfrJu.js> > observer-format-dist-vectors.json
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -77,7 +70,6 @@ const {
   `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState, maybeTruncate, toolErrorTextToString, formatToolResultForObserver, truncateStringByTokens, formatObserverAttachmentPlaceholder, extractToolResultAttachments, toObserverInputAttachmentPart, formatObserverToolArguments };`,
 )();
 
-// ---- formatObserverLines -------------------------------------------------------------------
 const LINE_CASES = [
   {
     name: "date-time-grouping-and-always-show",
@@ -127,7 +119,6 @@ const lineVectors = LINE_CASES.map((c) => {
   };
 });
 
-// ---- createObserverToolFormattingState ------------------------------------------------------
 const tool = (toolInvocation) => ({ type: "tool-invocation", toolInvocation });
 const TOOL_MESSAGE_CASES = [
   {
@@ -201,8 +192,6 @@ const TOOL_MESSAGE_CASES = [
 ];
 
 function toolVector(c) {
-  // Identify every tool-invocation part by its message/part location, and map each occurrence
-  // number and each invocation object back to that location.
   const locOf = new Map();
   const partLoc = new Map();
   c.messages.forEach((m, mi) => {
@@ -245,7 +234,6 @@ function toolVector(c) {
   };
 }
 
-// ---- step 2a: truncation, tool error text, tool result formatting -------------------------
 const TRUNCATE_CASES = [
   { name: "no-limit", text: "abcdef" },
   { name: "zero-limit-is-unlimited", text: "abcdef", maxLen: 0 },
@@ -302,7 +290,6 @@ const stepTwoA = {
   toolErrorText: ERROR_TEXT_CASES.map((c) => ({ name: c.name, errorText: c.errorText, expected: toolErrorTextToString(c.errorText) })),
 };
 
-// ---- attachments -----------------------------------------------------------------------------
 const PLACEHOLDER_CASES = [
   {
     name: "image-and-file-counters-are-independent",
@@ -388,8 +375,6 @@ const attachmentsStep = {
   }),
 };
 
-// ---- formatObserverToolArguments -----------------------------------------------------------
-// `argsJson` is parsed with JSON.parse, so `-0.0` keeps its sign; an absent `argsJson` is `undefined`.
 const bigSingleKeyFields = (count, width) =>
   JSON.stringify(Object.fromEntries(Array.from({ length: count }, (_, i) => [`field${i}`, "v".repeat(width)])));
 const TOOL_ARGUMENT_CASES = [

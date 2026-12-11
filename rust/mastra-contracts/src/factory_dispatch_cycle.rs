@@ -1,25 +1,13 @@
-//! Sequential claim planner for one dispatcher cycle. Ported from `#claimAndStart` and `#cycle` in
-//! `rules/dispatcher.js`: the four claim stages run in order, and each stage's limit is computed from
-//! the slots already held when that stage runs, including the rows the earlier stages just claimed.
-//!
-//! The original's `full` flag (a claim returned its whole limit) is not kept: a claimed row is tracked
-//! in a slot at once, so a full claim always leaves `busy` true through the slot count.
-
 use crate::factory_dispatch_policy::{
     BATCH_SIZE, BOOKKEEPING_MAX_IN_FLIGHT, DEFAULT_MAX_IN_FLIGHT, DecisionLane,
     MAX_INTERACTIVE_IN_FLIGHT, SlotsInUse,
 };
 
-/// The claim stages, in the order `#claimAndStart` runs them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// `claimPendingStarts`: kickoffs, always held in the run lane.
     PendingStarts,
-    /// Interactive decisions: the reserve first, then spare run slots.
     Interactive,
-    /// Automated run-bearing decisions: the run lane.
     Automated,
-    /// Everything else: the bookkeeping lane.
     Bookkeeping,
 }
 
@@ -31,7 +19,6 @@ pub const STAGES: [Stage; 4] = [
 ];
 
 impl Stage {
-    /// The deferred-decision lane this stage claims, or `None` for pending starts.
     pub fn decision_lane(self) -> Option<DecisionLane> {
         match self {
             Stage::PendingStarts => None,
@@ -42,14 +29,12 @@ impl Stage {
     }
 }
 
-/// One claim the cycle asks the store for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
     pub stage: Stage,
     pub limit: usize,
 }
 
-/// The slot a claimed row is held in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Run,
@@ -57,15 +42,11 @@ pub enum Slot {
     Bookkeeping,
 }
 
-/// Slot accounting for one cycle. Create it from the slots this process holds, then for each stage in
-/// [`STAGES`] order call [`Cycle::request`] and, if it is `Some`, [`Cycle::record`] with what the store
-/// returned. [`Cycle::busy`] then gives the `#cycle` busy test.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cycle {
     in_use: SlotsInUse,
 }
 
-/// Free interactive reserve slots at this instant.
 fn interactive_reserve(in_use: SlotsInUse) -> usize {
     MAX_INTERACTIVE_IN_FLIGHT.saturating_sub(in_use.interactive)
 }
@@ -79,7 +60,6 @@ impl Cycle {
         self.in_use
     }
 
-    /// The claim this stage asks for right now, or `None` when the stage has no capacity.
     pub fn request(&self, stage: Stage) -> Option<Request> {
         let run_free = DEFAULT_MAX_IN_FLIGHT.saturating_sub(self.in_use.run);
         let capacity = match stage {
@@ -93,8 +73,6 @@ impl Cycle {
         })
     }
 
-    /// Records that `request` returned `claimed` rows and returns the slot each row now holds.
-    /// Interactive rows take the reserve first (judged before this claim), the rest go to run slots.
     pub fn record(&mut self, request: Request, claimed: usize) -> Vec<Slot> {
         let reserve = match request.stage {
             Stage::Interactive => interactive_reserve(self.in_use),
@@ -122,14 +100,12 @@ impl Cycle {
         }
     }
 
-    /// `busy` in `#cycle`: any slot is held, so the next cycle polls soon.
     pub fn busy(&self) -> bool {
         self.in_use.run > 0 || self.in_use.interactive > 0 || self.in_use.bookkeeping > 0
     }
 }
 
 impl SlotsInUse {
-    /// Gives back the slot a settled decision held. Never goes below zero.
     pub fn release(&mut self, slot: Slot) {
         let count = match slot {
             Slot::Run => &mut self.run,
@@ -140,8 +116,6 @@ impl SlotsInUse {
     }
 }
 
-/// The pool a tracked dispatch was added to (`#track`). Background passes such as the tool-result
-/// reconcile hold no slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pool {
     Run,
@@ -151,8 +125,6 @@ pub enum Pool {
 }
 
 impl Cycle {
-    /// `#track`'s settle handler: gives back the slot a dispatch held, then reports whether the loop
-    /// is woken. Every pool wakes the loop except background, which never does.
     pub fn settle(&mut self, pool: Pool) -> bool {
         let slot = match pool {
             Pool::Run => Some(Slot::Run),

@@ -1,8 +1,3 @@
-// Golden vectors for the OM config routes (`GET /web/config/om`, `PUT /web/config/om/:role/model`,
-// `PUT /web/config/om/thresholds`, `PUT /web/config/om/observe-attachments`), executed from the shipped
-// @mastra/factory dist. Each case runs the real `ConfigRoutes` handler with stub dependencies and records
-// the response (or the thrown error), every storage patch, and the stored record afterwards.
-//   node rust/mastra-memory/tests/fixtures/dump-om-config-vectors.mjs <dist routes/config.js> [code-sdk dist/auth/storage.js] > om-config-vectors.json
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,7 +7,6 @@ import { pathToFileURL } from "node:url";
 const configPath = process.argv[2];
 if (!configPath) throw new Error("usage: node dump-om-config-vectors.mjs <dist routes/config.js>");
 
-// Isolate the process: no stored gateway key, no DEFAULT_OM_MODEL_ID override, a fresh HOME.
 process.env.HOME = mkdtempSync(join(tmpdir(), "om-config-home-"));
 delete process.env.MASTRA_GATEWAY_API_KEY;
 delete process.env.DEFAULT_OM_MODEL_ID;
@@ -28,8 +22,6 @@ const gatewayKey = { id: "mastra/openai/gpt-x", provider: "mastra", modelName: "
 const openai = { id: "openai/gpt-x", provider: "openai", modelName: "gpt-x", hasApiKey: true };
 const oauth = { type: "oauth", access: "a", refresh: "r", expires: 4102444800000 };
 
-// `record` is the stored camelCase row (absent = no row). `store` controls the memory-settings storage.
-// `session` is the live session's model (undefined = no live session). `threw` marks a body that fails to parse.
 const CASES = [
   { name: "get_defaults_no_providers", method: "GET", query: {}, catalog: [] },
   { name: "get_default_google_key", method: "GET", query: {}, catalog: [google] },

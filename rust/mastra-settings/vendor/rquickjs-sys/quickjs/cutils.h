@@ -59,7 +59,7 @@ extern "C" {
 #elif defined(_WIN32)
 #include <winsock2.h>
 #include <windows.h>
-#include <process.h> // _beginthread
+#include <process.h>
 #endif
 #if !defined(_WIN32) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__DJGPP)
 #include <errno.h>
@@ -98,7 +98,6 @@ extern "C" {
 #endif
 #endif
 #ifndef container_of
-/* return the pointer of type 'type *' containing 'ptr' as field 'member' */
 #define container_of(ptr, type, member) ((type *)((uint8_t *)(ptr) - offsetof(type, member)))
 #endif
 
@@ -108,9 +107,7 @@ extern "C" {
 #define minimum_length(n) static n
 #endif
 
-/* Borrowed from Folly */
 #ifndef JS_PRINTF_FORMAT
-/* Clang on Windows doesn't seem to support _Printf_format_string_ */
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <sal.h>
 #define JS_PRINTF_FORMAT _Printf_format_string_
@@ -198,11 +195,6 @@ static inline int64_t min_int64(int64_t a, int64_t b)
 
 static inline uint32_t hash32(uint32_t a)
 {
-    // use the negative of the golden ratio, it spreads out the bits nicely
-    // and is what the linux kernel does
-    //
-    // the golden ratio phi is defined as (1+sqrt(5))/2 or 1 + (sqrt(5)-1)/2
-    // (approx. 1.618033988), and negated is round(2**32/phi**2) = 0x61c88647
     return a * 0x61c88647;
 }
 
@@ -220,7 +212,6 @@ static inline uintptr_t hash_uintptr(uintptr_t a)
     }
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int clz32(unsigned int a)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -232,7 +223,6 @@ static inline int clz32(unsigned int a)
 #endif
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int clz64(uint64_t a)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -260,7 +250,6 @@ static inline uintptr_t clz_uintptr(uintptr_t a)
     }
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int ctz32(unsigned int a)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -272,7 +261,6 @@ static inline int ctz32(unsigned int a)
 #endif
 }
 
-/* WARNING: undefined if a = 0 */
 static inline int ctz64(uint64_t a)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -410,7 +398,7 @@ static inline uint16_t tofp16(double d) {
     double t;
     int e;
     s = 0;
-    if (copysign(1, d) < 0) { // preserve sign when |d| is negative zero
+    if (copysign(1, d) < 0) {
         d = -d;
         s = 0x8000;
     }
@@ -423,7 +411,7 @@ static inline uint16_t tofp16(double d) {
     d = 2 * frexp(d, &e);
     e--;
     if (e > 15)
-        return s | 0x7C00; // out of range, return +/-infinity
+        return s | 0x7C00;
     if (e < -25) {
         d = 0;
         e = 0;
@@ -442,11 +430,10 @@ static inline uint16_t tofp16(double d) {
     if (t == 0.5)
         if ((f & 1) == 0)
             goto done;
-    // adjust for rounding
     if (++f == 1024) {
         f = 0;
         if (++e == 31)
-            return s | 0x7C00; // out of range, return +/-infinity
+            return s | 0x7C00;
     }
 done:
     return s | (e << 10) | f;
@@ -460,16 +447,15 @@ static inline int isfp16zero(uint16_t v) {
     return (v & 0x7FFF) == 0;
 }
 
-/* XXX: should take an extra argument to pass slack information to the caller */
 typedef void *DynBufReallocFunc(void *opaque, void *ptr, size_t size);
 
 typedef struct DynBuf {
     uint8_t *buf;
     size_t size;
     size_t allocated_size;
-    bool error; /* true if a memory allocation error occurred */
+    bool error;
     DynBufReallocFunc *realloc_func;
-    void *opaque; /* for realloc_func */
+    void *opaque;
 } DynBuf;
 
 static inline void dbuf_init(DynBuf *s);
@@ -523,16 +509,15 @@ static inline void dbuf_set_error(DynBuf *s)
     s->error = true;
 }
 
-/*---- UTF-8 and UTF-16 handling ----*/
 
 #define UTF8_CHAR_LEN_MAX 4
 
 enum {
-    UTF8_PLAIN_ASCII  = 0,  // 7-bit ASCII plain text
-    UTF8_NON_ASCII    = 1,  // has non ASCII code points (8-bit or more)
-    UTF8_HAS_16BIT    = 2,  // has 16-bit code points
-    UTF8_HAS_NON_BMP1 = 4,  // has non-BMP1 code points, needs UTF-16 surrogate pairs
-    UTF8_HAS_ERRORS   = 8,  // has encoding errors
+    UTF8_PLAIN_ASCII  = 0,
+    UTF8_NON_ASCII    = 1,
+    UTF8_HAS_16BIT    = 2,
+    UTF8_HAS_NON_BMP1 = 4,
+    UTF8_HAS_ERRORS   = 8,
 };
 static inline int utf8_scan(const char *buf, size_t len, size_t *plen);
 static inline size_t utf8_encode_len(uint32_t c);
@@ -546,17 +531,17 @@ static inline size_t utf8_encode_buf16(char *dest, size_t dest_len, const uint16
 
 static inline bool is_surrogate(uint32_t c)
 {
-    return (c >> 11) == (0xD800 >> 11); // 0xD800-0xDFFF
+    return (c >> 11) == (0xD800 >> 11);
 }
 
 static inline bool is_hi_surrogate(uint32_t c)
 {
-    return (c >> 10) == (0xD800 >> 10); // 0xD800-0xDBFF
+    return (c >> 10) == (0xD800 >> 10);
 }
 
 static inline bool is_lo_surrogate(uint32_t c)
 {
-    return (c >> 10) == (0xDC00 >> 10); // 0xDC00-0xDFFF
+    return (c >> 10) == (0xDC00 >> 10);
 }
 
 static inline uint32_t get_hi_surrogate(uint32_t c)
@@ -636,7 +621,6 @@ static inline size_t js__malloc_usable_size(const void *ptr)
 
 static inline int js_exepath(char* buffer, size_t* size);
 
-/* Cross-platform threading APIs. */
 
 #if defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
 
@@ -678,17 +662,12 @@ enum {
     JS_THREAD_CREATE_DETACHED = 1,
 };
 
-// creates threads with 2 MB stacks (glibc default)
 static inline int js_thread_create(js_thread_t *thrd, void (*start)(void *), void *arg,
                      int flags);
 static inline int js_thread_join(js_thread_t thrd);
 
-#endif /* !defined(EMSCRIPTEN) && !defined(__wasi__) */
+#endif
 
-// JS requires strict rounding behavior. Turn on 64-bits double precision
-// and disable x87 80-bits extended precision for intermediate floating-point
-// results. 0x300 is extended  precision, 0x200 is double precision.
-// Note that `*&cw` in the asm constraints looks redundant but isn't.
 #if defined(__i386__) && !defined(_MSC_VER)
 #define JS_X87_FPCW_SAVE_AND_ADJUST(cw)                                     \
     (void)0;                                                                \
@@ -696,10 +675,10 @@ static inline int js_thread_join(js_thread_t thrd);
     __asm__ __volatile__("fnstcw %0" : "=m"(*&cw));                         \
     do {                                                                    \
         unsigned short t = 0x200 | (cw & ~0x300);                           \
-        __asm__ __volatile__("fldcw %0" : /*empty*/ : "m"(*&t));            \
+        __asm__ __volatile__("fldcw %0" :   : "m"(*&t));            \
     } while (0)
 #define JS_X87_FPCW_RESTORE(cw)                                             \
-    __asm__ __volatile__("fldcw %0" : /*empty*/ : "m"(*&cw))
+    __asm__ __volatile__("fldcw %0" :   : "m"(*&cw))
 #else
 #define JS_X87_FPCW_SAVE_AND_ADJUST(cw)
 #define JS_X87_FPCW_RESTORE(cw)
@@ -725,7 +704,6 @@ static inline void js__pstrcpy(char *buf, int buf_size, const char *str)
     *q = '\0';
 }
 
-/* strcat and truncate. */
 static inline char *js__pstrcat(char *buf, int buf_size, const char *s)
 {
     int len;
@@ -758,7 +736,6 @@ static inline int js__has_suffix(const char *str, const char *suffix)
     return (len >= slen && !memcmp(str + len - slen, suffix, slen));
 }
 
-/* Dynamic buffer package */
 
 static void *dbuf_default_realloc(void *opaque, void *ptr, size_t size)
 {
@@ -783,19 +760,18 @@ static inline void dbuf_init(DynBuf *s)
     dbuf_init2(s, NULL, NULL);
 }
 
-/* Try to allocate 'len' more bytes. return < 0 if error */
 static inline int dbuf_claim(DynBuf *s, size_t len)
 {
     size_t new_size, size, new_allocated_size;
     uint8_t *new_buf;
     new_size = s->size + len;
     if (new_size < len)
-        return -1; /* overflow */
+        return -1;
     if (new_size > s->allocated_size) {
         if (s->error)
             return -1;
         size = s->allocated_size + (s->allocated_size / 2);
-        if (size < new_size || size < s->allocated_size) /* overflow test */
+        if (size < new_size || size < s->allocated_size)
             new_allocated_size = new_size;
         else
             new_allocated_size = size;
@@ -871,7 +847,6 @@ static inline int JS_PRINTF_FORMAT_ATTR(2, 3) dbuf_printf(DynBuf *s, JS_PRINTF_F
     len = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (len < (int)sizeof(buf)) {
-        /* fast case */
         return dbuf_put(s, (uint8_t *)buf, len);
     } else {
         if (dbuf_claim(s, len + 1))
@@ -887,24 +862,14 @@ static inline int JS_PRINTF_FORMAT_ATTR(2, 3) dbuf_printf(DynBuf *s, JS_PRINTF_F
 
 static inline void dbuf_free(DynBuf *s)
 {
-    /* we test s->buf as a fail safe to avoid crashing if dbuf_free()
-       is called twice */
     if (s->buf) {
         s->realloc_func(s->opaque, s->buf, 0);
     }
     memset(s, 0, sizeof(*s));
 }
 
-/*--- UTF-8 utility functions --*/
 
-/* Note: only encode valid codepoints (0x0000..0x10FFFF).
-   At most UTF8_CHAR_LEN_MAX bytes are output. */
 
-/* Compute the number of bytes of the UTF-8 encoding for a codepoint
-   `c` is a code-point.
-   Returns the number of bytes. If a codepoint is beyond 0x10FFFF the
-   return value is 3 as the codepoint would be encoded as 0xFFFD.
- */
 static inline size_t utf8_encode_len(uint32_t c)
 {
     if (c < 0x80)
@@ -918,14 +883,6 @@ static inline size_t utf8_encode_len(uint32_t c)
     return 3;
 }
 
-/* Encode a codepoint in UTF-8
-   `buf` points to an array of at least `UTF8_CHAR_LEN_MAX` bytes
-   `c` is a code-point.
-   Returns the number of bytes. If a codepoint is beyond 0x10FFFF the
-   return value is 3 and the codepoint is encoded as 0xFFFD.
-   No null byte is stored after the encoded bytes.
-   Return value is in range 1..4
- */
 static inline size_t utf8_encode(uint8_t buf[minimum_length(UTF8_CHAR_LEN_MAX)], uint32_t c)
 {
     if (c < 0x80) {
@@ -956,20 +913,6 @@ static inline size_t utf8_encode(uint8_t buf[minimum_length(UTF8_CHAR_LEN_MAX)],
     return 3;
 }
 
-/* Decode a single code point from a UTF-8 encoded array of bytes
-   `p` is a valid pointer to an array of bytes
-   `pp` is a valid pointer to a `const uint8_t *` to store a pointer
-   to the byte following the current sequence.
-   Return the code point at `p`, in the range `0..0x10FFFF`
-   Return 0xFFFD on error. Only a single byte is consumed in this case
-   The maximum length for a UTF-8 byte sequence is 4 bytes.
-   This implements the algorithm specified in whatwg.org, except it accepts
-   UTF-8 encoded surrogates as JavaScript allows them in strings.
-   The source string is assumed to have at least UTF8_CHAR_LEN_MAX bytes
-   or be null terminated.
-   If `p[0]` is '\0', the return value is `0` and the byte is consumed.
-   cf: https://encoding.spec.whatwg.org/#utf-8-encoder
- */
 static inline uint32_t utf8_decode(const uint8_t *p, const uint8_t **pp)
 {
     uint32_t c;
@@ -993,10 +936,9 @@ static inline uint32_t utf8_decode(const uint8_t *p, const uint8_t **pp)
             *pp = p + 1;
             return ((c - 0xC0) << 6) + (*p - 0x80);
         }
-        // otherwise encoding error
         break;
     case 0xE0:
-        lower = 0xA0;   /* reject invalid encoding */
+        lower = 0xA0;
         goto need2;
     case 0xE1: case 0xE2: case 0xE3:
     case 0xE4: case 0xE5: case 0xE6: case 0xE7:
@@ -1008,15 +950,14 @@ static inline uint32_t utf8_decode(const uint8_t *p, const uint8_t **pp)
             *pp = p + 2;
             return ((c - 0xE0) << 12) + ((*p - 0x80) << 6) + (p[1] - 0x80);
         }
-        // otherwise encoding error
         break;
     case 0xF0:
-        lower = 0x90;   /* reject invalid encoding */
+        lower = 0x90;
         upper = 0xBF;
         goto need3;
     case 0xF4:
         lower = 0x80;
-        upper = 0x8F;   /* reject values above 0x10FFFF */
+        upper = 0x8F;
         goto need3;
     case 0xF1: case 0xF2: case 0xF3:
         lower = 0x80;
@@ -1028,10 +969,8 @@ static inline uint32_t utf8_decode(const uint8_t *p, const uint8_t **pp)
             return ((c - 0xF0) << 18) + ((*p - 0x80) << 12) +
                 ((p[1] - 0x80) << 6) + (p[2] - 0x80);
         }
-        // otherwise encoding error
         break;
     default:
-        // invalid lead byte
         break;
     }
     *pp = p;
@@ -1063,17 +1002,6 @@ static inline uint32_t utf8_decode_len(const uint8_t *p, size_t max_len, const u
     return 0xFFFD;
 }
 
-/* Scan a UTF-8 encoded buffer for content type
-   `buf` is a valid pointer to a UTF-8 encoded string
-   `len` is the number of bytes to scan
-   `plen` points to a `size_t` variable to receive the number of units
-   Return value is a mask of bits.
-   - `UTF8_PLAIN_ASCII`: return value for 7-bit ASCII plain text
-   - `UTF8_NON_ASCII`: bit for non ASCII code points (8-bit or more)
-   - `UTF8_HAS_16BIT`: bit for 16-bit code points
-   - `UTF8_HAS_NON_BMP1`: bit for non-BMP1 code points, needs UTF-16 surrogate pairs
-   - `UTF8_HAS_ERRORS`: bit for encoding errors
- */
 static inline int utf8_scan(const char *buf, size_t buf_len, size_t *plen)
 {
     const uint8_t *p, *p_end, *p_next;
@@ -1084,7 +1012,6 @@ static inline int utf8_scan(const char *buf, size_t buf_len, size_t *plen)
     kind = UTF8_PLAIN_ASCII;
     cbits = 0;
     len = buf_len;
-    // TODO: handle more than 1 byte at a time
     for (i = 0; i < buf_len; i++)
         cbits |= buf[i];
     if (cbits >= 0x80) {
@@ -1095,7 +1022,6 @@ static inline int utf8_scan(const char *buf, size_t buf_len, size_t *plen)
         while (p < p_end) {
             len++;
             if (*p++ >= 0x80) {
-                /* parse UTF-8 sequence, check for encoding error */
                 uint32_t c = utf8_decode_len(p - 1, p_end - (p - 1), &p_next);
                 if (p_next == p)
                     kind |= UTF8_HAS_ERRORS;
@@ -1114,14 +1040,6 @@ static inline int utf8_scan(const char *buf, size_t buf_len, size_t *plen)
     return kind;
 }
 
-/* Decode a string encoded in UTF-8 into an array of bytes
-   `src` points to the source string. It is assumed to be correctly encoded
-   and only contains code points below 0x800
-   `src_len` is the length of the source string
-   `dest` points to the destination array, it can be null if `dest_len` is `0`
-   `dest_len` is the length of the destination array. A null
-   terminator is stored at the end of the array unless `dest_len` is `0`.
- */
 static inline size_t utf8_decode_buf8(uint8_t *dest, size_t dest_len, const char *src, size_t src_len)
 {
     const uint8_t *p, *p_end;
@@ -1143,13 +1061,6 @@ static inline size_t utf8_decode_buf8(uint8_t *dest, size_t dest_len, const char
     return i;
 }
 
-/* Decode a string encoded in UTF-8 into an array of 16-bit words
-   `src` points to the source string. It is assumed to be correctly encoded.
-   `src_len` is the length of the source string
-   `dest` points to the destination array, it can be null if `dest_len` is `0`
-   `dest_len` is the length of the destination array. No null terminator is
-   stored at the end of the array.
- */
 static inline size_t utf8_decode_buf16(uint16_t *dest, size_t dest_len, const char *src, size_t src_len)
 {
     const uint8_t *p, *p_end;
@@ -1160,9 +1071,7 @@ static inline size_t utf8_decode_buf16(uint16_t *dest, size_t dest_len, const ch
     for (i = 0; p < p_end; i++) {
         uint32_t c = *p++;
         if (c >= 0x80) {
-            /* parse utf-8 sequence */
             c = utf8_decode_len(p - 1, p_end - (p - 1), &p);
-            /* encoding errors are converted as 0xFFFD and use a single byte */
             if (c > 0xFFFF) {
                 if (i < dest_len)
                     dest[i] = get_hi_surrogate(c);
@@ -1176,13 +1085,6 @@ static inline size_t utf8_decode_buf16(uint16_t *dest, size_t dest_len, const ch
     return i;
 }
 
-/* Encode a buffer of 8-bit bytes as a UTF-8 encoded string
-   `src` points to the source buffer.
-   `src_len` is the length of the source buffer
-   `dest` points to the destination array, it can be null if `dest_len` is `0`
-   `dest_len` is the length in bytes of the destination array. A null
-   terminator is stored at the end of the array unless `dest_len` is `0`.
- */
 static inline size_t utf8_encode_buf8(char *dest, size_t dest_len, const uint8_t *src, size_t src_len)
 {
     size_t i, j;
@@ -1213,13 +1115,6 @@ overflow:
     return j;
 }
 
-/* Encode a buffer of 16-bit code points as a UTF-8 encoded string
-   `src` points to the source buffer.
-   `src_len` is the length of the source buffer
-   `dest` points to the destination array, it can be null if `dest_len` is `0`
-   `dest_len` is the length in bytes of the destination array. A null
-   terminator is stored at the end of the array unless `dest_len` is `0`.
- */
 static inline size_t utf8_encode_buf16(char *dest, size_t dest_len, const uint16_t *src, size_t src_len)
 {
     size_t i, j;
@@ -1260,7 +1155,6 @@ overflow:
     return j;
 }
 
-/*---- sorting with opaque argument ----*/
 
 typedef void (*exchange_f)(void *a, void *b, size_t size);
 typedef int (*cmp_f)(const void *, const void *, void *opaque);
@@ -1441,7 +1335,6 @@ static inline void *med3(void *a, void *b, void *c, cmp_f cmp, void *opaque)
         (cmp(b, c, opaque) > 0 ? b : (cmp(a, c, opaque) < 0 ? a : c ));
 }
 
-/* pointer based version with local stack and insertion sort threshhold */
 static inline void rqsort(void *base, size_t nmemb, size_t size, cmp_f cmp, void *opaque)
 {
     struct { uint8_t *base; size_t count; int depth; } stack[50], *sp = stack;
@@ -1467,16 +1360,13 @@ static inline void rqsort(void *base, size_t nmemb, size_t size, cmp_f cmp, void
 
         while (nmemb > 6) {
             if (++depth > 50) {
-                /* depth check to ensure worst case logarithmic time */
                 heapsortx(ptr, nmemb, size, cmp, opaque);
                 nmemb = 0;
                 break;
             }
-            /* select median of 3 from 1/4, 1/2, 3/4 positions */
-            /* should use median of 5 or 9? */
             m4 = (nmemb >> 2) * size;
             m = med3(ptr + m4, ptr + 2 * m4, ptr + 3 * m4, cmp, opaque);
-            swap(ptr, m, size);  /* move the pivot to the start or the array */
+            swap(ptr, m, size);
             i = lt = 1;
             pi = plt = ptr + size;
             gt = nmemb;
@@ -1504,25 +1394,12 @@ static inline void rqsort(void *base, size_t nmemb, size_t size, cmp_f cmp, void
                 i++;
                 pi += size;
             }
-            /* array has 4 parts:
-             * from 0 to lt excluded: elements identical to pivot
-             * from lt to pi excluded: elements smaller than pivot
-             * from pi to gt excluded: elements greater than pivot
-             * from gt to n excluded: elements identical to pivot
-             */
-            /* move elements identical to pivot in the middle of the array: */
-            /* swap values in ranges [0..lt[ and [i-lt..i[
-               swapping the smallest span between lt and i-lt is sufficient
-             */
             span = plt - ptr;
             span2 = pi - plt;
             lt = i - lt;
             if (span > span2)
                 span = span2;
             swap_block(ptr, pi - span, span);
-            /* swap values in ranges [gt..top[ and [i..top-(top-gt)[
-               swapping the smallest span between top-gt and gt-i is sufficient
-             */
             span = top - pgt;
             span2 = pgt - pi;
             pgt = top - span2;
@@ -1531,13 +1408,6 @@ static inline void rqsort(void *base, size_t nmemb, size_t size, cmp_f cmp, void
                 span = span2;
             swap_block(pi, top - span, span);
 
-            /* now array has 3 parts:
-             * from 0 to lt excluded: elements smaller than pivot
-             * from lt to gt excluded: elements identical to pivot
-             * from gt to n excluded: elements greater than pivot
-             */
-            /* stack the larger segment and keep processing the smaller one
-               to minimize stack use for pathological distributions */
             if (lt > nmemb - gt) {
                 sp->base = ptr;
                 sp->count = lt;
@@ -1553,7 +1423,6 @@ static inline void rqsort(void *base, size_t nmemb, size_t size, cmp_f cmp, void
                 nmemb = lt;
             }
         }
-        /* Use insertion sort for small fragments */
         for (pi = ptr + size, top = ptr + nmemb * size; pi < top; pi += size) {
             for (pj = pi; pj > ptr && cmp(pj - size, pj, opaque) > 0; pj -= size)
                 swap(pj, pj - size, size);
@@ -1561,10 +1430,8 @@ static inline void rqsort(void *base, size_t nmemb, size_t size, cmp_f cmp, void
     }
 }
 
-/*---- Portable time functions ----*/
 
 #ifdef _WIN32
- // From: https://stackoverflow.com/a/26085827
 static int gettimeofday_msvc(struct timeval *tp)
 {
   static const uint64_t EPOCH = ((uint64_t)116444736000000000ULL);
@@ -1597,10 +1464,6 @@ static inline uint64_t js__hrtime_ns(void) {
         abort();
     assert(counter.QuadPart != 0);
 
-  /* Because we have no guarantee about the order of magnitude of the
-   * performance counter interval, integer math could cause this computation
-   * to overflow. Therefore we resort to floating point math.
-   */
   scaled_freq = (double) frequency.QuadPart / NANOSEC;
   result = (double) counter.QuadPart / scaled_freq;
   return (uint64_t) result;
@@ -1642,7 +1505,6 @@ static inline int js_exepath(char *buffer, size_t *size_ptr) {
       return -1;
 
     if (*size_ptr > 32768) {
-      /* Windows paths can never be longer than this. */
       utf16_buffer_len = 32768;
     } else {
       utf16_buffer_len = (int)*size_ptr;
@@ -1652,12 +1514,10 @@ static inline int js_exepath(char *buffer, size_t *size_ptr) {
     if (!utf16_buffer)
         return -1;
 
-    /* Get the path as UTF-16. */
     utf16_len = GetModuleFileNameW(NULL, utf16_buffer, utf16_buffer_len);
     if (utf16_len <= 0)
       goto error;
 
-    /* Convert to UTF-8 */
     utf8_len = WideCharToMultiByte(CP_UTF8,
                                    0,
                                    utf16_buffer,
@@ -1671,8 +1531,6 @@ static inline int js_exepath(char *buffer, size_t *size_ptr) {
 
     free(utf16_buffer);
 
-    /* utf8_len *does* include the terminating null at this point, but the
-     * returned size shouldn't. */
     *size_ptr = utf8_len - 1;
     return 0;
 
@@ -1682,7 +1540,6 @@ error:
 }
 #elif defined(__APPLE__)
 static inline int js_exepath(char *buffer, size_t *size) {
-    /* realpath(exepath) may be > PATH_MAX so double it to be on the safe side. */
     char abspath[PATH_MAX * 2 + 1];
     char exepath[PATH_MAX + 1];
     uint32_t exepath_size;
@@ -1736,7 +1593,6 @@ static inline int js_exepath(char* buffer, size_t* size_ptr) {
 }
 #endif
 
-/*--- Cross-platform threading APIs. ----*/
 
 #if JS_HAVE_THREADS
 #if defined(_WIN32)
@@ -1780,7 +1636,6 @@ static inline void js_cond_init(js_cond_t *cond) {
 }
 
 static inline void js_cond_destroy(js_cond_t *cond) {
-  /* nothing to do */
   (void) cond;
 }
 
@@ -1813,15 +1668,11 @@ static inline int js_thread_create(js_thread_t *thrd, void (*start)(void *), voi
     *thrd = INVALID_HANDLE_VALUE;
     if (flags & ~JS_THREAD_CREATE_DETACHED)
         return -1;
-    h = (HANDLE)_beginthread(start, /*stacksize*/2<<20, arg);
+    h = (HANDLE)_beginthread(start,  2<<20, arg);
     if (!h)
         return -1;
     if (flags & JS_THREAD_CREATE_DETACHED)
         return 0;
-    // _endthread() automatically closes the handle but we want to wait on
-    // it so make a copy. Race-y for very short-lived threads. Can be solved
-    // by switching to _beginthreadex(CREATE_SUSPENDED) but means changing
-    // |start| from __cdecl to __stdcall.
     cp = GetCurrentProcess();
     if (DuplicateHandle(cp, h, cp, thrd, 0, FALSE, DUPLICATE_SAME_ACCESS))
         return 0;
@@ -1836,7 +1687,7 @@ static inline int js_thread_join(js_thread_t thrd)
     return 0;
 }
 
-#else /* !defined(_WIN32) */
+#else
 
 static inline void js_once(js_once_t *guard, void (*callback)(void)) {
     if (pthread_once(guard, callback))
@@ -1886,10 +1737,6 @@ static inline void js_cond_init(js_cond_t *cond) {
 
 static inline void js_cond_destroy(js_cond_t *cond) {
 #if defined(__APPLE__) && defined(__MACH__)
-    /* It has been reported that destroying condition variables that have been
-     * signalled but not waited on can sometimes result in application crashes.
-     * See https://codereview.chromium.org/1323293005.
-     */
     pthread_mutex_t mutex;
     struct timespec ts;
     int err;
@@ -1912,7 +1759,7 @@ static inline void js_cond_destroy(js_cond_t *cond) {
 
     if (pthread_mutex_destroy(&mutex))
         abort();
-#endif /* defined(__APPLE__) && defined(__MACH__) */
+#endif
 
     if (pthread_cond_destroy(cond))
         abort();
@@ -1935,9 +1782,6 @@ static inline void js_cond_wait(js_cond_t *cond, js_mutex_t *mutex) {
     errno = 0;
     r = pthread_cond_wait(cond, mutex);
 
-    /* Workaround for a bug in OS X at least up to 13.6
-     * See https://github.com/libuv/libuv/issues/4165
-     */
     if (r == EINVAL && errno == EBUSY)
         return;
     if (r)
@@ -1972,7 +1816,6 @@ static inline int js_cond_timedwait(js_cond_t *cond, js_mutex_t *mutex, uint64_t
 
     abort();
 
-    /* Pacify some compilers. */
     return -1;
 }
 
@@ -2011,11 +1854,11 @@ static inline int js_thread_join(js_thread_t thrd)
     return 0;
 }
 
-#endif /* !defined(_WIN32) */
-#endif /* JS_HAVE_THREADS */
-
-#ifdef __cplusplus
-} /* extern "C" { */
+#endif
 #endif
 
-#endif  /* CUTILS_H */
+#ifdef __cplusplus
+}
+#endif
+
+#endif

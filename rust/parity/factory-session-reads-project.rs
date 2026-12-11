@@ -1,5 +1,3 @@
-//! Native storage projection for the read-only Factory project sessions collection.
-
 use super::{Original, ProjectReads, native_json, native_raw_json};
 use axum::{
     Extension,
@@ -13,7 +11,6 @@ use sqlx::PgPool;
 
 const PROJECT: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
-// source-control-sessions.js:279-284 returns the full sessions.list result.
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND c.integration_id = ANY($3) ORDER BY s.created_at ASC, s.id ASC";
 const DETAIL: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.session_id = $1 AND c.integration_id = ANY($2)";
 const THREAD_RESOURCE: &str = "SELECT \"resourceId\" FROM mastra_threads WHERE id = $1";
@@ -145,11 +142,9 @@ enum Detail {
     NotFound,
 }
 
-/// The local viewer administers org `local` (LocalFactoryAuth), so a Factory session's model can be switched.
 const LOCAL_VIEWER_IS_ADMIN: bool = true;
 const RUN_BOUND: &str = "SELECT EXISTS (SELECT 1 FROM factory_run_bindings WHERE org_id = $1 AND factory_project_id = $2 AND session_id = $3)";
 
-/// ownershipLock (source-control-sessions.js:88-92): why the owner of a session may not change it.
 async fn ownership_lock(pool: &PgPool, session: &Session) -> Result<Option<&'static str>, Error> {
     if session.branch.starts_with("slack/") {
         return Ok(Some("slack-thread"));
@@ -189,7 +184,6 @@ async fn session_detail(
     if session.org_id != "local" || session.visibility == "private" && session.user_id != "local" {
         return Ok(Detail::NotFound);
     }
-    // source-control-sessions.js:449-450 hides unreadable and missing sessions as 404.
     let resource: Option<String> = sqlx::query_scalar(THREAD_RESOURCE)
         .bind(session_id)
         .fetch_optional(pool)
@@ -207,19 +201,15 @@ async fn session_detail(
         }
         _ => "local".to_owned(),
     };
-    // ownershipRefusal (source-control-sessions.js:454): the owner has no refusal, and a session
-    // outside a Factory project, or under a lock, refuses takeover.
     let is_owner = session.user_id == "local";
     let lock = match project {
         Some(_) if !is_owner => ownership_lock(pool, &session).await?,
         _ => None,
     };
     let take_ownership = !is_owner && project.is_some() && lock.is_none();
-    // canSwitchSessionModel (session-access.js:23): the owner, or an org admin for a Factory session.
     let switch_model = is_owner
         || factory_live_sessions::session_access::is_factory_principal_id(&session.user_id)
             && LOCAL_VIEWER_IS_ADMIN;
-    // canRecreateSandbox is false: the lab configures no session retirement.
     let mut capabilities = json!({
         "recreateSandbox": false,
         "takeOwnership": take_ownership,
@@ -251,7 +241,6 @@ async fn session_detail(
         "updatedAt": datetime(session.updated_at)
     });
     if factory_live_sessions::session_access::is_factory_principal_id(&session.user_id) {
-        // withOwnerProfile (project-sessions.js:62): a Factory principal is named "Factory".
         view["owner"] = json!({"id": session.user_id, "name": "Factory"});
     }
     view["capabilities"] = capabilities;
@@ -298,7 +287,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
-        // source-control-sessions.js:277-278 returns 404 when the project cannot resolve.
         return native_raw_json(
             StatusCode::NOT_FOUND,
             r#"{"error":"Factory not found"}"#,

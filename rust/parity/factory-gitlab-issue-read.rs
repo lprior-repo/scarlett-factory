@@ -1,5 +1,3 @@
-//! Native direct GitLab issue read with local intake-routing checks.
-
 use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};

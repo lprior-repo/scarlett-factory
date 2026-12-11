@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-work-item-delete-fixtures.sql. Usage: . sql/factory-work-item-delete-fixtures.sh; factory_work_item_delete_fixtures_sql | psql ...
 factory_work_item_delete_fixtures_sql() {
   cat <<'SQL'
 -- Work-item DELETE cases for the warmed disposable parity database.

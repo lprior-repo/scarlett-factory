@@ -1,5 +1,3 @@
-//! Native Mastra vector-filter contracts over JSON; these functions do not connect to stores.
-
 pub mod astra;
 pub mod azure_search;
 pub mod chroma;

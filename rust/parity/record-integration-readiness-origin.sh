@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Capture the original Scarlett's GET /web/github/status headers and bodies for CORS-sensitive requests.
-# Runs only under ~/.cache/tmp/netns-run.sh: starts its own throwaway Postgres cluster, no host DB.
-# usage: netns-run.sh record-integration-readiness-origin.sh ISOLATED_LAB OUT_JSON
 set -euo pipefail
 (($# == 2)) || { echo "usage: $0 ISOLATED_LAB OUT_JSON" >&2; exit 2; }
 lab=$(realpath -e -- "$1")

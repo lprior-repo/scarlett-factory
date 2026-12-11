@@ -1,14 +1,8 @@
-//! Stable task IDs for `task_write`: `@mastra/core/dist/state-processor-B9kxpM53.js:146`
-//! (`taskIdSchema`), `:176-235` (`slugifyTaskContent`, `createDeterministicTaskId`,
-//! `makeUniqueTaskId`, `assignTaskIds`). Ported as a pure function over the stored list.
-
 use super::factory_mastra_task_list::{Task, TaskInput};
 use std::collections::{HashMap, HashSet};
 
 const TASK_ID_SLUG_MAX_LENGTH: usize = 48;
 
-/// Lowercase ASCII letters and digits joined by single `_`, cut at 48 bytes. Other characters
-/// only separate words; the original's code-unit checks never accept a non-ASCII character.
 fn slugify(content: &str) -> String {
     let mut slug = String::new();
     let mut pending_separator = false;
@@ -29,7 +23,6 @@ fn slugify(content: &str) -> String {
     slug
 }
 
-/// `task_<slug>`, with `_<n>` for the nth task sharing this content (n > 1).
 fn deterministic_id(content: &str, occurrence: usize) -> String {
     let slug = slugify(content);
     let slug = if slug.is_empty() { "item" } else { slug.as_str() };
@@ -40,7 +33,6 @@ fn deterministic_id(content: &str, occurrence: usize) -> String {
     }
 }
 
-/// `id` if free, otherwise `id_2`, `id_3`, … skipping every used or reserved ID.
 fn make_unique(id: &str, used: &HashSet<String>, reserved: &HashSet<String>) -> String {
     if !used.contains(id) && !reserved.contains(id) {
         return id.to_owned();
@@ -55,9 +47,6 @@ fn make_unique(id: &str, used: &HashSet<String>, reserved: &HashSet<String>) -> 
     }
 }
 
-/// Assigns every task an ID, following `assignTaskIds`: an explicit ID wins when unused; an
-/// ID-less task whose content appears once and matches exactly one previous task that no explicit
-/// ID claims reuses that previous ID; otherwise a deterministic ID is made unique.
 pub(super) fn assign_task_ids(tasks: &[TaskInput], previous: &[Task]) -> Vec<Task> {
     let explicit: HashSet<&str> = tasks.iter().filter_map(|t| t.id.as_deref()).collect();
     let mut omitted: HashMap<&str, usize> = HashMap::new();

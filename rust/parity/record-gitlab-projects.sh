@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record Scarlett's GitLab project-list behavior against synthetic loopback responses only.
 set -euo pipefail
 
 if (($# != 3)); then
@@ -29,8 +28,6 @@ gitlab_api="$lab/node_modules/@mastra/factory/dist/integrations/gitlab/api.js"
 gitlab_integration="$lab/node_modules/@mastra/factory/dist/integrations/gitlab/integration.js"
 gitlab_routes="$lab/node_modules/@mastra/factory/dist/integrations/gitlab/routes.js"
 [[ -f $original_config ]] || { echo "Missing original Scarlett config: $original_config" >&2; exit 2; }
-# Keep the same source and credential guards as the status recorder: only the original
-# Scarlett process, with its synthetic direct token, may speak to this loopback fixture.
 grep -Fq 'auth: new LocalFactoryAuth()' "$original_config" || {
   echo 'Refusing: original source no longer configures Scarlett LocalFactoryAuth.' >&2; exit 2;
 }
@@ -105,8 +102,6 @@ for profile in "${profiles[@]}"; do
   base_url="http://127.0.0.1:43935/projects/$profile"
   input="$recording/$name-inputs.jsonl"
   jq -nc --arg name "$name" '{name:$name,method:"GET",path:"/web/gitlab/projects"}' >"$input"
-  # This disposable wave intentionally has no legacy IDs: use an isolated, empty DB and
-  # do not seed/migrate identity fixtures; the recorded response is the original route result.
   start_line=$(wc -l <"$fixture_log")
   mkdir -- "$recording/$name"
   "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=$base_url" \
@@ -121,8 +116,6 @@ for profile in "${profiles[@]}"; do
     echo "Recorder did not preserve the single original response for $name." >&2
     exit 1
   }
-  # Rust Anything probes each recorded case twice. Assert all direct requests, page
-  # sequence and synthetic credential presence; never rewrite the captured body.
   page_count=1
   [[ $profile == paginated ]] && page_count=2
   request_count=$((page_count * 2))

@@ -1,4 +1,3 @@
-//! Native authorization and validation for parked approval answers.
 use axum::body::to_bytes;
 
 use axum::Extension;

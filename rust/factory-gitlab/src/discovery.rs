@@ -1,13 +1,3 @@
-//! Port of `integrations/gitlab/discovery.js`: the first observation of merge requests and
-//! issues GitLab sent no event for, run inside the reconcile sweep. A listed delivery that
-//! every Factory has settled is remembered per project and skipped on the next sweep, so an
-//! unchanged GitLab costs listings only. The memory holds what the last sweep listed.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/discovery.js` and
-//! `routes.js` (`ingestListedEvents`). The reconciler's counters (`checked`, `updated`,
-//! `closed`, `missing`) are always zero here; the reconciler merges them in.
-//! See `rust/MAP.md`.
-
 use std::collections::HashSet;
 
 use factory_integration_core::Failure;
@@ -18,18 +8,15 @@ use serde_json::{Value, json};
 
 use crate::routed_sources::{IntakeConfig, routed_source_ids};
 
-/// `LINKED_BACKLOG_MAX_PAGES`: pages read per listing, per project or source.
 const MAX_PAGES: u64 = 5;
 const HEAD_PREFIX: &str = "poll:merge-request-head:";
 
-/// A factory project, as `{ orgId, factoryProjectId }`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectScope {
     pub org_id: String,
     pub project_id: String,
 }
 
-/// The GitLab repository a project link points at.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkedRepository {
     pub host: String,
@@ -38,21 +25,17 @@ pub struct LinkedRepository {
     pub slug: String,
 }
 
-/// One page of a GitLab listing; `next_cursor` `None` is the last page.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub items: Vec<Value>,
     pub next_cursor: Option<String>,
 }
 
-/// The storage reads the sweep needs, beyond the intake configuration.
 pub trait DiscoveryStore: IntakeConfig {
     fn list_projects(&self) -> Result<Vec<ProjectScope>, Failure>;
-    /// Ids of the project's repository links.
     fn project_repository_ids(&self, scope: &ProjectScope) -> Result<Vec<String>, Failure>;
 }
 
-/// The GitLab reads the sweep needs.
 pub trait GitLabReads {
     fn linked_repository(
         &self,
@@ -60,26 +43,20 @@ pub trait GitLabReads {
         project_repository_id: &str,
     ) -> Result<Option<LinkedRepository>, Failure>;
     fn repository_target(&self, org_id: &str, repository_id: &str) -> Result<Value, Failure>;
-    /// Lists open, non-draft merge requests. `target` is the repository target, sent with
-    /// `includeDrafts: false` and `cursor`.
     fn list_pull_requests(&self, target: &Value, cursor: &str) -> Result<Page, Failure>;
-    /// Lists issues of one GitLab source. The adapter sends the sweep's own connection.
     fn list_issues(&self, source_id: &str, cursor: Option<&str>) -> Result<Page, Failure>;
 }
 
-/// The rules ingest: `Ok(true)` when the event settled.
 pub trait ListedIngest {
     fn ingest(&self, event: &Value) -> Result<bool, Failure>;
 }
 
-/// A per-project failure, as the sweep reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SweepError {
     pub project_id: String,
     pub error: String,
 }
 
-/// What one sweep did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub projects: u64,
@@ -87,7 +64,6 @@ pub struct Summary {
     pub errors: Vec<SweepError>,
 }
 
-/// Sweep state: the ingest, the ports, and the events the last sweep listed.
 pub struct Discovery<I, S, G> {
     ingest: I,
     store: S,
@@ -95,7 +71,6 @@ pub struct Discovery<I, S, G> {
     settled: HashSet<String>,
 }
 
-/// `None` when rules ingest is not attached, as in the original.
 pub fn attach_gitlab_discovery<I, S, G>(
     ingest: Option<I>,
     store: S,
@@ -110,7 +85,6 @@ pub fn attach_gitlab_discovery<I, S, G>(
 }
 
 impl<I: ListedIngest, S: DiscoveryStore, G: GitLabReads> Discovery<I, S, G> {
-    /// Runs one sweep. A failed project listing rejects the sweep and keeps the old memory.
     pub fn sweep(&mut self) -> Result<Summary, Failure> {
         let projects = self.store.list_projects()?;
         let mut pass = Pass {
@@ -206,8 +180,6 @@ impl<I: ListedIngest, S: DiscoveryStore, G: GitLabReads> Pass<'_, I, S, G> {
         Ok(())
     }
 
-    /// Drops events already settled last sweep (keeping them listed), then ingests the rest:
-    /// openings first, head updates second.
     fn ingest_listed(&mut self, scope: &ProjectScope, events: Vec<Value>) {
         let unsettled: Vec<Value> = events
             .into_iter()

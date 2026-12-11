@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the network-isolated lab after PostgreSQL starts and project-storage-fixtures.sql loads.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -34,8 +33,6 @@ base=http://127.0.0.1:4127
 projects=$base/web/factory/projects
 project_prefix=a1000000-0000-4000-8000-00000000000
 
-# Projects 11 and 12 start with no board rows and no definition marker, so the first read seeds
-# Work. Every run restores them: the recording and each replay would otherwise see a seeded Work.
 reset_unseeded_projects() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
@@ -97,7 +94,6 @@ curl -fsS --max-time 10 -H 'Content-Type: application/json' \
 stop_server
 trap - EXIT
 
-# The seeded marker remains, so a restart will not restore this missing definition.
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 DELETE FROM factory_board_phases WHERE org_id = 'local'

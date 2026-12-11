@@ -1,5 +1,5 @@
 #ifdef UNICODE_GENERAL_CATEGORY
-DEF(Cn, "Unassigned") /* must be zero */
+DEF(Cn, "Unassigned")
 DEF(Lu, "Uppercase_Letter")
 DEF(Ll, "Lowercase_Letter")
 DEF(Lt, "Titlecase_Letter")
@@ -29,7 +29,6 @@ DEF(Cc, "Control,cntrl")
 DEF(Cf, "Format")
 DEF(Cs, "Surrogate")
 DEF(Co, "Private_Use")
-/* synthetic properties */
 DEF(LC, "Cased_Letter")
 DEF(L, "Letter")
 DEF(M, "Mark,Combining_Mark")
@@ -41,7 +40,6 @@ DEF(C, "Other")
 #endif
 
 #ifdef UNICODE_SCRIPT
-/* scripts aliases names in PropertyValueAliases.txt */
 DEF(Unknown, "Zzzz")
 DEF(Adlam, "Adlm")
 DEF(Ahom, "Ahom")
@@ -221,7 +219,6 @@ DEF(Zanabazar_Square, "Zanb")
 #endif
 
 #ifdef UNICODE_PROP_LIST
-/* Prop list not exported to regexp */
 DEF(Hyphen, "")
 DEF(Other_Math, "")
 DEF(Other_Alphabetic, "")
@@ -232,20 +229,17 @@ DEF(Other_Default_Ignorable_Code_Point, "")
 DEF(Other_ID_Start, "")
 DEF(Other_ID_Continue, "")
 DEF(Prepended_Concatenation_Mark, "")
-/* additional computed properties for smaller tables */
 DEF(ID_Continue1, "")
 DEF(XID_Start1, "")
 DEF(XID_Continue1, "")
 DEF(Changes_When_Titlecased1, "")
 DEF(Changes_When_Casefolded1, "")
 DEF(Changes_When_NFKC_Casefolded1, "")
-/* RGI emoji sequence support (see UNICODE_SEQUENCE_PROP_LIST below) */
 DEF(Basic_Emoji1, "")
 DEF(Basic_Emoji2, "")
 DEF(RGI_Emoji_Flag_Sequence, "")
 DEF(Emoji_Keycap_Sequence, "")
 
-/* Prop list exported to JS */
 DEF(ASCII_Hex_Digit, "AHex")
 DEF(Bidi_Control, "Bidi_C")
 DEF(Dash, "")
@@ -283,7 +277,6 @@ DEF(Default_Ignorable_Code_Point, "DI")
 DEF(ID_Start, "IDS")
 DEF(Case_Ignorable, "CI")
 
-/* other binary properties */
 DEF(ASCII,"")
 DEF(Alphabetic, "Alpha")
 DEF(Any, "")
@@ -306,15 +299,12 @@ DEF(Uppercase, "Upper")
 DEF(XID_Continue, "XIDC")
 DEF(XID_Start, "XIDS")
 
-/* internal tables with index */
 DEF(Cased1, "")
 
-/* unused by us */
 DEF(InCB, "")
 
 #endif
 
-/* Unicode "properties of strings" (used by the regexp v flag) */
 #ifdef UNICODE_SEQUENCE_PROP_LIST
 DEF(Basic_Emoji)
 DEF(Emoji_Keycap_Sequence)

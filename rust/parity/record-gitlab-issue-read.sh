@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record the original GitLab issue-read route against a local, read-only GitLab fixture.
 set -euo pipefail
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Usage: %s ISOLATED_LAB RUST_ANYTHING (disposable parity DB only)\n' "${0##*/}"
@@ -85,7 +84,6 @@ start_original() {
     return 1
 }
 
-# The original creates its schema on startup. Stop it before adding fixture-only rows.
 start_original
 stop_group "$app_pid"
 app_pid=
@@ -141,8 +139,6 @@ expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opene
 expected_record="$expected"$'\n'"$expected"
 [[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected_record" | LC_ALL=C sort)" ]] || { printf 'Unexpected original GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }
 
-# Store errors are request-time faults: boot the original normally, rename its binding table once
-# it answers, request, and restore the table. The original's status and body are the oracle.
 store_dir=$proof/store-error
 mkdir "$store_dir"
 printf '%s\n' "/web/gitlab/issues/gitlab-issue%3A$issue17?factoryProjectId=$project" >"$store_dir/path"

@@ -1,6 +1,3 @@
-//! The fake ports of the capture: each call is journaled with its arguments, yields one
-//! `setImmediate`, may park on a gate, runs its scripted hooks, then answers from the script.
-
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,7 +15,6 @@ use super::json::{definition_json, scope_json, stored_of, strings, text};
 
 type HookFn = Rc<dyn Fn(Value) -> Fut<Result<Value, String>>>;
 
-/// Everything the fakes share: the script, the journal and the gates.
 pub struct Script {
     pub lp: Rc<Loop>,
     ports: HashMap<String, Vec<Value>>,
@@ -46,7 +42,6 @@ impl Script {
         Rc::clone(self.gates.borrow_mut().entry(name.to_owned()).or_default())
     }
 
-    /// One port call: journal it, yield a macrotask, honour a gate, run hooks, answer.
     pub fn port(
         self: &Rc<Self>,
         name: &str,
@@ -120,7 +115,6 @@ fn definitions(boards: &[StoredBoard]) -> Value {
     Value::Array(boards.iter().map(definition_json).collect())
 }
 
-/// `StoredBoardsStorage`.
 pub struct Storage {
     pub script: Rc<Script>,
 }
@@ -255,8 +249,6 @@ impl BoardStorage for Storage {
     }
 }
 
-/// Builds the migration context in the transaction, journals what it reads, then raises the
-/// scripted warnings through it.
 async fn context_hook(script: &Script, context: &ContextFn, hook: &Value) -> Result<Value, String> {
     let ctx: MigrationContext = context(ops_of(hook)).await?;
     let mut code_phases = serde_json::Map::new();
@@ -281,7 +273,6 @@ async fn context_hook(script: &Script, context: &ContextFn, hook: &Value) -> Res
     Ok(Value::Null)
 }
 
-/// `projects`.
 pub struct ScriptProjects {
     pub script: Rc<Script>,
     pub has_retired_settings: bool,
@@ -326,7 +317,6 @@ impl Projects for ScriptProjects {
     }
 }
 
-/// `projectSkills`.
 pub struct Skills {
     pub script: Rc<Script>,
 }

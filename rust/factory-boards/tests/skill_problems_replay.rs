@@ -1,9 +1,3 @@
-//! Replays `tests/fixtures/skill_problems_capture.json`, captured from the installed
-//! `@mastra/factory` dist (see `rust/MAP.md`, factory-boards): the
-//! `resolveLocalFactorySkillsPath` candidate order with bundled-folder exclusion, and
-//! `findBoardSkillProblems` with and without a resolved local root. Each case rebuilds the
-//! scripted layout under a fresh temp root and compares the port's output to the original's.
-
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
@@ -47,8 +41,6 @@ fn string_array(value: &Value, key: &str) -> Result<Vec<String>, Box<dyn Error>>
         .collect()
 }
 
-/// A fixture path marker: `__pkg__` and `__bundled__` are the package paths recorded in the
-/// capture header; any other string is relative to the replay root; null is no path.
 fn case_path(
     root: &Path,
     pkg_root: &Path,
@@ -87,7 +79,6 @@ fn create_layout(root: &Path, layout: &Value) -> Result<(), Box<dyn Error>> {
                 }
                 fs::write(&path, "")?;
             }
-            // `dir` and `dirfile` both create a directory; `existsSync` counts any file type.
             _ => fs::create_dir_all(&path)?,
         }
     }

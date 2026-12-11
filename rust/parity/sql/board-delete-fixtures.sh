@@ -1,4 +1,3 @@
-# Verbatim SQL from board-delete-fixtures.sql. Usage: . sql/board-delete-fixtures.sh; board_delete_fixtures_sql | psql ...
 board_delete_fixtures_sql() {
   cat <<'SQL'
 -- Reset the replay project's definitions and intake state. Keep the Work board and project.

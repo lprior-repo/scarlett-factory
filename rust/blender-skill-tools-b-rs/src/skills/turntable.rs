@@ -1,7 +1,3 @@
-//! Look-dev scene (port of `blender-lighting-lookdev/scripts/turntable.py`): framed camera, light
-//! rig (studio 3-point / HDRI / both), optional cyclorama backdrop, and a looping turntable where
-//! camera, lights and backdrop orbit a pivot while the asset stays untouched.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -14,10 +10,8 @@ use crate::py::{
     tuple,
 };
 
-/// Prefix of every object this tool owns; re-running replaces them.
 const PREFIX: &str = "LD_";
 
-/// Object types a look-dev asset may be made of.
 const ASSET_TYPES: [&str; 5] = ["MESH", "CURVE", "FONT", "CURVES", "ARMATURE"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -28,12 +22,10 @@ pub enum Rig {
 }
 
 impl Rig {
-    /// The three studio area lights are added.
     fn has_studio(self) -> bool {
         matches!(self, Rig::Studio | Rig::Both)
     }
 
-    /// The world background may take an environment texture.
     fn has_env(self) -> bool {
         matches!(self, Rig::Hdri | Rig::Both)
     }
@@ -53,23 +45,19 @@ pub struct Options {
 }
 
 impl Options {
-    /// The environment texture is used only when the rig takes HDRI and a path was given.
     fn uses_hdri(&self) -> bool {
         self.rig.has_env() && self.hdri.is_some()
     }
 
-    /// Lights added by the rig: studio area lights plus the HDRI world.
     fn light_count(&self) -> i64 {
         (if self.rig.has_studio() { 3 } else { 0 }) + i64::from(self.uses_hdri())
     }
 
-    /// Keyframes exist only for a loop of at least two frames.
     fn animated(&self) -> bool {
         self.frames > 1
     }
 }
 
-/// `_node(tree, type_)`: first node of `type_`, or None. Names are localized, so never by name.
 fn def_node(b: &mut Block) {
     b.def("_node", &["tree", "type_"], |d| {
         d.ret(call(
@@ -90,7 +78,6 @@ fn def_node(b: &mut Block) {
     });
 }
 
-/// `_bounds(obs)`: world-space min and max corners over every object's bounding box.
 fn def_bounds(b: &mut Block) {
     b.def("_bounds", &["obs"], |d| {
         d.expr(
@@ -138,7 +125,6 @@ fn def_bounds(b: &mut Block) {
     });
 }
 
-/// `_clear()`: removes this tool's previous objects and any data left without users.
 fn def_clear(b: &mut Block) {
     b.def("_clear", &[], |d| {
         let owned = comp(
@@ -187,7 +173,6 @@ fn def_clear(b: &mut Block) {
     });
 }
 
-/// `_area(name, power, size, loc, target, col)`: a white disk area light aimed at `target`.
 fn def_area(b: &mut Block) {
     b.def(
         "_area",
@@ -232,7 +217,6 @@ fn def_area(b: &mut Block) {
     );
 }
 
-/// `_backdrop(lo, hi, col)`: a bevelled grey cyclorama sweep behind the asset.
 fn def_backdrop(b: &mut Block) {
     b.def("_backdrop", &["lo", "hi", "col"], |d| {
         let span = call(
@@ -356,7 +340,6 @@ fn def_backdrop(b: &mut Block) {
     });
 }
 
-/// `_fcurves(ob)`: F-curves of the pivot's action, via the slotted channelbag API.
 fn def_fcurves(b: &mut Block) {
     b.def("_fcurves", &["ob"], |d| {
         d.import_from("bpy_extras", &["anim_utils"]);
@@ -379,7 +362,6 @@ fn def_fcurves(b: &mut Block) {
     });
 }
 
-/// Studio light position `center + Vector((sin a cos e, -cos a cos e, sin e)) * d`, angles in degrees.
 fn studio_light_loc(az: i64, elv: i64) -> Expr {
     let a = || call("math.radians", vec![pos(int(az))]);
     let e = || call("math.radians", vec![pos(int(elv))]);
@@ -467,7 +449,6 @@ pub fn program(o: &Options) -> Block {
             .method("link", vec![pos(name("pivot"))]),
     );
 
-    // Camera: horizontal fov, narrowed on the short axis for portrait frames; fit the bounding sphere.
     b.set(
         "cam_d",
         name("bpy")
@@ -558,7 +539,6 @@ pub fn program(o: &Options) -> Block {
     if o.rig.has_studio() {
         b.set("d", name("dist").mul(float(0.8)));
         b.set("key_power", int(60).mul(name("d")).mul(name("d")));
-        // (name, azimuth deg, elevation deg, power factor, size factor)
         for (light, az, elv, k, size) in [
             ("Key", -45, 35, 1.0, 1.0),
             ("Fill", 50, 15, 0.35, 1.5),
@@ -708,7 +688,6 @@ pub fn program(o: &Options) -> Block {
         ));
     }
 
-    // Camera, lights and backdrop orbit together; the asset stays untouched.
     b.expr(
         name("bpy")
             .attr("context")
@@ -740,7 +719,6 @@ pub fn program(o: &Options) -> Block {
                 kw("frame", int(1)),
             ],
         ));
-        // Full turn lands on frame N+1, so frames 1..N loop seamlessly.
         b.assign(
             name("pivot").attr("rotation_euler"),
             tuple(vec![int(0), int(0), int(2).mul(name("math").attr("pi"))]),

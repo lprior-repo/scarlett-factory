@@ -1,5 +1,3 @@
-//! Durable local Factory audit events. The mutation owns the transaction; the sink is best-effort.
-
 use axum::http::{HeaderMap, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};

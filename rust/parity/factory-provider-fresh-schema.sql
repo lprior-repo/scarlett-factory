@@ -1,5 +1,3 @@
--- Fresh-create DDL for the four factory initializer tables missing from earlier fragments.
--- Types/nullability and unique indexes follow the pinned @mastra/factory initializer schemas.
 CREATE TABLE IF NOT EXISTS public.custom_providers (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,

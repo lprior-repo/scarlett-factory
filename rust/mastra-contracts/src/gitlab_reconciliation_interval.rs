@@ -1,9 +1,5 @@
-//! Pure parsing and precedence rules for GitLab reconciliation intervals.
-
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// Mirrors `optionalPositiveInteger`: parse JavaScript numeric text and accept only
-/// positive safe integers. Missing or invalid values resolve to `None`.
 pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
     let text = value?.trim_matches(js_whitespace);
     let number = javascript_number(text)?;
@@ -18,8 +14,6 @@ pub fn optional_positive_integer(value: Option<&str>) -> Option<u64> {
     }
 }
 
-/// Applies GitLab's primary/legacy environment-variable precedence without reading env.
-/// A non-whitespace primary value wins even when its numeric contents are invalid.
 pub fn gitlab_reconciliation_interval(primary: Option<&str>, legacy: Option<&str>) -> Option<u64> {
     let selected = match primary {
         Some(value) if !value.trim_matches(js_whitespace).is_empty() => Some(value),

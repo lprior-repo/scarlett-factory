@@ -1,7 +1,3 @@
-//! Port of the in-process run check of `AgentController.listActiveThreadRuns` (the guard
-//! of `source-control-sessions.js` before a visibility change) and the live-session ops the
-//! visibility route performs on the controller: `getSession`, `deleteSession` and
-//! `setResourceId`.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -11,14 +7,12 @@ struct Run {
     blocking: bool,
 }
 
-/// The runs executing in this process, keyed by run id.
 #[derive(Debug, Default)]
 pub struct LiveRunRegistry {
     runs: Mutex<HashMap<String, Run>>,
 }
 
 impl LiveRunRegistry {
-    /// `agent_start`: the run `run_id` is executing on `thread_id`.
     pub fn register_run(&self, thread_id: &str, run_id: &str, blocking: bool) {
         self.runs().insert(
             run_id.to_owned(),
@@ -29,19 +23,14 @@ impl LiveRunRegistry {
         );
     }
 
-    /// Abort of one run: it is no longer executing, parked or not.
     pub fn finish_run(&self, run_id: &str) {
         self.runs().remove(run_id);
     }
 
-    /// Deletion or abort of a thread: every run on it ends, parked or not.
     pub fn finish_thread(&self, thread_id: &str) {
         self.runs().retain(|_, run| run.thread_id != thread_id);
     }
 
-    /// `agent_start`, held for the run's lifetime. Beginning an id that is already registered
-    /// replaces it, which is how a resumed run registers again. The guard ends the run on drop
-    /// unless `agent_end` reported it suspended.
     pub fn begin_run(self: &Arc<Self>, thread_id: &str, run_id: &str, blocking: bool) -> RunGuard {
         self.register_run(thread_id, run_id, blocking);
         RunGuard {
@@ -51,14 +40,12 @@ impl LiveRunRegistry {
         }
     }
 
-    /// Whether any run on one of `thread_ids` is blocking. The visibility guard uses this.
     pub fn any_blocking_run(&self, thread_ids: &[String]) -> bool {
         self.runs()
             .values()
             .any(|run| run.blocking && thread_ids.contains(&run.thread_id))
     }
 
-    /// The threads with a blocking run, in no particular order.
     pub fn active_thread_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
             .runs()
@@ -76,8 +63,6 @@ impl LiveRunRegistry {
     }
 }
 
-/// One run's registration, from `begin_run`. A run that `agent_end` reports as suspended stays
-/// registered and keeps blocking its thread until it is finished through the registry.
 #[derive(Debug)]
 pub struct RunGuard {
     registry: Arc<LiveRunRegistry>,
@@ -86,7 +71,6 @@ pub struct RunGuard {
 }
 
 impl RunGuard {
-    /// `agent_end`: `suspended` is `reason === "suspended"`. Any other reason ends the run.
     pub fn agent_end(&mut self, suspended: bool) {
         self.parked = suspended;
         if !suspended {
@@ -103,14 +87,9 @@ impl Drop for RunGuard {
     }
 }
 
-/// The controller operations the visibility route needs on a materialized session. The
-/// native runtime implements this; the lock is never held across an await.
 pub trait LiveSessionController: Sync {
-    /// `controller.getSession(sessionId)` is defined.
     fn live_session_exists(&self, session_id: &str) -> bool;
-    /// `controller.deleteSession({ sessionId })`.
     fn delete_session(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
-    /// `live.setResourceId({ resourceId })`.
     fn set_resource_id(
         &self,
         session_id: &str,

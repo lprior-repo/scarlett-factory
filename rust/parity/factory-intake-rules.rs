@@ -1,5 +1,3 @@
-//! Native `GET /web/factory/projects/:id/intake-routes` for local Factory projects.
-
 use std::collections::HashMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -35,11 +33,8 @@ const PROJECT_NOT_FOUND_BODY: &str = "Project not found";
 
 #[derive(Debug, PartialEq)]
 pub(super) enum IntakeRouteList {
-    /// 200 `intakeRoutes`: each entry is the vendor's `present()` output, without `canEdit`.
     Listed(Vec<Value>),
-    /// 404 `{"error":"Project not found"}`: the id is not a UUID or not a project of the org.
     ProjectNotFound,
-    /// 422 `{"error":"invalid_request","message":"boardKey: …"}`.
     InvalidBoardKey(String),
     Delegate,
 }
@@ -54,15 +49,12 @@ pub(super) enum IntakeRouteError {
     Malformed { what: String, reason: String },
 }
 
-/// Vendor `intakeRouteList.querySchema`: `boardKey` is optional and 1 to 128 characters.
-/// Installed Zod counts Unicode code points for string length limits.
 #[derive(Debug, PartialEq, Eq)]
 enum BoardKeyQueryError {
     TooSmall,
     TooBig,
 }
 
-/// Validates the raw `boardKey` query value. `None` means the parameter was absent.
 fn parse_board_key_query(raw: Option<&str>) -> Result<Option<&str>, BoardKeyQueryError> {
     let Some(raw) = raw else {
         return Ok(None);
@@ -74,7 +66,6 @@ fn parse_board_key_query(raw: Option<&str>) -> Result<Option<&str>, BoardKeyQuer
     }
 }
 
-/// The 422 message for a refused `boardKey`: the vendor's `issueMessage` joins `path: message`.
 fn board_key_message(error: &BoardKeyQueryError) -> &'static str {
     match error {
         BoardKeyQueryError::TooSmall => {
@@ -84,12 +75,10 @@ fn board_key_message(error: &BoardKeyQueryError) -> &'static str {
     }
 }
 
-/// Body of the 404 the vendor refuses an unknown project with.
 pub fn project_not_found_body() -> Value {
     json!({ "error": PROJECT_NOT_FOUND_BODY })
 }
 
-/// Body of the 422 the vendor refuses an invalid `boardKey` with.
 pub fn invalid_board_key_body(message: &str) -> Value {
     json!({ "error": "invalid_request", "message": message })
 }
@@ -201,14 +190,12 @@ impl IntakeRoute {
             updated_at: row.try_get("updated_at")?,
         })
     }
-    /// Vendor `routeArrivals().pullRequestOpenedMovesOnly`.
     pub(super) fn pull_request_opened_moves_only(&self) -> bool {
         self.opened_files_pull_requests != Some(true)
             && self.on_events.iter().any(|e| e == "pull_request.opened")
     }
 }
 
-/// Stored routes from before event selection file both issues and pull requests.
 fn route_events(id: &str, stored: Option<Value>) -> Result<Vec<String>, IntakeRouteError> {
     let malformed = |reason: &str| IntakeRouteError::Malformed {
         what: format!("intake route `{id}` on_events"),
@@ -230,7 +217,6 @@ fn route_events(id: &str, stored: Option<Value>) -> Result<Vec<String>, IntakeRo
     }
 }
 
-/// Why a route cannot place or move a card to its destination in this project's registry.
 pub(super) fn target_problem<'a>(
     find_board: impl Fn(&str) -> Option<&'a ArrivalBoard>,
     target: RuleTarget<'_>,
@@ -295,9 +281,6 @@ pub(super) fn target_problem<'a>(
     ))
 }
 
-/// Lists a project's intake routes in position order, optionally only those targeting `board_key`.
-/// `board_key` is the raw query value; validation follows the project check, as the vendor orders it.
-/// The caller adds `canEdit`.
 pub(super) async fn list_intake_routes(
     pool: &PgPool,
     org_id: &str,
@@ -315,12 +298,10 @@ pub(super) async fn list_intake_routes(
             ));
         }
     };
-    // Registry migrations must not read a partial projection while the original splits cards.
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
         return Ok(IntakeRouteList::Delegate);
     }
 
-    // The filtered variant snapshots the stored routes before loading the board registry.
     let (boards, routes) = if let Some(key) = board_key {
         let routes = route_rows(pool, org_id, project_id, Some(key)).await?;
         (registry(pool, org_id, project_id).await?, routes)
@@ -328,7 +309,6 @@ pub(super) async fn list_intake_routes(
         let boards = registry(pool, org_id, project_id).await?;
         (boards, route_rows(pool, org_id, project_id, None).await?)
     };
-    // The original sorts by position alone and leaves ties to its database scan.
     if routes
         .windows(2)
         .any(|items| items[0].position == items[1].position)
@@ -374,7 +354,6 @@ macro_rules! select_rules {
     };
 }
 
-/// Unlike a list or create, the single-rule read must not seed intake rules.
 pub(super) async fn get_route<'e>(
     exec: impl Executor<'e, Database = Postgres>,
     org_id: &str,
@@ -400,7 +379,6 @@ pub(super) async fn route_rows(
     stored_routes(pool, org_id, project_id, board_key).await
 }
 
-/// Caller has already ensured the project's default rules. Allows a write to read through its lock.
 pub(super) async fn stored_routes<'e>(
     exec: impl Executor<'e, Database = Postgres>,
     org_id: &str,
@@ -424,7 +402,6 @@ pub(super) async fn stored_routes<'e>(
         .collect::<Result<_, _>>()
 }
 
-/// Vendor `toIntakeRouteRecord` followed by `present()`: org and project ids dropped, `problems` added.
 fn present<'a>(find_board: impl Fn(&str) -> Option<&'a ArrivalBoard>, route: IntakeRoute) -> Value {
     let problem = target_problem(
         find_board,

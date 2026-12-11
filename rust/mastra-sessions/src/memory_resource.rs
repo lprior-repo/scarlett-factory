@@ -1,13 +1,7 @@
-//! Port of `session/session-threads.js`: which memory resource a session runs
-//! under, which threads belong to it, and which threads move on a visibility
-//! change. Run-binding lookups are I/O; callers pass their results in.
-
 use std::collections::HashSet;
 
 use crate::{SessionIdentity, Thread, Visibility, truthy};
 
-/// The resource a person's session belongs on for a visibility: its Factory's
-/// once org-visible, its owner's while private.
 pub fn user_session_resource_for(session: &SessionIdentity, visibility: Visibility) -> String {
     match (visibility, truthy(session.factory_project_id.as_deref())) {
         (Visibility::Org, Some(factory)) => factory.to_owned(),
@@ -15,10 +9,6 @@ pub fn user_session_resource_for(session: &SessionIdentity, visibility: Visibili
     }
 }
 
-/// `memoryResourceOf`: the one memory resource a Factory session runs under.
-///
-/// `own` is the thread whose id equals the session id, `run_bound` is whether
-/// the session has a run binding for its Factory.
 pub fn memory_resource_of(
     session: &SessionIdentity,
     own: Option<&Thread>,
@@ -55,22 +45,16 @@ pub fn memory_resource_of(
     user_session_resource_for(session, session.visibility)
 }
 
-/// A side session works for the session that started it, and any session with
-/// a run binding (active or revoked) stays a worker.
 pub fn is_worker_session(session: &SessionIdentity, run_bound: bool) -> bool {
     truthy(session.origin_session_id.as_deref()).is_some() || run_bound
 }
 
-/// `sessionStampCounts`: whether a `factorySessionId` stamp counts under `resource_id`.
-/// A private session's stamp never counts on its Factory's resource.
 pub fn session_stamp_counts(session: &SessionIdentity, resource_id: &str) -> bool {
     !(session.visibility == Visibility::Private
         && truthy(session.factory_project_id.as_deref()).is_some()
         && Some(resource_id) == session.factory_project_id.as_deref())
 }
 
-/// `sessionThreadsToMove`: own and stamped threads on the owner's or Factory's
-/// resource that are not already on `resource_id`, deduplicated in order.
 pub fn session_threads_to_move(
     session: &SessionIdentity,
     resource_id: &str,
@@ -92,8 +76,6 @@ pub fn session_threads_to_move(
     out
 }
 
-/// `sort((a, b) => b.updatedAt - a.updatedAt)[0]`: the newest thread. A stable sort keeps
-/// the first of equally recent threads, so only a strictly newer thread replaces it.
 pub fn newest_thread(threads: &[Thread]) -> Option<&Thread> {
     threads
         .iter()
@@ -103,10 +85,6 @@ pub fn newest_thread(threads: &[Thread]) -> Option<&Thread> {
         })
 }
 
-/// `listFactorySessionThreads`: the session's own and stamped threads under its
-/// memory resource, then legacy threads keyed by the session id as resource.
-/// Thread ids are unique in the result; a later thread with the same id
-/// replaces the value but keeps the first position (JavaScript `Map` order).
 pub fn list_factory_session_threads(
     session: &SessionIdentity,
     own: Option<&Thread>,

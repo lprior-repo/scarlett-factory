@@ -1,7 +1,3 @@
-// Captures `BufferingCoordinator.shouldTriggerAsyncObservation` from the pinned @mastra/memory dist
-// as JSON for the Rust replay test. The class is reached through a constructed `ObservationalMemory`
-// (exported as `p` from the bundle), so no private names are re-exported.
-// Usage: node gen_om_async.mjs <path-to-@mastra/memory/dist> <out-dir>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,8 +8,6 @@ const out = resolve(outArg);
 mkdirSync(out, { recursive: true });
 const { p: ObservationalMemory } = await import(pathToFileURL(join(dist, "src-CHDmfrJu.js")).href);
 
-// Each case: observation bufferTokens (absent, 0 or a number), the threshold passed as the last
-// argument (absent for none), and the record boundary / in-process boundary the trigger reads.
 const cases = [
 	{ name: "below first interval", current: 199, buffer: 200, threshold: undefined, db: 0, mem: 0 },
 	{ name: "crosses first interval", current: 200, buffer: 200, threshold: undefined, db: 0, mem: 0 },

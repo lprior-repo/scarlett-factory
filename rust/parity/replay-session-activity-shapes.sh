@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Cold local GET /session-activity over a board card whose `sessions` column is not a JSON object
-# (direct SQL only; the API always writes an object). Each shape is recorded from the original and
-# replayed against the native-only build; loopback + disposable DB only.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -48,8 +45,6 @@ native="$recording_root/native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
 
-# Card 12 has an empty sessions map and an unattached source-control row in the fixtures; each
-# shape replaces only its sessions column. Keys are the replay case directories.
 shapes=(
   'array-object|[{"planning":{"sessionId":"scarlett-activity-12","threadId":"scarlett-activity-12"}}]'
   'array-empty|[]'

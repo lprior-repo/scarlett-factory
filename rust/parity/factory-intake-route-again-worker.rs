@@ -1,5 +1,3 @@
-//! Supervise the Route Again lane independently from human stage messages.
-
 use axum::http::HeaderMap;
 use chrono::{SubsecRound, Utc};
 use serde_json::{Value, json};
@@ -55,8 +53,6 @@ async fn settle(
     owner: &OnceCell<String>,
     receipt: &Receipt,
 ) -> Result<bool, OrderError> {
-    // A distinct copy is needed: the canonicalized payload is used to evaluate the rule,
-    // while the original storage payload fences the claim against a changed receipt.
     let Ok(arrival) = normalize(receipt.decision.clone()) else {
         return Ok(false);
     };
@@ -81,8 +77,6 @@ async fn settle(
         })
         .await?;
     let mut tx = pool.begin().await?;
-    // Claims and all card/history writes are database-only and share one transaction.
-    // Serialize the source, including when no row exists yet.
     source.lock(&mut tx, project).await?;
     let ownership = if exists {
         source.ownership(&mut tx, project).await?
@@ -106,7 +100,6 @@ async fn settle(
         }
         SourceOwnership::Unlinked if matches!(&resolution, Some(Resolution::Placed(site)) if !site.cold) =>
         {
-            // Leave a controller phase to Factory rather than claiming or reporting success.
             return Ok(false);
         }
         _ => {}
@@ -186,8 +179,6 @@ async fn settle(
     Ok(true)
 }
 
-/// Concurrent repeats of an identical arrival preserve its already filed origin. Require the
-/// current revision and phase to still match the successful transition, not just the source key.
 async fn same_filing(
     connection: &mut PgConnection,
     receipt: &Receipt,

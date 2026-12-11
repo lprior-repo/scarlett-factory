@@ -33,30 +33,10 @@
 
 #include "cutils.h"
 
-/* define it to be able to test unicode.c */
-//#define USE_TEST
-/* profile tests */
-//#define PROFILE
 
-//#define DUMP_CASE_CONV_TABLE
-//#define DUMP_TABLE_SIZE
-//#define DUMP_CC_TABLE
-//#define DUMP_DECOMP_TABLE
-//#define DUMP_CASE_FOLDING_SPECIAL_CASES
 
-/* Ideas:
-   - Generalize run length encoding + index for all tables
-   - remove redundant tables for ID_start, ID_continue, Case_Ignorable, Cased
 
-   Case conversion:
-   - use a single entry for consecutive U/LF runs
-   - allow EXT runs of length > 1
 
-   Decomposition:
-   - Greek lower case (+1f10/1f10) ?
-   - allow holes in B runs
-   - suppress more upper / lower case redundancy
-*/
 
 #ifdef USE_TEST
 #include "libunicode.c"
@@ -151,8 +131,6 @@ char *get_line(char *buf, int buf_size, FILE *f)
     return buf;
 }
 
-/* hashed set of code point sequences, used to collect the RGI emoji ZWJ
-   sequences */
 typedef struct REString {
     struct REString *next;
     uint32_t hash;
@@ -202,7 +180,7 @@ static void re_string_list_free(REStringList *s)
 static REString *re_string_find2(REStringList *s, int len, const uint32_t *buf,
                                 uint32_t h0, bool add_flag)
 {
-    uint32_t h = 0; /* avoid warning */
+    uint32_t h = 0;
     REString *p;
     if (s->n_strings != 0) {
         h = h0 >> (32 - s->hash_bits);
@@ -213,10 +191,8 @@ static REString *re_string_find2(REStringList *s, int len, const uint32_t *buf,
             }
         }
     }
-    /* not found */
     if (!add_flag)
         return NULL;
-    /* increase the size of the hash table if needed */
     if ((s->n_strings + 1) > s->hash_size) {
         REString **new_hash_table, *p_next;
         int new_hash_bits;
@@ -352,13 +328,12 @@ static const char *unicode_sequence_prop_name[] = {
 #undef UNICODE_SEQUENCE_PROP_LIST
 
 typedef struct {
-    /* case conv */
     uint8_t u_len;
     uint8_t l_len;
     uint8_t f_len;
-    int u_data[CC_LEN_MAX]; /* to upper case */
-    int l_data[CC_LEN_MAX]; /* to lower case */
-    int f_data[CC_LEN_MAX]; /* to case folding */
+    int u_data[CC_LEN_MAX];
+    int l_data[CC_LEN_MAX];
+    int f_data[CC_LEN_MAX];
 
     uint8_t combining_class;
     uint8_t is_compat:1;
@@ -368,7 +343,6 @@ typedef struct {
     uint8_t script_ext_len;
     uint8_t *script_ext;
     uint32_t prop_bitmap_tab[3];
-    /* decomposition */
     int decomp_len;
     int *decomp_data;
 } CCInfo;
@@ -491,7 +465,6 @@ void parse_unicode_data(const char *filename)
             if (cc != 0) {
                 assert(code <= CHARCODE_MAX);
                 ci->combining_class = cc;
-                //                printf("%05x: %d\n", code, ci->combining_class);
             }
         }
 
@@ -522,11 +495,9 @@ void parse_unicode_data(const char *filename)
             set_prop(code, PROP_Bidi_Mirrored, 1);
         }
 
-        /* handle ranges */
         get_field_buf(buf1, sizeof(buf1), line, 1);
         if (strstr(buf1, " Last>")) {
             int i;
-            //            printf("range: 0x%x-%0x\n", last_code, code);
             assert(ci->decomp_len == 0);
             assert(ci->script_ext_len == 0);
             for(i = last_code + 1; i < code; i++) {
@@ -571,7 +542,6 @@ void parse_special_casing(CCInfo *tab, const char *filename)
 
         p = get_field(line, 4);
         if (p) {
-            /* locale dependent casing */
             while (isspace(*p))
                 p++;
             if (*p != '#' && *p != '\0')
@@ -648,7 +618,6 @@ void parse_case_folding(CCInfo *tab, const char *filename)
         p = get_field(line, 1);
         if (!p)
             continue;
-        /* locale dependent casing */
         while (isspace(*p))
             p++;
         status = *p;
@@ -658,8 +627,6 @@ void parse_case_folding(CCInfo *tab, const char *filename)
         p = get_field(line, 2);
         assert(p != NULL);
         if (status == 'S') {
-            /* we always select the simple case folding and assume it
-             * comes after the full case folding case */
             assert(ci->f_len >= 2);
             ci->f_len = 0;
         } else {
@@ -739,7 +706,7 @@ void parse_derived_core_properties(const char *filename)
             p++;
             p += strspn(p, " \t");
             q = buf;
-            static const char ignore[] = "\t #;"; // includes \0
+            static const char ignore[] = "\t #;";
             while (!memchr(ignore, *p, sizeof(ignore))) {
                 if ((q - buf) < sizeof(buf) - 1)
                     *q++ = *p;
@@ -873,9 +840,6 @@ static bool is_emoji_modifier(uint32_t c)
     return (c >= 0x1f3fb && c <= 0x1f3ff);
 }
 
-/* the sequence properties are stored either as a code point property
-   (when the sequence can be derived from its first code point) or in a
-   dedicated table */
 static void add_sequence_prop(int idx, int seq_len, int *seq)
 {
     int i;
@@ -883,7 +847,6 @@ static void add_sequence_prop(int idx, int seq_len, int *seq)
     assert(idx < SEQUENCE_PROP_COUNT);
     switch(idx) {
     case SEQUENCE_PROP_Basic_Emoji:
-        /* convert to 2 properties lists */
         if (seq_len == 1) {
             set_prop(seq[0], PROP_Basic_Emoji1, 1);
         } else if (seq_len == 2 && seq[1] == 0xfe0f) {
@@ -893,8 +856,6 @@ static void add_sequence_prop(int idx, int seq_len, int *seq)
         }
         break;
     case SEQUENCE_PROP_RGI_Emoji_Modifier_Sequence:
-        /* no table needed: the sequences are Emoji_Modifier_Base followed
-           by one of the 5 emoji modifiers */
         assert(seq_len == 2);
         assert(is_emoji_modifier(seq[1]));
         assert(get_prop(seq[0], PROP_Emoji_Modifier_Base));
@@ -906,7 +867,6 @@ static void add_sequence_prop(int idx, int seq_len, int *seq)
             assert(seq[0] >= 0x1F1E6 && seq[0] <= 0x1F1FF);
             assert(seq[1] >= 0x1F1E6 && seq[1] <= 0x1F1FF);
             code = (seq[0] - 0x1F1E6) * 26 + (seq[1] - 0x1F1E6);
-            /* XXX: would be more compact with a simple bitmap -> 676 bits */
             set_prop(code, PROP_RGI_Emoji_Flag_Sequence, 1);
         }
         break;
@@ -936,7 +896,6 @@ static void add_sequence_prop(int idx, int seq_len, int *seq)
     }
 }
 
-/* parse emoji-sequences.txt and emoji-zwj-sequences.txt */
 void parse_sequence_prop_list(const char *filename)
 {
     FILE *f;
@@ -961,7 +920,6 @@ void parse_sequence_prop_list(const char *filename)
             continue;
         p_start = p;
 
-        /* find the sequence property name */
         p = strchr(p, ';');
         if (!p)
             continue;
@@ -1217,7 +1175,7 @@ typedef struct {
     int data;
     int ext_len;
     int ext_data[3];
-    int data_index; /* 'data' coming from the table */
+    int data_index;
 } TableEntry;
 
 static int simple_to_lower(CCInfo *tab, int c)
@@ -1227,7 +1185,6 @@ static int simple_to_lower(CCInfo *tab, int c)
     return tab[c].l_data[0];
 }
 
-/* code (17), len (7), type (4) */
 
 void find_run_type(TableEntry *te, CCInfo *tab, int code)
 {
@@ -1379,7 +1336,6 @@ void find_run_type(TableEntry *te, CCInfo *tab, int code)
             te->ext_data[2] = ci->u_data[2];
             te->ext_len = 3;
         } else if (ci->u_len == 2 && ci->l_len == 0 && ci->f_len == 1) {
-            // U+FB05 LATIN SMALL LIGATURE LONG S T
             assert(code == 0xFB05);
             te->len = 1;
             te->type = RUN_TYPE_UF_EXT2;
@@ -1387,8 +1343,6 @@ void find_run_type(TableEntry *te, CCInfo *tab, int code)
             te->ext_data[1] = ci->u_data[1];
             te->ext_len = 2;
         } else if (ci->u_len == 3 && ci->l_len == 0 && ci->f_len == 1) {
-            // U+1FD3 GREEK SMALL LETTER IOTA WITH DIALYTIKA AND OXIA or
-            // U+1FE3 GREEK SMALL LETTER UPSILON WITH DIALYTIKA AND OXIA
             assert(code == 0x1FD3 || code == 0x1FE3);
             te->len = 1;
             te->type = RUN_TYPE_UF_EXT3;
@@ -1402,7 +1356,6 @@ void find_run_type(TableEntry *te, CCInfo *tab, int code)
             abort();
         }
     } else {
-        /* look for a run of identical conversions */
         len = 0;
         for(;;) {
             if (code >= CHARCODE_MAX || len >= 126)
@@ -1519,7 +1472,6 @@ void build_conv_table(CCInfo *tab)
     }
     conv_table_len = te - conv_table;
 
-    /* find the data index */
     for(i = 0; i < conv_table_len; i++) {
         int data_index;
         te = &conv_table[i];
@@ -1556,7 +1508,6 @@ void build_conv_table(CCInfo *tab)
         }
     }
 
-    /* find the data index for ext_data */
     for(i = 0; i < conv_table_len; i++) {
         te = &conv_table[i];
         if (te->type == RUN_TYPE_UF_EXT3) {
@@ -1653,8 +1604,6 @@ static int sp_cc_cmp(const void *p1, const void *p2)
     }
 }
 
-/* dump the case special cases (multi character results which are
-   identical and need specific handling in lre_canonicalize() */
 void dump_case_folding_special_cases(CCInfo *tab)
 {
     int i, len, j;
@@ -1727,7 +1676,6 @@ void compute_internal_props(void)
                  get_prop(i, PROP_Changes_When_Titlecased) ^ (ci->u_len != 0));
         set_prop(i, PROP_Changes_When_Casefolded1,
                  get_prop(i, PROP_Changes_When_Casefolded) ^ (ci->f_len != 0));
-        /* XXX: reduce table size (438 bytes) */
         set_prop(i, PROP_Changes_When_NFKC_Casefolded1,
                  get_prop(i, PROP_Changes_When_NFKC_Casefolded) ^ (ci->f_len != 0));
     }
@@ -1767,8 +1715,7 @@ void build_prop_table(FILE *f, int prop_index, bool add_index)
         }
         n = j - i;
         if (j == (CHARCODE_MAX + 1) && v == 0)
-            break; /* no need to encode last zero run */
-        //printf("%05x: %d %d\n", i, n, v);
+            break;
         dbuf_put_u32(dbuf1, n - 1);
         i += n;
     }
@@ -1778,7 +1725,6 @@ void build_prop_table(FILE *f, int prop_index, bool add_index)
     buf = (uint32_t *)dbuf1->buf;
     buf_len = dbuf1->size / sizeof(buf[0]);
 
-    /* the first value is assumed to be 0 */
     assert(get_prop(0, prop_index) == 0);
 
     block_end_pos = PROP_BLOCK_LEN;
@@ -1788,9 +1734,6 @@ void build_prop_table(FILE *f, int prop_index, bool add_index)
     while (i < buf_len) {
         if (add_index && dbuf->size >= block_end_pos && bit == 0) {
             offset = (dbuf->size - block_end_pos);
-            /* XXX: offset could be larger in case of runs of small
-               lengths. Could add code to change the encoding to
-               prevent it at the expense of one byte loss */
             assert(offset <= 7);
             v = code | (offset << 21);
             dbuf_putc(dbuf2, v);
@@ -1824,7 +1767,6 @@ void build_prop_table(FILE *f, int prop_index, bool add_index)
     }
 
     if (add_index) {
-        /* last index entry */
         v = code;
         dbuf_putc(dbuf2, v);
         dbuf_putc(dbuf2, v >> 8);
@@ -1871,7 +1813,6 @@ void dump_name_table(FILE *f, const char *cname, const char **tab_name, int len,
             maxw = w;
     }
 
-    /* generate a sequence of strings terminated by an empty string */
     fprintf(f, "static const char %s[] =\n", cname);
     for(i = 0; i < len; i++) {
         fprintf(f, "    \"");
@@ -1911,7 +1852,6 @@ void build_general_category_table(FILE *f)
         while (j <= CHARCODE_MAX && unicode_db[j].general_category == v)
             j++;
         n = j - i;
-        /* compress Lu/Ll runs */
         if (v == GCAT_Lu) {
             n1 = 1;
             while ((i + n1) <= CHARCODE_MAX && unicode_db[i + n1].general_category == (v + (n1 & 1))) {
@@ -1922,7 +1862,6 @@ void build_general_category_table(FILE *f)
                 n = n1;
             }
         }
-        //        printf("%05x %05x %d\n", i, n, v);
         cw_count++;
         n--;
         cw_start = dbuf->size;
@@ -1992,7 +1931,6 @@ void build_script_table(FILE *f)
         n = j - i;
         if (v == 0 && j == (CHARCODE_MAX + 1))
             break;
-        //        printf("%05x %05x %d\n", i, n, v);
         cw_count++;
         n--;
         cw_start = dbuf->size;
@@ -2083,7 +2021,6 @@ void build_script_ext_table(FILE *f)
     dbuf_free(dbuf);
 }
 
-/* the following properties are synthetized so no table is necessary */
 #define PROP_TABLE_COUNT PROP_ASCII
 
 void build_prop_list_table(FILE *f)
@@ -2095,7 +2032,6 @@ void build_prop_list_table(FILE *f)
             i == PROP_Case_Ignorable ||
             i == PROP_ID_Continue1 ||
             i == PROP_White_Space) {
-            /* already generated */
         } else {
             build_prop_table(f, i, false);
         }
@@ -2135,10 +2071,6 @@ static bool is_emoji_hair_color(uint32_t c)
 #define EMOJI_MOD_TYPE2  2
 #define EMOJI_MOD_TYPE2D 3
 
-/* Test whether all the variants of 'buf' obtained by substituting the emoji
-   modifiers at 'mod_pos' and the hair color at 'hc_pos' are present in 'sl'.
-   If 'mark_flag' is true, they are marked as already handled. 'buf' is
-   modified. */
 static bool mark_zwj_string(REStringList *sl, uint32_t *buf, int len,
                            int mod_type, int *mod_pos, int hc_pos,
                            bool mark_flag)
@@ -2166,7 +2098,6 @@ static bool mark_zwj_string(REStringList *sl, uint32_t *buf, int len,
         hc_count = 4;
     else
         hc_count = 1;
-    /* check that all the related strings are present */
     for(j = 0; j < hc_count; j++) {
         for(i = 0; i < n_mod; i++) {
             switch(mod_type) {
@@ -2179,7 +2110,6 @@ static bool mark_zwj_string(REStringList *sl, uint32_t *buf, int len,
             case EMOJI_MOD_TYPE2D:
                 i0 = i / 5;
                 i1 = i % 5;
-                /* avoid identical values */
                 if (mod_type == EMOJI_MOD_TYPE2D && i0 >= i1)
                     i0++;
                 buf[mod_pos[0]] = 0x1f3fb + i0;
@@ -2202,10 +2132,6 @@ static bool mark_zwj_string(REStringList *sl, uint32_t *buf, int len,
     return true;
 }
 
-/* encode a ZWJ sequence as a length followed by 16 bit code points. The
-   ZWJ separators, the presentation selectors and the emoji modifiers are
-   encoded in the code points, see unicode_sequence_prop1() in
-   libunicode.c */
 static void zwj_encode_string(DynBuf *dbuf, const uint32_t *buf, int len,
                               int mod_type)
 {
@@ -2224,17 +2150,14 @@ static void zwj_encode_string(DynBuf *dbuf, const uint32_t *buf, int len,
             abort();
         }
         if (i < len && is_emoji_modifier(buf[i])) {
-            /* modifier */
             code |= (mod_type << 13);
             i++;
         }
         if (i < len && buf[i] == 0xfe0f) {
-            /* presentation selector present */
             code |= 0x8000;
             i++;
         }
         if (i < len) {
-            /* zero width joiner */
             assert(buf[i] == 0x200d);
             i++;
         }
@@ -2256,10 +2179,9 @@ static void build_rgi_emoji_zwj_sequence(FILE *f, REStringList *sl)
 
     dbuf_init(&dbuf);
 
-    /* avoid duplicating strings with emoji modifiers or hair colors */
     for(h = 0; h < sl->hash_size; h++) {
         for(p = sl->hash_table[h]; p != NULL; p = p->next) {
-            if (p->flags) /* already examined */
+            if (p->flags)
                 continue;
             mod_count = 0;
             hair_color_pos = -1;
@@ -2295,7 +2217,6 @@ static void build_rgi_emoji_zwj_sequence(FILE *f, REStringList *sl)
                 }
                 if (hair_color_pos >= 0)
                     buf[hair_color_pos] = 0x1f9b0;
-                /* encode the string */
                 zwj_encode_string(&dbuf, buf, p->len, mod_type);
             } else {
             keep:
@@ -2467,7 +2388,6 @@ void build_cc_table(FILE *f)
     for(i = 0; i <= CHARCODE_MAX;) {
         cc = unicode_db[i].combining_class;
         assert(cc <= 255);
-        /* check increasing values */
         n = 1;
         while ((i + n) <= CHARCODE_MAX &&
                unicode_db[i + n].combining_class == (cc + n))
@@ -2481,7 +2401,6 @@ void build_cc_table(FILE *f)
                    unicode_db[i + n].combining_class == cc)
                 n++;
         }
-        /* no need to encode the last run */
         if (cc == 0 && (i + n - 1) == CHARCODE_MAX)
             break;
 #ifdef DUMP_CC_TABLE
@@ -2495,7 +2414,6 @@ void build_cc_table(FILE *f)
         }
         n1 = n - 1;
 
-        /* add an entry to the index if necessary */
         if (dbuf->size >= block_end_pos) {
             v = i | ((dbuf->size - block_end_pos) << 21);
             dbuf_putc(dbuf1, v);
@@ -2524,7 +2442,6 @@ void build_cc_table(FILE *f)
         i += n;
     }
 
-    /* last index entry */
     v = i;
     dbuf_putc(dbuf1, v);
     dbuf_putc(dbuf1, v >> 8);
@@ -2545,32 +2462,31 @@ void build_cc_table(FILE *f)
     dbuf_free(dbuf1);
 }
 
-/* maximum length of decomposition: 18 chars (1), then 8 */
 #ifndef USE_TEST
 typedef enum {
-    DECOMP_TYPE_C1, /* 16 bit char */
-    DECOMP_TYPE_L1, /* 16 bit char table */
+    DECOMP_TYPE_C1,
+    DECOMP_TYPE_L1,
     DECOMP_TYPE_L2,
     DECOMP_TYPE_L3,
     DECOMP_TYPE_L4,
-    DECOMP_TYPE_L5, /* XXX: not used */
-    DECOMP_TYPE_L6, /* XXX: could remove */
-    DECOMP_TYPE_L7, /* XXX: could remove */
-    DECOMP_TYPE_LL1, /* 18 bit char table */
+    DECOMP_TYPE_L5,
+    DECOMP_TYPE_L6,
+    DECOMP_TYPE_L7,
+    DECOMP_TYPE_LL1,
     DECOMP_TYPE_LL2,
-    DECOMP_TYPE_S1, /* 8 bit char table */
+    DECOMP_TYPE_S1,
     DECOMP_TYPE_S2,
     DECOMP_TYPE_S3,
     DECOMP_TYPE_S4,
     DECOMP_TYPE_S5,
-    DECOMP_TYPE_I1, /* increment 16 bit char value */
+    DECOMP_TYPE_I1,
     DECOMP_TYPE_I2_0,
     DECOMP_TYPE_I2_1,
     DECOMP_TYPE_I3_1,
     DECOMP_TYPE_I3_2,
     DECOMP_TYPE_I4_1,
     DECOMP_TYPE_I4_2,
-    DECOMP_TYPE_B1, /* 16 bit base + 8 bit offset */
+    DECOMP_TYPE_B1,
     DECOMP_TYPE_B2,
     DECOMP_TYPE_B3,
     DECOMP_TYPE_B4,
@@ -2631,16 +2547,6 @@ const int decomp_incr_tab[4][4] = {
     { DECOMP_TYPE_I4_1, 1, 2, -1 },
 };
 
-/*
-  entry size:
-  type   bits
-  code   18
-  len    7
-  compat 1
-  type   5
-  index  16
-  total  47
-*/
 
 typedef struct {
     int code;
@@ -2649,7 +2555,7 @@ typedef struct {
     uint8_t c_len;
     uint16_t c_min;
     uint16_t data_index;
-    int cost; /* size in bytes from this entry to the end */
+    int cost;
 } DecompEntry;
 
 int get_decomp_run_size(const DecompEntry *de)
@@ -2657,11 +2563,9 @@ int get_decomp_run_size(const DecompEntry *de)
     int s;
     s = 6;
     if (de->type <= DECOMP_TYPE_C1) {
-        /* nothing more */
     } else if (de->type <= DECOMP_TYPE_L7) {
         s += de->len * de->c_len * 2;
     } else if (de->type <= DECOMP_TYPE_LL2) {
-        /* 18 bits per char */
         s += (de->len * de->c_len * 18 + 7) / 8;
     } else if (de->type <= DECOMP_TYPE_S5) {
         s += de->len * de->c_len;
@@ -2685,7 +2589,6 @@ int get_decomp_run_size(const DecompEntry *de)
 
 static const uint16_t unicode_short_table[2] = { 0x2044, 0x2215 };
 
-/* return -1 if not found */
 int get_short_code(int c)
 {
     int i;
@@ -2729,7 +2632,6 @@ static bool is_16bit(const int *tab, int len)
 
 static uint32_t to_lower_simple(uint32_t c)
 {
-    /* Latin1 and Cyrillic */
     if (c < 0x100 || (c >= 0x410 && c <= 0x42f))
         c += 0x20;
     else
@@ -2737,7 +2639,6 @@ static uint32_t to_lower_simple(uint32_t c)
     return c;
 }
 
-/* select best encoding with dynamic programming */
 void find_decomp_run(DecompEntry *tab_de, int i)
 {
     DecompEntry de_s, *de = &de_s;
@@ -2751,8 +2652,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
         return;
     }
 
-    /* the offset for the compose table has only 6 bits, so we must
-       limit if it can be used by the compose table */
     if (!ci->is_compat && !ci->is_excluded && l == 2)
         len_max = 64;
     else
@@ -2776,7 +2675,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
             if (!((i + n) <= CHARCODE_MAX && n < len_max))
                 break;
             ci1 = &unicode_db[i + n];
-            /* Note: we accept a hole */
             if (!(ci1->decomp_len == 0 ||
                   (ci1->decomp_len == l &&
                    ci1->is_compat == ci->is_compat)))
@@ -2806,7 +2704,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
             if (!((i + n) <= CHARCODE_MAX && n < len_max))
                 break;
             ci1 = &unicode_db[i + n];
-            /* Note: we accept a hole */
             if (!(ci1->decomp_len == 0 ||
                   (ci1->decomp_len == l &&
                    ci1->is_compat == ci->is_compat &&
@@ -2825,7 +2722,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
             for(j = 0; j < l; j++) {
                 c = ci1->decomp_data[j];
                 if (c == 0x20) {
-                    /* we accept space for Arabic */
                 } else if (c_min == -1) {
                     c_min = c_max = c;
                 } else {
@@ -2857,7 +2753,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
         }
     }
 
-    /* find an ascii run */
     if (l <= 5 && is_short_tab(ci->decomp_data, l)) {
         n = 1;
         for(;;) {
@@ -2873,7 +2768,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
             if (!((i + n) <= CHARCODE_MAX && n < len_max))
                 break;
             ci1 = &unicode_db[i + n];
-            /* Note: we accept a hole */
             if (!(ci1->decomp_len == 0 ||
                   (ci1->decomp_len == l &&
                    ci1->is_compat == ci->is_compat &&
@@ -2883,7 +2777,6 @@ void find_decomp_run(DecompEntry *tab_de, int i)
         }
     }
 
-    /* check if a single char is increasing */
     if (l <= 4) {
         int idx1, idx;
 
@@ -3161,7 +3054,6 @@ void build_decompose_table(FILE *f)
         find_decomp_run(tab_de, i);
     }
 
-    /* build the data buffer */
     data_buf = malloc(100000);
     data_len = 0;
     array_len = 0;
@@ -3175,7 +3067,6 @@ void build_decompose_table(FILE *f)
     }
 
 #ifdef DUMP_DECOMP_TABLE
-    /* dump */
     {
         int size, size1;
 
@@ -3362,7 +3253,6 @@ void check_decompose_table(void)
 void check_compose_table(void)
 {
     int i, p;
-    /* XXX: we don't test all the cases */
 
     for(i = 0; i <= CHARCODE_MAX; i++) {
         CCInfo *ci = &unicode_db[i];
@@ -3419,7 +3309,6 @@ void check_cc_table(void)
 
         ti = get_time_ns();
         count = 0;
-        /* only do it on meaningful chars */
         for(c = 0x20; c <= 0xffff; c++) {
             cc_ref = unicode_db[c].combining_class;
             cc = unicode_get_cc(c);
@@ -3461,7 +3350,6 @@ void normalization_test(const char *filename)
         nfkc_str = get_field_str(&nfkc_len, p, 3);
         nfkd_str = get_field_str(&nfkd_len, p, 4);
 
-        //        dump_str("in", in_str, in_len);
 
         buf_len = unicode_normalize((uint32_t **)&buf, (uint32_t *)in_str, in_len, UNICODE_NFD, NULL, NULL);
         check_str("nfd", pos, in_str, in_len, buf, buf_len, nfd_str, nfd_len);
@@ -3551,7 +3439,6 @@ int main(int argc, char **argv)
              unicode_db_path);
     parse_sequence_prop_list(filename);
 
-    //    dump_unicode_data(unicode_db);
     build_conv_table(unicode_db);
 
 #ifdef DUMP_CASE_FOLDING_SPECIAL_CASES

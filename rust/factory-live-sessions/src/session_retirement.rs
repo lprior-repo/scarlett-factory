@@ -1,22 +1,3 @@
-//! Port of `sandbox/session-retirement.js` (`SessionRetirementCoordinator`): terminal and
-//! destructive session cleanup (retire, work-item and project fan-out), stop, recreate and
-//! reset of a session's sandbox.
-//!
-//! The coordinator owns only ordering and branch decisions. Everything it touches is behind
-//! `RetirementHost`: the session rows, the held sandbox memo (keyed by row id), environment and
-//! project teardown lookups (keyed by session id), the workspace cache and controller unload,
-//! the provider identity calls, warnings and metrics. The host also owns the per-session lock,
-//! the destroy timeout clock and the late-destroy warning a timed-out lifecycle destroy keeps
-//! emitting.
-//!
-//! Store and provider calls are futures, as their JS counterparts are awaited. The host takes
-//! `&self` so the fan-out can run its sessions concurrently, as `Promise.all` does: each
-//! session's future holds only its own held entry, and the first error to surface in time is
-//! the one reported.
-//!
-//! Errors crossing the host boundary are `String` messages. Sandbox faults carry the provider
-//! status and code so the gone-VM rule (`Fault::is_gone`) applies exactly as in JS.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::task::Poll;
@@ -32,12 +13,9 @@ const BOUNDED_LIMIT: usize = 2000;
 const BOUNDED_HEAD: usize = 200;
 const BOUNDED_TAIL: usize = 1797;
 
-/// A session row, as `sessions.getBySessionId` returns it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// Row id: the key of the held sandbox memo and of identity `create` calls.
     pub id: String,
-    /// Conversation session id: the key of environment teardowns, invalidate and unload.
     pub session_id: String,
     pub org_id: String,
     pub project_repository_id: Option<String>,
@@ -45,7 +23,6 @@ pub struct Row {
     pub sandbox_workdir: Option<String>,
 }
 
-/// An environment teardown registered for a session, one per repository.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnvTeardown {
     pub slug: String,
@@ -53,7 +30,6 @@ pub struct EnvTeardown {
     pub command: String,
 }
 
-/// A provider or sandbox failure: the message plus the provider status and code.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fault {
     pub status: Option<u16>,
@@ -62,8 +38,6 @@ pub struct Fault {
 }
 
 impl Fault {
-    /// `true` when the VM is already gone: 410, or a 404 the proxy marks `not_found` or leaves
-    /// uncoded. A routing 404 with another code is not proof the VM is gone.
     pub fn is_gone(&self) -> bool {
         match self.status {
             Some(410) => true,
@@ -73,46 +47,33 @@ impl Fault {
     }
 }
 
-/// How a bounded lifecycle destroy settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settle {
     Done,
     TimedOut,
 }
 
-/// A held sandbox with the working directory its session memo records.
 #[derive(Debug)]
 pub struct HeldEntry<S> {
     pub sandbox: S,
     pub workdir: Option<String>,
 }
 
-/// The sandbox operations retirement performs on a held instance.
 pub trait HeldSandbox {
-    /// `true` for a never-started instance, which `_destroy` silently ignores.
     fn is_pending(&self) -> bool;
-    /// Runs one teardown command in `dir`, failing when the provider cannot execute commands.
     fn run_teardown(&mut self, dir: &str, command: &str)
     -> impl Future<Output = Result<(), Fault>>;
-    /// The release stop: the lifecycle `_stop`.
     fn release_stop(&mut self) -> impl Future<Output = Result<(), Fault>>;
-    /// The release destroy: the lifecycle `_destroy`.
     fn release_destroy(&mut self) -> impl Future<Output = Result<(), Fault>>;
-    /// The provider `destroy`, used directly for pending and lifecycle-less instances.
     fn destroy_plain(&mut self) -> impl Future<Output = Result<(), Fault>>;
     fn has_lifecycle_destroy(&self) -> bool;
-    /// The lifecycle `_destroy` bounded by `timeout_ms`.
     fn destroy_lifecycle(&mut self, timeout_ms: u64)
     -> impl Future<Output = Result<Settle, Fault>>;
-    /// `true` when the instance has a lifecycle `_reset`.
     fn has_reset(&self) -> bool;
-    /// The lifecycle `_reset` bounded by `timeout_ms`. Only called when `has_reset` is `true`.
     fn reset(&mut self, timeout_ms: u64) -> impl Future<Output = Result<(), Fault>>;
     fn mark_destroyed(&mut self);
 }
 
-/// The effects retirement needs from its host. Store and provider calls are futures; lookups
-/// of in-process state are synchronous. Lookups and writes return `String` errors.
 pub trait RetirementHost {
     type Held: HeldSandbox;
 
@@ -121,13 +82,11 @@ pub trait RetirementHost {
         &self,
         project_repository_id: &str,
     ) -> impl Future<Output = Result<Vec<Row>, String>>;
-    /// The project repository's teardown command, `None` when it has none or is missing.
     fn project_teardown(
         &self,
         org_id: &str,
         project_repository_id: &str,
     ) -> impl Future<Output = Result<Option<String>, String>>;
-    /// The session ids of a work item, `None` when the work item is missing.
     fn work_item_session_ids(
         &self,
         org_id: &str,
@@ -149,23 +108,16 @@ pub trait RetirementHost {
     fn unload(&self, session_id: &str) -> impl Future<Output = Result<(), String>>;
     fn env_teardowns(&self, session_id: &str) -> Vec<EnvTeardown>;
     fn clear_failed_setup(&self, row_id: &str);
-    /// Removes the row's memo entry and returns it, so the caller owns it until it puts it
-    /// back or releases it.
     fn take_held(&self, row_id: &str) -> Option<HeldEntry<Self::Held>>;
-    /// Stores an entry back under the row id it was taken from.
     fn put_held(&self, row_id: &str, entry: HeldEntry<Self::Held>);
-    /// Removes the row's memo entry without returning it.
     fn evict_held(&self, row_id: &str);
     fn has_provider(&self) -> bool;
-    /// Stops the VM by identity: a provider `create` for the row, then `stop`.
     fn identity_stop(&self, row: &Row) -> impl Future<Output = Result<(), Fault>>;
-    /// Destroys the VM by identity: a provider `create` for the row, then `destroy`.
     fn identity_destroy(&self, row: &Row) -> impl Future<Output = Result<(), Fault>>;
     fn warn(&self, message: &str, details: Value);
     fn count(&self, name: &str, labels: Option<Value>);
 }
 
-/// The coordinator: ordering and branch rules over a `RetirementHost`.
 #[derive(Debug, Clone, Copy)]
 pub struct Retirement {
     destroy_timeout_ms: u64,
@@ -177,7 +129,6 @@ impl Default for Retirement {
     }
 }
 
-/// Truncates a warning detail to at most 2000 characters, keeping its head and tail.
 pub fn bounded_error(detail: &str) -> String {
     let total = detail.chars().count();
     if total <= BOUNDED_LIMIT {
@@ -188,8 +139,6 @@ pub fn bounded_error(detail: &str) -> String {
     format!("{head}...{tail}")
 }
 
-/// `Promise.all` over unit results: every future runs to completion, and the result is the
-/// first error to surface in polling order, or `Ok` when none fails.
 async fn join_all_first_error<F>(futures: Vec<F>) -> Result<(), String>
 where
     F: Future<Output = Result<(), String>>,
@@ -235,9 +184,6 @@ impl Retirement {
         Self { destroy_timeout_ms }
     }
 
-    /// Retires one session: teardown, release, then invalidate and unload. A deleted session
-    /// also drops its work-item references when `with_work_items` is set, and its row.
-    /// A released session is counted.
     pub async fn retire_session<H: RetirementHost>(
         &self,
         host: &H,
@@ -267,8 +213,6 @@ impl Retirement {
         Ok(())
     }
 
-    /// Retires every session of a work item, without deleting rows. The sessions run
-    /// concurrently; every one runs to completion and the first error to surface is returned.
     pub async fn retire_work_item_sessions<H: RetirementHost>(
         &self,
         host: &H,
@@ -287,7 +231,6 @@ impl Retirement {
         self.retire_all(host, org_id, &unique, false, false).await
     }
 
-    /// Retires and deletes every session of a project repository, concurrently.
     pub async fn retire_project_repository_sessions<H: RetirementHost>(
         &self,
         host: &H,
@@ -301,8 +244,6 @@ impl Retirement {
             .await
     }
 
-    /// Stops a session's sandbox and keeps the row, its files and its work-item refs. A failing
-    /// held stop is returned after invalidate and unload run.
     pub async fn stop_session_sandbox<H: RetirementHost>(
         &self,
         host: &H,
@@ -331,8 +272,6 @@ impl Retirement {
         outcome
     }
 
-    /// Destroys the session's VM so its next message boots a fresh one; the row is kept.
-    /// Returns `"not-found"` or `"recreated"`.
     pub async fn recreate_session_sandbox<H: RetirementHost>(
         &self,
         host: &H,
@@ -355,9 +294,6 @@ impl Retirement {
         Ok("recreated")
     }
 
-    /// Destroys the session's VM while keeping the held instance, stopped with no VM id, so
-    /// the next command in the running session starts a fresh VM. Returns `"not-found"`,
-    /// `"not-here"` or `"reset"`.
     pub async fn reset_session_sandbox<H: RetirementHost>(
         &self,
         host: &H,
@@ -402,7 +338,6 @@ impl Retirement {
         join_all_first_error(retirements).await
     }
 
-    /// Runs the teardown commands, then releases the sandbox. Returns `true` when released.
     async fn teardown<H: RetirementHost>(&self, host: &H, row: &Row, delete_session: bool) -> bool {
         let Some(mut entry) = host.take_held(&row.id) else {
             return self.release_detached(host, row, delete_session).await;
@@ -454,8 +389,6 @@ impl Retirement {
         }
     }
 
-    /// The project's teardown command, when the row has a repository. A failed lookup is
-    /// warned and treated as no command.
     async fn project_command<H: RetirementHost>(&self, host: &H, row: &Row) -> Option<String> {
         let project_id = row.project_repository_id.as_deref()?;
         match host.project_teardown(&row.org_id, project_id).await {
@@ -470,8 +403,6 @@ impl Retirement {
         }
     }
 
-    /// Releases the held instance it was taken from: destroys or stops it. Returns `true`
-    /// when the release succeeded; a failure is warned and the caller carries on.
     async fn release<H: RetirementHost>(
         &self,
         host: &H,
@@ -498,8 +429,6 @@ impl Retirement {
         }
     }
 
-    /// Stops or destroys a sandbox this process never attached to, by identity. A session
-    /// without a persisted sandbox id, or a host without a provider, has nothing to release.
     async fn release_detached<H: RetirementHost>(
         &self,
         host: &H,
@@ -577,8 +506,6 @@ impl Retirement {
         Ok(())
     }
 
-    /// Runs the lifecycle destroy bounded by the timeout. On timeout, falls back to destroying
-    /// by identity, which needs a provider.
     async fn destroy_lifecycle<H: RetirementHost>(
         &self,
         host: &H,

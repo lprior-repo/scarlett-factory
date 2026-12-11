@@ -205,7 +205,6 @@ printf 'subjectAltName=DNS:api.github.com\nbasicConstraints=CA:FALSE\n' >"$lab/l
 openssl x509 -req -in "$lab/leaf.csr" -CA "$lab/ca.pem" -CAkey "$lab/ca-key.pem" -CAcreateserial -out "$lab/leaf.pem" -days 2 -extfile "$lab/leaf.ext" 2>/dev/null
 printf '127.0.0.1 localhost\n127.0.0.1 api.github.com\n' >"$lab/hosts"
 printf 'hosts: files dns\n' >"$lab/nsswitch.conf"
-# PostgreSQL: host user, own network namespace, unix socket only.
 bwrap --unshare-net --die-with-parent --ro-bind / / --bind "$lab" "$lab" --dev /dev --proc /proc -- \
   postgres -D "$lab/pgdata" -k "$lab/pgsock" -c listen_addresses= >"$lab/pg.log" 2>&1 &
 PG=$!
@@ -217,7 +216,6 @@ for _ in $(seq 100); do
   sleep .2
 done
 (( ready )) || { cat "$lab/pg.log" >&2; exit 1; }
-# App lab: uid 0 in its own user and network namespace so the stand-ins can bind 443 and 4128.
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 --cap-add ALL \
   --ro-bind / / --bind "$lab" "$lab" --bind "$lab/mastra" "$lab/app/.mastra" --proc /proc --dev /dev \
   --ro-bind "$lab/hosts" /etc/hosts --ro-bind "$lab/nsswitch.conf" /etc/nsswitch.conf \

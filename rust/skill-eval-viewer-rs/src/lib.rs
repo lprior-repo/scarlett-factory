@@ -1,8 +1,3 @@
-//! Static eval review page rendered from collected run data, plus the form
-//! decoder for its feedback submission. The page contains no scripts and no
-//! inline event handlers: navigation is anchor links and feedback is a plain
-//! HTML form POST.
-
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
@@ -34,7 +29,6 @@ button { border: 1px solid var(--accent); background: var(--accent); color: whit
 .grade-fail { color: var(--bad); font-weight: 700; }\
 .muted { color: var(--muted); }";
 
-/// Escape text for HTML element content and double-quoted attributes.
 pub fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -132,8 +126,6 @@ fn render_grades(out: &mut String, grading: &Value) {
     out.push_str("</div>");
 }
 
-/// Render the full review page: one section per run with its prompt, outputs,
-/// grades and a feedback box, all inside one form that posts to `/api/feedback`.
 pub fn render_page(data: &Value) -> String {
     let skill = match str_field(data, "skill_name") {
         "" => "skill",
@@ -210,9 +202,6 @@ pub fn render_page(data: &Value) -> String {
     out
 }
 
-/// Decode an `application/x-www-form-urlencoded` component (`+` is a space,
-/// `%XX` is a byte). Invalid escapes are kept literally; invalid UTF-8 is
-/// replaced.
 pub fn form_decode(component: &str) -> String {
     let bytes = component.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -239,8 +228,6 @@ pub fn form_decode(component: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-/// Build the feedback document from a submitted form body. Each review is
-/// taken from a `run-N` hidden field and its `feedback-N` textarea.
 pub fn feedback_from_form(body: &str) -> Value {
     let mut runs: Vec<(usize, String)> = Vec::new();
     let mut feedback: Vec<(usize, String)> = Vec::new();

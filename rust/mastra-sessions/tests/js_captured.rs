@@ -1,7 +1,3 @@
-//! Expected values captured by running the installed Factory JS (`node` against
-//! `@mastra/factory/dist/session/session-title.js`, `session-threads.js` and the
-//! factory-contract `legacyGithubWorkItemBranch`) on these exact inputs.
-
 use mastra_sessions::memory_resource::memory_resource_of;
 use mastra_sessions::session_create::legacy_github_work_item_branch;
 use mastra_sessions::session_title::normalize_session_title;

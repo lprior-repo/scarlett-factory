@@ -1,8 +1,3 @@
-//! Replays `fixtures/classify.json`, captured from the original
-//! `webhook-dispatch.js` (`gitlabWebhookHost`, `classifyGitLabWebhook`) by
-//! calling the functions directly (see `rust/MAP.md`, "factory-gitlab capture
-//! method").
-
 use factory_gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
 use mastra_contracts::gitlab_webhook_request::ParsedGitLabWebhook;
 use serde::Deserialize;

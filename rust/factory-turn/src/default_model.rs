@@ -1,9 +1,3 @@
-//! Port of `session/default-model-hydration.js`: seeds a new chat's scoped
-//! default model. A chat with a user message, or a bound run, keeps the model it
-//! has. Provider defaults and tenant credential priming sit behind
-//! `ProviderDefaults` and `TenantPriming`; the JavaScript they stand for lives in
-//! `routes/tenant-credentials.js`, which is not ported here.
-
 use serde_json::{Value, json};
 
 use crate::FactoryError;
@@ -13,26 +7,20 @@ use crate::ports::{
     SourceSession, is_truthy,
 };
 
-/// The agent types whose model is set together with the session model.
 const SUBAGENT_TYPES: [&str; 3] = ["explore", "plan", "execute"];
 
-/// The session a default model is seeded into.
 pub trait DefaultModelSession: SessionState {
     fn session_id(&self) -> &str;
     fn resource_id(&self) -> &str;
-    /// `session.thread.getId()`; empty when the session has no thread.
     fn thread_id(&self) -> &str;
-    /// Whether the session exposes `thread.firstUserMessage`.
     fn has_first_user_message(&self) -> bool;
     fn first_user_message(&self, thread_id: &str) -> Result<bool, FactoryError>;
-    /// `session.model.get()`; empty when no model is set.
     fn current_model(&self) -> &str;
     fn switch_model(&mut self, model_id: &str) -> Result<(), FactoryError>;
     fn set_default_model(&mut self, model_id: &str);
     fn set_subagent_model(&mut self, model_id: &str, agent_type: &str) -> Result<(), FactoryError>;
 }
 
-/// `resolveTenantProviderDefaultModel`: the provider's default model for a tenant.
 pub trait ProviderDefaults {
     fn resolve(
         &self,
@@ -43,7 +31,6 @@ pub trait ProviderDefaults {
     ) -> Result<Option<String>, FactoryError>;
 }
 
-/// `primeTenantCredentialsForTenant`: loads a tenant's provider credentials.
 pub trait TenantPriming {
     fn prime(
         &self,
@@ -53,7 +40,6 @@ pub trait TenantPriming {
     ) -> Result<(), FactoryError>;
 }
 
-/// The `factoryModelScope` string the session state records.
 fn scope_name(scope: CredentialScope) -> &'static str {
     match scope {
         CredentialScope::User => "user",
@@ -62,9 +48,6 @@ fn scope_name(scope: CredentialScope) -> &'static str {
     }
 }
 
-/// `hydrateSessionDefaultModel`. Failures never escape: each is recorded in the
-/// returned warnings. A session whose identity could not be resolved, and that
-/// had none before, is marked `user`-scoped so it cannot inherit a Factory default.
 pub fn hydrate_session_default_model(
     session: &mut dyn DefaultModelSession,
     deps: &Deps<'_>,
@@ -103,8 +86,6 @@ pub fn hydrate_session_default_model(
     report
 }
 
-/// The body of `hydrateSessionDefaultModel`'s `try` block. `identity_resolved`
-/// records whether the identity was written, which decides fail-closed handling.
 fn hydrate(
     session: &mut dyn DefaultModelSession,
     deps: &Deps<'_>,
@@ -158,9 +139,6 @@ fn hydrate(
     Ok(())
 }
 
-/// The project a session runs under: the run binding's project when one exists,
-/// else the source's. `None` when the source has no project or the project is
-/// missing or belongs to another organisation.
 fn owned_project(
     deps: &Deps<'_>,
     session: &dyn DefaultModelSession,
@@ -194,7 +172,6 @@ fn owned_project(
     Ok(Some((project, binding)))
 }
 
-/// Writes the three identity keys the session was resolved under.
 fn write_identity(
     session: &mut dyn DefaultModelSession,
     org_id: &str,
@@ -214,8 +191,6 @@ fn write_identity(
     ])
 }
 
-/// The personal default: a Factory-scoped session uses the project's default, any
-/// other scope the user's stored personal default.
 fn personal_default(
     deps: &Deps<'_>,
     org_id: &str,
@@ -232,8 +207,6 @@ fn personal_default(
         .and_then(|defaults| defaults.model_id))
 }
 
-/// The provider's default for the tenant. A failed lookup is recorded as a warning
-/// and yields no model.
 fn provider_fallback(
     session: &dyn DefaultModelSession,
     providers: &dyn ProviderDefaults,
@@ -252,7 +225,6 @@ fn provider_fallback(
     }
 }
 
-/// `clearFactoryIdentity`: removes the three identity keys (JavaScript `undefined`).
 fn clear_identity(session: &mut dyn DefaultModelSession) -> Result<(), FactoryError> {
     session.set(vec![
         ("factoryOrgId", None),

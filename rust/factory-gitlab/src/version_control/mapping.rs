@@ -1,11 +1,7 @@
-//! Port of `toPullRequest` and its helpers. A key absent from the GitLab payload is omitted from
-//! the output (JS `undefined`); a present `null` is passed through.
-
 use serde_json::{Map, Value};
 
 use factory_reconcile::config::js_trim;
 
-/// `String(value)` for the id fields: an absent key stringifies to `"undefined"`.
 fn js_string(value: Option<&Value>) -> String {
     match value {
         None => "undefined".to_string(),
@@ -15,7 +11,6 @@ fn js_string(value: Option<&Value>) -> String {
     }
 }
 
-/// JS truthiness of a JSON value.
 pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -26,7 +21,6 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-/// Port of `displayName`: the raw username when truthy, else the trimmed name, else null.
 pub fn display_name(user: Option<&Value>) -> Value {
     if let Some(username) = user
         .and_then(|user| user.get("username"))
@@ -46,7 +40,6 @@ fn has_draft_prefix(title: &str) -> bool {
     lower.starts_with("draft:") || lower.starts_with("[draft]")
 }
 
-/// Port of `isDraft`: `draft ?? work_in_progress ?? title`, returning the raw value.
 pub fn is_draft(merge_request: &Value) -> Value {
     let present = |key: &str| {
         merge_request
@@ -77,7 +70,6 @@ fn body(description: Option<&Value>) -> Value {
     }
 }
 
-/// Maps a user array to usernames; a non-array field is omitted entirely.
 fn usernames(users: Option<&Value>) -> Option<Value> {
     let Some(Value::Array(users)) = users else {
         return None;
@@ -102,7 +94,6 @@ fn copy_optional(target: &mut Map<String, Value>, key: &str, value: Option<Value
     }
 }
 
-/// Port of `toPullRequest`.
 pub fn to_pull_request(merge_request: &Value) -> Value {
     let mut out = Map::new();
     let state = merge_request.get("state").and_then(Value::as_str);

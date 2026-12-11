@@ -217,7 +217,6 @@ async fn insert_entries(
     Ok(())
 }
 
-/// Atomically replaces the journal checkpoint and advances sequence/state metadata.
 pub async fn write_workflow_run_checkpoint(
     pool: &PgPool,
     request: WorkflowRunCheckpointRequest<'_>,

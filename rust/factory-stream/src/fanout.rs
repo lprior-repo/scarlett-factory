@@ -1,20 +1,9 @@
-//! In-process topic fan-out, mirroring `EventEmitterPubSub` in
-//! `@mastra/core` (`events/event-emitter`): a publish calls every
-//! subscriber of the topic synchronously, in subscription order, with no
-//! queue. A subscriber that fails is counted and the fan-out goes on; it
-//! stays subscribed until it is unsubscribed explicitly, as the original
-//! keeps a throwing listener registered. Subscribers may subscribe or
-//! unsubscribe from inside a delivery.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// Identifies one subscription on one topic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SubscriptionId(u64);
 
-/// How one publish went: subscribers that returned `Ok`, and subscribers
-/// that returned an error (the original logs these and keeps going).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Delivery {
     pub delivered: usize,
@@ -48,8 +37,6 @@ impl<T> Fanout<T> {
         Self::default()
     }
 
-    /// Adds a subscriber to `topic`. The same closure subscribed twice is
-    /// two subscriptions, each called once per publish.
     pub fn subscribe<F>(&self, topic: &str, subscriber: F) -> SubscriptionId
     where
         F: Fn(&T) -> Result<(), String> + Send + Sync + 'static,
@@ -65,7 +52,6 @@ impl<T> Fanout<T> {
         id
     }
 
-    /// Removes one subscription. Returns `false` when it was not on `topic`.
     pub fn unsubscribe(&self, topic: &str, id: SubscriptionId) -> bool {
         let mut state = self.lock();
         let Some(subscribers) = state.topics.get_mut(topic) else {
@@ -80,9 +66,6 @@ impl<T> Fanout<T> {
         removed
     }
 
-    /// Calls every subscriber of `topic` with `event`, in subscription order.
-    /// The subscriber list is copied first, so the lock is not held while a
-    /// subscriber runs.
     pub fn publish(&self, topic: &str, event: &T) -> Delivery {
         let subscribers: Vec<Subscriber<T>> = self
             .lock()

@@ -1,37 +1,23 @@
-//! Port of `startUserSessionConversation` in `routes/source-control-sessions.js`: get-or-create
-//! the live conversation of a user session on its own thread, seed its org (a failure only
-//! warns), then write its project keys when it has a project.
-//!
-//! Shared by the sandbox start route (`session_sandbox_start`) and the project session create
-//! route. The AgentController create call itself is host-owned behind [`ConversationController`].
-
 use serde_json::{Map, Value};
 
 use crate::org_seed::{SessionOrgStore, seed_session_org};
 use crate::session_sandbox_start::{HostError, ORG_SEED_WARNING, StartSession};
 
-/// The controller operations a conversation open needs.
 pub trait ConversationController {
     type Live: ConversationLive;
 
-    /// Create the session on its thread, with the tenant user in the request context.
     fn create_session(
         &self,
         session: &StartSession,
         resource_id: &str,
     ) -> Result<Self::Live, HostError>;
-    /// Log a warning. The message and the error text are passed separately.
     fn warn(&self, message: &str, error: &str);
 }
 
-/// One live conversation: its org state and its session state.
 pub trait ConversationLive: SessionOrgStore<Error = HostError> {
-    /// Merge `updates` into the session state (`live.state.set`).
     fn set_state(&mut self, updates: Map<String, Value>) -> Result<(), HostError>;
 }
 
-/// The resource a session lives under for its visibility: its Factory's once shared, its
-/// owner's while private (`userSessionResourceFor`).
 pub fn user_session_resource(session: &StartSession, org_visibility: bool) -> String {
     match non_empty(session.factory_project_id.as_deref()) {
         Some(project) if org_visibility => project.to_owned(),
@@ -39,7 +25,6 @@ pub fn user_session_resource(session: &StartSession, org_visibility: bool) -> St
     }
 }
 
-/// `startUserSessionConversation`: create the session, seed its org, then write the project keys.
 pub fn open_user_session_conversation<C: ConversationController>(
     controller: &C,
     session: &StartSession,

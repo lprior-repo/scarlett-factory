@@ -4,8 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_events.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`). Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::event::{
     ErrorDetails, Thrown, mute_command, pre_dispatch_error_details, raw_team_id, thread_branch,

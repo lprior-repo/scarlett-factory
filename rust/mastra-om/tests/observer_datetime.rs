@@ -1,8 +1,3 @@
-//! Replays `@mastra/memory` dist outputs (`fixtures/observer-datetime-dist-vectors.json`, extracted by
-//! `fixtures/dump-observer-datetime-vectors.mjs` under the host time zone recorded in the file) against
-//! `observer_zone_in`, `format_observer_date` and `format_observer_time`. `cases` covers zone resolution and the
-//! instants around 2026; `zoneCases` covers every zone's footer rule at instants after 2037.
-
 use chrono_tz::TZ_VARIANTS;
 use mastra_om::observe::observer_datetime::{
     ObserverZone, format_observer_date, format_observer_time, observer_zone_in, parse_zone,

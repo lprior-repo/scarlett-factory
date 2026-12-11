@@ -1,8 +1,5 @@
 import { assert, assertThrows } from "./assert.js";
 
-/* The ownKeys trap result is fed to CreateListFromArrayLike(), which throws
-   a TypeError when the result is not an object. */
-
 const primitives = [0, 1, -1, NaN, "", "ab", true, false, undefined, null, 1n,
                     Symbol("s")];
 
@@ -38,7 +35,6 @@ for (const v of primitives) {
     assert(b[0], "x");
     assert(b[1], "y");
 
-    /* a function has no 'length' index properties, so an empty list */
     assert(Reflect.ownKeys(new Proxy({}, { ownKeys: () => function(){} })).length, 0);
 }
 

@@ -1,5 +1,3 @@
-//! Aggregate grading artifacts into benchmark JSON and Markdown (port of `aggregate_benchmark.py`).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -26,7 +24,6 @@ pub fn mean(values: &[f64]) -> Option<f64> {
     }
 }
 
-/// Population standard deviation (0.0 for a single value).
 pub fn stddev(values: &[f64]) -> Option<f64> {
     if values.len() < 2 {
         return if values.is_empty() { None } else { Some(0.0) };

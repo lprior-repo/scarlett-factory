@@ -1,6 +1,5 @@
 use serde_json::{Map, Value, map};
 
-/// Operators used by the pinned Core validator unless a provider supplies its own set.
 pub const DEFAULT_OPERATORS: &[&str] = &[
     "$and",
     "$or",
@@ -48,8 +47,6 @@ pub(crate) struct ObjectFields<'a> {
 
 impl<'a> ObjectFields<'a> {
     pub(crate) fn new(fields: &'a Map<String, Value>) -> Self {
-        // Object.entries presents canonical array indices before other names, even if the
-        // JSON object was parsed in a different order. Ordinary names need no sort or copy.
         let mut indices: Vec<_> = fields
             .iter()
             .filter_map(|(key, value)| array_index(key).map(|index| (index, key.as_str(), value)))
@@ -131,7 +128,6 @@ impl Validator<'_> {
         self.errors.push_str(key);
     }
 
-    // Return false when the pinned validator consumes this clause without visiting its value.
     fn descend(&mut self, key: &str, value: &Value, supported: &[&str]) -> Result<bool, String> {
         if !operator(key) {
             return Ok(true);
@@ -217,13 +213,6 @@ fn direct_operator(clause: &Value, extra_logical: &[&str]) -> Option<Result<(), 
     }
 }
 
-/// Validate a JSON filter using the operand and location rules of Mastra Core.
-///
-/// Returns the exact first fatal error or the combined validation messages in property order.
-/// The walk is bounded by the number of nodes in `filter`, with no recursive calls.
-///
-/// # Errors
-/// Returns the original type error or validation error for unsupported or misplaced operators.
 pub fn validate(filter: &Value, supported: &[&str]) -> Result<(), String> {
     validate_with_logical(filter, supported, &[])
 }

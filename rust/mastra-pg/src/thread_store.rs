@@ -1,12 +1,3 @@
-//! Thread adapter for `public.mastra_threads`, ported from `@mastra/pg` (`dist/index.js`):
-//! `#getThreadById` (13781), `mergeMetadata` (13395), `#toThread` (14031), `#lockThread`
-//! (14041), `#writeThread` (14055) and the metadata branch of `updateThread` (14114). The
-//! partial-update entry point is `patchThread` (`@mastra/core/dist/run-registry-CCh16a_c.js:41819`),
-//! which delegates to `updateThread` when the storage supports partial updates.
-//!
-//! Timestamps follow `om_record.rs`: each instant is written as the `timestamp` wall clock and the
-//! `timestamptz` `...Z` column, and read back as epoch milliseconds.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
@@ -15,8 +6,6 @@ use thiserror::Error;
 
 const THREAD_TABLE: &str = "\"public\".\"mastra_threads\"";
 
-/// Columns read back for a thread, shared by the lookup, the lock and the write's `RETURNING`.
-/// `createdAtZ || createdAt` and `updatedAtZ || updatedAt` in `#toThread` (dist 14031).
 const THREAD_COLUMNS: &str = r#"id, "resourceId", title, metadata,
     FLOOR(EXTRACT(EPOCH FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000)::bigint AS created_at_ms,
     FLOOR(EXTRACT(EPOCH FROM COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC')) * 1000)::bigint AS updated_at_ms"#;
@@ -29,7 +18,6 @@ pub enum ThreadStoreError {
     Json(#[from] serde_json::Error),
 }
 
-/// A stored thread, as `#toThread` (`dist/index.js:14031`) returns it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thread {
     pub id: String,
@@ -40,7 +28,6 @@ pub struct Thread {
     pub updated_at_ms: i64,
 }
 
-/// `getThreadById` (`dist/index.js:13781`). A `resource_id` adds the `"resourceId"` predicate.
 pub async fn get_thread_by_id<'e, E>(
     executor: E,
     thread_id: &str,
@@ -70,12 +57,6 @@ where
     row.as_ref().map(thread_from_row).transpose()
 }
 
-/// `patchThread` (`run-registry-CCh16a_c.js:41819`) on the `updateThread` path of
-/// `dist/index.js:14114`: `title` is written only when `Some` (`COALESCE`), `metadata` is merged
-/// over the stored metadata at top level under the thread's row lock. `updatedAt` is always
-/// bumped. Returns `None` when no thread has `id`, and then writes nothing.
-///
-/// Dist throws `Thread <id> not found` (`USER`) in that case; this port reports it as `None`.
 pub async fn patch_thread(
     pool: &PgPool,
     id: &str,
@@ -85,7 +66,6 @@ pub async fn patch_thread(
     patch_thread_at(pool, now_epoch_ms(), id, title, metadata).await
 }
 
-/// `patch_thread` with the `updatedAt` stamp supplied by the caller (`now_ms`, epoch milliseconds).
 pub async fn patch_thread_at(
     pool: &PgPool,
     now_ms: i64,
@@ -108,7 +88,6 @@ pub async fn patch_thread_at(
     Ok(thread)
 }
 
-/// `#lockThread` (`dist/index.js:14041`) with `{id}` only, as `updateThread` calls it.
 async fn lock_thread<'e, E>(executor: E, id: &str) -> Result<Option<Thread>, ThreadStoreError>
 where
     E: PgExecutor<'e>,
@@ -122,7 +101,6 @@ where
     row.as_ref().map(thread_from_row).transpose()
 }
 
-/// `#writeThread` (`dist/index.js:14055`). `metadata` is `None` when it must stay untouched.
 async fn write_thread<'e, E>(
     executor: E,
     id: &str,
@@ -152,8 +130,6 @@ where
     row.as_ref().map(thread_from_row).transpose()
 }
 
-/// `mergeMetadata` (`dist/index.js:13395`): a non-object existing value starts from `{}`, then the
-/// patch's top-level keys overwrite existing ones and new keys are appended.
 fn merge_metadata(existing: Value, patch: Map<String, Value>) -> Map<String, Value> {
     let mut merged = match existing {
         Value::Object(map) => map,
@@ -163,8 +139,6 @@ fn merge_metadata(existing: Value, patch: Map<String, Value>) -> Map<String, Val
     merged
 }
 
-/// `#toThread` (`dist/index.js:14031`), including the `JSON.parse` of a metadata value that the
-/// driver returns as a string.
 fn thread_from_row(row: &PgRow) -> Result<Thread, ThreadStoreError> {
     let metadata: Option<Value> = row.try_get("metadata")?;
     let metadata = match metadata.unwrap_or(Value::Null) {

@@ -1,8 +1,5 @@
-//! Interval value selection for Linear and incident.io, excluding warning and scheduling I/O.
-
 use crate::gitlab_reconciliation_interval::optional_positive_integer;
 
-/// Linear uses the shared positive interval if its issue-specific setting is missing or invalid.
 pub fn linear_issue_reconciliation_interval(
     issue_specific: Option<&str>,
     shared: Option<&str>,
@@ -10,7 +7,6 @@ pub fn linear_issue_reconciliation_interval(
     optional_positive_integer(issue_specific).or_else(|| optional_positive_integer(shared))
 }
 
-/// incident.io has no provider-level fallback.
 pub fn incidentio_reconciliation_interval(value: Option<&str>) -> Option<u64> {
     optional_positive_integer(value)
 }

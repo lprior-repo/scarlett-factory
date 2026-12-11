@@ -1,17 +1,3 @@
-//! Native parity for vector routes when Factory has not registered a Mastra vector store.
-//!
-//! `MastraFactory.prepare()` keeps `config.vector` in agent config (factory.js:452-465,
-//! 1294-1297) and returns only `prepared.mastraArgs`, studio, workers, and workflows
-//! (factory.js:1821-1828); it never sets Mastra's `vectors`. Thus the shipped server's
-//! getVector/list/describe handlers return the observed missing-store behavior
-//! (server vector-Bz-glead.js:25-29,76-94). `/api/vectors` consequently serializes an empty
-//! registry (same source:105-117). Error handling comes from server handlers/error.js:104-174.
-//! The enclosing Factory auth middleware gates before route dispatch
-//! (`@mastra/factory/dist/factory.js:1654-1660`; `auth.js:657-684`).
-//!
-//! POST bodies go through the zod schemas first (vectors-CadLydEJ.js:4-25), so every schema
-//! issue is reported before the handler's own checks (vector-Bz-glead.js:33,46,64) and before
-//! the store lookup.
 use axum::{
     body::to_bytes,
     extract::{Path, Request, State},
@@ -69,7 +55,6 @@ enum BodyRoute {
     Query,
 }
 
-/// Zod shape subset used by the three POST schemas (vectors-CadLydEJ.js:4-25).
 #[derive(Clone, Copy)]
 enum Want {
     Object,
@@ -84,7 +69,6 @@ enum Want {
 const NUM_VECTOR: Want = Want::Array(&Want::Num);
 const METRICS: &[&str] = &["cosine", "euclidean", "dotproduct"];
 
-/// (field, shape, optional) in schema declaration order (zod reports issues in that order).
 const UPSERT_FIELDS: &[(&str, Want, bool)] = &[
     ("indexName", Want::Str, false),
     ("vectors", Want::Array(&NUM_VECTOR), false),
@@ -123,7 +107,6 @@ impl BodyRoute {
         }
     }
 
-    /// Handler-level guard after schema success (vector-Bz-glead.js:33,46,64).
     fn handler_error(self, body: &Value) -> Option<&'static str> {
         let index_empty = body["indexName"].as_str().is_some_and(str::is_empty);
         match self {

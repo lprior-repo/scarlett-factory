@@ -29,7 +29,6 @@ pub enum WorkflowStateCompatError {
     Fence(#[from] WorkflowWriteFenceError),
 }
 
-/// State patch and optional status guard used by `updateWorkflowState`.
 pub struct UpdateWorkflowState<'a> {
     pub workflow_name: &'a str,
     pub run_id: &'a str,
@@ -38,7 +37,6 @@ pub struct UpdateWorkflowState<'a> {
     pub storage_version: Option<WorkflowStorageVersion>,
 }
 
-/// Merge a state patch into the selected run representation without creating a missing run.
 pub async fn update_workflow_state(
     pool: &PgPool,
     schema: &str,

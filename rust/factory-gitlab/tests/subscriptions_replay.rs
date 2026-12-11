@@ -1,7 +1,3 @@
-//! Replays `fixtures/subscriptions.json`, captured from the original
-//! `subscriptions.js` against a recording storage stub (see `rust/MAP.md`,
-//! "factory-gitlab capture method").
-
 use std::cell::RefCell;
 use std::error::Error;
 
@@ -18,9 +14,7 @@ use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/subscriptions.json");
 
-/// Store calls as `(method, args)`, in the order the original issued them.
 type CallLog = Vec<(String, Vec<Value>)>;
-/// Observed outcome: a JSON value, or the store's error message.
 type Reply = Result<Value, String>;
 
 #[derive(Deserialize)]
@@ -85,8 +79,6 @@ struct RetireOneInput {
     status: String,
 }
 
-/// Recording stub. Logs each call, filters rows the way the original stub
-/// does, and fails the named method with `"<method> failed"`.
 struct RecordingStore {
     rows: Vec<Subscription>,
     fail: Option<String>,
@@ -176,7 +168,6 @@ fn str_field<'a>(input: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>>
         .ok_or_else(|| format!("fixture field {key} is not a string").into())
 }
 
-/// Dispatches one case to the port and returns its outcome and store calls.
 fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
     let store = RecordingStore {
         rows: case.rows.clone(),
@@ -190,7 +181,6 @@ fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
     Ok((reply, store.calls.into_inner()))
 }
 
-/// Operations that change the store. `Ok(None)` for any other op.
 fn run_write(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<dyn Error>> {
     let input = &case.input;
     Ok(Some(match case.op.as_str() {
@@ -219,14 +209,12 @@ fn run_write(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<d
     }))
 }
 
-/// Operations that read the store or pure helpers. `Ok(None)` for any other op.
 fn run_read(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<dyn Error>> {
     let input = &case.input;
     Ok(Some(match case.op.as_str() {
         "listForThread" => {
             let org_id = str_field(input, "orgId")?.to_owned();
             let thread_id = str_field(input, "threadId")?.to_owned();
-            // The original branches on whether the `sessionId` key is present.
             let scope = if input.get("sessionId").is_some() {
                 ThreadScope::BySession {
                     org_id,

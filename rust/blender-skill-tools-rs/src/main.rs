@@ -1,6 +1,3 @@
-//! `blender-tools`: native CLI for the Blender Factory skills. Launches headless Blender with
-//! generated Blender-side programs and judges their measurements natively.
-
 use anyhow::Result;
 use blender_skill_tools::{
     addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, bind, bind::BindArgs, env,
@@ -21,13 +18,10 @@ use std::process::ExitCode;
     about = "Run Blender skill operations headless and print one JSON result."
 )]
 struct Cli {
-    /// Open this .blend before running.
     #[arg(long, global = true)]
     blend: Option<PathBuf>,
-    /// Keep the user's Blender preferences (default: factory startup).
     #[arg(long, global = true)]
     user_prefs: bool,
-    /// Print the Blender-side program an operation would run, instead of running it (no Blender needed).
     #[arg(long, global = true)]
     print_program: bool,
     #[command(subcommand)]
@@ -36,42 +30,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Print the Blender executable that would be used.
     Which,
-    /// Run a free-form Python expression in Blender and print its stdout.
     Expr {
-        /// Python source passed to Blender's --python-expr.
         code: String,
     },
-    /// Blender version, engines, GPU, add-ons, units and scene stats.
     EnvReport,
-    /// Build or check game clothing on a body.
     Garment(GarmentArgs),
-    /// Write a Blender 4.2+ extension skeleton (manifest, package, operator, panel, preferences).
     AddonTemplate(AddonArgs),
-    /// Validate modular kit pieces so they snap together.
     KitCheck(KitArgs),
-    /// Bake control-rig clips onto an export skeleton, list actions, or unmute constraints.
     BakeAction(BakeArgs),
-    /// Check that a cycle loops (end pose, seam speed); --fix keys the first frame onto the last.
     LoopCheck(LoopArgs),
-    /// Skin meshes to an armature (auto, proxy, envelope or group-only), then clean weights for export.
     BindMesh(BindArgs),
-    /// Check mesh/asset QA: z-fighting, detached parts, normals, topology, UVs, weights, materials.
     QaCheck(QaArgs),
-    /// Retarget an animated source rig onto a target rig as a new constraint-free action.
     Retarget(RetargetArgs),
-    /// Render multi-angle Workbench views (solid, random, wire, material) into one contact sheet.
     ReviewShots(ReviewArgs),
-    /// Validate a skeleton and its skinned meshes for export; optional safe fixes.
     RigCheck(RigCheckArgs),
-    /// Key a QA_Stress action of extreme poses to review deformation (or clear it).
     StressPoses(StressPosesArgs),
-    /// Add/fit a Rigify metarig, generate the control rig and build an engine game skeleton.
     RigifyBuild(RigifyBuildArgs),
-    /// Game-ready terrain from noise or a heightmap, with erosion, terraces, a play area and engine exports.
     Terrain(TerrainArgs),
-    /// Biome scatter: Poisson instances of a collection on a surface, filtered by slope, height and mask.
     Scatter(ScatterArgs),
 }
 
@@ -92,10 +68,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the command. `Ok(false)` when the result reports `ok: false`.
 fn dispatch(cli: &Cli) -> Result<bool> {
     let blend = cli.blend.as_deref();
-    // `--print-program` needs no Blender install: the program is only printed.
     let exe = if cli.print_program {
         PathBuf::new()
     } else {

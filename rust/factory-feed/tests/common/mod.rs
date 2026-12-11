@@ -1,5 +1,3 @@
-//! Fixture loading and comparison helpers shared by the replay tests.
-
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
@@ -10,7 +8,6 @@ use serde_json::Value;
 
 pub type TestResult = Result<(), Box<dyn Error>>;
 
-/// Reads a JSONL capture from `tests/fixtures`, one record per line.
 pub fn load(name: &str) -> Result<Vec<Value>, Box<dyn Error>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -29,8 +26,6 @@ pub fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Err
         .ok_or_else(|| format!("missing string field {key}").into())
 }
 
-/// A raw wire event as the fixture writes it: `type`, optional `runId`,
-/// optional `data` (an explicit `null` is kept as `Some(Null)`).
 pub fn raw_event(value: &Value) -> Result<Event, Box<dyn Error>> {
     Ok(Event {
         event_type: str_field(value, "type")?.to_owned(),

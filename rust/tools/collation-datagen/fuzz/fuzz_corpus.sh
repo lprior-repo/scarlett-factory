@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Writes the seeded 300k-row localeCompare corpus (Node 20 ICU 78.2 oracle) to <out.tsv>.
-# Row: left<TAB>right<TAB>sign<TAB>class. Verify with fuzz/verify.sh.
-# Usage: fuzz_corpus.sh <out.tsv> [node]
 set -euo pipefail
 out="${1:?usage: fuzz_corpus.sh <out.tsv> [node]}"
 node_bin="${2:-node}"

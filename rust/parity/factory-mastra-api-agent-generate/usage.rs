@@ -1,4 +1,3 @@
-//! Provider token usage, summed and serialized with JavaScript number semantics.
 use serde_json::{Value, json};
 
 pub(super) fn anthropic_usage(response: &Value) -> Value {
@@ -47,12 +46,10 @@ pub(super) fn usage(response: &Value) -> Value {
 
 pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// JS `Number(value ?? 0)` for a provider token count; non-numbers count as 0.
 pub(super) fn js_count(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
-/// Serializes an f64 the way JavaScript prints a Number: integral values print as integers.
 pub(super) fn js_number(value: f64) -> Value {
     if value.fract() == 0.0
         && value.abs() < 1e21
@@ -63,7 +60,6 @@ pub(super) fn js_number(value: f64) -> Value {
     json!(value)
 }
 
-/// Replaces provider integers beyond 2^53 with the doubles JavaScript's JSON.parse yields.
 pub(super) fn js_numbers(value: &mut Value) {
     match value {
         Value::Number(number) => {

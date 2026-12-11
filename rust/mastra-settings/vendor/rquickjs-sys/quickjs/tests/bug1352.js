@@ -1,4 +1,3 @@
-// run under ASAN
 let key = Symbol("fortytwo")
 let wm = new WeakMap()
 let fr = new FinalizationRegistry(() => {})

@@ -1,19 +1,3 @@
-//! Work item title and description editor.
-//!
-//! Reads the card with `GET /web/factory/projects/:id/work-items?workItemId=` and saves with
-//! `PATCH /web/factory/work-items/:id` (`workItemUpdate`). The PATCH body carries only the fields
-//! the user changed; `expectedRevision` is not part of that contract (the server strips it), and
-//! the server applies plain field edits without a revision guard. The component therefore reads
-//! the card's current revision right before each save and refuses to overwrite a card that moved
-//! on the server, keeping the draft and offering an explicit reload.
-//!
-//! Integration with the Activity/feed stream: the project feed emits `feed` and `move` frames
-//! (there is no work-item-specific frame). The parent bumps a counter from the feed's refresh
-//! callback and passes it as `refresh`; the component re-reads the card when it changes. A clean
-//! form adopts the server copy; a dirty form keeps the draft and shows a stale notice.
-//! `on_saved` receives the new revision after a successful PATCH so the parent can refresh its
-//! board or activity views.
-
 #[path = "card_metadata_text.rs"]
 mod text;
 
@@ -35,7 +19,6 @@ fn encode(value: &str) -> impl std::fmt::Display + '_ {
     utf8_percent_encode(value, URI_COMPONENT)
 }
 
-/// The wire card fields this editor reads and writes.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Item {
     pub id: String,
@@ -64,7 +47,6 @@ struct Failure {
     error: Option<String>,
 }
 
-/// Only changed fields are sent. A blank description is sent as `""` and stored as null.
 #[derive(Serialize)]
 struct Patch<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,12 +97,10 @@ async fn patch(work_item_id: &str, body: &Patch<'_>) -> Result<Item, ApiError> {
 }
 
 enum Saved {
-    /// The server copy moved since the draft was taken; nothing was written.
     Stale(Item),
     Updated(Item),
 }
 
-/// Re-reads the card, refuses if its revision differs from the draft's, then PATCHes.
 async fn save(
     project_id: &str,
     work_item_id: &str,
@@ -147,7 +127,6 @@ enum Notice {
     Error(String),
 }
 
-/// Draft state. `base` is the server copy the draft was taken from.
 #[derive(Clone, Copy)]
 struct Draft {
     base: Signal<Option<Item>>,
@@ -188,10 +167,6 @@ impl Draft {
     }
 }
 
-/// Edits a work item's title and description.
-///
-/// `refresh` is a counter the parent bumps on feed frames; `on_saved` receives the new revision.
-/// `on_item` receives each server copy the editor adopts (load, save, or a stale save's refresh).
 #[component]
 pub(super) fn CardMetadataEditor(
     project_id: String,
@@ -216,8 +191,6 @@ pub(super) fn CardMetadataEditor(
         }
     ));
 
-    // Adopt the server copy: take it when the draft is clean or the card changed identity;
-    // otherwise keep the draft and mark it stale.
     use_effect(move || {
         let item = match &*loaded.read() {
             Some(Ok(item)) => item.clone(),
@@ -229,7 +202,6 @@ pub(super) fn CardMetadataEditor(
             .as_ref()
             .map(|base| (base.id.clone(), base.revision));
         let same_card = adopted.as_ref().is_some_and(|(id, _)| *id == item.id);
-        // A slower feed read can finish after our save has adopted a newer copy.
         if same_card && adopted.is_some_and(|(_, revision)| revision >= item.revision) {
             return;
         }

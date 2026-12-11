@@ -1,9 +1,3 @@
-//! Native replacement for the retired `liza-advanced.nu`: the deterministic Red Queen state machine.
-//!
-//! State is a YAML blackboard (`~/.local/share/liza/blackboard.yml`); gates are pure field checks;
-//! the `done_when` list is the append-only ratchet; selection is exit-code comparison; beads are
-//! filed at survivor selection. AI generates test commands, everything else is deterministic.
-
 use std::process::Command as Process;
 
 use anyhow::{Result, bail};
@@ -28,11 +22,8 @@ pub const RULE: &str = "══════════════════�
 
 #[derive(Subcommand)]
 pub enum RedQueenCommand {
-    /// Initialize the blackboard
     Init,
-    /// Reset the blackboard (destructive)
     Reset,
-    /// Add a task
     TaskAdd {
         task_id: String,
         #[arg(long = "spec_ref", alias = "spec-ref", default_value = "")]
@@ -40,7 +31,6 @@ pub enum RedQueenCommand {
         #[arg(long, default_value = "")]
         champion: String,
     },
-    /// Lock a done_when check (append-only ratchet)
     TaskAddCheck {
         task_id: String,
         cmd: String,
@@ -58,11 +48,8 @@ pub enum RedQueenCommand {
         #[arg(long, default_value = "MAJOR")]
         severity: String,
     },
-    /// Claim a task (UNCLAIMED -> IN_PROGRESS)
     Claim { task_id: String, agent_id: String },
-    /// Start a new generation
     GenStart { task_id: String },
-    /// Record a survivor (bug found): lock regression, update landscape, file bead
     GenSurvivor {
         task_id: String,
         dimension: String,
@@ -85,9 +72,7 @@ pub enum RedQueenCommand {
         #[arg(long = "actual_exit", alias = "actual-exit", default_value_t = -1, allow_negative_numbers = true)]
         actual_exit: i64,
     },
-    /// Record a discard (test passed, no bug)
     GenDiscard { task_id: String, dimension: String },
-    /// End a generation and track zero-survivor streaks
     GenEnd {
         task_id: String,
         #[arg(
@@ -98,9 +83,7 @@ pub enum RedQueenCommand {
         )]
         survivors_this_gen: i64,
     },
-    /// Check whether equilibrium was reached (exit 0 yes, 1 no)
     Equilibrium { task_id: String },
-    /// Lock a regression test (verified failing on current code unless --force)
     Regress {
         task_id: String,
         cmd: String,
@@ -115,57 +98,39 @@ pub enum RedQueenCommand {
         dimension: String,
         #[arg(long, default_value = "MAJOR")]
         severity: String,
-        /// Skip champion/candidate verification
         #[arg(long)]
         force: bool,
     },
-    /// Submit for review (IN_PROGRESS -> READY_FOR_REVIEW)
     CoderSubmit { task_id: String, agent_id: String },
-    /// Run ALL done_when checks (the ratchet); exit 1 when broken
     Validate { task_id: String },
-    /// Approve a task (READY_FOR_REVIEW -> APPROVED)
     Approve { task_id: String },
-    /// Reject a task (READY_FOR_REVIEW -> IN_PROGRESS)
     Reject {
         task_id: String,
         #[arg(long, default_value = "")]
         reason: String,
     },
-    /// Merge a task (APPROVED -> MERGED)
     Merge { task_id: String },
-    /// Fail when the working-copy diff touches test files
     AssertNoTestWeakening {
         #[arg(long = "allow-tests")]
         allow_tests: bool,
     },
-    /// Show task state
     Show {
         #[arg(long, default_value = "")]
         task: String,
     },
-    /// List findings for a task
     Findings {
         task_id: String,
         #[arg(long, default_value = "")]
         severity: String,
     },
-    /// Show the permanent done_when entries
     Lineage { task_id: String },
-    /// Full Red Queen verdict
     Verdict { task_id: String },
-    /// Export a task as JSON
     ExportJson { task_id: String },
-    /// Next-generation allocation advice
     Allocate { task_id: String },
-    /// Fitness landscape and crown status
     Landscape { task_id: String },
-    /// Kill rate and lethality per dimension
     Carnage { task_id: String },
-    /// Replay ALL predecessors (every done_when check)
     LineageReplay { task_id: String },
-    /// Auto-promote severity for dimensions with consecutive survivors
     Escalate { task_id: String },
-    /// Run cargo-mutants and record uncaught mutants as survivors
     Mutate {
         task_id: String,
         project_dir: String,
@@ -178,7 +143,6 @@ pub enum RedQueenCommand {
         #[arg(long, default_value = "MAJOR")]
         severity: String,
     },
-    /// Mine a project's README, --help, doc tests and debt markers into permanent checks
     SpecMine {
         task_id: String,
         project_dir: String,
@@ -189,14 +153,12 @@ pub enum RedQueenCommand {
         #[arg(long, default_value = "MINOR")]
         severity: String,
     },
-    /// FP, DRY, coverage and test-ratio gates
     QualityGate {
         task_id: String,
         project_dir: String,
         #[arg(long, default_value = "MAJOR")]
         severity: String,
     },
-    /// Source and test quality review with real analysis tools
     FowlerReview {
         task_id: String,
         project_dir: String,
@@ -213,10 +175,8 @@ pub enum RedQueenCommand {
         #[arg(long = "coverage-threshold", default_value_t = 80.0)]
         coverage_threshold: f64,
     },
-    /// Exit 0 when the project's test-to-code (or comment-to-code) ratio meets a minimum
     CheckRatio {
         project_dir: String,
-        /// `test` (test lines / code lines) or `comment` (comment lines / code lines)
         #[arg(long, default_value = "test")]
         kind: String,
         #[arg(long, default_value_t = 0.5)]
@@ -224,7 +184,6 @@ pub enum RedQueenCommand {
     },
 }
 
-/// Run one command; the value is the process exit code.
 pub fn run(command: RedQueenCommand) -> Result<u8> {
     use RedQueenCommand as C;
     match command {
@@ -358,8 +317,6 @@ pub fn run(command: RedQueenCommand) -> Result<u8> {
         )),
     }
 }
-
-// ── lifecycle ─────────────────────────────────────────────────────────────────
 
 fn init() -> Result<u8> {
     if crate::redqueen_board::blackboard_path().exists() {
@@ -527,7 +484,6 @@ fn gen_survivor(task_id: &str, requested: &Survivor<'_>) -> Result<u8> {
     Ok(0)
 }
 
-/// File a bug bead for a finding immediately (never deferred) and track it on the task.
 pub fn file_bead(
     task_id: &str,
     finding_id: &str,
@@ -657,7 +613,6 @@ fn equilibrium(task_id: &str) -> Result<u8> {
             .iter()
             .all(|dim| int_of(&task["landscape"][dim.as_str()], "zero_gens") >= 2);
     let streak = int_of(&task, "zero_survivor_gens");
-    // The codebase must prove resilience: 3 consecutive zero-survivor generations AND every dimension exhausted.
     if streak >= 3 && all_exhausted {
         println!("EQUILIBRIUM: YES — Crown defended through sustained resistance");
         println!("  Global zero-survivor streak: {streak}");
@@ -748,7 +703,6 @@ fn coder_submit(task_id: &str, agent_id: &str) -> Result<u8> {
     Ok(0)
 }
 
-/// Run ALL done_when checks. Every survivor became a permanent check; exit-code comparison only.
 fn validate(task_id: &str) -> Result<u8> {
     let task = read_task(task_id)?;
     let checks = list_of(&task, "done_when");

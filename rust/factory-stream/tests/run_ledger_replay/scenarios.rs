@@ -1,25 +1,17 @@
-//! The sixteen captured open-run ledger scenarios of `session/run-audit.js`, driven
-//! through a `Harness`: a ledger, audit sink, thread and clock that a test
-//! backs with its own storage (the in-memory double, or Postgres). Shared by the
-//! fixture replay and the Postgres comparison so both run the same bodies.
-
 use std::error::Error;
 
 use factory_stream::run_audit_session::{RunAudit, SessionEvent};
 use factory_stream::run_ledger::{AuditSink, Clock, OpenRunLedger, Run, ThreadPort};
 use serde_json::{Value, json};
 
-/// `Date.now()` in the capture.
 pub const NOW: i64 = 1_700_000_000_000;
 
-/// The answer the next audit `record` gives; `Throw` fails the call.
 #[derive(Clone, Copy)]
 pub enum AuditAnswer {
     Accept(bool),
     Throw,
 }
 
-/// The ports and fixtures a scenario needs, backed by one world per scenario.
 pub trait Harness: Clock + ThreadPort + AuditSink + OpenRunLedger + Clone + 'static {
     fn fresh(thread: Option<&str>) -> Self;
     fn set_setting(&self, thread: &str, key: &str, value: Value);
@@ -32,7 +24,6 @@ pub trait Harness: Clock + ThreadPort + AuditSink + OpenRunLedger + Clone + 'sta
 
 const OLD: i64 = NOW - 60_000;
 
-/// A run as the capture builds it: the shared base fields, then `extra`.
 fn run_value(kickoff: &str, extra: &[(&str, Value)]) -> Value {
     let mut run = json!({
         "bindingId": "b1", "role": "builder", "startedBy": "u1", "orgId": "org-a",
@@ -62,7 +53,6 @@ fn agent_end(audit: &mut RunAudit, reason: &str) {
     });
 }
 
-/// The audit a scenario drives: every port is the one shared fake.
 fn audit_over<H: Harness>(handle: &H) -> RunAudit {
     RunAudit::new(
         Box::new(handle.clone()),
@@ -72,7 +62,6 @@ fn audit_over<H: Harness>(handle: &H) -> RunAudit {
     )
 }
 
-/// What a scenario produced: the port calls, its result, its warning count.
 pub struct Outcome {
     pub calls: Value,
     pub results: Value,
@@ -151,8 +140,6 @@ fn observed_end_on_start_is_recorded<H: Harness>(handle: &H) -> Result<Outcome, 
     Ok(outcome(handle, &audit, Value::Null))
 }
 
-/// The observed end is read after the open write: the closure answers `completed`
-/// only once `ledger.open` has run, so a read taken before the writes records `error`.
 fn observed_end_read_after_open<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     let mut audit = audit_over(handle);
     let probe = handle.clone();
@@ -182,7 +169,6 @@ fn runs_json(runs: &[Run]) -> Value {
     Value::Array(runs.iter().map(Run::to_json).collect())
 }
 
-/// The lost run: its owner stopped renewing it a minute ago.
 fn lost_run() -> Result<Run, Box<dyn Error>> {
     run(
         "k-old",
@@ -342,7 +328,6 @@ fn heartbeat_store_error_is_swallowed<H: Harness>(handle: &H) -> Result<Outcome,
     Ok(outcome(handle, &audit, json!({"second": "resolved"})))
 }
 
-/// The thread each scenario's session starts on; `None` for the one that has no thread.
 pub fn scenario_thread(name: &str) -> Option<&'static str> {
     match name {
         "no_thread_session_records_nothing" => None,
@@ -350,7 +335,6 @@ pub fn scenario_thread(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Runs the named scenario's body against `handle`, which the caller created for `scenario_thread`.
 pub fn run_scenario<H: Harness>(name: &str, handle: &H) -> Result<Outcome, Box<dyn Error>> {
     match name {
         "completed_single_run" => completed_single_run(handle),

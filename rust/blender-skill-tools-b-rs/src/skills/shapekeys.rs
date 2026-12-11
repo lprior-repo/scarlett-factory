@@ -1,11 +1,3 @@
-//! Face shape-key toolkit: create ARKit-52 / viseme sets, split a symmetric key into L/R,
-//! mirror a key across the X axis, report sculpt status, and wire driver controls.
-//!
-//! Name resolution (side swap, split names, the action list) is native Rust. The shape-key data
-//! operations are Blender-side and are emitted at runtime as `bpy` calls; that part is residual
-//! (`bpy` is Python-only). Only the flags actually given are emitted, so no runtime branching on
-//! the CLI remains.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -89,9 +81,7 @@ pub const VISEMES: &[&str] = &[
     "viseme_U",
 ];
 
-/// Smallest blend width used by `split`, matching the original `max(falloff, 1e-6)`.
 const MIN_FALLOFF: f64 = 1e-6;
-/// Shape-key offsets below this count as unsculpted.
 const UNSCULPTED_EPS: f64 = 1e-6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -102,9 +92,7 @@ pub enum Create {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Style {
-    /// `<key>Left` / `<key>Right`.
     Arkit,
-    /// `<key>.L` / `<key>.R`.
     Dot,
 }
 
@@ -121,8 +109,6 @@ pub struct Options {
     pub save: Option<String>,
 }
 
-/// Mirror target: swap the side marker in the key name (`Left`↔`Right`, `.L`↔`.R`).
-/// Mirrors the original precedence: `Left` first, then `Right`, then `.L`, else `.R`.
 pub fn mirror_target(key: &str) -> Result<String> {
     let target = if key.contains("Left") {
         key.replace("Left", "Right")
@@ -139,7 +125,6 @@ pub fn mirror_target(key: &str) -> Result<String> {
     Ok(target)
 }
 
-/// Output names of `split`: the left and right half of `key`.
 pub fn split_names(key: &str, style: Style) -> (String, String) {
     match style {
         Style::Arkit => (format!("{key}Left"), format!("{key}Right")),
@@ -147,7 +132,6 @@ pub fn split_names(key: &str, style: Style) -> (String, String) {
     }
 }
 
-/// `_co(kb)`: a key's vertex coordinates as an `(n, 3)` float32 array.
 fn def_co(b: &mut Block) {
     b.def("_co", &["kb"], |d| {
         d.set(
@@ -169,7 +153,6 @@ fn def_co(b: &mut Block) {
     });
 }
 
-/// Blender program. Emits `{"ok", "mesh", ...}` with the sections the flags asked for.
 pub fn program(o: &Options) -> Result<Block> {
     let mut b = Block::new();
     b.import("numpy as np");
@@ -451,7 +434,6 @@ pub fn program(o: &Options) -> Result<Block> {
             name("_out").at(s("keys")),
             call("len", vec![pos(name("_kbs"))]).sub(int(1)),
         );
-        // Keys whose max offset from Basis is below the epsilon are unsculpted.
         let unsculpted = comp(
             name("k"),
             tuple(vec![name("k"), name("v")]),

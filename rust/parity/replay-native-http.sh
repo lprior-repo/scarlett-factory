@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the isolated PostgreSQL lab after bootstrapping and loading project-storage-fixtures.sql.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"

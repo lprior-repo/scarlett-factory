@@ -1,13 +1,3 @@
-//! Replays `fixtures/approval_controller.json`, captured from the installed
-//! `@mastra/core` AgentController by `tests/capture/approval_capture.mjs`, against
-//! the port's approval registry. Each scenario's operations run in order; the
-//! returned values, parked rows, claim results, resume deliveries, and gate
-//! decisions must equal what the JS controller returned.
-//!
-//! The parking tests drive a real second thread: the turn blocks in
-//! `ParkingApprovalGate::decide` or `ApprovalHub::await_resume` while the test
-//! waits on the hub's condvar until the wait is parked, then responds.
-
 use std::error::Error;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -23,8 +13,6 @@ use serde_json::{Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/approval_controller.json");
-/// Number of scenarios the capture driver emits. A change here means the
-/// fixture was recaptured and the port's coverage must be re-read.
 const SCENARIO_COUNT: usize = 24;
 const THREAD: &str = "<thread>";
 const TOOL: &str = "echo";
@@ -34,8 +22,6 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-/// The UI response a captured `respond` or `ctrlRespond` op carried. An absent
-/// key is `None`, which the JS controller treats as no constraint.
 fn response_from(args: &Value) -> Response<'_> {
     Response {
         decision: str_arg(args, "decision"),
@@ -62,8 +48,6 @@ fn scenarios() -> Result<Vec<Value>, Box<dyn Error>> {
     Ok(scenarios)
 }
 
-/// Runs one captured operation against the registry and returns the value the
-/// port produced in the same shape the capture recorded it.
 fn run_op(registry: &mut ApprovalRegistry, op: &str, args: &Value) -> Result<Value, String> {
     match op {
         "ctrlRespond" => Ok(registry.respond(response_from(args))),
@@ -110,7 +94,6 @@ fn resume_json(resume: &Resume) -> Value {
     json!({ "runId": resume.run, "toolCallId": resume.call, "resumeData": resume.data })
 }
 
-/// The gate decision label the capture recorded for an armed slot.
 fn decision_label(decision: Option<&ApprovalDecision>) -> &'static str {
     match decision {
         Some(ApprovalDecision::Approved) => "approve",
@@ -172,8 +155,6 @@ fn replay(scenario: &Value) -> TestResult {
     Ok(())
 }
 
-/// The suspensions a scenario registers, read back from its `ask_user` claims
-/// and resume targets. The capture registers each named pair before its ops.
 fn suspensions(scenario: &Value) -> Vec<(String, String)> {
     scenario["suspensions"]
         .as_array()
@@ -200,11 +181,8 @@ fn declined() -> ApprovalDecision {
     }
 }
 
-/// The longest a test waits on the hub or a turn thread before it fails.
 const WAIT: Duration = Duration::from_secs(5);
 
-/// Fails unless `count` gates park within `WAIT`, and the waiter wakes promptly:
-/// a gate that parks only at the deadline means an arm never notified the hub.
 fn expect_parked(hub: &ApprovalHub, count: usize) -> TestResult {
     let start = std::time::Instant::now();
     match hub.wait_for_parked_within(count, WAIT)? {
@@ -214,7 +192,6 @@ fn expect_parked(hub: &ApprovalHub, count: usize) -> TestResult {
     }
 }
 
-/// Fails unless the exact suspension parks within `WAIT`.
 fn expect_suspended(hub: &ApprovalHub, call: &str, run: &str) -> TestResult {
     if hub.wait_for_suspension_within(call, THREAD, run, WAIT)? {
         Ok(())
@@ -223,8 +200,6 @@ fn expect_suspended(hub: &ApprovalHub, call: &str, run: &str) -> TestResult {
     }
 }
 
-/// Runs `body`, then closes the hub. A closed hub releases any turn still
-/// parked, so a failed body cannot leave a thread blocked for the test run.
 fn with_hub<T>(
     hub: &ApprovalHub,
     body: impl FnOnce() -> Result<T, Box<dyn Error>>,
@@ -234,9 +209,6 @@ fn with_hub<T>(
     outcome
 }
 
-/// Runs a turn's gate on its own thread. The result comes back over a channel
-/// that is read with `recv`, so a turn that never decides fails the test within
-/// `WAIT` instead of hanging it.
 fn spawn_decide(
     hub: &Arc<ApprovalHub>,
     call: &'static str,
@@ -245,7 +217,6 @@ fn spawn_decide(
     spawn_decide_on(hub, THREAD, call, run)
 }
 
-/// Runs a gate for `thread`, as `spawn_decide`.
 fn spawn_decide_on(
     hub: &Arc<ApprovalHub>,
     thread: &'static str,
@@ -261,7 +232,6 @@ fn spawn_decide_on(
     rx
 }
 
-/// Runs a suspended turn's `await_resume` on its own thread, as `spawn_decide`.
 fn spawn_await(
     hub: &Arc<ApprovalHub>,
     call: &'static str,
@@ -275,13 +245,10 @@ fn spawn_await(
     rx
 }
 
-/// Reads a turn's result, failing if it does not arrive within `WAIT`.
 fn recv<T>(rx: &mpsc::Receiver<Result<T, FactoryError>>) -> Result<T, Box<dyn Error>> {
     Ok(rx.recv_timeout(WAIT)??)
 }
 
-/// Parks a turn's gate, applies the response once it is parked, and returns the
-/// decision the blocked turn received.
 fn decide_through(response: Response<'_>) -> Result<ApprovalDecision, Box<dyn Error>> {
     let hub = Arc::new(ApprovalHub::default());
     let rx = spawn_decide(&hub, "call-1", "run-1");

@@ -1,8 +1,3 @@
-//! Self-managed source ids, source-set fingerprints, pagination cursors and
-//! most-specific-wins issue dedupe. Port of the helpers in
-//! `integration.js` (`splitSelfManagedSourceIds`, `linearSourceSetFingerprint`,
-//! `decode/encodeSelfManagedListCursor`, `dedupeSelfManagedIssues`).
-
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
@@ -10,10 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::LinearError;
 
-/// Team source ids carry this prefix; project source ids are the raw Linear id.
 pub const TEAM_SOURCE_PREFIX: &str = "linear-team:";
 
-/// Raw project ids and raw team ids split out of a list of source ids.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitSources {
     pub project_ids: Vec<String>,
@@ -28,7 +21,6 @@ pub fn is_team_source_id(source_id: &str) -> bool {
     source_id.starts_with(TEAM_SOURCE_PREFIX)
 }
 
-/// Split selected source ids into raw project ids and raw team ids.
 pub fn split_source_ids(source_ids: &[String]) -> SplitSources {
     let mut project_ids = Vec::new();
     let mut team_ids = Vec::new();
@@ -44,7 +36,6 @@ pub fn split_source_ids(source_ids: &[String]) -> SplitSources {
     }
 }
 
-/// Sorted, de-duplicated copy of `values` (JS `[...new Set(v)].sort()`).
 fn sorted_unique(values: &[String]) -> Vec<&str> {
     let mut out: Vec<&str> = values.iter().map(String::as_str).collect();
     out.sort_unstable();
@@ -52,7 +43,6 @@ fn sorted_unique(values: &[String]) -> Vec<&str> {
     out
 }
 
-/// base64url(SHA-256(JSON of the sorted, de-duplicated source and attribution ids)).
 pub fn source_set_fingerprint(source_ids: &[String], attribution_source_ids: &[String]) -> String {
     let scope = serde_json::json!({
         "sourceIds": sorted_unique(source_ids),
@@ -61,27 +51,19 @@ pub fn source_set_fingerprint(source_ids: &[String], attribution_source_ids: &[S
     URL_SAFE_NO_PAD.encode(Sha256::digest(scope.to_string().as_bytes()))
 }
 
-/// Where one team/project stream resumes when a cursor is decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resume {
-    /// No cursor yet: fetch the first page (only when the stream has sources).
     Start,
-    /// The stream is exhausted (or has no sources): it returns nothing.
     Done,
-    /// Fetch the page after this Linear end cursor.
     After(String),
 }
 
-/// Decoded resume state for both streams.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResumeState {
     pub projects: Resume,
     pub teams: Resume,
 }
 
-/// Decode a list cursor for `source_ids`. A `None` cursor starts fresh; streams
-/// without sources are `Done` at the start. Any malformed, foreign, or stale
-/// cursor is `InvalidCursor`.
 pub fn decode_list_cursor(
     cursor: Option<&str>,
     source_ids: &[String],
@@ -129,8 +111,6 @@ fn resume_from_value(
     }
 }
 
-/// Encode the next-page cursor. `None` for either stream means that stream is
-/// exhausted. Returns `None` when both streams are exhausted.
 pub fn encode_list_cursor(
     projects: Option<&str>,
     teams: Option<&str>,
@@ -150,8 +130,6 @@ pub fn encode_list_cursor(
     Some(URL_SAFE_NO_PAD.encode(text.as_bytes()))
 }
 
-/// Node's `Buffer.from(s, "base64url")` ignores characters outside the
-/// alphabet. A trailing single character cannot encode a byte and is dropped.
 fn decode_base64url_lenient(input: &str) -> Option<Vec<u8>> {
     let mut cleaned: String = input
         .chars()
@@ -163,9 +141,6 @@ fn decode_base64url_lenient(input: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(cleaned).ok()
 }
 
-/// Keep one issue per id. When the same id arrives from a team source and a
-/// project source, the project source wins (most-specific-wins). Output order
-/// is the first appearance of each id.
 pub fn dedupe_issues<T>(
     issues: Vec<T>,
     id_of: impl Fn(&T) -> &str,

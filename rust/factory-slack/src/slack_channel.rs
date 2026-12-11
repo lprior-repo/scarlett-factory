@@ -1,12 +1,3 @@
-//! Pure parts of `createChannelResourceIdResolver` (`integrations/slack/slack.js`):
-//! the resourceId and the session start for a NEW Slack channel or DM thread.
-//!
-//! The per-provider source-control reads (`resolveFactorySourceControl`,
-//! `resolvePrimaryEnvironmentRepository`, the connection listing, and the session
-//! store) belong to the source-control slice and are supplied through
-//! [`SourceControl`]. The session id is injected, so the uuid is not generated here.
-//! Cards and posts are not part of this resolver; it never posts.
-
 use serde_json::Value;
 
 use crate::connect::{ProjectDirectory, StoreError};
@@ -22,21 +13,18 @@ const LINK_REPOSITORY: &str =
 const CONFLICT: &str = "Could not start a session: this Factory project has repositories from more than one source-control provider.";
 const GENERIC: &str = "Could not start a session right now. Please try again later.";
 
-/// The thread the resolver places. `id` is the Slack thread id (`{channel}:{ts}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelThread<'a> {
     pub id: &'a str,
     pub is_dm: bool,
 }
 
-/// Why a provider has no usable repository for the factory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingRepository {
     Connection,
     Repository,
 }
 
-/// The primary environment repository of one provider (`resolvePrimaryEnvironmentRepository`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryRepository {
     Found {
@@ -52,7 +40,6 @@ pub enum Visibility {
     Private,
 }
 
-/// The session the resolver asks a provider to create.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession {
     pub session_id: String,
@@ -65,11 +52,8 @@ pub struct NewSession {
     pub visibility: Visibility,
 }
 
-/// One source-control provider, scoped to the factory the resolver is placing a thread in.
 pub trait SourceControl {
-    /// Whether any connection exists for the factory (`connections.list` is non-empty).
     fn has_connections(&self, org_id: &str, factory_project_id: &str) -> Result<bool, StoreError>;
-    /// Whether a connection of this provider holds a repository link for the factory.
     fn has_linked_repository(
         &self,
         org_id: &str,
@@ -80,28 +64,21 @@ pub trait SourceControl {
         org_id: &str,
         factory_project_id: &str,
     ) -> Result<PrimaryRepository, StoreError>;
-    /// The id of the session already on this branch, if any (`sessions.getForBranch`).
     fn session_for_branch(
         &self,
         factory_project_id: &str,
         user_id: &str,
         branch: &str,
     ) -> Result<Option<String>, StoreError>;
-    /// Creates the session and returns the id the store assigned to it (`sessions.create`).
     fn create_session(&self, session: &NewSession) -> Result<String, StoreError>;
 }
 
-/// The resolver's answer: the memory resourceId and, when a session was found or
-/// created, its id (`startedSessions`, read back by the thread-id resolver).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelResource {
     pub resource_id: String,
     pub started_session: Option<String>,
 }
 
-/// `createChannelThreadIdResolver`: the started session id when the resolver
-/// found or created one, else the default thread id. JS `??` skips only
-/// null and undefined, so an empty started id still wins.
 #[must_use]
 pub fn resolve_channel_thread_id<'a>(
     resource: &'a ChannelResource,
@@ -115,27 +92,16 @@ pub fn resolve_channel_thread_id<'a>(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelError {
-    /// `ChannelSessionRejectedError`: the sender cannot be placed.
     Rejected(String),
-    /// `SlackSessionStartError`: a session could not start; the text goes to Slack.
     SessionStart(String),
 }
 
-/// Any store failure in the lookup path maps to the generic start error, as the JS
-/// `catch` does. The store error text is not surfaced (the JS logs it to stderr).
 impl From<StoreError> for ChannelError {
     fn from(_: StoreError) -> Self {
         Self::SessionStart(GENERIC.to_owned())
     }
 }
 
-/// Resolve the resourceId for a NEW channel or DM thread.
-///
-/// `accounts` or `projects` absent, or no source-control provider, means the
-/// deployment cannot produce a repo-backed thread: the chat-only `channel:` id is
-/// returned. So does a message with no sender id. Otherwise the sender must be
-/// linked, resolve to a factory, and that factory must have a repository on
-/// exactly one provider; a repo-backed session is then found or created.
 pub fn resolve_channel_resource_id(
     platform: &str,
     thread: &ChannelThread<'_>,
@@ -177,9 +143,6 @@ pub fn resolve_channel_resource_id(
     place_session(thread, &link, org_id, &factory, sources, new_session_id)
 }
 
-/// The linked sender's default factory when it still exists; else the org's only
-/// factory. Unlike `resolveFactoryForLink`, this never stamps the choice back onto
-/// the link: the resolver is a pure lookup.
 fn pick_factory(
     link: &SenderLink,
     org_id: &str,
@@ -205,8 +168,6 @@ fn pick_factory(
     })
 }
 
-/// The one source control that links this factory. Two links conflict; none
-/// reports whether any connection exists, to pick the message to the sender.
 fn linked_source<'a>(
     sources: &[&'a dyn SourceControl],
     org_id: &str,
@@ -236,7 +197,6 @@ fn linked_source<'a>(
     Ok(source)
 }
 
-/// The primary repository and base branch the new session is created against.
 fn primary_repository_for(
     source: &dyn SourceControl,
     org_id: &str,

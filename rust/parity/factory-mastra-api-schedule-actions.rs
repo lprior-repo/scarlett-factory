@@ -1,5 +1,3 @@
-//! Native schedule pause, resume, and run dispatch.
-
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;

@@ -110,11 +110,8 @@ struct AttentionItem {
     read: bool,
     archived: bool,
     target: Target,
-    /// Failed and proposed automation items: the decision that owns the attention.
     decision_id: Option<String>,
-    /// Agent-waiting items: the parked session that owns the attention.
     session_id: Option<String>,
-    /// Revision check: the failure occurrence or the park timestamp the server expects back.
     occurrence: u64,
     decision_type: Option<String>,
     can_retry: Option<bool>,
@@ -146,7 +143,6 @@ struct ReadAll {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Query {
     view: View,
-    /// Empty means every kind, matching the server default.
     kinds: Vec<Kind>,
     search: String,
 }
@@ -156,7 +152,6 @@ impl Query {
         self.kinds.is_empty() || self.kinds.contains(&kind)
     }
 
-    /// Flips one kind. Refuses to clear the last kind, and stores "all" as empty.
     fn toggled(&self, kind: Kind) -> Self {
         let kinds: Vec<Kind> = Kind::ALL
             .into_iter()

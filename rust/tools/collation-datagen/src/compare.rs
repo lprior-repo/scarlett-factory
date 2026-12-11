@@ -1,6 +1,3 @@
-//! `compare <blob> <corpus.tsv>`: replays Node 20 `localeCompare` expectations against a
-//! generated blob. Corpus rows are `left<TAB>right<TAB>sign<TAB>class`.
-
 use std::fs;
 use std::path::Path;
 
@@ -22,7 +19,6 @@ pub fn run(blob: &Path, corpus: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let collator = collator.as_borrowed();
     let text = fs::read_to_string(corpus).map_err(|e| format!("{}: {e}", corpus.display()))?;
-    // class -> (rows, mismatches)
     let mut tally: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut first_bad = Vec::new();
     for line in text.lines() {

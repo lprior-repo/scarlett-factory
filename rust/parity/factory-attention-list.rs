@@ -1,5 +1,3 @@
-//! Factory attention list for the native-only, quiescent runtime.
-
 use axum::Extension;
 use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::StatusCode;
@@ -25,8 +23,6 @@ const USER: &str = "local";
 const SCAN_SIZE: usize = 50;
 const SCAN_BUDGET: usize = 4;
 
-// At read time a receipt matches the exact occurrence; the provider's badge counts, by
-// contrast, subtract all receipts of its kind, including those for an older occurrence.
 const SUMMARY: &str = "WITH latest AS (\
     SELECT d.id::text AS id, CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END AS occurrence, \
         CASE WHEN $3 = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END AS at \
@@ -44,8 +40,6 @@ const SUMMARY: &str = "WITH latest AS (\
     LEFT JOIN factory_attention_receipts r ON r.org_id = $1 AND r.factory_project_id = $2 \
         AND r.kind = $4 AND r.user_id = $5 AND r.source_id = l.id AND r.occurrence = l.occurrence";
 
-// Ordering and comparison both use stored updated_at. A failed decision's continuation
-// instead carries its completed_at if present, as in the original bounded provider scan.
 const PAGE: &str = "SELECT d.id::text, d.evaluation_id, d.work_item_id, d.decision, \
     CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END AS occurrence, \
     d.failure_code, d.last_error, d.created_at, d.updated_at, d.completed_at, r.state AS receipt_state \
@@ -63,7 +57,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // attention.js:122-134 resolves the project first and returns 404 for invalid ids.
     let Ok(Path(project)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -72,7 +65,6 @@ pub(super) async fn handle(
         );
     };
     let Some(query) = query_bytes(&request) else {
-        // attention.js:131-134 maps invalid query values to a 400 validation response.
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"invalid_attention_view"}),
@@ -95,8 +87,6 @@ pub(super) async fn handle(
             json!({"error":error}),
             request.headers(),
         ),
-        // attention.js:137-152 initializes persisted storage before querying providers.
-        // If the native projection is unavailable, preserve the route's server-error outcome.
         Ok(Read::StorageUnavailable) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Internal Server Error"}),
@@ -208,8 +198,6 @@ impl Scope<'_> {
         if !is_uuid(self.project) {
             return Ok(Read::NotFound);
         }
-        // UUID casts in project_exists accept either hex case; retain the caller's path
-        // spelling for factory attention keys, as attention.js resolves the supplied id.
         let mut connection = self.pool.acquire().await?;
         if !project_exists(&mut connection, ORG, self.project).await? {
             return Ok(Read::NotFound);

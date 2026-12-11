@@ -1,14 +1,3 @@
-//! Native edge of `POST /api/agents/:agentId/threads/subscribe`: the auth gate, body validation,
-//! agent lookup, the empty-threadId 400, and the thread-ownership 403.
-//!
-//! Original: agents-BahA1CGQ.js:2312 (handler), utils-D3t571cY.js:156-208 (effective ids and
-//! `validateThreadOwnership`). Ownership runs only when the body sends `resourceId`, and only for
-//! agents with memory (registry `memoryResolution` is not `none`).
-//!
-//! The SSE stream body is NOT ported: it needs the agent run-stream machinery
-//! (`agent.subscribeToThread`, run-registry-CCh16a_c.js:111820). Requests that pass every native
-//! check are proxied to the original, which streams them.
-
 #![forbid(unsafe_code)]
 
 use axum::body::{Body, HttpBody, to_bytes};
@@ -51,8 +40,6 @@ pub(super) async fn handle(
     }
     let (parts, body) = request.into_parts();
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
-        // The body is consumed here, so the original cannot be replayed; this mirrors the
-        // generate edge's recorded oversize response.
         return native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
             json!({"error":"Request body too large"}),
@@ -61,7 +48,6 @@ pub(super) async fn handle(
     };
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,
-        // Only the end-of-input message matches the original's JSON parser output byte-for-byte.
         Err(error) if error.is_eof() && !bytes.is_empty() => {
             return invalid_request(&headers, "body", "Unexpected end of JSON input");
         }
@@ -102,8 +88,6 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    // Original `getEffectiveResourceId` uses JS `||`, and the ownership check runs only for a
-    // truthy id (utils-D3t571cY.js:156-157, 207-209): an empty string is the same as no resourceId.
     if let Some(resource_id) = object
         .get("resourceId")
         .and_then(Value::as_str)
@@ -127,12 +111,9 @@ pub(super) async fn handle(
             );
         }
     }
-    // SSE stream body: not ported (see module docs). The original streams the run subscription.
     proxy_with_body(original, parts, bytes).await
 }
 
-/// Mirrors zod's optional fields: a present field of the wrong type is a validation error the
-/// native edge does not reproduce, so the request goes to the original instead.
 fn optional_fields_well_typed(object: &Map<String, Value>) -> bool {
     object.get("resourceId").is_none_or(Value::is_string)
         && object.get("withRunStatus").is_none_or(Value::is_boolean)
@@ -141,8 +122,6 @@ fn optional_fields_well_typed(object: &Map<String, Value>) -> bool {
             .is_none_or(Value::is_boolean)
 }
 
-/// Registry `memoryResolution` is `none` for agents without memory (workflow-builder); other
-/// agents (code-agent) have a memory store, so the ownership check applies to them.
 fn has_memory(agent_id: &str) -> bool {
     super::factory_mastra_api_agents::registry()
         .get("memoryResolution")

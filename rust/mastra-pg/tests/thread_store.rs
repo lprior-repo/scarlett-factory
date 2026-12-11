@@ -1,7 +1,3 @@
-//! Thread get/patch adapter (`mastra_pg::thread_store`), ported from `@mastra/pg`
-//! (`dist/index.js:13781` and `:14114`). Each test runs against a scratch database on the
-//! disposable PostgreSQL lab, created and dropped like the observational-memory lifecycle test.
-
 use std::{
     error::Error,
     future::Future,
@@ -15,7 +11,6 @@ use mastra_pg::thread_store::{get_thread_by_id, patch_thread, patch_thread_at};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
-/// Builds a URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
 fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
     Ok(format!("postgres://factory@127.0.0.1:{port}/{database}"))
@@ -23,8 +18,6 @@ fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
 
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
-/// `mastra_threads` as `@mastra/pg` creates it: `resourceId` NOT NULL, `metadata` nullable jsonb,
-/// `createdAt`/`updatedAt` timestamp NOT NULL, `...Z` mirrors timestamptz with `now()` defaults.
 const SCHEMA: &str = r#"
 CREATE TABLE public.mastra_threads (
     id text NOT NULL PRIMARY KEY,
@@ -38,7 +31,6 @@ CREATE TABLE public.mastra_threads (
 );
 "#;
 
-/// Runs `body` against a fresh UTC database holding the thread schema, then drops it.
 async fn with_database<F, Fut>(body: F) -> Result<(), Box<dyn Error>>
 where
     F: FnOnce(PgPool) -> Fut,
@@ -84,7 +76,6 @@ where
     outcome
 }
 
-/// Seeds a thread whose `createdAt` is fixed at 2026-01-01T00:00:00Z.
 async fn seed(
     pool: &PgPool,
     id: &str,

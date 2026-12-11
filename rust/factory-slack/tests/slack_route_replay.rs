@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_route.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `resolveLinkedSender`, `resolveFactoryForLink`).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use std::cell::RefCell;
 
@@ -54,7 +51,6 @@ impl ReplyThread for Thread {
         Ok(())
     }
 
-    /// The caller always posts ephemerals with `fallbackToDM: true`.
     fn post_ephemeral_card(
         &self,
         author_user_id: &str,

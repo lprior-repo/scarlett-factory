@@ -1,13 +1,3 @@
-//! The cache's own microtask queue and the in-flight load built on it.
-//!
-//! The original's loads are promise chains that Node's microtask queue runs in the order their
-//! promises settle, whoever awaits them. Here every load, preload worker and `forProject` warm-up
-//! is a task of [`Sched`]: a first-in first-out queue of woken tasks, drained whenever a caller
-//! polls a [`Handle`]. A task woken by a port (or by [`YieldNow`], one turn of the queue) goes to
-//! the back of the queue, so overlapping loads resume in the order the original's promises
-//! resume, and a step of the original that costs a promise reaction costs one [`YieldNow`] here.
-//! The cache holds no runtime: a task makes progress only while a caller keeps polling a handle.
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -19,19 +9,14 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use super::types::{BoardDescription, Fut};
 
-/// The outcome every waiter of a load receives.
 pub type LoadResult = Result<Rc<BoardDescription>, String>;
 
-/// A task and the generation of its slot, so a wake of a finished task never reaches the next
-/// task that reuses the slot.
 type Entry = (usize, u64);
 
 #[derive(Default)]
 struct Core {
     queue: Mutex<VecDeque<Entry>>,
-    /// Wakers of the callers polling a handle, woken when a task is woken outside a drain.
     outer: Mutex<Vec<Waker>>,
-    /// Non-zero while a task is being polled: nothing drains or wakes a caller then.
     busy: AtomicUsize,
 }
 
@@ -72,11 +57,8 @@ struct Slot {
     live: bool,
 }
 
-/// The queue of woken tasks.
 pub struct Sched {
     core: Arc<Core>,
-    /// Callers outside the queue whose awaited task finished, in the order it finished: they
-    /// resume in that order, as the original's reactions do.
     callers: RefCell<VecDeque<(u64, Waker)>>,
     tickets: Cell<u64>,
     me: Weak<Sched>,
@@ -96,7 +78,6 @@ impl Sched {
         })
     }
 
-    /// Starts a task and runs it until it first blocks, as calling an async function does.
     pub fn spawn<T: Clone + 'static>(
         self: &Rc<Self>,
         task: impl Future<Output = T> + 'static,
@@ -130,7 +111,6 @@ impl Sched {
         }
     }
 
-    /// A caller outside the queue whose task just finished takes the next place in line.
     fn line_up(&self, slot: &Cell<Option<u64>>, waker: Waker) {
         let ticket = self.tickets.get();
         self.tickets.set(ticket + 1);
@@ -139,7 +119,6 @@ impl Sched {
         waker.wake();
     }
 
-    /// Whether `ticket` is the caller due next; if so it leaves the line and the next one is woken.
     fn take_turn(&self, ticket: u64) -> bool {
         let mut callers = self.callers.borrow_mut();
         if callers.front().map(|(first, _)| *first) != Some(ticket) {
@@ -152,7 +131,6 @@ impl Sched {
         true
     }
 
-    /// A caller gave up waiting: its place in line goes to the one behind it.
     fn forfeit(&self, ticket: u64) {
         let mut callers = self.callers.borrow_mut();
         let was_first = callers.front().map(|(first, _)| *first) == Some(ticket);
@@ -214,7 +192,6 @@ impl Sched {
         }
     }
 
-    /// Runs woken tasks, oldest wake first, until none is left; does nothing inside a task.
     fn drain(&self, caller: &Waker) {
         if self.core.busy.load(Ordering::Acquire) != 0 {
             return;
@@ -246,14 +223,11 @@ struct Done<T> {
     waiters: RefCell<Vec<Waiter>>,
 }
 
-/// Someone awaiting a task: another task (resumed through the queue) or a caller outside it, which
-/// is handed a place in line when the task finishes.
 struct Waiter {
     waker: Waker,
     ticket: Option<Rc<Cell<Option<u64>>>>,
 }
 
-/// A running task's result: the original's promise.
 pub struct Handle<T> {
     done: Rc<Done<T>>,
     sched: Rc<Sched>,
@@ -269,8 +243,6 @@ impl<T> Clone for Handle<T> {
 }
 
 impl<T: Clone> Handle<T> {
-    /// A future of the result; every waiter resumes a turn after the task finishes, in the order
-    /// the tasks they wait on finished.
     pub fn wait(&self) -> HandleWait<T> {
         HandleWait {
             handle: self.clone(),
@@ -280,10 +252,8 @@ impl<T: Clone> Handle<T> {
     }
 }
 
-/// Awaits a [`Handle`].
 pub struct HandleWait<T> {
     handle: Handle<T>,
-    /// Set once a caller outside the queue has started waiting: its place in line.
     line: Option<Rc<Cell<Option<u64>>>>,
     registered: bool,
 }
@@ -326,15 +296,12 @@ impl<T: Clone> Future for HandleWait<T> {
     }
 }
 
-/// One load of a project's boards, shared by everyone who asks while it runs.
 #[derive(Clone)]
 pub struct Flight {
     pub id: u64,
     pub handle: Handle<LoadResult>,
 }
 
-/// Gives up the turn once: the `await` of an already settled value in the original, which still
-/// lets everything queued run first. It wakes itself, so the task resumes behind the queue.
 #[derive(Default)]
 pub struct YieldNow {
     yielded: bool,

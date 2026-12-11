@@ -1,6 +1,3 @@
-//! Replays `fixtures/model_packs.json`, captured from the original
-//! `model-packs.js` / factory-contract pack logic, against `model_packs`.
-
 use std::error::Error;
 
 use factory_turn::model_packs::{
@@ -31,7 +28,6 @@ fn model(model_id: &str, thinking_level: Option<&str>) -> PackModel {
     }
 }
 
-/// Mirrors the capture script's named input sets.
 fn named_set(name: &str) -> Result<ModelPackSet, String> {
     let set = match name {
         "base" => ModelPackSet {

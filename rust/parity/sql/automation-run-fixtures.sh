@@ -1,4 +1,3 @@
-# Verbatim SQL from automation-run-fixtures.sql. Usage: . sql/automation-run-fixtures.sh; automation_run_fixtures_sql | psql ...
 automation_run_fixtures_sql() {
   cat <<'SQL'
 -- Deterministic project, cards, and claim guard for automation-run HTTP parity.

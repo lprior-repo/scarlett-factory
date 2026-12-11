@@ -198,8 +198,6 @@ impl Fixtures {
         self.entries.iter().find(|entry| entry.matches(request))
     }
 
-    /// The first entry matching `request` that still has uses left, taking
-    /// one use from `used` (a per-entry consumed count).
     pub fn find_taking(&self, request: &Value, used: &mut [usize]) -> Option<usize> {
         let index = self.entries.iter().enumerate().position(|(index, entry)| {
             entry.matches(request) && entry.times.is_none_or(|times| used[index] < times)

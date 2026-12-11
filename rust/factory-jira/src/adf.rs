@@ -1,15 +1,9 @@
-//! Port of `integrations/jira/adf.js`: Atlassian Document Format to plain text,
-//! and plain text to a minimal ADF document for comment creation.
-
 use serde_json::{Map, Value, json};
 
-/// Flatten an ADF document (or fragment) to plain text.
 pub fn adf_to_text(node: &Value) -> String {
     collapse_blank_runs(&render(node)).trim().to_owned()
 }
 
-/// Wrap plain text in a minimal ADF document. Each line becomes a paragraph;
-/// blank lines produce empty paragraphs so spacing round-trips.
 pub fn text_to_adf(text: &str) -> Value {
     let content: Vec<Value> = text
         .split('\n')
@@ -25,7 +19,6 @@ pub fn text_to_adf(text: &str) -> Value {
     json!({ "type": "doc", "version": 1, "content": content })
 }
 
-/// Replace every run of three or more newlines with exactly two.
 fn collapse_blank_runs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut run = 0usize;
@@ -50,7 +43,6 @@ fn children(node: &Map<String, Value>) -> &[Value] {
     }
 }
 
-/// Mirrors JS `String(value ?? "")` for the scalar attribute values ADF uses.
 fn attr_string(attrs: Option<&Map<String, Value>>, keys: &[&str]) -> String {
     let Some(attrs) = attrs else {
         return String::new();

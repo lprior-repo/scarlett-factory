@@ -1,4 +1,3 @@
-# Verbatim SQL from session-mutation-fixtures.sql. Usage: . sql/session-mutation-fixtures.sh; session_mutation_fixtures_sql | psql ...
 session_mutation_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic ownership-lock rows used by the session-mutation oracle replay.

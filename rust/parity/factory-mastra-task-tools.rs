@@ -1,10 +1,3 @@
-//! Contract sources: `@mastra/core/dist/state-processor-B9kxpM53.js:145` (message),
-//! `:150-185` (zod input schemas), `:335-351` (no-memory results), `:410-590` (tool bodies).
-//! Over HTTP, `tools-B7fo5-OU.js:183-227` resolves the tool through the code agent's tool list and
-//! calls `execute` without an agent in the context, so `isMemoryBacked` is false and every valid
-//! task call answers with its no-memory result. Invalid input gets the original's validation error
-//! from `factory-mastra-tool-input.rs`, which runs before `execute` exactly as `tools-*.js` does.
-
 use super::factory_mastra_tool_input::{Field, Js, Refine, Schema, Ty, validation_error};
 use serde_json::{Value, json};
 
@@ -12,7 +5,6 @@ const NO_MEMORY_MESSAGE: &str = "Task tools require agent memory (a memory-backe
 
 const STATUS_OPTIONS: &[&str] = &["pending", "in_progress", "completed"];
 
-/// `taskItemInputSchema`: `id` is optional, the other three fields are required.
 const TASK_ITEM_INPUT: &[Field] = &[
     Field {
         name: "id",
@@ -83,20 +75,17 @@ const TASK_COMPLETE: Schema = Schema {
     refine: None,
 };
 
-/// `z.object({})`: zod strips unknown keys, so any object is valid.
 const TASK_CHECK: Schema = Schema {
     fields: &[],
     refine: None,
 };
 
-/// `input.content !== void 0 || input.status !== void 0 || input.activeForm !== void 0`.
 fn update_has_a_field(input: &Js) -> bool {
     ["content", "status", "activeForm"]
         .iter()
         .any(|key| input.field(key).is_some())
 }
 
-/// The four task tools the code agent exposes.
 #[derive(Clone, Copy)]
 pub(super) enum TaskTool {
     Write,
@@ -134,8 +123,6 @@ impl TaskTool {
         }
     }
 
-    /// The tool's response for `data`: the original's validation error when `data` fails the
-    /// input schema, otherwise its no-memory result.
     pub(super) fn answer(self, data: &Value) -> Value {
         validation_error(self.id(), self.schema(), data).unwrap_or_else(|| self.no_memory())
     }

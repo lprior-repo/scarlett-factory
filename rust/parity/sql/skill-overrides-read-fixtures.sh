@@ -1,4 +1,3 @@
-# Verbatim SQL from skill-overrides-read-fixtures.sql. Usage: . sql/skill-overrides-read-fixtures.sh; skill_overrides_read_fixtures_sql | psql ...
 skill_overrides_read_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for the project-scoped GET /web/factory/skills overlay.

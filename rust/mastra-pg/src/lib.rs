@@ -1,5 +1,3 @@
-//! PostgreSQL persistence for Scarlett's Mastra workflow runs.
-
 pub mod controller_turn_messages;
 pub mod factory_board_workflow;
 pub mod factory_dispatch_cycle;
@@ -53,7 +51,6 @@ pub mod workflow_step_reads;
 pub mod workflow_summary_list;
 pub mod workflow_write_fence;
 
-/// PostgreSQL representation of a stored workflow run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowStorageVersion {
     V1,

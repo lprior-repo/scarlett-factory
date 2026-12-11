@@ -1,10 +1,3 @@
-//! Custom-provider catalog read parity for `routes/config.js` and
-//! `storage/domains/custom-providers/base.js`.
-//!
-//! Only for already-initialized storage. The settings route loads user rows
-//! before organization rows. Each list is independently ordered by its
-//! PostgreSQL name; no decrypted key or secret header leaves the reader.
-
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -30,7 +23,6 @@ enum Scope {
     Org,
 }
 
-/// Credential visibility requested by the original config route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadScope<'a> {
     #[cfg(test)]
@@ -62,7 +54,6 @@ struct StoredProvider {
     auth_scheme: Option<String>,
 }
 
-/// Public custom-provider settings DTO; secret fields are represented only by presence.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProviderInfo {
@@ -119,8 +110,6 @@ pub(super) async fn list_settings(
     list_initialized(pool, ReadScope::Both { org_id, user_id }, hosted, key).await
 }
 
-/// Reads exactly the owners visible at the selected scope. `Both` reads the
-/// user's rows first, then the organization rows; each query orders in PostgreSQL.
 async fn list_initialized(
     pool: &PgPool,
     scope: ReadScope<'_>,
@@ -252,9 +241,6 @@ fn read_last_check(value: Option<Value>) -> Option<Value> {
         None => serde_json::json!({"at": at, "ok": ok}),
     })
 }
-/// Mirrors `customEndpointUrlProblem`: local mode does not parse URLs at all.
-/// Hosted mode uses WHATWG-compatible URL parsing, HTTPS-only policy and
-/// precisely the address blocks in `routes/custom-endpoint-url.js`.
 pub(super) fn url_problem(url: &str, hosted: bool) -> Option<&'static str> {
     if !hosted {
         return None;

@@ -1,7 +1,3 @@
-//! Pure planning for the live provider-registry refresh, mirroring `syncGateways`,
-//! `startAutoRefresh`, and `syncGlobalCacheToLocal` in `@mastra/core`'s `provider-registry`.
-//! The shell performs HTTP, filesystem, and timer effects; this module decides what they are.
-
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -10,9 +6,7 @@ use crate::gateway_catalog::{CatalogError, decode_v2_catalog_response};
 use crate::provider_merge::MergedRegistry;
 use crate::provider_registry::{capability_files, generate_types_content, registry_json};
 
-/// `36e5`: the hourly scheduler interval.
 pub const REFRESH_INTERVAL_MS: i64 = 3_600_000;
-/// Attempts per gateway before that gateway counts as failed.
 pub const MAX_FETCH_ATTEMPTS: u32 = 3;
 
 const NETLIFY_DOC_URL: &str = "https://docs.netlify.com/build/ai-gateway/overview/";
@@ -20,27 +14,20 @@ const MASTRA_DOC_URL: &str = "https://mastra.ai/docs/gateway";
 const MODELS_DEV_CATALOG_URL: &str = "https://models.dev/api.json";
 const NETLIFY_PROVIDERS_URL: &str = "https://api.netlify.com/api/v1/ai-gateway/providers";
 
-/// `process.env.X === "true" || "1"` style flags, which the original reads as truthy strings.
 fn is_true_flag(value: Option<&str>) -> bool {
     matches!(value, Some("true" | "1"))
 }
 
-/// `MASTRA_DEV` decides whether the registry is dynamic (refreshable at runtime).
 #[must_use]
 pub fn is_dynamic(mastra_dev: Option<&str>) -> bool {
     is_true_flag(mastra_dev)
 }
 
-/// `MASTRA_OFFLINE` disables every network refresh.
 #[must_use]
 pub fn is_offline(mastra_offline: Option<&str>) -> bool {
     is_true_flag(mastra_offline)
 }
 
-/// Whether `startAutoRefresh` is called at load and actually runs. The original starts it when
-/// `MASTRA_AUTO_REFRESH_PROVIDERS` is `"true"` or, unless it is exactly `"false"`, when
-/// `MASTRA_DEV` is set; `startAutoRefresh` then returns unless dynamic loading (also `MASTRA_DEV`)
-/// is on. Offline always wins.
 #[must_use]
 pub fn should_autostart(
     mastra_dev: Option<&str>,
@@ -50,14 +37,11 @@ pub fn should_autostart(
     !is_offline(mastra_offline) && is_dynamic(mastra_dev) && auto_refresh != Some("false")
 }
 
-/// The `mastra` gateway is enabled only when `MASTRA_GATEWAY_API_KEY` is a non-empty string.
 #[must_use]
 pub fn mastra_gateway_enabled(api_key: Option<&str>) -> bool {
     api_key.is_some_and(|key| !key.is_empty())
 }
 
-/// Delay after failed attempt `failed_attempt` (1-based), or `None` when no attempts remain.
-/// The original sleeps `min(1000 * 2^(attempt-1), 5000)` ms between attempts.
 #[must_use]
 pub fn retry_delay(failed_attempt: u32) -> Option<Duration> {
     if failed_attempt >= MAX_FETCH_ATTEMPTS {
@@ -68,31 +52,23 @@ pub fn retry_delay(failed_attempt: u32) -> Option<Duration> {
     Some(Duration::from_millis(ms))
 }
 
-/// The gateway's source URLs, for the shell to fetch.
 #[must_use]
 pub fn models_dev_url() -> &'static str {
     MODELS_DEV_CATALOG_URL
 }
 
-/// Netlify's provider listing URL.
 #[must_use]
 pub fn netlify_providers_url() -> &'static str {
     NETLIFY_PROVIDERS_URL
 }
 
-/// A stored refresh timestamp as `getLastRefreshTimeFromDisk` sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StampRead {
-    /// No stamp file.
     Missing,
-    /// A parsed `parseInt` value, in epoch milliseconds.
     At(i64),
-    /// `parseInt` gave NaN or a value outside JavaScript's `Date` range. The original's
-    /// `new Date(...)` is then truthy but `now - date` is NaN, so it is never stale.
     Unparseable,
 }
 
-/// Parse the stamp file's contents like `new Date(parseInt(text.trim(), 10))`.
 #[must_use]
 pub fn parse_stamp(text: &str) -> StampRead {
     const DATE_LIMIT: i64 = 8_640_000_000_000_000;
@@ -120,8 +96,6 @@ pub fn parse_stamp(text: &str) -> StampRead {
     }
 }
 
-/// Whether `startAutoRefresh` runs its initial sync, given the stamp and cache health:
-/// `!cacheFailed && (!last || now - last > interval)`.
 #[must_use]
 pub fn initial_sync_due(stamp: StampRead, cache_failed: bool, now_ms: i64) -> bool {
     if cache_failed {
@@ -134,7 +108,6 @@ pub fn initial_sync_due(stamp: StampRead, cache_failed: bool, now_ms: i64) -> bo
     }
 }
 
-/// The text written to `gateway-refresh-time`: `date.getTime().toString()`.
 #[must_use]
 pub fn stamp_text(now_ms: i64) -> String {
     now_ms.to_string()
@@ -142,7 +115,6 @@ pub fn stamp_text(now_ms: i64) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshError {
-    /// A gateway response did not have the shape the original reads (throws in JavaScript).
     InvalidGatewayResponse {
         gateway: &'static str,
     },
@@ -178,16 +150,10 @@ impl From<crate::provider_merge::MergeError> for RefreshError {
     }
 }
 
-/// The models.dev source URL and gateway id, so the shell can pair fetch and parse.
 pub const MODELS_DEV_GATEWAY: &str = "models.dev";
 pub const NETLIFY_GATEWAY: &str = "netlify";
 pub const MASTRA_GATEWAY: &str = "mastra";
 
-/// Build the `netlify` gateway's providers map from Netlify's listing:
-/// one `"<provider>/<model>"` entry per model, under a single `netlify` config.
-///
-/// # Errors
-/// Returns [`RefreshError::InvalidGatewayResponse`] when `providers` or a model list is missing.
 pub fn netlify_providers(data: &Value) -> Result<Map<String, Value>, RefreshError> {
     let invalid = || RefreshError::InvalidGatewayResponse {
         gateway: NETLIFY_GATEWAY,
@@ -220,8 +186,6 @@ pub fn netlify_providers(data: &Value) -> Result<Map<String, Value>, RefreshErro
     Ok(out)
 }
 
-/// Build the `mastra` gateway's providers map. `model_release_dates` is present only for v1,
-/// where the models come from the openrouter entry of the registry.
 #[must_use]
 pub fn mastra_providers(
     models: Vec<String>,
@@ -245,8 +209,6 @@ pub fn mastra_providers(
     out
 }
 
-/// The v1 model list and release dates, read from the registry's `openrouter` entry
-/// (`PROVIDER_REGISTRY["openrouter"].models ?? []`).
 #[must_use]
 pub fn v1_models_from_registry(
     providers: &Map<String, Value>,
@@ -270,31 +232,18 @@ pub fn v1_models_from_registry(
     (models, dates)
 }
 
-/// The v2 model list from a successful `/v1/models` response.
-///
-/// # Errors
-/// Propagates the catalog decoding error for non-2xx or malformed bodies.
 pub fn mastra_v2_models(status: u16, body: &str) -> Result<Vec<String>, RefreshError> {
     Ok(decode_v2_catalog_response(status, body)?)
 }
 
-/// Every artifact one successful refresh writes, as file contents.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RegistryArtifacts {
-    /// `provider-registry.json` for the cache, including the `models` key.
     pub cache_json: String,
-    /// `provider-registry.json` for the package `dist`, without the `models` key.
     pub dist_json: String,
-    /// `provider-types.generated.d.ts`, identical in the cache and in `dist`.
     pub types: String,
-    /// `(file name, contents)` capability files, identical in the cache and in `dist`.
     pub capabilities: Vec<(String, String)>,
 }
 
-/// Build every artifact from a merged registry.
-///
-/// # Errors
-/// Returns [`RefreshError::Json`] if serialization fails.
 pub fn registry_artifacts(merged: &MergedRegistry) -> Result<RegistryArtifacts, RefreshError> {
     let to_json = |error: serde_json::Error| RefreshError::Json(error.to_string());
     let cache_json = registry_json(&merged.providers, Some(&merged.models)).map_err(to_json)?;
@@ -331,7 +280,6 @@ pub fn registry_artifacts(merged: &MergedRegistry) -> Result<RegistryArtifacts, 
     })
 }
 
-/// The inputs to the load-time cache-to-dist sync. `None` means the file does not exist.
 #[derive(Debug, Clone, Copy)]
 pub struct CacheSyncInputs<'a> {
     pub cache_json: Option<&'a str>,
@@ -340,22 +288,15 @@ pub struct CacheSyncInputs<'a> {
     pub dist_types: Option<&'a str>,
 }
 
-/// What the load-time sync does to disk. Nothing is planned when neither cache file exists.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CacheSyncPlan {
-    /// Create the `dist` and `dist/llm/model` directories.
     pub ensure_dirs: bool,
-    /// Atomically write this content to `dist/provider-registry.json`.
     pub write_dist_json: Option<String>,
-    /// Delete the cache `provider-registry.json`, which is not valid JSON.
     pub remove_cache_json: bool,
-    /// Atomically write this content to `dist/llm/model/provider-types.generated.d.ts`.
     pub write_dist_types: Option<String>,
-    /// Delete the cache `.d.ts`, which has numeric `readonly` entries.
     pub remove_cache_types: bool,
 }
 
-/// `/readonly\s+\d/` without a regex: a `readonly` keyword, whitespace, then an ASCII digit.
 fn has_readonly_numeric(text: &str) -> bool {
     text.match_indices("readonly").any(|(index, keyword)| {
         let after = &text[index + keyword.len()..];
@@ -364,9 +305,6 @@ fn has_readonly_numeric(text: &str) -> bool {
     })
 }
 
-/// `syncGlobalCacheToLocal`: copy valid cache files into `dist` when they differ, drop a cache
-/// JSON that does not parse (which also skips the `.d.ts` step), and drop a `.d.ts` with
-/// numeric `readonly` entries.
 #[must_use]
 pub fn plan_cache_sync(inputs: CacheSyncInputs<'_>) -> CacheSyncPlan {
     let mut plan = CacheSyncPlan::default();

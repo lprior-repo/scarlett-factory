@@ -1,5 +1,3 @@
-//! Materialization of JSON workflow state from the pinned Core journal contract.
-
 use std::borrow::Cow;
 
 use serde::Deserialize;
@@ -7,7 +5,6 @@ use serde_json::Value;
 
 use crate::workflow_state::{OwnedPatchOp, PatchApplyError, apply_owned_ops};
 
-/// A state version in a run's journal.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateVersion {
@@ -16,7 +13,6 @@ pub struct StateVersion {
     pub draft: bool,
 }
 
-/// A nested run's reference to another run's state version.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateRef {
@@ -27,7 +23,6 @@ pub struct StateRef {
     pub run_id: String,
 }
 
-/// The JSON-relevant workflow journal entries.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(
     tag = "kind",
@@ -66,7 +61,6 @@ pub enum WorkflowRunEntry {
     },
 }
 
-/// A snapshot draft or a delta based on another version of the same run.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum StateDraft {
@@ -92,7 +86,6 @@ impl WorkflowRunEntry {
     }
 }
 
-/// A draft chain cannot be resolved or a patch falls outside the portable JSON contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkflowJournalError {
     MissingDraft(u64),
@@ -184,11 +177,6 @@ fn chain<'a>(
     })
 }
 
-/// Return the referenced run-state version that this state chain builds on, if any.
-/// Entries must be in strictly increasing sequence order.
-///
-/// # Errors
-/// Returns an error when a referenced draft is absent or cyclic.
 pub fn state_base_of<'a>(
     entries: &'a [WorkflowRunEntry],
     at: Option<&StateVersion>,
@@ -199,11 +187,6 @@ pub fn state_base_of<'a>(
     }
 }
 
-/// Rebuild the latest state or a historical/draft version without mutating the journal or supplied base.
-/// Entries must be in strictly increasing sequence order.
-///
-/// # Errors
-/// Returns an error when a referenced draft is absent or cyclic, or a patch is not JSON-portable.
 pub fn materialize_state(
     entries: &[WorkflowRunEntry],
     at: Option<&StateVersion>,

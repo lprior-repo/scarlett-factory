@@ -1,5 +1,3 @@
-//! Replays the JS-captured fixtures for ADF text conversion and intake JQL.
-
 use factory_jira::adf::{adf_to_text, text_to_adf};
 use factory_jira::jql::{JqlScope, build_intake_jql};
 use serde_json::Value;

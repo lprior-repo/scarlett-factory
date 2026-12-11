@@ -1,6 +1,3 @@
-//! Replays the JS-captured Jira client fixtures (`api.json`): every request the
-//! original `JiraApiClient` put on the wire, and every outcome it produced.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -65,7 +62,6 @@ fn scripted(trace: &[Value]) -> Replay {
     }
 }
 
-/// The call sequence the JS harness drove for each captured case.
 fn drive(
     name: &str,
     config: JiraConfig,

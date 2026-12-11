@@ -1,10 +1,3 @@
-//! Port of the setup hooks of `sandbox/session-sandbox.js`: the marker probes that decide
-//! whether a session's setup command runs, and the commands that record it done.
-//!
-//! The JS hooks run the setup inside the sandbox lifecycle. Here the hooks compute the
-//! gates and the shell commands; the host runs the setup and calls [`best_effort_mark`]
-//! afterwards. Every shell command below is byte-identical to the JS string.
-
 use mastra_contracts::workspace::{repo_setup_marker_path, setup_marker_content};
 use mastra_workspace::environment::js_trim;
 use mastra_workspace::workdir::repository_directory_name;
@@ -14,33 +7,27 @@ use crate::session_sandbox::{SandboxError, SandboxHandle, SessionSandboxes, dirn
 const SETUP_MARKER_PATH: &str = ".mastra-sandbox/setup";
 const WORKSPACE_SETUP_MARKER_PATH: &str = ".mastra-sandbox/workspace-setup";
 const SETUP_FAILED_MARKER_PATH: &str = ".mastra-sandbox/setup-failed";
-/// The probe's exit code for a setup command the environment build ran and saw fail.
 const SETUP_FAILED_IN_BUILD_EXIT_CODE: i32 = 3;
 
-/// The gate of a single-repository session: whether its setup command may be skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupGate {
     pub workdir: String,
     pub setup_done: bool,
-    /// Shell command that records the setup done, or `None` without a setup command.
     pub mark_command: Option<String>,
 }
 
-/// One repository of a multi-repository environment, in position order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvironmentRepo {
     pub slug: String,
     pub setup_command: Option<String>,
 }
 
-/// The environment a multi-repository session is built from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvironmentSpec {
     pub workspace_setup_command: Option<String>,
     pub repos: Vec<EnvironmentRepo>,
 }
 
-/// Outcome of probing one repository's setup marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoSetup {
     Done,
@@ -48,7 +35,6 @@ pub enum RepoSetup {
     Missing,
 }
 
-/// The gate of one repository of a multi-repository session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoGate {
     pub slug: String,
@@ -58,14 +44,12 @@ pub struct RepoGate {
     pub mark_command: Option<String>,
 }
 
-/// The gate of a multi-repository session's workspace setup command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceGate {
     pub setup_done: bool,
     pub mark_command: Option<String>,
 }
 
-/// The gates of a multi-repository session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvironmentGates {
     pub root: String,
@@ -73,14 +57,12 @@ pub struct EnvironmentGates {
     pub workspace: WorkspaceGate,
 }
 
-/// Run a mark command. The JS writes are best-effort: a failure never fails the start.
 pub fn best_effort_mark<H: SandboxHandle>(handle: &H, mark_command: Option<&str>) {
     if let Some(command) = mark_command {
         let _ = handle.execute(command);
     }
 }
 
-/// POSIX single-quote a value, escaping embedded single quotes.
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -101,8 +83,6 @@ fn write_marker_command(workdir: &str, content: &str) -> String {
     format!("mkdir -p \"$(dirname \"{marker}\")\" && printf '%s' '{content}' > \"{marker}\"")
 }
 
-/// Probe a single-repository session's setup gate: the checkout must hold `.git` and the
-/// marker must name `setup_command`. Without a setup command the gate is open.
 pub fn session_setup_gate<H: SandboxHandle>(
     sandboxes: &mut SessionSandboxes,
     session_id: &str,
@@ -135,7 +115,6 @@ fn nonblank(command: Option<&str>) -> Option<&str> {
     command.filter(|command| !js_trim(command).is_empty())
 }
 
-/// The marker file for one repository, under the workspace root.
 fn repo_marker_path(root: &str, repo_dir: &str) -> String {
     format!("{root}/{}", repo_setup_marker_path(repo_dir))
 }
@@ -164,7 +143,6 @@ fn write_repo_marker_command(root: &str, repo_dir: &str, content: &str) -> Strin
     )
 }
 
-/// Probe one repository's marker; exit code 3 means its setup failed inside the build.
 fn probe_repo_setup<H: SandboxHandle>(
     handle: &H,
     root: &str,
@@ -181,8 +159,6 @@ fn probe_repo_setup<H: SandboxHandle>(
     })
 }
 
-/// Probe a multi-repository session's gates. `primary_repo` is the session's own
-/// repository; its workdir is the workspace root's child, and the root is derived from it.
 pub fn environment_setup_gates<H: SandboxHandle>(
     sandboxes: &mut SessionSandboxes,
     session_id: &str,
