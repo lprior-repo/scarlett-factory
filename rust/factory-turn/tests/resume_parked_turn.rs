@@ -9,7 +9,7 @@ use factory_turn::turn_loop::{
     Authorization, Resume, ToolAuthorizer, Unrestricted, drive_turn, resume_turn,
 };
 use factory_turn::turn_registry::{Registry, TurnTools};
-use factory_turn::turn_tools::{Tool, ToolHandler};
+use factory_turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -78,9 +78,9 @@ impl<F: Fn(&str) -> Authorization> ToolAuthorizer for Decide<F> {
 struct Counting(Arc<AtomicUsize>);
 
 impl ToolHandler for Counting {
-    fn call(&self, input: &Value) -> Result<Value, FactoryError> {
+    fn call(&self, input: Value) -> ToolFuture {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(json!({"echoed": input["text"]}))
+        Box::pin(ready(Ok(json!({"echoed": input["text"]}))))
     }
 }
 
