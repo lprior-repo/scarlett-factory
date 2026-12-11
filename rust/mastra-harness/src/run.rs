@@ -182,6 +182,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status: 200,
                         body: completed,
+                        raw: body,
                     });
                 }
                 ProviderResponse::Transport { message } => {
@@ -204,6 +205,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         Ok(value) => value,
                         Err(_) => Value::String(body.clone()),
                     };
+                    let raw = body.clone();
                     *self.failure.borrow_mut() = Some(HttpFailure {
                         url,
                         status,
@@ -214,6 +216,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status,
                         body: parsed,
+                        raw,
                     });
                 }
             }

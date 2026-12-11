@@ -34,13 +34,15 @@ run_inner() {
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
+        ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle \
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle PORT=4127 \
+        OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
+        ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
@@ -130,11 +132,17 @@ else
   ln -s "$APP_SOURCE/node_modules" "$LAB/app/node_modules"
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  oracle_status=0
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
-    /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner
+    /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
+  if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then
+    mkdir -p -- "$ORACLE_ARTIFACT_DIR"
+    cp -- "$LAB"/*.jsonl "$ORACLE_ARTIFACT_DIR"/
+  fi
+  exit "$oracle_status"
 fi

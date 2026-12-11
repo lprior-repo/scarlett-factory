@@ -2,6 +2,7 @@
 name = "dev"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.97.1"
 publish = false
 description = "Loopback-only Factory HTTP candidate for isolated Scarlett parity"
 
@@ -39,6 +40,7 @@ mastra-contracts = { path = "../mastra-contracts" }
 mastra-agent = { path = "../mastra-agent" }
 mastra-harness = { path = "../mastra-harness" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }
+rig-core = { version = "=0.47.1", default-features = false }
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }
 ryu-js = "=1.0.4"
@@ -58,5 +60,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
+factory-run-start = { path = "../factory-run-start" }
 
 [workspace]

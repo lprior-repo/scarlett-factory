@@ -252,6 +252,14 @@ run_case() {
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;
+    replay-provider-keys.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-agent-skills-method.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
     replay-custom-provider-settings.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"

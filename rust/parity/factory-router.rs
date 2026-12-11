@@ -1045,7 +1045,11 @@ pub fn router(
         )
         .route(
             "/web/config/providers",
-            any(factory_model_catalog::provider_inventory),
+            any(factory_provider_listing::providers),
+        )
+        .route(
+            "/web/config/providers/{provider}/key",
+            any(factory_provider_key::handle),
         )
         .route(
             "/web/config/providers/mastra/connect",

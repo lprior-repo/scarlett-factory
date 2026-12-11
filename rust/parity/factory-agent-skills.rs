@@ -8,7 +8,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::original::{self, Original};
+use crate::original::Original;
 
 use super::{ProjectReads, factory_webhooks::proxy_or_unavailable, native_json};
 
@@ -48,11 +48,8 @@ async fn handle(
     request: Request,
 ) -> Response {
     if request.method() != Method::POST {
-        return original::proxy(AxumState(original), request).await;
+        return super::factory_route_registry::fallback(AxumState(original), request).await;
     }
-    let Ok(Path(controller_id)) = path else {
-        return original::proxy(AxumState(original), request).await;
-    };
     let (parts, body) = request.into_parts();
     let denied = |status, code: &str, message: &str| {
         native_json(
@@ -60,6 +57,13 @@ async fn handle(
             json!({"error": code, "message": message}),
             &parts.headers,
         )
+    };
+    let Ok(Path(controller_id)) = path else {
+        return denied(
+            StatusCode::NOT_FOUND,
+            "controller_not_found",
+            "Agent controller not found.",
+        );
     };
     if !local_request(&parts.headers) {
         return denied(
