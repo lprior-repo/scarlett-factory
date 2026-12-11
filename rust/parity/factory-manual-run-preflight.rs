@@ -20,7 +20,7 @@ use super::factory_manual_run_start::{
 };
 use super::factory_projects::is_uuid;
 use super::factory_run_review_scope::is_pull_request_review;
-use super::factory_session_repository::{RunRejection, RunTarget, run_target};
+use super::factory_session_repository::{CardSeed, RunRejection, RunTarget, run_target};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, native_json};
@@ -296,9 +296,11 @@ async fn check_run(
         project,
         &provider,
         &link,
-        start.card,
-        metadata,
-        false,
+        CardSeed {
+            id: start.card,
+            metadata,
+            copy_attempted: false,
+        },
     )
     .await?
     {
