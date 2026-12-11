@@ -508,6 +508,38 @@ fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
     ))
 }
 
+pub async fn drive_turn_seeded<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    prompt: &str,
+    tools: &TurnTools,
+    transcript: W::Transcript,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+{
+    let run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
+    let text = String::new();
+    let finish_reason = "stop";
+    let steps = 0;
+    let step_records: Vec<StepRecord> = Vec::new();
+    let pending: Option<(String, Authorization)> = None;
+    let start = TurnStart {
+        run,
+        transcript,
+        text,
+        finish_reason,
+        steps,
+        step_records,
+        pending,
+    };
+    drive_from(provider, authorizer, lifecycle, wire, tools, start).await
+}
 async fn run_tool(tools: &TurnTools, name: &ToolName, input: &Value) -> ToolResult {
     let name = name.as_str();
     if !tools.set.contains(name) {

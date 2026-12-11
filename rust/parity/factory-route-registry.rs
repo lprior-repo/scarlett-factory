@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use super::factory_board_routes::explicitly_accepts_json;
 use crate::original::{self, Original};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -43,6 +44,25 @@ fn mcp_path(path: &str) -> bool {
 
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
     let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
+    if matches!(&original, Original::Disabled)
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/api"
+    {
+        return api_root_html(request.headers());
+    }
+    if matches!(&original, Original::Disabled)
+        && *request.method() == Method::GET
+        && request.uri().path() == "/api/openapi.json"
+    {
+        return openapi_json(request.headers());
+    }
+    if matches!(&original, Original::Disabled)
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/swagger-ui"
+        && !explicitly_accepts_html(request.headers())
+    {
+        return swagger_ui_html(request.headers());
+    }
     if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
@@ -59,6 +79,52 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         return not_found(request.headers());
     }
     original::proxy(State(original), request).await
+}
+
+fn api_root_html(request_headers: &HeaderMap) -> Response {
+    let host = request_headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost");
+    let html =
+        include_str!("factory-api-root-template.html").replace("${baseUrl}", &http_origin(host));
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
+        html,
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
+}
+
+fn http_origin(host: &str) -> String {
+    match url::Url::parse(&format!("http://{host}")) {
+        Ok(parsed) => parsed.origin().ascii_serialization(),
+        Err(_) => format!("http://{host}"),
+    }
+}
+
+fn openapi_json(request_headers: &HeaderMap) -> Response {
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        include_bytes!("factory-openapi-original.json").as_slice(),
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
+}
+
+fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
+        include_str!("factory-swagger-ui-template.html"),
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
 }
 
 fn welcome_html(request_headers: &HeaderMap) -> Response {
@@ -133,40 +199,6 @@ fn vite_html_fallback(
                 && !is_registered))
 }
 
-fn explicitly_accepts_json(request_headers: &HeaderMap) -> bool {
-    request_headers
-        .get(axum::http::header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|accept| {
-            accept.split(',').any(|media_range| {
-                let mut parameters = media_range.split(';');
-                let Some(media_type) = parameters.next() else {
-                    return false;
-                };
-                if !media_type.trim().eq_ignore_ascii_case("application/json") {
-                    return false;
-                }
-                let quality = parameters.find(|parameter| {
-                    parameter
-                        .trim()
-                        .get(..2)
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("q="))
-                });
-                match quality {
-                    None => true,
-                    Some(parameter) => match parameter
-                        .trim()
-                        .get(2..)
-                        .map(str::trim)
-                        .and_then(|value| value.parse::<f64>().ok())
-                    {
-                        None => true,
-                        Some(value) => value.is_nan() || value > 0.0,
-                    },
-                }
-            })
-        })
-}
 fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
     request_headers
         .get(axum::http::header::ACCEPT)

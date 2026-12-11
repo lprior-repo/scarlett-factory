@@ -103,7 +103,8 @@ fn is_public_route(method: &Method, path: &str) -> bool {
     match *method {
         Method::GET => matches!(
             path,
-            "/api/auth/capabilities"
+            "/api"
+                | "/api/auth/capabilities"
                 | "/api/auth/me"
                 | "/api/auth/sso/login"
                 | "/api/auth/sso/callback"

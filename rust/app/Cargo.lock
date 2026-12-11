@@ -658,6 +658,8 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "iana-time-zone",
  "icu_collator",
  "icu_locale",

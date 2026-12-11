@@ -8,28 +8,34 @@ mod factory_spa;
 #[cfg(not(feature = "native-only"))]
 #[path = "original.rs"]
 mod generated_original;
+#[path = "../../parity/factory-host-gate.rs"]
+mod host_gate;
 #[path = "../../parity/factory-units.rs"]
 mod units;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
+mod http1_front;
+mod http1_serve;
 #[path = "../../parity/factory-pg-mastra-schemas.rs"]
 mod mastra_schemas;
+mod studio_assets;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::serve::ListenerExt;
 use axum::{
+    body::Body,
     extract::{Request, State},
-    http::{StatusCode, header, uri::Authority},
+    http::{Method, StatusCode, Uri, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use dev::environment;
 use factory_spa::UiDist;
+use hyper::body::Incoming;
 use launch_root::shutdown_signal;
 use mastra_sandbox::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use sqlx::postgres::PgPoolOptions;
@@ -206,14 +212,44 @@ fn local_ui_request(request: &Request) -> bool {
     })
 }
 
+#[derive(Clone)]
+struct UiRoutes {
+    studio: Option<UiDist>,
+    dioxus: Option<UiDist>,
+}
+
+fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
+    let rest = uri.path().strip_prefix("/dioxus")?;
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    let rest = if rest.is_empty() { "/" } else { rest };
+    let path_and_query = match uri.query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest.to_owned(),
+    };
+    Uri::builder().path_and_query(path_and_query).build().ok()
+}
+
 async fn serve_ui(
-    State((dist, mcp_discovery_mounted, mcp_enabled)): State<(UiDist, bool, bool)>,
+    State((routes, mcp_discovery_mounted, mcp_enabled)): State<(UiRoutes, bool, bool)>,
     request: Request,
     next: Next,
 ) -> Response {
     if let Some(response) = units::login_redirect(&request) {
         return response;
     }
+    let dioxus_route = match &routes.dioxus {
+        Some(dist) => strip_dioxus_prefix(request.uri()).map(|uri| (dist, uri)),
+        None => None,
+    };
+    let (dist, uri) = match dioxus_route {
+        Some(route) => route,
+        None => match &routes.studio {
+            Some(studio) => (studio, request.uri().clone()),
+            None => return next.run(request).await,
+        },
+    };
     let allow_vite_html_fallback = if mcp_enabled {
         units::should_serve_vite_html_fallback(
             request.method(),
@@ -230,7 +266,7 @@ async fn serve_ui(
     let served = dist
         .serve(
             request.method(),
-            request.uri(),
+            &uri,
             request.headers(),
             allow_vite_html_fallback,
             mcp_discovery_mounted,
@@ -240,11 +276,14 @@ async fn serve_ui(
     match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {
-                response = (
-                    StatusCode::UNAUTHORIZED,
-                    axum::Json(serde_json::json!({"error": "unauthorized"})),
-                )
-                    .into_response();
+                if request.uri().path() == "/api"
+                    && matches!(*request.method(), Method::GET | Method::HEAD)
+                {
+                    return next.run(request).await;
+                }
+                if let Some(gated) = units::native_request_gate(&request) {
+                    return gated;
+                }
             }
             units::add_cors(request.headers(), response.headers_mut());
             response
@@ -261,8 +300,17 @@ fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
+#[cfg(feature = "native-only")]
+const BUILD_MODE: &str = "scarlett-build-mode:native-only";
+#[cfg(not(feature = "native-only"))]
+const BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
+        println!("{BUILD_MODE}");
+        return Ok(());
+    }
     if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
         return serve_health_only(address).await;
     }
@@ -308,9 +356,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 &["github"][..]
             }
         });
-    let ui_dist = match launch_environment::var("MASTRACODE_UI_DIST") {
-        Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-        _ => None,
+    let ui_routes = UiRoutes {
+        studio: match launch_environment::var("MASTRACODE_UI_DIST") {
+            Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
+            Some(_) => None,
+            None => match studio_assets::default_dist(&launch_root::root()) {
+                Some(path) => Some(UiDist::open(path).await?),
+                None => None,
+            },
+        },
+        dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
+            Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
+            _ => None,
+        },
     };
     let pool = PgPoolOptions::new()
         .max_connections(4)
@@ -348,13 +406,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("work item split open pass copied {opened} legacy card(s)");
     }
     units::run_boot_source_migrations(&pool).await;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-        .await?
-        .tap_io(|connection| {
-            if let Err(error) = connection.set_nodelay(true) {
-                eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
-            }
-        });
+    let listener =
+        tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
@@ -546,22 +599,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
-    let app = match ui_dist {
-        Some(dist) => app.layer(middleware::from_fn_with_state(
-            (dist, mcp_discovery_mounted, mcp_enabled),
+    let app = if ui_routes.studio.is_some() || ui_routes.dioxus.is_some() {
+        app.layer(middleware::from_fn_with_state(
+            (ui_routes, mcp_discovery_mounted, mcp_enabled),
             serve_ui,
-        )),
-        None => app,
+        ))
+    } else {
+        app
     };
     let app = tower::ServiceBuilder::new()
+        .map_request(|request: Request<Incoming>| request.map(Body::new))
+        .layer(middleware::from_fn(host_gate::host_gate))
         .map_request(units::route_on_hono_path)
         .service(app);
-    let serving = axum::serve(listener, axum::ServiceExt::into_make_service(app))
-        .with_graceful_shutdown(async move {
-            let mut shutdown = http_shutdown;
-            drop(shutdown.wait_for(|stopped| *stopped).await);
-        });
-    let serving = std::future::IntoFuture::into_future(serving);
+    let serving = http1_serve::serve(listener, app, async move {
+        let mut shutdown = http_shutdown;
+        drop(shutdown.wait_for(|stopped| *stopped).await);
+    });
     tokio::pin!(serving);
     let result = tokio::select! {
         served = &mut serving => served,

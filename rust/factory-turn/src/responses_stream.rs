@@ -24,16 +24,38 @@ impl StreamReducer {
     }
 
     pub fn push(&mut self, chunk: &[u8], observer: &impl StepObserver) -> Result<(), FactoryError> {
+        self.feed(chunk, observer, true)
+    }
+
+    pub fn push_observed(
+        &mut self,
+        chunk: &[u8],
+        observer: &impl StepObserver,
+    ) -> Result<(), FactoryError> {
+        self.feed(chunk, observer, false)
+    }
+
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+        observer: &impl StepObserver,
+        fail_fast: bool,
+    ) -> Result<(), FactoryError> {
         let events: Vec<_> = self.framer.push(chunk).collect();
         for event in events {
             let event =
                 event.map_err(|_| FactoryError::new("provider stream event is too large"))?;
-            self.frame(&event.data, observer)?;
+            self.frame(&event.data, observer, fail_fast)?;
         }
         Ok(())
     }
 
-    fn frame(&mut self, data: &str, observer: &impl StepObserver) -> Result<(), FactoryError> {
+    fn frame(
+        &mut self,
+        data: &str,
+        observer: &impl StepObserver,
+        fail_fast: bool,
+    ) -> Result<(), FactoryError> {
         let data = data.trim();
         if data.is_empty() || data == "[DONE]" {
             return Ok(());
@@ -41,8 +63,12 @@ impl StreamReducer {
         let event: Value = serde_json::from_str(data).map_err(|error| {
             FactoryError::new(format!("provider stream event is not JSON: {error}"))
         })?;
-        if event["type"].as_str() == Some("response.completed") {
-            self.completed = Some(event["response"].clone());
+        match event["type"].as_str() {
+            Some("error" | "response.failed") if fail_fast => {
+                return Err(FactoryError::new(data.to_owned()));
+            }
+            Some("response.completed") => self.completed = Some(event["response"].clone()),
+            _ => {}
         }
         observer.event(&event);
         Ok(())
