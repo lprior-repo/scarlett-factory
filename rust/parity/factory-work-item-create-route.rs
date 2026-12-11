@@ -7,6 +7,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use factory_board_engine::card_facts::card_rule_facts;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -26,7 +27,6 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
 use super::factory_work_item_create_store::{Filing, Placement, enter_work_intake, file_work_card};
 use super::factory_work_item_patch_input::parse_create;
-use super::factory_work_item_patch_source::IssueProvider;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, native_json};
 
@@ -289,7 +289,7 @@ async fn resolve_implicit_board(
     let rules = intake_routes(pool, LOCAL, project)
         .await
         .map_err(|error| error.to_string())?;
-    let facts = create_facts(input);
+    let facts = create_facts(input)?;
     let registry_keys = boards
         .iter()
         .map(|board| board.id.clone())
@@ -339,108 +339,20 @@ fn placed(
     }
 }
 
-fn create_facts(input: &Map<String, Value>) -> Map<String, Value> {
-    let metadata = input.get("metadata").and_then(Value::as_object);
-    let issue_source = input
-        .get("externalSource")
-        .filter(|source| source["type"] == "issue")
-        .and_then(|source| {
-            IssueProvider::parse(source["integrationId"].as_str()?)
-                .map(|provider| (source, provider))
-        });
-    let mut facts = Map::new();
-    facts.insert(
-        "item.title".into(),
-        input.get("title").cloned().unwrap_or(Value::Null),
-    );
-    facts.insert(
-        "item.labels".into(),
-        Value::Array(
-            metadata
-                .and_then(|metadata| metadata.get("labels"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(|label| Value::String(label.to_owned()))
-                .collect(),
-        ),
-    );
-    let assignees = metadata
-        .and_then(|metadata| metadata.get("assignees"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|assignee| Value::String(assignee.to_owned()))
-        .collect::<Vec<_>>();
-    let assignees = if !assignees.is_empty() {
-        assignees
-    } else {
-        metadata
-            .and_then(|metadata| metadata.get("assignee"))
-            .and_then(Value::as_str)
-            .map(|assignee| vec![Value::String(assignee.to_owned())])
-            .unwrap_or_default()
-    };
-    facts.insert("item.assignees".into(), Value::Array(assignees));
-    let trusted = metadata.is_some_and(|metadata| {
-        metadata.get("authorTrusted") == Some(&Value::Bool(true))
-            || metadata.get("factoryAuthored") == Some(&Value::Bool(true))
-    });
-    facts.insert("item.trusted".into(), Value::Bool(trusted));
-    facts.insert("item.hasPullRequest".into(), Value::Bool(false));
-    facts.insert("item.hasIssue".into(), Value::Bool(false));
-    if let Some((source, provider)) = issue_source {
-        let integration = provider.integration();
-        let source_facts = provider.facts(source["url"].as_str(), metadata);
-        facts.insert("source.kind".into(), Value::String("issue".into()));
-        facts.insert(
-            "source.integration".into(),
-            Value::String(integration.to_owned()),
-        );
-        facts.insert(
-            "source.provider".into(),
-            Value::String(integration.to_owned()),
-        );
-        let key = source_facts.key;
-        if let Some(key) = key.as_ref() {
-            facts.insert("item.key".into(), Value::String(key.clone()));
-            if let Some(repository) = key.split_once('#').map(|(repository, _)| repository) {
-                facts.insert(
-                    "source.repository".into(),
-                    Value::String(repository.to_owned()),
-                );
-            }
-        }
-        if let Some(state) = source_facts.state {
-            facts.insert("item.state".into(), Value::String(state.to_owned()));
-        }
-        if let Some(author) = source_facts.author {
-            facts.insert("item.author".into(), Value::String(author.to_owned()));
-        }
-        facts.insert(
-            "item.labels".into(),
-            Value::Array(
-                source_facts
-                    .labels
-                    .into_iter()
-                    .map(|label| Value::String(label.to_owned()))
-                    .collect(),
-            ),
-        );
-    } else if let Some(metadata) = metadata {
-        for (fact, key) in [
-            ("item.author", "author"),
-            ("item.key", "key"),
-            ("item.state", "state"),
-        ] {
-            if let Some(value) = metadata.get(key).and_then(Value::as_str) {
-                facts.insert(fact.into(), Value::String(value.to_owned()));
-            }
-        }
+// work-items/create-work-item.js:51 passes cardRuleFacts three fields: title (absent when the
+// request omits it), and metadata and externalSource, each null when absent.
+fn create_facts(input: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut card = Map::new();
+    if let Some(title) = input.get("title") {
+        card.insert("title".into(), title.clone());
     }
-    facts
+    for field in ["metadata", "externalSource"] {
+        card.insert(
+            field.into(),
+            input.get(field).cloned().unwrap_or(Value::Null),
+        );
+    }
+    card_rule_facts(&Value::Object(card)).map_err(|error| error.to_string())
 }
 
 async fn stamp_intake_route(

@@ -3,13 +3,11 @@
 use axum::{
     Extension,
     body::{HttpBody, to_bytes},
-    extract::{Path, Request, State, rejection::PathRejection},
+    extract::{Path, Request, rejection::PathRejection},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-
-use crate::original::{self, Original};
 
 use super::{
     ProjectReads, add_cors, factory_sandbox_env_input as input, factory_sandbox_env_read as read,
@@ -20,7 +18,6 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn collection(
-    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -38,7 +35,6 @@ pub(super) async fn collection(
 }
 
 pub(super) async fn named(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
@@ -50,11 +46,6 @@ pub(super) async fn named(
             request.headers(),
         );
     };
-    // Writes run natively; comparison mode uses the shipped route
-    // (sandbox-envs.js:39-59).
-    if !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     match read::project_exists(&storage.pool, LOCAL, &project).await {

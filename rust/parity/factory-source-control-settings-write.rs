@@ -3,8 +3,6 @@
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_projects::is_uuid;
-
 pub(super) enum Write {
     Saved(Value),
     NotFound,
@@ -21,9 +19,6 @@ pub(super) async fn lookup(
     org_id: &str,
     repository_id: &str,
 ) -> Result<Lookup, sqlx::Error> {
-    if !is_uuid(repository_id) {
-        return Ok(Lookup::NotFound);
-    }
     let matches = sqlx::query_scalar::<_, String>(
         "SELECT pr.id::text FROM factory_project_repositories pr \
          JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id \

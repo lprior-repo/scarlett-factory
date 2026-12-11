@@ -1,14 +1,20 @@
 //! Database-only preflight and mutations for user-session lifecycle routes.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use factory_live_sessions::live_runs::LiveRunRegistry;
+use factory_turn::FactoryError;
+use factory_turn::message_store::{Author, MessageStore, SignalThread, mark_owner_change};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::factory_session_thread_move as thread_move;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -80,15 +86,13 @@ async fn run_bound(
 enum OwnerTransfer {
     Transferred,
     Conflict,
-    NeedsSignal,
 }
 
-/// source-control-sessions.js:94-110 (markOwnerChange) appends a "took ownership" signal to
-/// every session thread after a transfer. Native memory writes are not ported, so a transfer
-/// that would need one rolls back. SHARE mode conflicts with the ROW EXCLUSIVE lock every
-/// thread insert, update, and delete takes (create, clone, metadata edit, transfer), so it waits
-/// out in-flight thread writes and holds new ones until commit: no matching thread can appear
-/// between the check and the owner change.
+/// Records the owner-change signal in every thread `listFactorySessionThreads` returns, in the
+/// transfer's transaction. The original writes it after the transfer commits and logs a failure
+/// without undoing the transfer; the savepoint gives the same result here. SHARE mode conflicts
+/// with the ROW EXCLUSIVE lock every thread write takes, so no thread can appear between the
+/// listing and the commit.
 async fn transfer_owner(
     pool: &PgPool,
     integrations: &[&str],
@@ -122,9 +126,25 @@ async fn transfer_owner(
         transaction.rollback().await?;
         return Ok(OwnerTransfer::Conflict);
     }
-    if has_session_threads(&mut transaction, session_id).await? {
-        transaction.rollback().await?;
-        return Ok(OwnerTransfer::NeedsSignal);
+    sqlx::query("SAVEPOINT owner_signal")
+        .execute(&mut *transaction)
+        .await?;
+    let signal = match session_signal_threads(&mut transaction, session, session_id).await {
+        Ok(threads) => write_owner_signals(&mut transaction, &threads).await,
+        Err(error) => Err(error),
+    };
+    match signal {
+        Ok(()) => {
+            sqlx::query("RELEASE SAVEPOINT owner_signal")
+                .execute(&mut *transaction)
+                .await?;
+        }
+        Err(error) => {
+            tracing::error!(session_id, %error, "Failed to mark the ownership change in the transcript");
+            sqlx::query("ROLLBACK TO SAVEPOINT owner_signal")
+                .execute(&mut *transaction)
+                .await?;
+        }
     }
     transaction.commit().await?;
     Ok(OwnerTransfer::Transferred)
@@ -169,29 +189,6 @@ async fn record_owner_transfer_audit(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum LiveDependencyBlocker {
-    ThreadMovement,
-    OwnerSignal,
-}
-
-impl LiveDependencyBlocker {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::ThreadMovement => "thread_movement",
-            Self::OwnerSignal => "owner_change_signal",
-        }
-    }
-}
-
-fn unavailable(headers: &axum::http::HeaderMap, blocker: LiveDependencyBlocker) -> Response {
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error": "native_route_unavailable", "blocker": blocker.as_str()}),
-        headers,
-    )
 }
 
 fn not_found(headers: &axum::http::HeaderMap) -> Response {
@@ -536,9 +533,6 @@ pub(super) async fn owner(
                         ),
                     }
                 }
-                Ok(OwnerTransfer::NeedsSignal) => {
-                    unavailable(&parts.headers, LiveDependencyBlocker::OwnerSignal)
-                }
                 Err(error) => internal_error(
                     &parts.headers,
                     "Native session ownership transfer failed",
@@ -594,45 +588,124 @@ async fn visibility_preflight(
     Ok(session)
 }
 
-/// Threads `listFactorySessionThreads` (session-threads.js:91-104) could return: the session's
-/// own thread, threads stamped with its id, and legacy threads keyed by it.
-async fn has_session_threads(
+/// The threads `listFactorySessionThreads` (session-threads.js:91-104) returns for a session just
+/// transferred to `LOCAL`. Its owner is `LOCAL` after the transfer (base.js:1268-1290, the row
+/// returned is the updated one), and visibility is `org`, so the Factory's resource is allowed.
+/// Slack, side-session and run-bound sessions never reach this path (refused before the transfer).
+async fn session_signal_threads(
     connection: &mut sqlx::PgConnection,
-    session_id: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM mastra_threads t WHERE t.id = $1 OR t.\"resourceId\" = $1 \
-         OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1))",
-    )
-    .bind(session_id)
-    .fetch_one(connection)
-    .await
-}
-
-async fn has_movable_threads(
-    pool: &PgPool,
     session: &Session,
     session_id: &str,
-    target: &str,
-) -> Result<bool, sqlx::Error> {
-    let resource_id = match (target, session.factory_project_id.as_deref()) {
-        ("org", Some(project_id)) => project_id,
-        _ => LOCAL,
-    };
-    let movable_resources = session
-        .factory_project_id
-        .as_deref()
-        .map_or_else(|| vec![LOCAL], |project_id| vec![LOCAL, project_id]);
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM mastra_threads t \
-         WHERE (t.id = $1 OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1)) \
-           AND t.\"resourceId\" = ANY($2) AND t.\"resourceId\" <> $3)",
+) -> Result<Vec<SignalThread>, sqlx::Error> {
+    let own = sqlx::query_as::<_, (String, String)>(
+        "SELECT id, \"resourceId\" FROM mastra_threads WHERE id = $1",
     )
     .bind(session_id)
-    .bind(&movable_resources)
-    .bind(resource_id)
-    .fetch_one(pool)
-    .await
+    .fetch_optional(&mut *connection)
+    .await?;
+    let project = session.factory_project_id.as_deref();
+    // session-threads.js:55-63 (memoryResourceOf): own thread's resource when allowed, else the Factory's.
+    let resource_id = match own.as_ref().map(|(_, resource)| resource.as_str()) {
+        Some(resource)
+            if !resource.is_empty()
+                && ([session_id, LOCAL].contains(&resource) || Some(resource) == project) =>
+        {
+            resource.to_owned()
+        }
+        _ => project.unwrap_or(LOCAL).to_owned(),
+    };
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    if let Some((id, resource)) = own.filter(|(_, resource)| *resource == resource_id) {
+        candidates.push((id, resource));
+    }
+    let stamped = sqlx::query_as::<_, (String, String)>(
+        "SELECT id, \"resourceId\" FROM mastra_threads \
+         WHERE \"resourceId\" = $1 AND metadata::jsonb @> jsonb_build_object('factorySessionId', $2)",
+    )
+    .bind(&resource_id)
+    .bind(session_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    let legacy = sqlx::query_as::<_, (String, String)>(
+        "SELECT id, \"resourceId\" FROM mastra_threads WHERE \"resourceId\" = $1",
+    )
+    .bind(session_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    candidates.extend(stamped);
+    candidates.extend(legacy);
+    let mut seen = std::collections::HashSet::new();
+    Ok(candidates
+        .into_iter()
+        .filter(|(id, _)| seen.insert(id.clone()))
+        .map(|(id, resource_id)| SignalThread { id, resource_id })
+        .collect())
+}
+
+/// Collects the messages `mark_owner_change` builds so they can be written with sqlx.
+#[derive(Default)]
+struct CollectedMessages(std::cell::RefCell<Vec<Value>>);
+
+impl MessageStore for CollectedMessages {
+    fn save_messages(&self, messages: &[Value]) -> Result<(), FactoryError> {
+        self.0.borrow_mut().extend_from_slice(messages);
+        Ok(())
+    }
+}
+
+/// Writes the owner-change signals as `saveMessages` does (@mastra/pg saveMessages): one
+/// `mastra_messages` row per signal, then `updatedAt` on each thread it touched.
+async fn write_owner_signals(
+    connection: &mut sqlx::PgConnection,
+    threads: &[SignalThread],
+) -> Result<(), sqlx::Error> {
+    if threads.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT gen_random_uuid()::text FROM generate_series(1, $1)")
+            .bind(i64::try_from(threads.len()).unwrap_or_default())
+            .fetch_all(&mut *connection)
+            .await?;
+    let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let author = Author {
+        id: LOCAL.to_owned(),
+        name: None,
+    };
+    let store = CollectedMessages::default();
+    let mut ids = ids.into_iter();
+    mark_owner_change(
+        &store,
+        threads,
+        &author,
+        || ids.next().unwrap_or_default(),
+        &created_at,
+    )
+    .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    for message in store.0.into_inner() {
+        sqlx::query(
+            r#"INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
+               VALUES ($1,$2,$3,$4,$5,COALESCE($6::timestamptz,NOW()),COALESCE($6::timestamptz,NOW()),$7)"#,
+        )
+        .bind(message.get("id").and_then(Value::as_str).unwrap_or_default())
+        .bind(message.get("threadId").and_then(Value::as_str).unwrap_or_default())
+        .bind(message.get("content").map(Value::to_string).unwrap_or_default())
+        .bind(message.get("role").and_then(Value::as_str).unwrap_or_default())
+        .bind(message.get("type").and_then(Value::as_str).unwrap_or_default())
+        .bind(message.get("createdAt").and_then(Value::as_str))
+        .bind(message.get("resourceId").and_then(Value::as_str).unwrap_or_default())
+        .execute(&mut *connection)
+        .await?;
+    }
+    for thread in threads {
+        sqlx::query(
+            r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1"#,
+        )
+        .bind(&thread.id)
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn update_visibility(
@@ -673,7 +746,7 @@ async fn update_visibility(
 }
 
 enum VisibilityMutation {
-    NeedsController,
+    ActiveRun,
     Missing,
     Updated(Value),
 }
@@ -681,22 +754,44 @@ enum VisibilityMutation {
 async fn mutate_visibility(
     pool: &PgPool,
     integrations: &[&str],
+    live_runs: &LiveRunRegistry,
     session: &Session,
     session_id: &str,
     target: &str,
 ) -> Result<VisibilityMutation, sqlx::Error> {
-    if has_movable_threads(pool, session, session_id, target).await? {
-        return Ok(VisibilityMutation::NeedsController);
+    let user_id = session.user_id.as_str();
+    let project = session.factory_project_id.as_deref();
+    let resource_id = if target == "org" {
+        project.unwrap_or(user_id)
+    } else {
+        user_id
+    };
+    let thread_ids =
+        thread_move::threads_to_move(pool, user_id, project, session_id, resource_id).await?;
+    if live_runs.any_blocking_run(&thread_ids)
+        || thread_move::any_active_run(pool, &thread_ids).await?
+    {
+        return Ok(VisibilityMutation::ActiveRun);
     }
-    update_visibility(pool, integrations, session, session_id, target)
-        .await
-        .map_or_else(Err, |value| {
-            Ok(value.map_or(VisibilityMutation::Missing, VisibilityMutation::Updated))
-        })
+    if target == "private" {
+        thread_move::move_threads(pool, &thread_ids, user_id).await?;
+    }
+    let Some(value) = update_visibility(pool, integrations, session, session_id, target).await?
+    else {
+        if target == "private" {
+            thread_move::move_threads(pool, &thread_ids, project.unwrap_or(user_id)).await?;
+        }
+        return Ok(VisibilityMutation::Missing);
+    };
+    if target == "org" {
+        thread_move::move_threads(pool, &thread_ids, resource_id).await?;
+    }
+    Ok(VisibilityMutation::Updated(value))
 }
 
 pub(super) async fn visibility(
     Extension(storage): Extension<ProjectReads>,
+    Extension(live_runs): Extension<Arc<LiveRunRegistry>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -743,17 +838,18 @@ pub(super) async fn visibility(
     match mutate_visibility(
         &storage.pool,
         integrations,
+        &live_runs,
         &session,
         &session_id,
         visibility,
     )
     .await
     {
-        Ok(VisibilityMutation::NeedsController) => {
-            // The original moveThread integration migrates controller-managed memory state;
-            // rewriting only the thread resourceId in SQL would not preserve that behavior.
-            unavailable(&parts.headers, LiveDependencyBlocker::ThreadMovement)
-        }
+        Ok(VisibilityMutation::ActiveRun) => error_response(
+            &parts.headers,
+            "Wait for the session to finish its run before changing visibility",
+            StatusCode::CONFLICT,
+        ),
         Ok(VisibilityMutation::Missing) => not_found(&parts.headers),
         Ok(VisibilityMutation::Updated(value)) => {
             native_json(StatusCode::OK, json!({"session": value}), &parts.headers)

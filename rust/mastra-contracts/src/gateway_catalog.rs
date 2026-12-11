@@ -159,7 +159,7 @@ fn chat_model_id(item: Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, error::Error, fs, io};
+    use std::error::Error;
 
     use serde::Deserialize;
     use serde_json::{Map, json};
@@ -230,10 +230,10 @@ mod tests {
     #[test]
     #[ignore = "requires SCARLETT_GATEWAY_CATALOG_ORACLE set to rust/parity/factory-gateway-catalog-receipts.json"]
     fn matches_installed_gateway_catalog() -> Result<(), Box<dyn Error>> {
-        let receipts_json = include_str!("../../../parity/factory-gateway-catalog-receipts.json");
+        let receipts_json = include_str!("../../parity/factory-gateway-catalog-receipts.json");
         let Receipts { differential } = serde_json::from_str(receipts_json)?;
         assert!(!differential.is_empty());
-        let pinned = include_str!("../../../parity/factory-gateway-catalog-v1.tsv");
+        let pinned = include_str!("../../parity/factory-gateway-catalog-v1.tsv");
         let expected = pinned.lines().map(|line| line.split_once('\t'));
         let actual = openrouter_models().map(|row| Some((row.name, row.release_date)));
         assert!(

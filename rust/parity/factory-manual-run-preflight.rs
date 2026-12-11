@@ -21,7 +21,7 @@ use super::factory_manual_run_start::{
 use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
 use super::factory_run_review_scope::is_pull_request_review;
-use super::factory_session_repository::{RunRejection, RunTarget, run_target};
+use super::factory_session_repository::{CardSeed, RunRejection, RunTarget, run_target};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_split_migration::copy_legacy_card_on;
@@ -307,13 +307,31 @@ async fn check_run(
     let metadata = start.input.get("metadata");
     let draft_is_external = externally_authored(external_source, metadata);
     let mut target = run_target(
-        &mut conn, window, project, &provider, &link, start.card, metadata, false,
+        &mut conn,
+        window,
+        project,
+        &provider,
+        &link,
+        CardSeed {
+            id: start.card,
+            metadata,
+            copy_attempted: false,
+        },
     )
     .await?;
     if matches!(target, RunTarget::Legacy) {
         copy_legacy_card_on(&mut conn, window, LOCAL, start.card).await?;
         target = run_target(
-            &mut conn, window, project, &provider, &link, start.card, metadata, true,
+            &mut conn,
+            window,
+            project,
+            &provider,
+            &link,
+            CardSeed {
+                id: start.card,
+                metadata,
+                copy_attempted: true,
+            },
         )
         .await?;
     }
@@ -327,20 +345,13 @@ async fn check_run(
                 "Factory session repository not found".to_owned(),
             ))));
         }
-        RunTarget::MissingWorkItem {
-            board_id,
-            work_item_id,
-        } => {
-            return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
-                "Board item {board_id} has no work item {work_item_id}."
-            )))));
-        }
         RunTarget::Legacy => {
             return Err(sqlx::Error::Protocol(
                 "legacy card is still unresolved after the copy".into(),
             )
             .into());
         }
+        RunTarget::Orphan => return Ok(Verdict::Proxy),
     };
 
     let mut untrusted_checkout =

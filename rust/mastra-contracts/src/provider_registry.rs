@@ -9,8 +9,13 @@ mod model_fields;
 pub mod models_dev;
 pub mod netlify;
 pub mod reasoning;
+mod registry_output;
 pub mod render;
 pub mod types;
+
+pub use registry_output::{
+    capability_file_name, capability_files, generate_types_content, registry_json,
+};
 
 use crate::js_json::sort_js_strings;
 use serde_json::{Map, Value};
