@@ -99,6 +99,22 @@ pub fn anthropic_body(
     })
 }
 
+/// The unary Anthropic Messages request for `exchange`, the body the original sends for a whole reply.
+pub fn anthropic_unary(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+) -> Result<WireRequest, FactoryError> {
+    anthropic_body(api_key, exchange, Mode::Unary)
+}
+
+/// The streamed Anthropic Messages request for `exchange`.
+pub fn anthropic_stream(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+) -> Result<WireRequest, FactoryError> {
+    anthropic_body(api_key, exchange, Mode::Streaming)
+}
+
 /// The OpenAI Responses body for `exchange`, with system turns as `system`
 /// items in `input` and the original's `{role, content}` shapes.
 pub fn responses_body(
@@ -111,7 +127,11 @@ pub fn responses_body(
         exchange.model,
     );
     let marks = Marks::new(exchange.turns);
-    let messages = merged_messages(exchange.turns, |turn| marks.delimited(turn), UserTurns::Keep);
+    let messages = merged_messages(
+        exchange.turns,
+        |turn| marks.delimited(turn),
+        UserTurns::Keep,
+    );
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
@@ -122,6 +142,19 @@ pub fn responses_body(
 /// Decodes a Messages SSE reply into classified events.
 pub fn decode_anthropic_sse(bytes: &[u8]) -> Vec<WireEvent<MessagesEvent>> {
     decode_sse(&MessagesDecoder::new(Quirks::anthropic()), bytes)
+}
+
+/// The typed payloads of a Messages SSE reply, in order. `None` when a recognized frame is
+/// corrupt. Frames Rig does not model are skipped.
+pub fn anthropic_stream_frames(bytes: &[u8]) -> Option<Vec<Value>> {
+    decode_anthropic_sse(bytes)
+        .into_iter()
+        .filter_map(|event| match event {
+            WireEvent::Known(event) => Some(Some(event.fields)),
+            WireEvent::Unknown { .. } => None,
+            WireEvent::Corrupt(_) => Some(None),
+        })
+        .collect()
 }
 
 /// Decodes a Responses SSE reply into classified events.
@@ -197,7 +230,10 @@ impl Marks {
         let mut n = 0_u64;
         let tag = loop {
             let tag = format!("\u{E000}{n}\u{E000}");
-            if turns.iter().all(|turn| turn.parts.iter().all(|part| !part.contains(tag.as_str()))) {
+            if turns
+                .iter()
+                .all(|turn| turn.parts.iter().all(|part| !part.contains(tag.as_str())))
+            {
                 break tag;
             }
             n += 1;
@@ -313,7 +349,11 @@ fn to_rig(turn: &Turn<'_>) -> RigMessage {
             content: turn.text().into_owned(),
         },
         Speaker::User => RigMessage::User {
-            content: turn.parts.iter().map(|part| UserContent::text(*part)).collect(),
+            content: turn
+                .parts
+                .iter()
+                .map(|part| UserContent::text(*part))
+                .collect(),
         },
         Speaker::Assistant => RigMessage::assistant(turn.text()),
     }
@@ -353,4 +393,38 @@ fn restore_responses_items(body: &mut Value) {
             object.insert("content".to_owned(), Value::String(text));
         }
     }
+}
+
+/// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
+pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+    const LIMITS: &[(&[&str], u64)] = &[
+        (
+            &[
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+                "claude-haiku-5-5",
+                "claude-opus-5",
+                "claude-fable-5-1",
+                "claude-fable-5",
+                "claude-opus-4-8",
+                "claude-opus-4-7",
+                "claude-sonnet-5",
+                "claude-sonnet-4-6",
+                "claude-opus-4-6",
+            ],
+            128_000,
+        ),
+        (
+            &["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
+            64_000,
+        ),
+        (&["claude-opus-4-1"], 32_000),
+        (&["claude-sonnet-4-"], 64_000),
+        (&["claude-opus-4-"], 32_000),
+        (&["claude-3-haiku"], 4_096),
+    ];
+    LIMITS
+        .iter()
+        .find(|(needles, _)| needles.iter().any(|needle| model_id.contains(needle)))
+        .map(|(_, limit)| *limit)
 }

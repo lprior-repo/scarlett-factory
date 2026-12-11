@@ -347,3 +347,33 @@ None at 134/134. History: the `4adc15bb` gate recorded 21/128 with 107 `501 nati
 ## Report subcommand
 
 At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, and a measured benchmark speedup of `0.01346x`. On the config-providers slice's measurement the report again resolves the unit's `index.cjs` (restored at `202f05b0`): 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, with a measured benchmark 17x slower (geometric mean; Rust ~412 ns vs original ~25 ns per call) — a performance result that does not change the passing behavior gate. `rust-anything log . --json` carries one gate entry per run.
+
+## Session/patch/live-thread routes slice (land/sessions, 2026-12-10)
+
+Landed six `origin/port/*` slices onto `land/sessions` (base `bae3ba85`, a subset of `origin/main`) covering the session, patch, and live-thread route surfaces. Each slice merged as its true latest iteration:
+
+| Slice | Port tip | Merge commit |
+| --- | --- | --- |
+| `session-sandbox-native` | `c2ce0261` | `fb26df7f` |
+| `session-rows-sites-l6` (session-rows-sites → `-l6`) | `3ebe553e` | `dc51999b` |
+| `session-thread-move` | `2910ca0a` | `e18a0386` |
+| `session-run` (adapter → rebased → restacked) | `5a50b568` | `d0621946` |
+| `patch-sessions-v2` (patch-sessions → `-v2`) | `4f045281` | `fe4e40ec` |
+| `live-thread-subscription` | `59e8f1d6` | `f4fb9e7f` |
+
+Two landing-time resolutions beyond conflict handling:
+
+- **`card_facts` signature consistency** (`3665227a`). `patch-sessions-v2` carried an infallible `card_facts` rewrite (`rust/factory-backend-engine/src/card_facts.rs`, 574 lines, `&Map → Map`, `Ok(card_rule_facts(&card))`) while `l6` and `thread-move` still called the fallible `card_rule_facts(&Value::Object(..)).map_err(..)` and kept orphan `card_facts/{provider,pull_requests,provider/keys}.rs` modules. Unified `create_facts` on the infallible `card_rule_facts(&card)`, removed the orphan modules (superseded by the 574-line `card_facts.rs`, whose `mod tests` loops 1563 port cases), and caught `Cargo.lock` (regex, rig deps) to the landed source.
+- **Session-run chain: `restacked` is the true latest.** `session-run-adapter` (`a6e42b67`), `session-run-rebased` (`b9cd1612`), and `session-run-restacked` (`5a50b568`) are parallel from base `468ad557` (no ancestry either way). `restacked` is latest by date and a superset of `rebased` for the session surface: `git diff session-run-restacked session-run-rebased -- rust/factory-live-sessions/` is empty, so `rebased`'s "make `LiveSession` `thread_id`/`project_id` optional" (`b9cd1612`) is already in `restacked` and `land/sessions` (`live_session_controller.rs`'s `thread_id() -> Option<String>`). `restacked`'s 44 files carry the live-run lifecycle (`rust/app/src/live_run_lifecycle.rs`, wired via `rust/app/src/lib.rs`), `factory-live-sessions`, the `factory-turn` turn loop, `mastra-harness` (`drive_turn_with`), and session-mutation/user-session-detail parity. `adapter`'s `factory-run-start` crate landed on `origin/main` independently (after base `bae3ba85`) and is not referenced by the session-run surface, so `restacked` alone captures the slice.
+
+Verification at `3665227a` (default toolchain for crates without rig; `+1.97.1` for `rust/app`, `mastra-harness`, and `factory-turn`, which depend on rig 0.47.1):
+
+| Check | Result |
+| --- | --- |
+| `rust/app` clippy `+1.97.1 --all-targets -D warnings` | 0 warnings |
+| `rust/app` test `+1.97.1` | 344 passed (lib 12, main 332), 0 failed, 20 ignored |
+| `factory-backend-engine` clippy + test | 0 warnings, 24 passed (`card_facts_replay` loops 1563) |
+| `mastra-harness` check `+1.97.1` | 0 warnings |
+| `factory-turn` test `+1.97.1` | 158 passed, 0 failed |
+
+Gate at `3665227a`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** passed, **20/20** checks, held-out 50 fresh + 50 perturbed (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.

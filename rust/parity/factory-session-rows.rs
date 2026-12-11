@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool};
 
+use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_intake_registry::{RegistryError, ready_registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
@@ -16,9 +17,9 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
 const LOCAL: &str = "local";
-const MAX_SESSIONS: i64 = 4_096;
 const WINDOW: usize = 5;
 const IDLE: &str = "idle";
+const MAX_SESSIONS: i64 = 4_096;
 const WORK: &str = "work";
 const HOUR_MS: i64 = 3_600_000;
 
@@ -59,6 +60,8 @@ pub(super) enum Read {
     Native(String),
     ProjectNotFound,
     InvalidQuery,
+    /// The original throws while indexing a null session reference; the payload is V8's message.
+    ServerError(&'static str),
     Delegate,
 }
 
@@ -275,7 +278,7 @@ pub(super) async fn get(
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported()) {
+    if sessions.iter().any(|session| !session.supported()) {
         return Ok(Read::Delegate);
     }
     let Some(entries) = session_entries(&sessions, &cards, &awaiting) else {
@@ -296,9 +299,7 @@ pub(super) async fn activity(
     if !is_uuid(project_id) {
         return Ok(Read::ProjectNotFound);
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase())
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
         return Ok(Read::Delegate);
     }
     let mut tx = pool.begin().await?;
@@ -317,12 +318,12 @@ pub(super) async fn activity(
         return Ok(Read::Delegate);
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.ready) {
-        return Ok(Read::Delegate);
-    }
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     tx.commit().await?;
+    if let Some(message) = null_session_error(&cards) {
+        return Ok(Read::ServerError(message));
+    }
     let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
         return Ok(Read::Delegate);
     };
@@ -394,12 +395,12 @@ fn cold_activity<'a>(
     // Index even cards without a decision before filtering, since one can own that session.
     let placements = cards.iter().try_fold(HashMap::new(), |mut index, card| {
         let id = card.get("id")?.as_str()?;
-        let refs = card.get("sessions")?.as_object()?;
-        if refs.values().any(Value::is_null) {
+        let refs = session_refs(card)?;
+        if refs.iter().any(|reference| reference.is_null()) {
             return None;
         }
         index.extend(
-            refs.values()
+            refs.iter()
                 .filter_map(|reference| reference.get("sessionId")?.as_str())
                 .map(|session| (session, id)),
         );
@@ -424,6 +425,73 @@ fn cold_activity<'a>(
         },
         card_statuses,
     })
+}
+
+fn session_refs(card: &Value) -> Option<Vec<&Value>> {
+    match card.get("sessions")? {
+        Value::Object(refs) => Some(refs.values().collect()),
+        Value::Array(refs) => Some(refs.iter().collect()),
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(Vec::new()),
+        Value::Null => None,
+    }
+}
+
+fn has_null_session_ref(card: &Value) -> bool {
+    session_refs(card).is_some_and(|refs| refs.iter().any(|reference| reference.is_null()))
+}
+
+fn has_null_sessions(card: &Value) -> bool {
+    card.get("sessions") == Some(&Value::Null)
+}
+
+const NULL_SESSIONS: &str = "Cannot convert undefined or null to object";
+const NULL_REF_BRANCH: &str = "Cannot read properties of null (reading 'branch')";
+const NULL_REF_STARTED_BY: &str = "Cannot read properties of null (reading 'startedBy')";
+
+/// The V8 message for the first null the original's card index reads, or `None` when no card has
+/// one. Non-pull-request cards fail first, in list order. Then each card with session refs reads
+/// its own `startedBy` facts and, unless it holds a change request, those of each related card in
+/// list order. Every card is visited, so any null is reached.
+fn null_session_error(cards: &[Value]) -> Option<&'static str> {
+    if !cards
+        .iter()
+        .any(|card| has_null_sessions(card) || has_null_session_ref(card))
+    {
+        return None;
+    }
+    for card in cards.iter().filter(|card| !is_pull_request(card)) {
+        if has_null_sessions(card) {
+            return Some(NULL_SESSIONS);
+        }
+        if has_null_session_ref(card) {
+            return Some(NULL_REF_BRANCH);
+        }
+    }
+    let relations = RelationIndex::new(cards, false);
+    for (position, card) in cards.iter().enumerate() {
+        if has_null_sessions(card) {
+            return Some(NULL_SESSIONS);
+        }
+        if session_refs(card).is_some_and(|refs| refs.is_empty()) {
+            continue;
+        }
+        if has_null_session_ref(card) {
+            return Some(NULL_REF_STARTED_BY);
+        }
+        if has_change_request(card) {
+            continue;
+        }
+        for related in relations.related_cards(&[position], usize::MAX).0 {
+            let related = &cards[related];
+            if has_null_sessions(related) {
+                return Some(NULL_SESSIONS);
+            }
+            if has_null_session_ref(related) {
+                return Some(NULL_REF_STARTED_BY);
+            }
+        }
+    }
+    None
 }
 
 impl Session {

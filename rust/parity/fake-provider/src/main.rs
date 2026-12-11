@@ -580,7 +580,17 @@ fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Valu
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
     let (head, request_body) = request.into_parts();
 
+<<<<<<< ours
     let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
+=======
+    let user_agent: Vec<Vec<u8>> = request
+        .headers()
+        .get_all(axum::http::header::USER_AGENT)
+        .iter()
+        .map(|value| value.as_bytes().to_vec())
+        .collect();
+    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+>>>>>>> theirs
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(
@@ -602,15 +612,26 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
 
     let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
+<<<<<<< ours
     let response = respond(&state, &head.method, path, &body, &request_id).await;
     log_exchange(&state, &head, path, &body, response).await
+=======
+    let response = respond(&state, &method, &path, &body, &request_id).await;
+    log_exchange(&state, &method, &path, &user_agent, &body, response).await
+>>>>>>> theirs
 }
 
 // Logs one exchange as request plus the exact response bytes, so recorders can replay it.
 async fn log_exchange(
     state: &ProviderState,
+<<<<<<< ours
     head: &axum::http::request::Parts,
     path: &str,
+=======
+    method: &axum::http::Method,
+    path: &str,
+    user_agent: &[Vec<u8>],
+>>>>>>> theirs
     body: &Value,
     response: Response,
 ) -> Response {
@@ -628,6 +649,7 @@ async fn log_exchange(
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
     };
+<<<<<<< ours
     let user_agent: Vec<_> = head
         .headers
         .get_all(axum::http::header::USER_AGENT)
@@ -636,6 +658,10 @@ async fn log_exchange(
         .collect();
     let entry = json!({
         "method": head.method.as_str(),
+=======
+    let entry = json!({
+        "method": method.as_str(),
+>>>>>>> theirs
         "path": path,
         "body": body,
         "userAgent": user_agent,
