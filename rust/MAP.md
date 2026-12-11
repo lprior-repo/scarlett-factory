@@ -754,6 +754,10 @@ Not ported (slice 4 remainder):
 - Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
 - Streaming (slice 5) and memory-embedder (slice 6).
 
+### Completions, goal judge and task-state signals
+
+`complete_text`, `complete_structured`, `provider_endpoint` and `models_dev` call a model outside the turn loop (text and schema-constrained completions over the Responses and Anthropic wires). `goal_step` and `goal_judge` (with `mastra-contracts::{goal, goal_verdict}` and `parity/goal_vectors.json`) port the goal scorer: verdict and budget transitions, the judge prompt, and the native-then-inline structured fallback. `om_model` and `om_observer` port observational-memory model selection and observer output parsing; `state_signal` and `task_state` port the task-state signal and its XML rendering (`tests/task_state_oracle.rs`). Landed from `port/agent-generate-l7`; unit and fixture tests pass. Not wired: no app route or run lifecycle calls `ModelGoalJudge`, and the completions were not replayed against a live provider in this repository.
+
 ## factory-turn: streamed AgentController turn (`send`), partial
 
 Modules: `src/controller_chat.rs` (chat-completions request body, `ChatReply`, `ChatProvider` trait, chunk parser), `src/controller_rows.rs` (signal, assistant and error message payloads and stored rows), `src/controller_turn.rs` (`send`: step loop, tool rounds, provider error, abort, single `RowSink::save` at end). Traits for dependencies: `IdSource`, `Clock`, `ToolRunner`, `AbortSignal`, `RowSink`, `ChatProvider`.

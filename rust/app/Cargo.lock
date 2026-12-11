@@ -977,6 +977,7 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "http",
+ "mastra-contracts",
  "regex",
  "reqwest 0.13.5",
  "rig-agent",
