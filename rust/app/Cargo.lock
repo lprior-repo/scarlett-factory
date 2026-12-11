@@ -611,12 +611,15 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "iana-time-zone",
  "icu_collator",
  "icu_locale",
  "indexmap",
  "mastra-agent",
  "mastra-contracts",
+ "mastra-harness",
  "mastra-memory",
  "mastra-pg",
  "reqwest 0.12.28",
@@ -636,7 +639,9 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tower",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -830,6 +835,7 @@ dependencies = [
  "mastra-sessions",
  "mastra-workspace",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1768,6 +1774,16 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-harness"
+version = "0.1.0"
+dependencies = [
+ "factory-turn",
+ "futures-executor",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

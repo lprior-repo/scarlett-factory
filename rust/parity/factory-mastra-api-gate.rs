@@ -107,9 +107,12 @@ fn is_api_path(path: &str) -> bool {
 /// (`@mastra/factory/dist/auth.js:630,661-662`).
 fn is_public_route(method: &Method, path: &str) -> bool {
     match *method {
+        // Deployer serves the `/api` root before the auth middleware (its `skipIfFrameworkPublic`
+        // guard, deployer server/index.js:5228, and the root route at :4325).
         Method::GET => matches!(
             path,
-            "/api/auth/capabilities"
+            "/api"
+                | "/api/auth/capabilities"
                 | "/api/auth/me"
                 | "/api/auth/sso/login"
                 | "/api/auth/sso/callback"

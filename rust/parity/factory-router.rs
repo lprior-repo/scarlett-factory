@@ -1032,7 +1032,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_web_not_found::handle)
+            any(factory_route_registry::fallback)
                 .delete(factory_custom_providers::remove)
                 .post(factory_custom_providers::check),
         )

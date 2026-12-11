@@ -361,8 +361,12 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 #[path = "factory-skill-yaml.rs"]
 mod factory_skill_yaml;
+#[path = "factory-source-control-connection-create.rs"]
+mod factory_source_control_connection_create;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
+#[path = "factory-source-control-sessions.rs"]
+mod factory_source_control_sessions;
 #[path = "factory-source-control-settings-write.rs"]
 mod factory_source_control_settings_write;
 #[path = "factory-source-control-settings-write-route.rs"]
@@ -378,8 +382,6 @@ mod factory_web_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
-#[path = "factory-web-not-found.rs"]
-mod factory_web_not_found;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
 #[path = "factory-work-item-card-update.rs"]
@@ -474,6 +476,62 @@ pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
 }
 pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
     factory_request_gate::login_redirect(request)
+}
+
+/// Hono routes on the decoded path (`hono_routed_path`). The request keeps the raw target in an
+/// extension so the original proxy and the sign-in `returnTo` still see what the client sent.
+#[derive(Clone)]
+struct RawTarget(axum::http::Uri);
+
+pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
+    request
+        .extensions()
+        .get::<RawTarget>()
+        .map_or(request.uri(), |raw| &raw.0)
+}
+
+#[cfg(not(feature = "native-only"))]
+pub(crate) fn restore_raw_uri(request: &mut Request) {
+    if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
+        *request.uri_mut() = uri;
+    }
+}
+
+/// Node builds Hono's request from a WHATWG `URL`, which resolves dot segments (`%2e%2e`) before
+/// Hono decodes the path. `Url::set_path` runs that same path parser.
+fn whatwg_path(raw: &str) -> Option<String> {
+    let mut url = url::Url::parse("http://localhost").ok()?;
+    url.set_path(raw);
+    Some(url.path().to_owned())
+}
+
+/// Rewrites the target to Hono's routed path so axum matches the route Hono matches. A decoded
+/// path that is not a valid URI path (for example one containing a space) keeps the raw target.
+pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
+    let raw = request.uri().clone();
+    let Some(normalized) = whatwg_path(raw.path()) else {
+        return request;
+    };
+    let routed = factory_mastra_api_stored_agents::hono_routed_path(&normalized);
+    if routed == raw.path() {
+        return request;
+    }
+    let path_and_query = match raw.query() {
+        Some(query) => format!("{routed}?{query}"),
+        None => routed,
+    };
+    let Ok(path_and_query) = axum::http::uri::PathAndQuery::from_maybe_shared(path_and_query)
+    else {
+        return request;
+    };
+    let mut parts = raw.clone().into_parts();
+    parts.path_and_query = Some(path_and_query);
+    let Ok(uri) = axum::http::Uri::from_parts(parts) else {
+        return request;
+    };
+    request.extensions_mut().insert(RawTarget(raw));
+    *request.uri_mut() = uri;
+    request
 }
 
 pub(crate) use factory_intake_registry::preload as preload_boards;

@@ -240,6 +240,25 @@ fn response_text(request: &Value) -> String {
     "oracle:".to_string()
 }
 
+// `FAKE_TOOL_CALL <name> <json>` on a line of the last user message asks for that tool call with
+// those exact arguments, as the harness recorder scripts it.
+fn marked_tool_call(text: &str) -> Option<(&str, &str)> {
+    if !text.contains("[tool]") {
+        return None;
+    }
+    text.lines()
+        .find_map(|line| line.strip_prefix("FAKE_TOOL_CALL "))?
+        .split_once(' ')
+}
+
+fn function_name(tool: &Value) -> Option<&str> {
+    if tool["function"].is_object() {
+        tool["function"]["name"].as_str()
+    } else {
+        tool["name"].as_str()
+    }
+}
+
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
     if let Some(start) = text.find("[tool:") {
         let rest = &text[start + "[tool:".len()..];
@@ -254,6 +273,17 @@ fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
     }
     if !text.contains("[tool]") {
         return None;
+    }
+    if let Some((name, arguments)) = marked_tool_call(text) {
+        let tools = request["tools"].as_array()?;
+        if !tools.iter().any(|tool| function_name(tool) == Some(name)) {
+            return None;
+        }
+        return Some(json!({
+            "id": format!("call_{request_id}"),
+            "name": name,
+            "arguments": arguments,
+        }));
     }
     let tools = request["tools"].as_array()?;
     let tool = tools
