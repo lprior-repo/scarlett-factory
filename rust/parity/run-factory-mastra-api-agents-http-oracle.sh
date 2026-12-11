@@ -108,6 +108,7 @@ else
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/probe-bin"
   cmp -s "$APP/node_modules/@mastra/core/dist/provider-registry.json" "$ROOT/factory-mastra-provider-registry.json" \
     || { printf 'Lab provider registry differs from the vendored registry: %s\n' "$APP" >&2; exit 2; }
+  node "$ROOT/generate-mastra-listing.mjs" --lab "$APP" --check || { printf 'Listing snapshot drifted from the lab app\n' >&2; exit 2; }
   # Common binaries are probed with `which` on PATH. Each probed tool the host has is linked into probe-bin, which
   # precedes the host PATH, so both sides resolve every probed name exactly as the host does. npm is left out: its shim derives its lib dir from $0, so a link here breaks it; the host PATH resolves it identically. npm prepends the app's
   # node_modules/.bin and node's directory for its children; NATIVE_PATH is that same effective PATH for native.

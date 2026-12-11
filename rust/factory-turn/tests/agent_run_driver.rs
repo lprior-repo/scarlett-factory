@@ -13,7 +13,7 @@ use factory_turn::turn_loop::{
 };
 use factory_turn::turn_messages::{Message, Part, ToolOutput};
 use factory_turn::turn_registry::{Registry, TurnTools};
-use factory_turn::turn_tools::{Tool, ToolHandler};
+use factory_turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -77,19 +77,16 @@ struct CountingEcho {
     calls: AtomicUsize,
 }
 
-impl ToolHandler for CountingEcho {
-    fn call(&self, input: &Value) -> Result<Value, FactoryError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(json!({"echoed": input["text"]}))
-    }
-}
-
 /// Lets a `'static` counter be boxed as a tool handler.
 struct Shared(&'static CountingEcho);
 
 impl ToolHandler for Shared {
-    fn call(&self, input: &Value) -> Result<Value, FactoryError> {
-        self.0.call(input)
+    fn call(&self, input: Value) -> ToolFuture {
+        let counter = self.0;
+        Box::pin(async move {
+            counter.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"echoed": input["text"]}))
+        })
     }
 }
 
