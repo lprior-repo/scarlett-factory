@@ -295,7 +295,7 @@ Verify on the landed tree: `rust/app` clippy `--all-targets -D warnings` clean, 
 
 ## Work-item routes slice (land/work-items, 2026-12-10)
 
-Landed six `origin/port/work-item-*` slices — native and legacy work-item create, read, activity, run-start, and starters routes — onto branch `land/work-items`, then merged `origin/main` on top: `b2cf93ee`, followed by the three PR merges through `83330254`. The slices stack, so `git merge-base --is-ancestor` confirms each stack's latest carries its ancestors; three sequential merge commits land all six:
+Landed six `origin/port/work-item-*` slices — native and legacy work-item create, read, activity, run-start, and starters routes — onto branch `land/work-items`, then merged `origin/main` on top: `b2cf93ee`, the three PR merges through `83330254`, and the sessions/rig-core landing `ef36c2ce`. The slices stack, so `git merge-base --is-ancestor` confirms each stack's latest carries its ancestors; three sequential merge commits land all six:
 
 | Merge commit | Lands | Carries (stacked ancestors) |
 |---|---|---|
@@ -303,15 +303,17 @@ Landed six `origin/port/work-item-*` slices — native and legacy work-item crea
 | `0d4535ef` | `port/work-item-run-start-cards` (`6189483b`) | `create-native` (`61702889`) |
 | `3a9c7900` | `port/work-item-starters` (`de92d1a7`) | — (independent) |
 
-### Merge with `origin/main` (`b2cf93ee`, then `83330254`)
+### Merge with `origin/main` (`b2cf93ee` → `83330254` → `ef36c2ce`)
 
-Two text conflicts and one semantic seam, resolved toward main's newer integrations:
+Resolutions, all toward main's newer integrations:
 
 - `replay-resting-transitions.sh`: kept main's layout — the terminal fixture on ids7 before the triage-lab cases, with main's newer `ghost-stage` body. The slice's ids8 permutation of the same cases is superseded.
 - `run-all-replays.sh`: kept main's sandbox/Postgres harness (cargo overlay, per-run template server) and added the slice's two legacy replays, `replay-work-item-starters-legacy.sh` and `replay-automation-runs-legacy.sh`, to the empty-database branch.
 - `factory-work-item-split-migration.rs`, `factory-manual-run-start.rs`: `copy_legacy_card_on` gained the `project` argument in this slice while main added `copy_legacy_card_owned` and the run-start parent copy. The owned copy passes `None`, matching the unscoped `CARD` read its caller performs; the run-start parent copy passes `Some(request.project)`, matching the `validateParentRelation` project gate that follows it.
 - `83330254` (dotenv whitespace, native JSON not-found, stored-board phase scope) touches files this slice does not, so it merges without conflicts.
 - `e5415c82` rustfmt-normalizes the tree: `origin/main` carries 17 unformatted files from the recent agent-generate, Mastra-task, and stored-board merges (`app/src/main.rs`, `factory-units.rs`, `stored_board_replay.rs` among them), and `cargo fmt --check` cannot be green until they are formatted. Formatting only; no behavior change.
+- `ef36c2ce` (sessions, PR merges, rig-core): `factory-session-rows.rs` takes main's session-rows landing wholesale (this slice carried only a rustfmt touch there); `sql/work-item-starters-legacy-fixtures.sh` keeps the slice's legacy dry-run starter fixtures on top of main's custom-board metadata row.
+- `59982922` rustfmt-normalizes main's two new session-title parity files, and `d7ca061c` reconciles `rust/mastra-harness/Cargo.lock`, which `ef36c2ce` leaves stale after the rig-core path-dependency changes (cargo rewrites it on the first test run).
 
 ### Work-item routes
 
@@ -333,13 +335,13 @@ The shipped-app route registry declares the work-item family; this slice lands t
 
 New parity suites from this slice: the legacy work-item read shape (`factory-legacy-work-items.rs` with recorded cases and seed), the shared card stamp/merge used by create, patch, and run-start prep (`factory-work-item-card-update.rs`), and lifecycle transitions (`factory-work-item-lifecycle.rs`, `factory-work-item-lifecycle-cli.rs`). Each route family carries an origin-recorded replay (`replay-factory-work-item-*.sh`, `replay-work-item-*.sh`, and the `*-legacy.sh` variants) and SQL fixtures (`sql/work-item-*.sh`, `sql/work-item-*.sql`) wired into `run-all-replays.sh`.
 
-### Verification (merged tree `e5415c82`)
+### Verification (merged tree `d7ca061c`)
 
-- `cargo fmt --check` (`rust/app`, `rust/factory-boards`): clean, after `e5415c82` formats the 16 parity/app files and one factory-boards test that `origin/main` leaves unformatted.
-- `cargo clippy --all-targets -- -D warnings` (`rust/app`): two errors, both pre-existing on `origin/main` and byte-identical to it — dead `items_without_provider_reads` in `factory-intake-catalog.rs:204` and the 8-argument `run_target` in `factory-session-repository.rs:355`. No other lint fires.
-- `cargo test --no-fail-fast` (`rust/app`): 376 passed (lib 12, main 364), 0 failed, 35 ignored (ignored tests require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB`); the counts include `units::factory_work_item_split_migration` and the new route-registry cases from `83330254`.
-- `cargo test --no-fail-fast` (`rust/factory-boards`): 33 passed across 9 binaries, 0 failed.
-- `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true` (Rust Anything 5.2.0; audit line records `e5415c82`).
+- `cargo fmt --check` (`rust/app`, `rust/factory-boards`): clean, after `e5415c82` and `59982922` format the files `origin/main` leaves unformatted.
+- `cargo clippy --all-targets -- -D warnings` (`rust/app`): clean, zero warnings. The two lints that `origin/main` used to trip (dead `items_without_provider_reads`, 8-argument `run_target`) are gone in `ef36c2ce`.
+- `cargo test --no-fail-fast` (`rust/app`): 380 passed (lib 15, main 365), 0 failed, 35 ignored (ignored tests require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB`); the counts include `units::factory_work_item_split_migration` and the route-registry cases.
+- `cargo test --no-fail-fast`: `rust/factory-live-sessions` 11 passed, `rust/mastra-harness` 1 passed, `rust/mastra-agent` 6 passed, `rust/factory-board-engine` 2 passed, `rust/factory-turn` 150 passed — its `sandbox_runner_cancel` needs the `SCARLETT_CARGO`/`SCARLETT_RUSTC` environment and passes with them (1 passed); `rust/factory-boards` 33 passed. `rust/mastra-contracts` does not build its test target on `origin/main` either: `src/gateway_catalog.rs` includes `../../../parity/*` (one level above the repo), byte-identical to main and outside this slice.
+- `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true` (Rust Anything 5.2.0; audit line records `d7ca061c`).
 
 The work-item routes are verified by the embedded parity suites (`factory-work-item-*.rs`, `factory-legacy-work-items.rs`, `factory-card-activity-read.rs`) and the shared gate. The 134-case recorded replay has no dedicated work-item case, as with the intake, voice, and status routes; the work-item replays run through `run-all-replays.sh`.
 
