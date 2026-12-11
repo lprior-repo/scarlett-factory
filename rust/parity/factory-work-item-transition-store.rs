@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
@@ -52,13 +52,27 @@ struct Card {
 pub(super) enum Outcome {
     OutsideContract,
     Replay(Value),
-    Evaluated {
+    /// A card deleted under the lock: only the receipt is written, and the caller audits it with the snapshot's stage and title.
+    Rejected {
         result: Value,
         from: String,
         title: String,
+    },
+    Evaluated {
+        result: Value,
+        /// `None` when the card does not exist, so the audit row has no stage or name.
+        from: Option<String>,
+        title: Option<String>,
         changed: bool,
         queued: bool,
     },
+}
+
+/// How the board's phase graph answers a move from one phase: allowed, refused with the shipped reason, or outside this native contract.
+pub(super) enum Allowance {
+    Allowed,
+    Refused(String),
+    Outside,
 }
 
 pub(super) async fn replay(
@@ -78,7 +92,7 @@ pub(super) async fn replay(
 pub(super) async fn commit(
     pool: &PgPool,
     request: &Move<'_>,
-    allows: impl Fn(&str) -> bool,
+    allows: impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     match commit_once(pool, request, &allows).await {
         Err(failure @ sqlx::Error::Database(_))
@@ -105,7 +119,7 @@ pub(super) async fn commit(
 async fn commit_once(
     pool: &PgPool,
     request: &Move<'_>,
-    allows: &impl Fn(&str) -> bool,
+    allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let Move {
@@ -114,6 +128,9 @@ async fn commit_once(
         ingress,
         ..
     } = *request;
+    if let Some(result) = replay(&mut tx, org, project, ingress).await? {
+        return Ok(Outcome::Replay(result));
+    }
     // The service evaluates an unlocked snapshot and checks the receipt again before
     // attempting the write. A waiting human whose revision loses is stale, not a replay.
     let snapshot: Option<(String, Value)> = sqlx::query_as(card_query!("w.title, b.stages"))
@@ -124,14 +141,41 @@ async fn commit_once(
         .fetch_optional(&mut *tx)
         .await?;
     let Some((title, stages)) = snapshot else {
+        // A card with no row in the project is a rejected move; a card that exists but fails the local-card subset stays outside it.
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid)",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(request.card)
+        .fetch_one(&mut *tx)
+        .await?;
+        if exists {
+            return Ok(Outcome::OutsideContract);
+        }
+        return refuse_absent(tx, request).await;
+    };
+    let Some(from) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
     };
-    let Some(from) = stage(&stages).filter(|from| allows(from)) else {
-        return Ok(Outcome::OutsideContract);
+    let from = match allows(from) {
+        Some(Allowance::Allowed) => from,
+        Some(Allowance::Outside) => return Ok(Outcome::OutsideContract),
+        Some(Allowance::Refused(reason)) => {
+            return refuse(tx, request, title, from, &reason).await;
+        }
+        // The stage is not a phase of the requested board, so the card has no canonical phase.
+        None => {
+            return refuse(
+                tx,
+                request,
+                title,
+                from,
+                "The work item does not have one canonical phase on the requested board.",
+            )
+            .await;
+        }
     };
-    if let Some(result) = replay(&mut tx, org, project, ingress).await? {
-        return Ok(Outcome::Replay(result));
-    }
     // Board definition writers lock the board row before changing any phases.
     let locked: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM factory_boards WHERE id = $1::uuid AND org_id = $2
@@ -166,7 +210,7 @@ async fn commit_once(
         armed,
     }) = card
     else {
-        return Ok(Outcome::OutsideContract);
+        return refuse_vanished(tx, request, from, title).await;
     };
     let Some(current) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
@@ -180,8 +224,8 @@ async fn commit_once(
         return Ok(Outcome::Evaluated {
             result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
                 "code":"stale", "reason":format!("The card changed (now revision {revision}, in {current}). Retry with expectedRevision {revision} if the move still applies.")}),
-            from: from.to_owned(),
-            title,
+            from: Some(from.to_owned()),
+            title: Some(title),
             changed: false,
             queued: false,
         });
@@ -227,20 +271,7 @@ async fn commit_once(
     };
     let result = json!({"status":"accepted", "transitionId":transition, "itemId":id,
         "revision":next_revision, "stage":request.stage, "decisions":decisions});
-    let evaluation: String = sqlx::query_scalar(
-        "WITH receipt AS (INSERT INTO factory_rule_ingress
-             (id, org_id, factory_project_id, identity, result, created_at)
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id)
-         INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
-             SELECT gen_random_uuid(), id::text, $5 FROM receipt RETURNING id::text",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(ingress)
-    .bind(&result)
-    .bind(now)
-    .fetch_one(&mut *tx)
-    .await?;
+    let evaluation = record_evaluation(&mut tx, request, &result, now).await?;
     if queued {
         let decision = &result["decisions"][0];
         sqlx::query(
@@ -262,11 +293,129 @@ async fn commit_once(
     tx.commit().await?;
     Ok(Outcome::Evaluated {
         result,
-        from: from.to_owned(),
-        title,
+        from: Some(from.to_owned()),
+        title: Some(title),
         changed,
         queued,
     })
+}
+
+/// Persists a refused move's receipt and evaluation before reporting it unchanged, as the original's rejection commit does.
+async fn refuse(
+    tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    title: String,
+    from: &str,
+    reason: &str,
+) -> Result<Outcome, sqlx::Error> {
+    let result = record_refusal(tx, request, reason).await?;
+    Ok(Outcome::Evaluated {
+        result,
+        from: Some(from.to_owned()),
+        title: Some(title),
+        changed: false,
+        queued: false,
+    })
+}
+
+/// A move for a card that does not exist: the original records its receipt and audit row but no evaluation, since its commit finds no row.
+async fn refuse_absent(
+    tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+) -> Result<Outcome, sqlx::Error> {
+    let result = record_missing_card(tx, request).await?;
+    Ok(Outcome::Evaluated {
+        result,
+        from: None,
+        title: None,
+        changed: false,
+        queued: false,
+    })
+}
+
+/// Records the receipt for a move whose card row is missing, with no evaluation.
+async fn record_missing_card(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+) -> Result<Value, sqlx::Error> {
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let result = json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+        "code":"invalid_transition", "reason":"Work item not found."});
+    record_receipt(&mut tx, request, &result, now).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn record_refusal(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    reason: &str,
+) -> Result<Value, sqlx::Error> {
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let result = json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+        "code":"invalid_transition", "reason":reason});
+    record_evaluation(&mut tx, request, &result, now).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// The original's commit finds no row once the card was deleted under its lock; it records only the receipt, with no evaluation.
+async fn refuse_vanished(
+    tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    from: &str,
+    title: String,
+) -> Result<Outcome, sqlx::Error> {
+    let result = record_missing_card(tx, request).await?;
+    Ok(Outcome::Rejected {
+        result,
+        from: from.to_owned(),
+        title,
+    })
+}
+
+async fn record_receipt(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+    result: &Value,
+    now: DateTime<Utc>,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id::text",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.ingress)
+    .bind(result)
+    .bind(now)
+    .fetch_one(connection)
+    .await
+}
+
+async fn record_evaluation(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+    result: &Value,
+    now: DateTime<Utc>,
+) -> Result<String, sqlx::Error> {
+    let ingress = record_receipt(connection, request, result, now).await?;
+    sqlx::query_scalar(
+        "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
+         VALUES (gen_random_uuid(), $1, $2) RETURNING id::text",
+    )
+    .bind(ingress)
+    .bind(now)
+    .fetch_one(connection)
+    .await
 }
 
 fn stage(stages: &Value) -> Option<&str> {

@@ -583,7 +583,7 @@ async fn legacy_review_in_use(
     // The retired board remains active only while an open Review placement exists (legacy-review.js:21-53).
     let split_active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
-         CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.stages, '[]'::jsonb)) AS stage(value) \
+         CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.stages::jsonb, '[]'::jsonb)) AS stage(value) \
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' \
            AND stage.value NOT IN ('done','canceled'))",
     )
