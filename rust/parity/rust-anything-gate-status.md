@@ -293,6 +293,27 @@ Merged the agent-generate family into `land/agent-generate` off `origin/main` `b
 
 Verify on the landed tree: `rust/app` clippy `--all-targets -D warnings` clean, 359 tests passing (19 ignored). `factory-turn` 150 tests passing — `sandbox_runner_cancel` needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` environment `run-slice-03-approved-tool.sh` exports. `mastra-pg` and `mastra-harness` suites pass.
 
+## Studio SPA and dynamic tools slice (land/studio-dyntools, 2026-12-10)
+
+Merged `port/studio-spa` (`56ee978c`) and `port/dyn-tools-l7` (`ac776440`) into `land/studio-dyntools` off `origin/main` `b2cf93ee`, then merged `origin/main` `83330254` on top. The SPA port carries the pinned Studio assets, the HTTP/1 front, the loopback host gate, the SPA asset server and route registry, and the native source-control sessions surface; the dynamic tools port assembles the turn's tools over the registry (`dyn_tools`, `turn_model`, `anthropic_stream`), parks a turn at the call awaiting approval (`resume`, `suspend_tools`), and adds the tool-approval routes, the suspended-run reader in `mastra-pg` (`thread_session_store`) and the `mastra-sessions` recovery modules.
+
+Resolution against main favoured main's newer factory-turn turn loop, module lists, oracle scripts and locks, and kept the ports' additions: `anthropic_stream`, `dyn_tools` and `turn_model` in `factory-turn`'s module list, `thread_session_store` in `mastra-pg` (with its `mastra-sessions` dependency), the tool-approval and source-control-sessions routes beside main's GitHub auth routes, and the SPA's fixture/scenario sets. Session rows keep main's bounded `SESSIONS` query with the port's null-session, idle-activity and uppercase handling. The harness replays the recorded failed Responses streams through `StreamReducer::push_observed`, which reports `response.failed` and `error` events to the recorder without aborting the attempt, matching the port's recorded retry and error events; production `push` keeps main's fail-fast reading.
+
+Verification on the merged tree (`f92e6bf7`), toolchain 1.97.1:
+
+| Gate | Result | Evidence |
+|---|---|---|
+| `rust/app` tests | PASS | 368 passed, 35 ignored, 0 failed (`factory_work_item_split_migration` included) |
+| `rust/factory-turn` tests | PASS | 155 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`) |
+| `rust/mastra-harness` tests | PASS | 19 passed, 0 failed (`recorded_sessions_replay_exactly`, `..._through_kickoff`, `..._over_rig_kickoff`) |
+| `rust/mastra-pg` tests | PASS | green with `SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes` and `SCARLETT_PG_WORKFLOW_TEST_URL=postgres://factory@127.0.0.1:54339/scarlett_pg_workflow_test` (`om_lifecycle` 12, `om_record` 5) |
+| `rust/mastra-sessions` / `rust/mastra-memory` / `rust/mastra-agent` tests | PASS | 55 / 74 / 33 passed |
+| clippy `--all-targets -D warnings` | PASS for factory-turn, mastra-harness, mastra-pg, mastra-sessions, mastra-memory, mastra-agent | clean |
+| clippy `rust/app` | 2 pre-existing items only | `items_without_provider_reads` is never used (`rust/parity/factory-intake-catalog.rs:204`) and `run_target` takes 8 arguments (`rust/parity/factory-session-repository.rs:355`), both on old main and not reintroduced here |
+| fmt | no new diffs | `cargo fmt --check` flags the same 17 files as pristine `origin/main` and nothing else |
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `f92e6bf7`, Rust Anything 5.2.0: `port=4207c54c0184a376`, `passed=true`, `failed=[]`).
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
