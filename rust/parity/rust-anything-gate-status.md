@@ -404,3 +404,29 @@ Merge decisions: main's newer agent-generate integration wins (`WireKind` provid
 Gate fixes on the merged tree: dropped the dead `items_without_provider_reads` from `parity/factory-intake-catalog.rs`; bundled `run_target`'s card id, metadata and `copy_attempted` into `CardSeed` (8 → 6 arguments, caller in `parity/factory-manual-run-preflight.rs` updated); named the `replay_rig_boundary` captured-turn vectors; restored main's `launch_environment.rs`, `stored_board_replay.rs` and `factory-route-registry.rs`, which the port merges had picked in their older form.
 
 Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/app` (460 diff lines) and `rust/factory-turn` (53), so this branch does not reformat main's files; every file the branch edits or adds is `rustfmt`-clean.
+
+## Route-event and misc routes slice (land/route-event-misc, 2026-12-11)
+
+Measured on branch `land/route-event-misc`, final `8f858676` (the post-merge tree after `origin/main` `ef36c2ce` and then `ebccccfd` — sessions landing, rig core, comment cleanup — were merged in), Rust Anything 5.2.0, toolchain 1.97.1. The branch carries the route-event dispatcher oracle (`rust/parity/dispatcher-oracle/`), the intake route-again live-rules replay, run-start-prepare recording, webhook ingress replay, web-not-found replay, session-active-run replay, hold-run/wait-ready libs and the board-engine rule/decision/transition port modules with their replay fixtures.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed 20261205).** `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` exits 0 and appends one entry to `rust/audit.jsonl` (`run-dispatcher-oracle.sh` scenarios pass separately below).
+
+| Check | Result |
+| --- | --- |
+| `rust/app` clippy `1.97.1 --all-targets -D warnings` | 0 warnings |
+| `rust/app` test `1.97.1` | 365 passed, 0 failed, 35 ignored (need `DATABASE_URL`) |
+| `factory-turn` clippy + test `1.97.1` | 0 warnings, 154 passed over 28 binaries (`sandbox_runner_cancel` needs `SCARLETT_CARGO`/`SCARLETT_RUSTC`) |
+| `mastra-harness` clippy + test `1.97.1` | 0 warnings, 1 passed |
+| `factory-board-engine` clippy + test | 0 warnings, 69 passed (`card_facts_replay` loops the 1563-row main fixture) |
+| `factory-boards`, `factory-feed`, `factory-gitlab`, `factory-live-sessions` clippy + test | 0 warnings, 90 passed, 0 failed |
+| `factory-reconcile-attach` clippy + test | 0 warnings, `resume_routed_replay` passes |
+| `mastra-pg` clippy + test | 0 warnings; `memory_messages` fails without the disposable PostgreSQL lab, byte-identical to `origin/main`; the branch's `thread_transfer` cases are `#[ignore]`d without `SCARLETT_PG_TEST_URL` |
+| `parity/fake-provider` clippy | 0 warnings (branch's structured-output schema fallback collapsed to `and_then`) |
+
+Agents HTTP oracle (`run-factory-mastra-api-agents-http-oracle.sh` against the pinned shipped app): **128/129 cases match**; the one divergence is `agents-providers` (`GET /api/agents/providers`), the known main-red provider-registry ordering case. Run on port 54340 with a byte-identical copy of the script because a peer checkout's PostgreSQL holds 54339. `dispatcher-oracle/run-dispatcher-oracle.sh` passes `lanes-one-each`, `expired-lease` and `stale-binding` (port 54341 for the same reason).
+
+Merge decisions: main's newer integrations won wherever a port overlapped — session ports (`factory_session_rows`, `factory_session_mutations` with live-session extension, main's `factory-router.rs`, `factory-units.rs`, `factory-web-not-found.rs`), `factory-turn` turn loop (resume_turn/drive_from kept) and main's `launch_environment.rs`/`original.rs`. Branch-only session scaffolding that main's sessions landing superseded was dropped: `rust/app/src/session_runtime/`, the source-control session routes and their fixtures/scripts, the session transcript route (and the extra `factory_session_reads` helpers serving it), the 10 `factory-controller-*.rs` files were restored to main, and the branch `launch_root.rs` was replaced by main's `launch_environment.rs`. `factory-turn/src/{complete_text,models_dev,om_model,om_observer}.rs` stay deleted: `ebccccfd` still leaves them undeclared in `factory-turn/src/lib.rs`.
+
+Board engine: `card_facts` is unified on main's infallible `&Map -> Map` version (574 lines, orphan `card_facts/{provider,pull_requests,keys}.rs` removed, `provider_adapters.rs` restored), `rust/factory-gitlab/src/intake_lookup.rs` and `rust/parity/factory-work-item-create-route.rs` restored to main, `rust/factory-reconcile-attach/src/resume.rs` takes the card facts infallibly (`as_object().map_or_else(Map::new, card_rule_facts)`), and the branch's extra rule/decision/transition modules are declared alongside main's in `factory-board-engine/src/lib.rs`.
+
+Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/app` and `rust/factory-turn`, so this branch does not reformat main's files; every file the branch adds or hand-edits is `rustfmt`-clean.
