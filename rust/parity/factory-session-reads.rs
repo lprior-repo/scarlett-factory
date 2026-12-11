@@ -371,3 +371,41 @@ pub(super) fn page_json(messages: Vec<Value>, total: u64, query: &Query, has_mor
         "hasMore": has_more,
     })
 }
+
+#[cfg(test)]
+mod pagination_query_tests {
+    use super::{MAX_SAFE_INTEGER, PerPage, Query, parse_query};
+
+    #[test]
+    fn unsupported_pagination_is_not_treated_as_a_native_page() {
+        for params in [
+            &[("perPage", "x")][..],
+            &[("page", "-1")][..],
+            &[("perPage", "1"), ("page", "9007199254740992")][..],
+            &[("perPage", "9007199254740992")][..],
+        ] {
+            assert!(parse_query(params.iter().copied()).is_none(), "{params:?}");
+        }
+    }
+
+    #[test]
+    fn largest_safe_page_and_unpaged_mode_remain_supported() {
+        let upper = parse_query([("page", "9007199254740991"), ("perPage", "1")].into_iter());
+        assert!(matches!(
+            upper,
+            Some(Query {
+                page: MAX_SAFE_INTEGER,
+                per_page: PerPage::Count(1),
+            })
+        ));
+
+        let unpaged = parse_query([("perPage", "false")].into_iter());
+        assert!(matches!(
+            unpaged,
+            Some(Query {
+                page: 0,
+                per_page: PerPage::All,
+            })
+        ));
+    }
+}
