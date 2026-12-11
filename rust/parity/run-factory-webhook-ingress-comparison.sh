@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SECRET=oracle-github-secret
+GITLAB_SECRET=oracle-gitlab-secret
 AUTHORIZED_BOTS='Ops-Bot[bot], ,ops-extra[bot]'
 SCRIPT=$(realpath -e -- "$0")
 CASES=$(dirname "$SCRIPT")/webhook-ingress-cases.txt
+GITLAB_CASES=$(dirname "$SCRIPT")/webhook-ingress-gitlab-cases.txt
 FIXTURE=$(dirname "$SCRIPT")/github-api-fixture.py
 DB=scarlett_rust_parity
+
+gitlab_body() {
+  local kind=$1 sender=$2 note=$3
+  local project='{"id":99,"path":"repo","path_with_namespace":"octo/repo","web_url":"https://gitlab.example/octo/repo"}'
+  case $kind in
+    push) jq -nc --arg sender "$sender" --argjson project "$project" '{object_kind:"push",ref:"refs/heads/main",user_username:$sender,project:$project}' ;;
+    note) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:5,noteable_type:"MergeRequest",note:$note,url:"https://gitlab.example/octo/repo/-/merge_requests/7#note_5"},merge_request:{id:7,iid:7,title:"oracle mr"}}' ;;
+    note-issue) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:6,noteable_type:"Issue",note:$note,url:"https://gitlab.example/octo/repo/-/issues/7#note_6"},issue:{id:3,iid:7,title:"oracle issue"}}' ;;
+    note-commit) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:7,noteable_type:"Commit",note:$note,url:"https://gitlab.example/octo/repo/-/commit/abc#note_7"},commit:{id:"abc",message:"oracle"}}' ;;
+    merge_request) jq -nc --arg sender "$sender" --argjson project "$project" '{object_kind:"merge_request",user:{username:$sender},project:$project,object_attributes:{iid:7,action:"open",state:"opened",url:"https://gitlab.example/octo/repo/-/merge_requests/7",source_branch:"feat",target_branch:"main"}}' ;;
+    malformed) printf '%s' '{not json' ;;
+    array) printf '%s' '[]' ;;
+  esac
+}
 
 run_inner() {
   local server='' fixture=''
@@ -47,9 +63,9 @@ run_inner() {
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 90))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST="$LAB/pgsock" PGUSER=factory DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 NODE_EXTRA_CA_CERTS="$LAB/ca.pem" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_WEBHOOK_SECRET=oracle-gitlab-secret MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST="$LAB/pgsock" PGUSER=factory DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 NODE_EXTRA_CA_CERTS="$LAB/ca.pem" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_ACCESS_TOKEN=oracle-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:9 GITLAB_WEBHOOK_SECRET=$GITLAB_SECRET MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_GITHUB_CA_FILE="$LAB/ca.pem" GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_WEBHOOK_SECRET=oracle-gitlab-secret MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
+      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_GITHUB_CA_FILE="$LAB/ca.pem" GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_ACCESS_TOKEN=oracle-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:9 GITLAB_WEBHOOK_SECRET=$GITLAB_SECRET MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
@@ -74,10 +90,13 @@ run_inner() {
     local name event action linked sender comment body sig status before after
     : >"$LAB/$kind.out"
     while IFS='|' read -r name event action linked sender comment; do
-      body=$(jq -nc --arg action "$action" --arg sender "${sender:-octocat}" --arg comment "${comment:-}" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:$sender,type:(if ($sender | endswith("[bot]")) then "Bot" else "User" end)},issue:{number:7,pull_request:{url:"x"}},pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:($comment|if .=="" then "please look" else . end),html_url:"https://github.com/octo/repo/pull/7#c"}}')
+      body=$(jq -nc --arg action "$action" --arg event "$event" --arg sender "${sender:-octocat}" --arg comment "${comment:-}" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:$sender,type:(if ($sender | endswith("[bot]")) then "Bot" else "User" end)},issue:(if $event=="issues" then {number:7,title:"oracle issue",body:"please look",html_url:"https://github.com/octo/repo/issues/7"} else {number:7,pull_request:{url:"x"}} end),pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:($comment|if .=="" then "please look" else . end),html_url:"https://github.com/octo/repo/pull/7#c"}}')
       sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')"
       local broken=0
-      link_seed "$(( ${linked:-0} == 2 ? 1 : ${linked:-0} ))"
+      link_seed "$(( ${linked:-0} >= 1 ? 1 : 0 ))"
+      if [[ ${linked:-0} == 3 ]]; then
+        psql -h "$LAB/pgsock" -U factory -d "$DB" -Xq -v ON_ERROR_STOP=1 -f "$(dirname "$SCRIPT")/webhook-intake-fixtures.sql" >/dev/null
+      fi
       before=$LAB/$kind.$name.before; after=$LAB/$kind.$name.after
       snapshot >"$before"
       if [[ ${linked:-0} == 2 ]]; then
@@ -90,6 +109,20 @@ run_inner() {
       snapshot >"$after"
       { printf '== %s status=%s\n' "$name" "$status"; cat "$LAB/$kind.$name.body"; printf '\n'; tail -n +$((mark+1)) "$LAB/fixture.log" | sed -n 's/^[0-9.]* fixture \([A-Z]*\) \(.*\)$/github \1 \2/p'; diff "$before" "$after" || true; } >>"$LAB/$kind.out"
     done <"$CASES"
+    while IFS='|' read -r gname gkind gevent gtoken gsender gnote; do
+      gbody=$(gitlab_body "$gkind" "${gsender:-octocat}" "${gnote:-}")
+      local -a gheaders=(-H "content-type: application/json")
+      [[ $gevent == - ]] || gheaders+=(-H "x-gitlab-event: $gevent")
+      case $gtoken in
+        valid) gheaders+=(-H "x-gitlab-token: $GITLAB_SECRET") ;;
+        bad) gheaders+=(-H "x-gitlab-token: not-the-secret") ;;
+      esac
+      gbefore=$LAB/$kind.$gname.before; gafter=$LAB/$kind.$gname.after
+      snapshot >"$gbefore"
+      gstatus=$(curl -sS --max-time 10 -X POST -o "$LAB/$kind.$gname.body" -w '%{http_code}' "${gheaders[@]}" --data-binary "$gbody" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+      snapshot >"$gafter"
+      { printf '== %s status=%s\n' "$gname" "$gstatus"; cat "$LAB/$kind.$gname.body"; printf '\n'; diff "$gbefore" "$gafter" || true; } >>"$LAB/$kind.out"
+    done <"$GITLAB_CASES"
     stop_app
   done
   diff -u "$LAB/original.out" "$LAB/native.out"; echo DIFF_EXIT=$?
@@ -103,7 +136,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
     run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
-LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX"); chmod 700 "$LAB"
+LAB=$(mktemp -d /tmp/wh.XXXXXX); chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
 ln -s "$APP_SRC/node_modules" "$LAB/app/node_modules"
@@ -111,7 +144,7 @@ APP=$LAB/app
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 openssl genrsa -out "$LAB/app-key.pem" 2048 2>/dev/null
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$LAB/ca-key.pem" -out "$LAB/ca.pem" -days 2 \
-  -subj /CN=api.github.com -addext 'subjectAltName=DNS:api.github.com' -addext 'basicConstraints=critical,CA:TRUE' 2>/dev/null
+  -subj '/CN=Parity Lab CA' -addext 'basicConstraints=critical,CA:TRUE' 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout "$LAB/leaf-key.pem" -out "$LAB/leaf.csr" -subj /CN=api.github.com 2>/dev/null
 printf 'subjectAltName=DNS:api.github.com\nbasicConstraints=CA:FALSE\n' >"$LAB/leaf.ext"
 openssl x509 -req -in "$LAB/leaf.csr" -CA "$LAB/ca.pem" -CAkey "$LAB/ca-key.pem" -CAcreateserial -out "$LAB/leaf.pem" -days 2 -extfile "$LAB/leaf.ext" 2>/dev/null
@@ -121,7 +154,22 @@ printf 'hosts: files dns\n' >"$LAB/nsswitch.conf"
 bwrap --unshare-net --die-with-parent --ro-bind / / --bind "$LAB" "$LAB" --dev /dev --proc /proc -- \
   postgres -D "$LAB/pgdata" -k "$LAB/pgsock" -c listen_addresses= >"$LAB/pg.log" 2>&1 &
 PG=$!
-pg_stop() { kill -INT "$PG" 2>/dev/null || true; wait "$PG" 2>/dev/null || true; }
+pg_stop() {
+  [[ -n ${PG:-} ]] || return 0
+  local pm
+  pm=$(head -n1 "$LAB/pgdata/postmaster.pid" 2>/dev/null || true)
+  if [[ $pm =~ ^[0-9]+$ ]] && [[ $(ps -o ppid= -p "$pm" 2>/dev/null | tr -d ' ') == "$PG" ]]; then
+    if pg_ctl -D "$LAB/pgdata" stop -m fast -w -t 20 >/dev/null 2>&1; then
+      wait "$PG" 2>/dev/null || true
+      return 0
+    fi
+    echo "pg_stop: owned postmaster $pm ignored fast shutdown for 20s; sending KILL (lab DB is disposable)" >&2
+    kill -KILL "$pm" 2>/dev/null || true
+  fi
+  kill -KILL "$PG" 2>/dev/null || true
+  wait "$PG" 2>/dev/null || true
+  exit 1
+}
 trap pg_stop EXIT
 ready=0
 for _ in $(seq 100); do
@@ -129,6 +177,7 @@ for _ in $(seq 100); do
   sleep .2
 done
 (( ready )) || { cat "$LAB/pg.log" >&2; exit 1; }
+pg_ctl status -D "$LAB/pgdata" >/dev/null || { cat "$LAB/pg.log" >&2; exit 1; }
 
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 --cap-add ALL \
   --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \

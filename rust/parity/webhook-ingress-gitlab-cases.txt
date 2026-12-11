@@ -1,0 +1,11 @@
+gl-push-noop|push|Push Hook|valid|octocat|
+gl-note-commit-noop|note-commit|Note Hook|valid|octocat|looks good to me
+gl-note-commit-mention|note-commit|Note Hook|valid|octocat|please @octo-bot look
+gl-note-mr-linked-unfinished|note|Note Hook|valid|octocat|looks good to me
+gl-note-issue-linked-unfinished|note-issue|Note Hook|valid|octocat|please look
+gl-mr-hook-linked-unfinished|merge_request|Merge Request Hook|valid|octocat|
+gl-push-bad-token|push|Push Hook|bad|octocat|
+gl-push-no-token|push|Push Hook|none|octocat|
+gl-push-no-event|push|-|valid|octocat|
+gl-malformed-json|malformed|Push Hook|valid|octocat|
+gl-array-payload|array|Push Hook|valid|octocat|

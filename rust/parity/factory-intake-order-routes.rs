@@ -115,6 +115,9 @@ async fn reroute_inner(
     if !project_exists(pool, LOCAL, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
+    if matches!(operation, Reroute::Apply) && split_pending(pool, LOCAL, project).await? {
+        return Ok(None);
+    }
     let plan = plan_reroute(pool, LOCAL, project, operation).await?;
     let body = match operation {
         Reroute::Preview => json!({"total":plan.total,"moves":plan.groups}),

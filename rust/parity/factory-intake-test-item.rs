@@ -1,4 +1,5 @@
 use axum::http::StatusCode;
+use factory_github::intake_lookup::lookup_github_intake;
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Row, postgres::PgRow};
@@ -11,6 +12,8 @@ use super::factory_intake_sample::{
     card_wire_for_facts, check_scope,
 };
 use super::factory_js_text::is_whitespace;
+use super::github_collaborator::GithubAppAuth;
+use super::github_intake_ports::GithubIntake;
 
 pub(super) type Refusal = (StatusCode, &'static str, &'static str);
 const MISSING: Refusal = (
@@ -34,8 +37,19 @@ const PROVIDER_UNAVAILABLE: Refusal = (
     "Native provider lookup is unavailable.",
 );
 
+const NOT_LINKED: Refusal = (
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "not_linked",
+    "That item belongs to a repository or team this project isn't linked to.",
+);
+const NOT_FOUND_ITEM: Refusal = (
+    StatusCode::NOT_FOUND,
+    "intake_item_not_found",
+    "The provider has no such item, or it couldn't be read.",
+);
+
 pub(super) struct Item {
-    pub(super) id: String,
+    pub(super) id: Option<String>,
     pub(super) title: String,
     pub(super) url: Option<String>,
     pub(super) facts: Map<String, Value>,
@@ -53,6 +67,7 @@ pub(super) struct Catalog<'a> {
     pub(super) boards: &'a [ArrivalBoard],
     pub(super) keeps_review: bool,
     pub(super) integrations: &'a [&'a str],
+    pub(super) github: Option<&'a GithubAppAuth>,
 }
 
 pub(super) async fn resolve(
@@ -103,10 +118,24 @@ pub(super) async fn resolve(
     if event {
         return Ok(Err(NEEDS_CARD));
     }
+    let github = if catalog.integrations.contains(&"github") {
+        let ports = GithubIntake {
+            pool,
+            auth: catalog.github,
+        };
+        lookup_github_intake(&ports, org, project, raw_url)
+            .await
+            .map_err(|failure| SampleError::GitHubLookup(failure.0))?
+    } else {
+        None
+    };
+    if let Some(found) = github.as_ref().filter(|found| found["status"] == "found") {
+        return Ok(Ok(fetched(found)?));
+    }
     if item_providers(raw_url)
         .into_iter()
         .flatten()
-        .any(|provider| catalog.integrations.contains(&provider))
+        .any(|provider| provider != "github" && catalog.integrations.contains(&provider))
     {
         return Ok(Err(PROVIDER_UNAVAILABLE));
     }
@@ -126,7 +155,25 @@ pub(super) async fn resolve(
             .await?));
         }
     }
-    Ok(Err(UNSUPPORTED))
+    let status = github.as_ref().and_then(|found| found["status"].as_str());
+    Ok(Err(match status {
+        Some("not_linked") => NOT_LINKED,
+        Some("not_found") => NOT_FOUND_ITEM,
+        _ => UNSUPPORTED,
+    }))
+}
+
+fn fetched(found: &Value) -> Result<Item, SampleError> {
+    Ok(Item {
+        id: None,
+        title: found["title"].as_str().unwrap_or_default().to_owned(),
+        url: found["url"].as_str().map(str::to_owned),
+        facts: found["facts"]
+            .as_object()
+            .ok_or(SampleError::Shape)?
+            .clone(),
+        current: None,
+    })
 }
 
 fn card(row: &PgRow, keeps_review: bool) -> Result<Item, SampleError> {
@@ -169,7 +216,7 @@ fn project_card(row: &PgRow, sources: &[Value], keeps_review: bool) -> Result<It
         _ => None,
     };
     Ok(Item {
-        id: card["id"].as_str().ok_or(SampleError::Shape)?.to_owned(),
+        id: Some(card["id"].as_str().ok_or(SampleError::Shape)?.to_owned()),
         title: card["title"].as_str().ok_or(SampleError::Shape)?.to_owned(),
         url: card["externalSource"]["url"].as_str().map(str::to_owned),
         facts: card_rule_facts(&card)?,
@@ -224,7 +271,7 @@ async fn decision_item(
     arrival: &Value,
 ) -> Result<Item, SampleError> {
     Ok(Item {
-        id: row.try_get("id")?,
+        id: Some(row.try_get("id")?),
         title: row.try_get("title")?,
         url: row.try_get("url")?,
         facts: decision_facts(

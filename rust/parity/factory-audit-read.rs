@@ -1,5 +1,6 @@
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
+use factory_decisions::js_date::parse_js_date;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -65,7 +66,6 @@ const AUTOMATION_ACTORS: &[&str] = &[
 
 pub(super) enum Read {
     Reply { status: StatusCode, body: Value },
-    UseOriginal,
 }
 
 #[derive(sqlx::FromRow)]
@@ -108,22 +108,17 @@ pub(super) async fn get<'a>(
     if !is_uuid(project_id) || !project_exists(pool, org_id, project_id).await? {
         return Ok(not_found());
     }
-    let Some(params) = parse_params(query) else {
-        return Ok(Read::UseOriginal);
-    };
+    let params = parse_params(query);
     let actions = match action_filter(&params) {
         Ok(actions) => actions,
         Err(code) => return Ok(reply(StatusCode::BAD_REQUEST, json!({"error": code}))),
     };
     let limit = page_limit(params.limit);
-    let Some(before) = decode_before(params.before) else {
-        return Ok(Read::UseOriginal);
-    };
-    let (cursor_at, cursor_id) = match before {
+    let (cursor_at, cursor_id) = match decode_before(params.before) {
         Some((at, id)) => (Some(at), Some(id)),
         None => (None, None),
     };
-    let mut rows: Vec<AuditRow> = sqlx::query_as::<_, AuditRow>(EVENTS_SQL)
+    let fetched = sqlx::query_as::<_, AuditRow>(EVENTS_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(actions)
@@ -132,7 +127,17 @@ pub(super) async fn get<'a>(
         .bind(cursor_id)
         .bind((limit + 1) as i64)
         .fetch_all(pool)
-        .await?;
+        .await;
+    let mut rows: Vec<AuditRow> = match fetched {
+        Ok(rows) => rows,
+        Err(sqlx::Error::Database(error)) => {
+            return Ok(reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.message()}),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     let has_more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
 
@@ -206,7 +211,7 @@ fn page_limit(raw: Option<&str>) -> u64 {
         })
 }
 
-fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Params<'a>> {
+fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Params<'a> {
     let mut slots = [None; 5];
     let mut seen = [false; 5];
     for (key, value) in query {
@@ -219,17 +224,17 @@ fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<P
             _ => continue,
         };
         if std::mem::replace(&mut seen[slot], true) {
-            return None;
+            continue;
         }
         slots[slot] = Some(value).filter(|value| !value.is_empty());
     }
-    Some(Params {
+    Params {
         namespaces: slots[0],
         actions: slots[1],
         actor: slots[2],
         before: slots[3],
         limit: slots[4],
-    })
+    }
 }
 
 fn action_filter(params: &Params<'_>) -> Result<Option<Vec<String>>, &'static str> {
@@ -353,40 +358,15 @@ fn wire_event(row: AuditRow) -> Value {
     })
 }
 
-fn decode_before(raw: Option<&str>) -> Option<Option<(DateTime<Utc>, &str)>> {
-    let Some(raw) = raw else {
-        return Some(None);
-    };
-    let Some(separator) = raw.rfind('_').filter(|&index| index > 0) else {
-        return Some(None);
-    };
+fn decode_before(raw: Option<&str>) -> Option<(DateTime<Utc>, &str)> {
+    let raw = raw?;
+    let separator = raw.rfind('_').filter(|&index| index > 0)?;
     let (instant, id) = (&raw[..separator], &raw[separator + 1..]);
     if id.is_empty() {
-        return Some(None);
-    }
-    let at = canonical_instant(instant)?;
-    if !is_uuid(id) {
         return None;
     }
-    Some(Some((at, id)))
-}
-
-fn canonical_instant(raw: &str) -> Option<DateTime<Utc>> {
-    let shape_ok = raw.len() == 24
-        && raw.bytes().enumerate().all(|(index, byte)| match index {
-            4 | 7 => byte == b'-',
-            10 => byte == b'T',
-            13 | 16 => byte == b':',
-            19 => byte == b'.',
-            23 => byte == b'Z',
-            _ => byte.is_ascii_digit(),
-        });
-    if !shape_ok {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
+    let millis = parse_js_date(instant)?;
+    Some((DateTime::from_timestamp_millis(millis)?, id))
 }
 
 async fn project_exists(

@@ -23,6 +23,7 @@ chrono = "0.4"
 chrono-tz = "=0.10.4"
 cron = "=0.15.0"
 factory-board-engine = { path = "../factory-board-engine" }
+factory-decisions = { path = "../factory-decisions" }
 factory-github = { path = "../factory-github" }
 factory-live-sessions = { path = "../factory-live-sessions" }
 factory-rig = { path = "../factory-rig" }
@@ -62,5 +63,6 @@ tracing = { version = "0.1", features = ["attributes"] }
 
 [dev-dependencies]
 tempfile = "3"
+factory-run-start = { path = "../factory-run-start" }
 
 [workspace]

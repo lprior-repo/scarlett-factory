@@ -187,6 +187,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "factory-board-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mastra-contracts",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-decisions"
 version = "0.1.0"
 dependencies = [
@@ -200,7 +212,9 @@ dependencies = [
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
  "factory-decisions",
+ "factory-integration-core",
  "futures-util",
  "hmac",
  "icu_collator",
@@ -213,6 +227,14 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "factory-integration-core"
+version = "0.1.0"
+dependencies = [
+ "mastra-memory",
+ "serde_json",
 ]
 
 [[package]]
@@ -552,6 +574,13 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-memory"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

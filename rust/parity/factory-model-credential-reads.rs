@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::factory_js_text::is_whitespace;
 use super::factory_model_projection::{
     AccessLevel, AccessName, CredentialKind, CredentialScope, TenantCredentialGrant,
@@ -13,7 +15,7 @@ use sqlx::{PgPool, types::Json};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub(super) enum CredentialReadError {
+pub(crate) enum CredentialReadError {
     #[error("credential storage read failed: {0}")]
     Storage(#[from] sqlx::Error),
     #[error("credential secret could not be decrypted")]
@@ -95,12 +97,19 @@ struct Row {
     refresh_failed: bool,
 }
 
-async fn read_initialized_credentials(
+struct SecretRow {
+    provider: String,
+    scope: Scope,
+    refresh_failed: bool,
+    secret: Value,
+}
+
+async fn read_secret_rows(
     pool: &PgPool,
     org: &str,
     user: &str,
     key: &SecretKey,
-) -> Result<Vec<Record>, CredentialReadError> {
+) -> Result<Vec<SecretRow>, CredentialReadError> {
     let mine = sqlx::query_as::<_, Row>(
         "SELECT provider, data, refresh_failed_at IS NOT NULL AS refresh_failed
          FROM model_provider_credentials WHERE org_id = $1 AND user_id = $2",
@@ -122,25 +131,66 @@ async fn read_initialized_credentials(
             let secret = read_secret(key, row.data.0)
                 .map_err(CredentialReadError::Decryption)?
                 .value;
-            let credential = match secret.get("type").and_then(Value::as_str) {
-                Some("api_key") => CredentialShape::ApiKey {
-                    nonblank: secret
-                        .get("key")
-                        .and_then(Value::as_str)
-                        .map(|key| !key.trim_matches(is_whitespace).is_empty()),
-                },
-                Some("oauth") => CredentialShape::Oauth,
-                _ if secret.is_null() => CredentialShape::Null,
-                _ => CredentialShape::Other,
-            };
-            Ok(Record {
+            Ok(SecretRow {
                 provider: row.provider,
                 scope,
                 refresh_failed: row.refresh_failed,
-                credential,
+                secret,
             })
         })
         .collect()
+}
+
+fn credential_shape(secret: &Value) -> CredentialShape {
+    match secret.get("type").and_then(Value::as_str) {
+        Some("api_key") => CredentialShape::ApiKey {
+            nonblank: secret
+                .get("key")
+                .and_then(Value::as_str)
+                .map(|key| !key.trim_matches(is_whitespace).is_empty()),
+        },
+        Some("oauth") => CredentialShape::Oauth,
+        _ if secret.is_null() => CredentialShape::Null,
+        _ => CredentialShape::Other,
+    }
+}
+
+async fn read_initialized_credentials(
+    pool: &PgPool,
+    org: &str,
+    user: &str,
+    key: &SecretKey,
+) -> Result<Vec<Record>, CredentialReadError> {
+    Ok(read_secret_rows(pool, org, user, key)
+        .await?
+        .into_iter()
+        .map(|row| Record {
+            credential: credential_shape(&row.secret),
+            provider: row.provider,
+            scope: row.scope,
+            refresh_failed: row.refresh_failed,
+        })
+        .collect())
+}
+
+pub(crate) async fn read_credential_snapshot(
+    pool: &PgPool,
+    org: &str,
+    user: &str,
+    key: &SecretKey,
+    scope: CredentialScope,
+) -> Result<BTreeMap<String, Value>, CredentialReadError> {
+    let mut snapshot = BTreeMap::new();
+    for row in read_secret_rows(pool, org, user, key).await? {
+        let row_scope = match row.scope {
+            Scope::User => CredentialScope::User,
+            Scope::Org => CredentialScope::Org,
+        };
+        if row_scope == scope {
+            snapshot.insert(row.provider, row.secret);
+        }
+    }
+    Ok(snapshot)
 }
 
 pub(super) async fn list_initialized_credentials(

@@ -185,9 +185,19 @@ impl GithubAppAuth {
         repository: &str,
         login: &str,
     ) -> Option<String> {
-        let token = self.installation_token(installation_id).await?;
         let parts = factory_github::rest::split_repo_full_name(repository)?;
         let path = factory_github::rest::collaborator_permission_path(&parts, login);
+        let permission: CollaboratorPermission =
+            self.installation_get(installation_id, &path).await?;
+        Some(permission.permission)
+    }
+
+    pub(crate) async fn installation_get<T: DeserializeOwned>(
+        &self,
+        installation_id: f64,
+        path: &str,
+    ) -> Option<T> {
+        let token = self.installation_token(installation_id).await?;
         let response = self
             .client
             .get(format!("{API_BASE}{path}"))
@@ -202,8 +212,7 @@ impl GithubAppAuth {
             return None;
         }
         let body = response.error_for_status().ok()?.bytes().await.ok()?;
-        let permission: CollaboratorPermission = serde_json::from_slice(&body).ok()?;
-        Some(permission.permission)
+        serde_json::from_slice(&body).ok()
     }
 
     pub(crate) async fn installation_access_token(&self, installation_id: f64) -> Option<String> {

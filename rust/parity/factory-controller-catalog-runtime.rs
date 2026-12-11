@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, RwLock};
 
 #[cfg(test)]
 use mastra_contracts::gateway_catalog::decode_v2_catalog_response;
@@ -95,6 +96,10 @@ pub struct SourceModel {
     pub model_name: Option<String>,
     #[serde(rename = "releaseDate")]
     pub release_date: Option<String>,
+    #[serde(skip)]
+    pub has_api_key: bool,
+    #[serde(skip)]
+    pub api_key_env_var: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -252,18 +257,60 @@ fn tenant_fallback_v2_models(status: u16, body: &str) -> Result<Vec<SourceModel>
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct OpenRouterRegistrySnapshot {
     models: Vec<String>,
     #[serde(rename = "modelReleaseDates")]
     model_release_dates: HashMap<String, String>,
 }
 
+struct BundledRegistry {
+    live: RwLock<Option<Arc<OpenRouterRegistrySnapshot>>>,
+}
+
+impl BundledRegistry {
+    const fn new() -> Self {
+        Self {
+            live: RwLock::new(None),
+        }
+    }
+
+    fn load(&self, registry: Option<&Value>) {
+        let loaded = registry
+            .and_then(|value| value.pointer("/providers/openrouter").cloned())
+            .and_then(|entry| serde_json::from_value::<OpenRouterRegistrySnapshot>(entry).ok())
+            .map(Arc::new);
+        *self.live.write().unwrap_or_else(PoisonError::into_inner) = loaded;
+    }
+
+    fn models(&self) -> Result<Vec<SourceModel>, RuntimeError> {
+        let live = self
+            .live
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let registry = match live {
+            Some(registry) => registry,
+            None => Arc::new(
+                serde_json::from_str(include_str!("factory-openrouter-provider-registry.json"))
+                    .map_err(|error| RuntimeError::BundledRegistry(error.to_string()))?,
+            ),
+        };
+        Ok(mastra_models(
+            registry.models.clone(),
+            registry.model_release_dates.clone(),
+        ))
+    }
+}
+
+static LIVE_REGISTRY: BundledRegistry = BundledRegistry::new();
+
+pub fn reload_bundled_registry(registry: Option<&Value>) {
+    LIVE_REGISTRY.load(registry);
+}
+
 fn bundled_mastra_models() -> Result<Vec<SourceModel>, RuntimeError> {
-    let registry: OpenRouterRegistrySnapshot =
-        serde_json::from_str(include_str!("factory-openrouter-provider-registry.json"))
-            .map_err(|error| RuntimeError::BundledRegistry(error.to_string()))?;
-    Ok(mastra_models(registry.models, registry.model_release_dates))
+    LIVE_REGISTRY.models()
 }
 
 fn mastra_models(names: Vec<String>, release_dates: HashMap<String, String>) -> Vec<SourceModel> {
@@ -289,6 +336,8 @@ fn source_model(model: GatewayModel) -> SourceModel {
         provider: model.provider,
         model_name: Some(model.model_name),
         release_date: model.release_date,
+        has_api_key: model.has_api_key,
+        api_key_env_var: model.api_key_env_var,
     }
 }
 
@@ -429,5 +478,37 @@ mod tests {
             scope,
             kind: TenantCredentialKind::ApiKey,
         }
+    }
+
+    fn model_ids(models: &[super::SourceModel]) -> Vec<String> {
+        models.iter().filter_map(|model| model.id.clone()).collect()
+    }
+
+    #[test]
+    fn bundled_snapshot_follows_each_loaded_registry() {
+        let registry = |model: &str| {
+            json!({"providers": {"openrouter": {
+                "models": [model],
+                "modelReleaseDates": {model: "2026-01-01"}
+            }}})
+        };
+        let bundled = super::BundledRegistry::new();
+        let models =
+            |bundled: &super::BundledRegistry| bundled.models().map(|models| model_ids(&models));
+
+        bundled.load(Some(&registry("vendor/before")));
+        let before = models(&bundled);
+        assert!(before.is_ok_and(|ids| ids.iter().any(|id| id.ends_with("vendor/before"))));
+
+        bundled.load(Some(&registry("vendor/after")));
+        let after = models(&bundled);
+        assert!(after.is_ok_and(|ids| {
+            ids.iter().any(|id| id.ends_with("vendor/after"))
+                && !ids.iter().any(|id| id.ends_with("vendor/before"))
+        }));
+
+        bundled.load(None);
+        let fallback = models(&bundled);
+        assert!(fallback.is_ok_and(|ids| ids.iter().any(|id| id.ends_with("aion-labs/aion-2.0"))));
     }
 }

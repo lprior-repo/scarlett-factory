@@ -143,7 +143,7 @@ pub(crate) fn project(
     Ok(projected)
 }
 
-fn is_deployment_provider(provider: &str) -> bool {
+pub(super) fn is_deployment_provider(provider: &str) -> bool {
     matches!(provider, "amazon-bedrock" | "google-vertex")
 }
 

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
-    printf 'Usage: %s ISOLATED_LAB RUST_ANYTHING (disposable parity DB only)\n' "${0##*/}"
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+    printf 'Refusing: exact disposable parity DB opt-in and URL are required.\n' >&2
+    exit 2
+fi
+if (( $# != 2 )); then
+    printf 'Usage: %s ISOLATED_LAB RUST_ANYTHING\n' "${0##*/}" >&2
     exit 2
 fi
 while IFS=: read -r interface _; do
@@ -51,7 +55,7 @@ clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 T
     FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY"
     FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" HOST=127.0.0.1 PORT="$port"
     GITLAB_ACCESS_TOKEN="$GITLAB_ACCESS_TOKEN" GITLAB_BASE_URL="$GITLAB_BASE_URL"
-    GITLAB_ACCESS_TOKEN_TYPE=personal SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes)
+    GITLAB_ACCESS_TOKEN_TYPE=personal)
 start_original() {
     setsid "${clean[@]}" npm --prefix "$lab" run dev >"$proof/original.log" 2>&1 &
     app_pid=$!

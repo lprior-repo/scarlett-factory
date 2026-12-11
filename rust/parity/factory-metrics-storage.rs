@@ -6,6 +6,8 @@ use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use sqlx::{Executor, PgConnection, PgPool, Postgres, Row};
 
+use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
+use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_metrics::{
     CardInput, FactoryMetrics, MetricsError, PhaseOutcome, StageEntry, Window,
     compute_factory_metrics,
@@ -31,6 +33,7 @@ pub(super) enum MetricsStorageError {
     UnparsableTimestamp { id: String, field: &'static str },
     UnsupportedBoard,
     Metrics(MetricsError),
+    Registry(RegistryError),
 }
 
 impl std::fmt::Display for MetricsStorageError {
@@ -45,7 +48,14 @@ impl std::fmt::Display for MetricsStorageError {
             }
             Self::UnsupportedBoard => f.write_str("project needs Factory board loading"),
             Self::Metrics(error) => write!(f, "{error}"),
+            Self::Registry(error) => write!(f, "{error}"),
         }
+    }
+}
+
+impl From<RegistryError> for MetricsStorageError {
+    fn from(error: RegistryError) -> Self {
+        Self::Registry(error)
     }
 }
 
@@ -86,24 +96,35 @@ struct SourceRow {
 #[derive(Debug)]
 struct StoredCard {
     created_at_ms: i64,
+    board: Option<usize>,
     has_factory_run: bool,
     source: Option<(String, String)>,
     stages: Vec<String>,
     stage_history: Vec<HistoryEntry>,
 }
 
-fn work_outcome(stage: &str) -> PhaseOutcome {
-    match stage {
-        "intake" => PhaseOutcome::Queued,
-        "done" => PhaseOutcome::Completed,
-        "canceled" => PhaseOutcome::Canceled,
-        _ => PhaseOutcome::Pipeline,
+fn board_outcome(board: Option<&ArrivalBoard>, stage: &str) -> PhaseOutcome {
+    let Some(kind) = board.and_then(|board| board.phase_kinds.get(stage)) else {
+        return PhaseOutcome::Pipeline;
+    };
+    match kind {
+        PhaseKind::Working => PhaseOutcome::Pipeline,
+        PhaseKind::Resting => PhaseOutcome::Queued,
+        PhaseKind::Terminal => {
+            let completed = board.and_then(|board| board.completed_phase.as_deref());
+            if completed == Some(stage) {
+                PhaseOutcome::Completed
+            } else {
+                PhaseOutcome::Canceled
+            }
+        }
     }
 }
 
 #[derive(Debug)]
 pub(super) struct OverviewInputs {
     cards: Vec<StoredCard>,
+    boards: Vec<ArrivalBoard>,
 }
 
 pub(super) async fn load_overview_inputs(
@@ -112,7 +133,12 @@ pub(super) async fn load_overview_inputs(
     project_id: &str,
 ) -> Result<OverviewInputs, MetricsStorageError> {
     let sources = load_sources(pool, org_id, project_id).await?;
-    require_seeded_work(pool, org_id, project_id).await?;
+    let boards: Vec<ArrivalBoard> = registry_snapshot(pool, org_id, project_id)
+        .await?
+        .compile()
+        .into_iter()
+        .map(|board| board.arrival)
+        .collect();
     let rows = sqlx::query(CARDS_SQL)
         .bind(org_id)
         .bind(project_id)
@@ -137,9 +163,10 @@ pub(super) async fn load_overview_inputs(
         {
             return Err(MetricsStorageError::LegacyReviewPlacement { id });
         }
-        if board.as_deref().is_some_and(|key| key != WORK_BOARD_KEY) {
-            return Err(MetricsStorageError::UnsupportedBoard);
-        }
+        let board_key = board.as_deref().unwrap_or(WORK_BOARD_KEY);
+        let board_index = boards
+            .iter()
+            .position(|candidate| candidate.id == board_key);
 
         let sessions: Value = row.try_get("sessions")?;
         let has_factory_run = has_factory_run(&id, &sessions)?;
@@ -153,13 +180,14 @@ pub(super) async fn load_overview_inputs(
         let created_at: DateTime<Utc> = row.try_get("created_at")?;
         cards.push(StoredCard {
             created_at_ms: created_at.timestamp_millis(),
+            board: board_index,
             has_factory_run,
             source: primary.map(|s| (s.integration_id.clone(), s.source_type.clone())),
             stages,
             stage_history,
         });
     }
-    Ok(OverviewInputs { cards })
+    Ok(OverviewInputs { cards, boards })
 }
 
 impl OverviewInputs {
@@ -184,12 +212,12 @@ impl OverviewInputs {
             stages.extend(card.stages.iter().map(String::as_str));
             spans.push((entry_start..entries.len(), stage_start..stages.len()));
         }
-        let inputs: Vec<CardInput<'_, ()>> = self
+        let inputs: Vec<CardInput<'_, Option<usize>>> = self
             .cards
             .iter()
             .zip(&spans)
             .map(|(card, (history, held))| CardInput {
-                board: (),
+                board: card.board,
                 created_at_ms: card.created_at_ms,
                 has_factory_run: card.has_factory_run,
                 source: card
@@ -200,13 +228,13 @@ impl OverviewInputs {
                 current_stages: &stages[held.clone()],
             })
             .collect();
-        Ok(compute_factory_metrics(&inputs, window, |_, stage| {
-            work_outcome(stage)
+        Ok(compute_factory_metrics(&inputs, window, |board, stage| {
+            board_outcome(board.and_then(|index| self.boards.get(index)), stage)
         })?)
     }
 }
 
-const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
 const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
      FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
@@ -317,8 +345,8 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
           'self-review-switch-v1', 'auto-run-switch-v1', \
           'work-phase-runners-v1', 'work-phase-outcomes-v1' \
       ]) \
-      AND ($4 OR NOT EXISTS (SELECT 1 FROM factory_boards o \
-          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work')) \
+      AND NOT EXISTS (SELECT 1 FROM factory_boards o \
+          WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work') \
     ORDER BY p.position";
 
 pub(super) async fn require_seeded_work<'c>(
@@ -326,7 +354,7 @@ pub(super) async fn require_seeded_work<'c>(
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
-    work_phases_ready(executor, org_id, project_id, true, false).await
+    work_phases_ready(executor, org_id, project_id, true).await
 }
 
 pub(super) async fn require_stored_work<'c>(
@@ -334,15 +362,7 @@ pub(super) async fn require_stored_work<'c>(
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
-    work_phases_ready(executor, org_id, project_id, false, false).await
-}
-
-pub(super) async fn require_seeded_work_board<'c>(
-    executor: impl Executor<'c, Database = Postgres>,
-    org_id: &str,
-    project_id: &str,
-) -> Result<(), MetricsStorageError> {
-    work_phases_ready(executor, org_id, project_id, true, true).await
+    work_phases_ready(executor, org_id, project_id, false).await
 }
 
 async fn work_phases_ready<'c>(
@@ -350,13 +370,11 @@ async fn work_phases_ready<'c>(
     org_id: &str,
     project_id: &str,
     migrated: bool,
-    other_boards_allowed: bool,
 ) -> Result<(), MetricsStorageError> {
     let mut phases = sqlx::query_as::<_, (String, String)>(READY_WORK_PHASES_SQL)
         .bind(org_id)
         .bind(project_id)
         .bind(migrated)
-        .bind(other_boards_allowed)
         .fetch_all(executor)
         .await?;
     if phases

@@ -58,6 +58,7 @@ const VERSION_CONFIG: [&str; 22] = [
     "durable",
     "skillsFormat",
 ];
+const CALLER_AUTHOR_ID: &str = "local";
 const CREATE_AGENTS: &str = "CREATE TABLE IF NOT EXISTS mastra_agents (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS mastra_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 #[derive(Default)]
@@ -82,7 +83,7 @@ fn response(
 ) -> Response {
     native_json(status, json!({"error": message.into()}), headers)
 }
-fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({
@@ -115,8 +116,11 @@ async fn read_body(request: Request) -> Result<Value, BodyError> {
     serde_json::from_slice(&bytes).map_err(|_| BodyError::Json)
 }
 
-fn merged(parent: &mut Value, version: &Value) {
-    if let (Some(record), Some(config)) = (parent.as_object_mut(), version.as_object()) {
+fn merged(parent: &mut Value, version: Option<&Value>) {
+    let Some(record) = parent.as_object_mut() else {
+        return;
+    };
+    if let Some(config) = version.and_then(Value::as_object) {
         VERSION_CONFIG
             .iter()
             .filter_map(|field| {
@@ -130,27 +134,29 @@ fn merged(parent: &mut Value, version: &Value) {
             .for_each(|(field, value)| {
                 record.insert(field, value);
             });
-        if let Some(version_id) = version.get("id").cloned() {
-            record.insert("resolvedVersionId".to_owned(), version_id);
-        }
-        record.remove("favoriteCount");
-        record.remove("createdAtZ");
-        record.remove("updatedAtZ");
-        if record.get("metadata").is_some_and(Value::is_null) {
-            record.remove("metadata");
-        }
+    }
+    if let Some(version_id) = version.and_then(|version| version.get("id")).cloned() {
+        record.insert("resolvedVersionId".to_owned(), version_id);
+    }
+    record.remove("favoriteCount");
+    record.remove("createdAtZ");
+    record.remove("updatedAtZ");
+    if record.get("metadata").is_some_and(Value::is_null) {
+        record.remove("metadata");
     }
 }
 
-async fn get_resolved(pool: &PgPool, id: &str, status: &str) -> Result<Option<Value>, sqlx::Error> {
+pub(super) async fn get_resolved(
+    pool: &PgPool,
+    id: &str,
+    status: &str,
+) -> Result<Option<Value>, sqlx::Error> {
     let row = sqlx::query("SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id = CASE WHEN $2 = 'draft' THEN (SELECT id FROM mastra_agent_versions WHERE \"agentId\"=a.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END WHERE a.id=$1")
         .bind(id).bind(status).fetch_optional(pool).await?;
     Ok(row.map(|row| {
         let mut parent: Value = row.get("parent");
-        let version: Value = row.get("version");
-        if !version.is_null() {
-            merged(&mut parent, &version);
-        }
+        let version: Option<Value> = row.get("version");
+        merged(&mut parent, version.as_ref());
         parent
     }))
 }
@@ -258,10 +264,8 @@ async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response 
         .into_iter()
         .map(|row| {
             let mut parent: Value = row.get("parent");
-            let version: Value = row.get("version");
-            if !version.is_null() {
-                merged(&mut parent, &version);
-            }
+            let version: Option<Value> = row.get("version");
+            merged(&mut parent, version.as_ref());
             parent
         })
         .collect::<Vec<_>>();
@@ -304,7 +308,7 @@ async fn create(pool: &PgPool, request: Request, headers: &axum::http::HeaderMap
         .and_then(Value::as_str)
         .unwrap_or("private");
     match sqlx::query("INSERT INTO mastra_agents (id,status,\"authorId\",visibility,metadata,\"favoriteCount\",\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,$4,0,now(),now()) ON CONFLICT (id) DO NOTHING")
-        .bind(&id).bind(body.get("authorId").and_then(Value::as_str).or(Some("local"))).bind(visibility).bind(metadata).execute(pool).await {
+        .bind(&id).bind(CALLER_AUTHOR_ID).bind(visibility).bind(metadata).execute(pool).await {
         Ok(result) if result.rows_affected() == 1 => (),
         Ok(_) => return response(StatusCode::CONFLICT,format!("Agent with id {id} already exists"),headers),
         Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers),
@@ -772,10 +776,8 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
     let mut dependents = Vec::new();
     for row in rows {
         let mut record: Value = row.get("parent");
-        let version: Value = row.get("version");
-        if !version.is_null() {
-            merged(&mut record, &version);
-        }
+        let version: Option<Value> = row.get("version");
+        merged(&mut record, version.as_ref());
         if record.get("id").and_then(Value::as_str) == Some(id) {
             continue;
         }

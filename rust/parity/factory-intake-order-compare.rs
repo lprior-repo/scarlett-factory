@@ -101,6 +101,8 @@ pub struct ArrivalBoard {
     pub build: Option<String>,
     #[serde(default)]
     pub pull_request_review: Option<String>,
+    #[serde(skip)]
+    pub completed_phase: Option<String>,
     #[serde(default)]
     pub working_roles: std::collections::BTreeSet<String>,
 }

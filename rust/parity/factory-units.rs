@@ -60,6 +60,9 @@ mod factory_catalog_custom_reads;
 mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
+pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
+#[path = "factory-credential-writer.rs"]
+mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -98,6 +101,8 @@ mod factory_github_pat;
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
+#[path = "factory-hono-query.rs"]
+mod factory_hono_query;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -218,6 +223,8 @@ mod factory_mastra_api_providers;
 mod factory_mastra_api_schedules;
 #[path = "factory-mastra-api-scores.rs"]
 mod factory_mastra_api_scores;
+#[path = "factory-mastra-api-scores-json.rs"]
+mod factory_mastra_api_scores_json;
 #[path = "factory-mastra-api-stored-agent-schema.rs"]
 mod factory_mastra_api_stored_agent_schema;
 #[path = "factory-mastra-api-stored-agents.rs"]
@@ -263,6 +270,8 @@ mod factory_model_catalog;
 mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
+#[path = "factory-model-credential-write.rs"]
+mod factory_model_credential_write;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
@@ -276,6 +285,26 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-oauth-complete.rs"]
+mod factory_oauth_complete;
+#[path = "factory-oauth-credential.rs"]
+mod factory_oauth_credential;
+#[path = "factory-oauth-device.rs"]
+mod factory_oauth_device;
+#[path = "factory-oauth-device-copilot.rs"]
+mod factory_oauth_device_copilot;
+#[path = "factory-oauth-device-openai.rs"]
+mod factory_oauth_device_openai;
+#[path = "factory-oauth-device-xai.rs"]
+mod factory_oauth_device_xai;
+#[path = "factory-oauth-random.rs"]
+mod factory_oauth_random;
+#[path = "factory-oauth-refresh.rs"]
+mod factory_oauth_refresh;
+#[path = "factory-oauth-routes.rs"]
+mod factory_oauth_routes;
+#[path = "factory-oauth-sessions.rs"]
+mod factory_oauth_sessions;
 #[path = "factory-parked-approval.rs"]
 mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
@@ -296,9 +325,12 @@ mod factory_project_patch;
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
 mod factory_projects;
-#[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
+#[path = "factory-provider-key.rs"]
+mod factory_provider_key;
+#[path = "factory-provider-listing.rs"]
+mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
@@ -315,6 +347,8 @@ mod factory_router;
 mod factory_run_queue;
 #[path = "factory-run-review-scope.rs"]
 mod factory_run_review_scope;
+#[path = "factory-run-start-session.rs"]
+mod factory_run_start_session;
 #[path = "factory-sandbox-env-input.rs"]
 mod factory_sandbox_env_input;
 #[path = "factory-sandbox-env-read.rs"]
@@ -374,7 +408,8 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
-#[cfg(test)]
+#[path = "factory-tenant-credentials.rs"]
+mod factory_tenant_credentials;
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
 #[path = "factory-web-mastra-gateway.rs"]
@@ -436,6 +471,8 @@ mod factory_work_item_working_pr;
 mod factory_workspace_fs;
 #[path = "github-collaborator.rs"]
 pub(crate) mod github_collaborator;
+#[path = "github-intake-ports.rs"]
+pub(crate) mod github_intake_ports;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 
@@ -492,6 +529,7 @@ pub(crate) mod mcp_metadata;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub sessions: Arc<dev::session_runtime::SessionRegistry>,
     pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
     pub session_repository_registered: bool,
@@ -505,7 +543,7 @@ pub struct ProjectReads {
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
-    pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
+    pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,

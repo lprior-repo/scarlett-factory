@@ -5,10 +5,6 @@ use factory_board_engine::board::{Board as EngineBoard, Boards as EngineBoards};
 use factory_board_engine::phase_automation::{WorkItem, auto_approved_exit_tool};
 use factory_board_engine::rule_group::FactRules;
 use factory_boards::board_definition::board_definition_of;
-use factory_boards::decl::{
-    BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, GoalDecl, Handler, OutcomeDecl,
-    PhaseDecl, RunnerDecl, SourceClosedDecl, ToolRuleDecl,
-};
 use factory_boards::stored_board::compile_stored_board;
 use factory_boards::{Board, BoardFlow, Phase, board_flow};
 use serde_json::{Map, Value, json};
@@ -16,223 +12,15 @@ use serde_json::{Map, Value, json};
 #[path = "support/json.rs"]
 pub mod support_json;
 
+mod common;
+
+use common::*;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn fixture() -> Result<Value, Box<dyn Error>> {
     let text = include_str!("fixtures/board_original.json");
     Ok(serde_json::from_str(text)?)
-}
-
-fn str_of<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("missing string `{key}`").into())
-}
-
-fn list_of(value: &Value, key: &str) -> Result<Vec<String>, Box<dyn Error>> {
-    let items = value
-        .get(key)
-        .and_then(Value::as_array)
-        .ok_or_else(|| format!("missing list `{key}`"))?;
-    items
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("non-string in `{key}`").into())
-        })
-        .collect()
-}
-
-fn optional_string(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
-fn present<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.get(key).filter(|found| !found.is_null())
-}
-
-fn flag_of(value: &Value, key: &str) -> Option<Flag> {
-    present(value, key).map(|found| match found {
-        Value::Bool(on) => Flag::Bool(*on),
-        _ => Flag::Other,
-    })
-}
-
-fn callable_of(value: &Value, key: &str) -> Option<Callable> {
-    present(value, key).map(|found| match found.get("__function") {
-        Some(Value::Bool(true)) => Callable::Function,
-        _ => Callable::Other,
-    })
-}
-
-fn decl_from_json(value: &Value) -> Result<BoardDecl, Box<dyn Error>> {
-    let id = value
-        .get("id")
-        .or_else(|| value.get("key"))
-        .and_then(Value::as_str)
-        .ok_or("missing board id")?;
-    let phases = phases_of(value)?;
-    let source_closed = match present(value, "sourceClosed") {
-        None => None,
-        Some(closed) => Some(SourceClosedDecl {
-            completed: str_of(closed, "completed")?.to_owned(),
-            canceled: str_of(closed, "canceled")?.to_owned(),
-        }),
-    };
-    Ok(BoardDecl {
-        id: id.to_owned(),
-        name: optional_string(value, "name"),
-        title: optional_string(value, "title"),
-        description: optional_string(value, "description"),
-        transition_policy: callable_of(value, "transitionPolicy"),
-        initial_phase: str_of(value, "initialPhase")?.to_owned(),
-        source_closed,
-        phases,
-        tools: tools_of(value),
-        events: events_of(value),
-    })
-}
-
-fn tools_of(value: &Value) -> Option<Vec<ToolRuleDecl>> {
-    let map = value.get("tools")?.as_object()?;
-    Some(
-        map.iter()
-            .map(|(name, rule)| ToolRuleDecl {
-                name: name.clone(),
-                on_result: callable_of(rule, "onResult"),
-                unknown_keys: rule
-                    .as_object()
-                    .is_some_and(|keys| keys.keys().any(|key| key != "onResult")),
-            })
-            .collect(),
-    )
-}
-
-fn events_of(value: &Value) -> Option<Vec<EventRulesDecl>> {
-    let map = value.get("events")?.as_object()?;
-    Some(
-        map.iter()
-            .map(|(integration, handlers)| EventRulesDecl {
-                integration: integration.clone(),
-                handlers: handlers.as_object().map(|events| {
-                    events
-                        .iter()
-                        .map(|(event, handler)| (event.clone(), handler_of(handler)))
-                        .collect()
-                }),
-            })
-            .collect(),
-    )
-}
-
-fn handler_of(value: &Value) -> Option<Handler> {
-    match value {
-        Value::Null => Some(Handler::Null),
-        Value::Object(_) if matches!(value.get("__function"), Some(Value::Bool(true))) => {
-            Some(Handler::Function)
-        }
-        Value::Object(_) => Some(Handler::Other),
-        _ => None,
-    }
-}
-
-fn phases_of(value: &Value) -> Result<Vec<(String, PhaseDecl)>, Box<dyn Error>> {
-    match value.get("phases").ok_or("missing phases")? {
-        Value::Object(map) => map
-            .iter()
-            .map(|(key, phase)| Ok((key.clone(), phase_from_json(phase)?)))
-            .collect(),
-        Value::Array(items) => items
-            .iter()
-            .map(|phase| Ok((str_of(phase, "key")?.to_owned(), phase_from_json(phase)?)))
-            .collect(),
-        _ => Err("phases must be an object or a list".into()),
-    }
-}
-
-fn exit_tool_of(value: &Value) -> Result<Option<ExitToolDecl>, Box<dyn Error>> {
-    let Some(exit) = present(value, "exitTool") else {
-        return Ok(None);
-    };
-    let decl = match exit {
-        Value::String(id) => ExitToolDecl {
-            id: id.clone(),
-            ..ExitToolDecl::default()
-        },
-        Value::Object(map) => ExitToolDecl {
-            id: map
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            auto_approve: flag_of(exit, "autoApprove"),
-            auto_approve_when: map.get("autoApproveWhen").cloned(),
-            unknown_keys: map
-                .keys()
-                .any(|key| !matches!(key.as_str(), "id" | "autoApprove" | "autoApproveWhen")),
-        },
-        _ => ExitToolDecl {
-            unknown_keys: true,
-            ..ExitToolDecl::default()
-        },
-    };
-    Ok(Some(decl))
-}
-
-fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
-    let outcomes = match value.get("outcomes") {
-        None => None,
-        Some(list) => Some(
-            list.as_array()
-                .ok_or("outcomes must be a list")?
-                .iter()
-                .map(|outcome| {
-                    Ok(OutcomeDecl {
-                        key: str_of(outcome, "key")?.to_owned(),
-                        label: optional_string(outcome, "label"),
-                        to: str_of(outcome, "to")?.to_owned(),
-                    })
-                })
-                .collect::<Result<Vec<_>, Box<dyn Error>>>()?,
-        ),
-    };
-    Ok(PhaseDecl {
-        name: optional_string(value, "name"),
-        description: optional_string(value, "description"),
-        title: optional_string(value, "title"),
-        kind: str_of(value, "kind")?.to_owned(),
-        next: optional_string(value, "next"),
-        next_phases: if value.get("nextPhases").is_some() {
-            list_of(value, "nextPhases")?
-        } else {
-            Vec::new()
-        },
-        role: optional_string(value, "role"),
-        runner: value.get("runner").map(|runner| RunnerDecl {
-            context: optional_string(runner, "context"),
-            skill: optional_string(runner, "skill"),
-            instructions: optional_string(runner, "instructions"),
-            goal: runner.get("goal").map(|goal| GoalDecl {
-                objective: optional_string(goal, "objective"),
-                max_runs: goal.get("maxRuns").and_then(Value::as_f64),
-            }),
-        }),
-        auto_start: value.get("autoStart").map(|found| match found {
-            Value::Bool(on) => Flag::Bool(*on),
-            _ => Flag::Other,
-        }),
-        auto_start_when: value.get("autoStartWhen").cloned(),
-        exit_tool: exit_tool_of(value)?,
-        tools: value
-            .get("tools")
-            .map(|_| list_of(value, "tools"))
-            .transpose()?,
-        outcomes,
-        on_enter: present(value, "onEnter").is_some(),
-        on_exit: present(value, "onExit").is_some(),
-    })
 }
 
 fn flow_json(flow: &BoardFlow) -> Value {
@@ -777,5 +565,47 @@ fn conditioned_auto_start_matches_facts_and_survives_storage_round_trip() -> Tes
     );
     assert!(restored.starts_automatically("work", Some(matching_facts), &FactRules));
     assert!(!restored.starts_automatically("work", Some(non_matching_facts), &FactRules));
+    Ok(())
+}
+
+#[test]
+fn landing_phases_match_the_shipped_helpers() -> TestResult {
+    let fixture = fixture()?;
+    let mut boards = std::collections::HashMap::new();
+    for entry in fixture
+        .get("boards")
+        .and_then(Value::as_array)
+        .ok_or("missing boards")?
+    {
+        let label = str_of(entry, "label")?.to_owned();
+        let decl = decl_from_json(entry.get("decl").ok_or("missing decl")?)?;
+        boards.insert(label, Board::define(&decl)?);
+    }
+    let text = include_str!("fixtures/landing.jsonl");
+    let mut graded = 0usize;
+    for line in text.lines() {
+        let record: Value = serde_json::from_str(line)?;
+        let label = str_of(&record, "label")?;
+        let board = boards
+            .get(label)
+            .ok_or_else(|| format!("no board {label}"))?;
+        let phase = optional_string(&record, "phase");
+        let source_kind = optional_string(&record, "sourceKind");
+        let carries = record
+            .get("carries")
+            .and_then(Value::as_bool)
+            .ok_or("carries")?;
+        let landing = factory_boards::landing_phase(board, phase.as_deref());
+        assert_eq!(landing, str_of(&record, "landing")?, "{record}");
+        let resume = factory_boards::resume_landing_phase(
+            board,
+            phase.as_deref(),
+            source_kind.as_deref(),
+            carries,
+        );
+        assert_eq!(resume, str_of(&record, "resume")?, "{record}");
+        graded += 1;
+    }
+    assert!(graded > 0, "no landing cases graded");
     Ok(())
 }

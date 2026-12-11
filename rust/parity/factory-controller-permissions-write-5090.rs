@@ -530,6 +530,7 @@ mod tests {
                 "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity",
             )
             .expect("lazy pool"),
+            sessions: std::sync::Arc::new(dev::session_runtime::SessionRegistry::new()),
             split_window: crate::units::SplitWindow::default(),
             integrations: &[],
             session_repository_registered: false,

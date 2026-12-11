@@ -68,7 +68,7 @@ pub fn work_item_branch_source(external_source: Option<&Value>) -> String {
     }
 }
 
-fn item_suffix(id: &str) -> String {
+pub fn item_suffix(id: &str) -> String {
     let normalized = id
         .to_lowercase()
         .chars()
@@ -212,4 +212,28 @@ pub fn has_pull_request(item: &Value) -> bool {
         }
     }
     false
+}
+
+pub fn external_source_for_work_item(source: &str, source_key: &str, url: Option<&str>) -> Value {
+    let (integration_id, kind) = match source {
+        "github-pr" => ("github", "pull-request"),
+        "github-issue" => ("github", "issue"),
+        "gitlab-pr" => ("gitlab", "pull-request"),
+        "gitlab-issue" => ("gitlab", "issue"),
+        "linear-issue" => ("linear", "issue"),
+        "jira-issue" => ("jira", "issue"),
+        "incidentio-follow-up" => ("incidentio", "issue"),
+        "github-dependabot-alert" => ("github", "dependabot-alert"),
+        "vanta-vulnerability" => ("vanta", "vulnerability"),
+        "detail-finding" => ("detail", "finding"),
+        _ => ("factory", "manual"),
+    };
+    let mut external = Map::new();
+    external.insert("integrationId".to_owned(), Value::from(integration_id));
+    external.insert("type".to_owned(), Value::from(kind));
+    external.insert("externalId".to_owned(), Value::from(source_key));
+    if let Some(url) = url.filter(|url| !url.is_empty()) {
+        external.insert("url".to_owned(), Value::from(url));
+    }
+    Value::Object(external)
 }

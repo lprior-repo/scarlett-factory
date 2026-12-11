@@ -101,7 +101,7 @@ app_env=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF
     "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory
     PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     "FACTORY_CREDENTIAL_ENCRYPTION_KEY=$FACTORY_CREDENTIAL_ENCRYPTION_KEY" "FACTORY_STATE_SECRET=$FACTORY_STATE_SECRET"
-    SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes HOST=127.0.0.1 PORT=4131
+    HOST=127.0.0.1 PORT=4131
     GITLAB_ACCESS_TOKEN=synthetic-gitlab-issue-read-token GITLAB_ACCESS_TOKEN_TYPE=personal
     GITLAB_BASE_URL=http://127.0.0.1:43973)
 
@@ -131,7 +131,7 @@ store_env=("${app_env[@]/PORT=4131/PORT=4132}")
 "${store_env[@]}" "$native_wrapper" >"$work/store-candidate.log" 2>&1 &
 candidate_pid=$!
 candidate_ready=false
-for ((attempt = 0; attempt < 150; attempt++)); do
+for ((attempt = 0; attempt < 600; attempt++)); do
     if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:4132/health >/dev/null 2>&1; then
         candidate_ready=true
         break
