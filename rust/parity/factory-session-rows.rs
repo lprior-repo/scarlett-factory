@@ -17,6 +17,7 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
 const LOCAL: &str = "local";
+const MAX_SESSIONS: i64 = 4_096;
 const WINDOW: usize = 5;
 const IDLE: &str = "idle";
 const WORK: &str = "work";

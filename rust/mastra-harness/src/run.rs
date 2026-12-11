@@ -163,7 +163,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                 ProviderResponse::Ok { body } => {
                     let mut reducer = StreamReducer::new();
                     reducer.push(body.as_bytes(), self.recorder)?;
-                    let completed = reducer.finish(self.recorder);
+                    let completed = reducer.finish()?;
                     if let Some(error) = self.recorder.take_error() {
                         return Err(error);
                     }
@@ -182,6 +182,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status: 200,
                         body: completed,
+                        raw: body.clone(),
                     });
                 }
                 ProviderResponse::Transport { message } => {
@@ -208,11 +209,12 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         url,
                         status,
                         headers,
-                        body,
+                        body: body.clone(),
                         request: request.body.clone(),
                     });
                     return Ok(ProviderReply {
                         status,
+                        raw: body,
                         body: parsed,
                     });
                 }

@@ -51,7 +51,7 @@ trap cleanup EXIT
 
 pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
 pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
-createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
 inputs="$LAB/inputs.jsonl"
 printf '%s\n' \
@@ -93,14 +93,14 @@ start_app() {
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   if [[ $mode == original ]]; then
     env -i PATH="$PATH" HOME="$HOME" TZ=UTC PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-      DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=workspace-fs-local-only PORT=4127 HOST=127.0.0.1 \
       setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
   else
     setsid env -i PATH=/nonexistent HOME="$HOME" TZ=UTC \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes PORT=4127 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       "$PROBE" >"$log" 2>&1 &

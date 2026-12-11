@@ -224,7 +224,7 @@ async fn source_control_settings_write_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
+    factory_source_control_settings_write_route::handle(storage, &repository_id, request)
         .await
 }
 
@@ -514,6 +514,13 @@ async fn session_rows_or_original(
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error": "invalid_session_rows_query"}),
+                headers,
+            );
+        }
+        Ok(Read::ServerError(message)) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": message}),
                 headers,
             );
         }
@@ -1700,6 +1707,10 @@ pub fn router(
             any(original::proxy)
                 .get(source_control_settings_or_original)
                 .post(source_control_settings_write_or_original),
+        )
+        .route(
+            "/web/source-control/projects/{id}/sessions",
+            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

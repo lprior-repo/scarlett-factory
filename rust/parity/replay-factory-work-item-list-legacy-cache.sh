@@ -4,7 +4,7 @@
 # repeated read after that error, which must not refresh the cache.
 set -euo pipefail
 if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ! ${DATABASE_URL:-} =~ ^postgres://factory:factory@127\.0\.0\.1:([0-9]+)/scarlett_rust_parity$ ]]; then
+      ! ${DATABASE_URL:-} =~ ^postgres://factory:factory@127\.0\.0\.1:([0-9]+)/${SCARLETT_PARITY_DB:-scarlett_rust_parity}$ ]]; then
   printf 'Usage in disposable lab: %s <lab> <recorder> <native-dev-binary>\n' "$0" >&2
   exit 2
 fi
@@ -13,8 +13,8 @@ while IFS=: read -r interface _; do
   [[ $interface != *'|'* ]] || continue
   [[ ${interface//[[:space:]]/} == lo ]] || { printf 'Use an isolated loopback namespace.\n' >&2; exit 2; }
 done </proc/net/dev
-dropdb -h 127.0.0.1 -p "$PG_PORT" -U factory --if-exists --force scarlett_rust_parity >/dev/null
-createdb -h 127.0.0.1 -p "$PG_PORT" -U factory scarlett_rust_parity
+dropdb -h 127.0.0.1 -p "$PG_PORT" -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null
+createdb -h 127.0.0.1 -p "$PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 APP=$(realpath -e -- "$1")
 BINARY=$(realpath -e -- "$3")
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
