@@ -731,14 +731,14 @@ async fn respond(
     };
 
     let (text, call) = match scripted {
-        Some(step) => match scripted_reply(&step, &request_id) {
+        Some(step) => match scripted_reply(&step, request_id) {
             Ok(reply) => reply,
             Err(response) => return response,
         },
         None => {
-            let prompt = response_text(&body);
-            let text = structured_text(&body, &prompt).unwrap_or(prompt);
-            let call = tool_call(&body, &request_id, &text);
+            let prompt = response_text(body);
+            let text = structured_text(body, &prompt).unwrap_or(prompt);
+            let call = tool_call(body, request_id, &text);
             (text, call)
         }
     };
@@ -761,28 +761,28 @@ async fn respond(
         {
             let answer = format!("oracle:{prompt}");
             sse_response(messages_stream(
-                message_object(&body, &request_id, &answer),
+                message_object(body, request_id, &answer),
                 &answer,
             ))
         } else {
-            json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+            json_response(StatusCode::OK, message_object(body, request_id, &text))
         }
     } else if path.ends_with("/responses") {
         if body["stream"] == true {
-            sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
+            sse_response(responses_stream(body, request_id, &text, call.as_ref()))
         } else {
             json_response(
                 StatusCode::OK,
-                response_object(&body, &request_id, &text, call.as_ref()),
+                response_object(body, request_id, &text, call.as_ref()),
             )
         }
     } else if path.ends_with("/chat/completions") {
         if body["stream"] == true {
-            sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
+            sse_response(chat_stream(body, request_id, &text, call.as_ref()))
         } else {
             json_response(
                 StatusCode::OK,
-                chat_completion(&body, &request_id, &text, call.as_ref()),
+                chat_completion(body, request_id, &text, call.as_ref()),
             )
         }
     } else {
