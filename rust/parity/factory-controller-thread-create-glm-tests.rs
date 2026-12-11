@@ -190,6 +190,7 @@ fn registry() -> Registry {
 fn storage() -> ProjectReads {
     ProjectReads {
         pool: sqlx::PgPool::connect_lazy(DB_URL).expect("lazy pool"),
+        sessions: std::sync::Arc::new(dev::session_runtime::SessionRegistry::new()),
         split_window: crate::units::SplitWindow::default(),
         integrations: &[],
         session_repository_registered: false,

@@ -38,6 +38,7 @@ icu_locale = "=2.4.0"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-agent = { path = "../mastra-agent" }
+mastra-harness = { path = "../mastra-harness" }
 mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }
 reqwest = { version = "0.12.4", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "zstd"] }

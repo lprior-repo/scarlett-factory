@@ -32,6 +32,7 @@ pub struct FreshCredentials<'a> {
 pub enum CredentialState<'a> {
     Unregistered,
     Fresh(FreshCredentials<'a>),
+    #[cfg(test)]
     RefreshError,
 }
 
@@ -39,6 +40,7 @@ pub enum CredentialState<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolution<'a> {
     Unregistered,
+    #[cfg(test)]
     RefreshError,
     CurrentModelUsable,
     ProviderDefault(&'a str),
@@ -66,6 +68,7 @@ pub fn resolve_tenant_provider_default_model(
 ) -> Resolution<'static> {
     let credentials = match credential_state {
         CredentialState::Unregistered => return Resolution::Unregistered,
+        #[cfg(test)]
         CredentialState::RefreshError => return Resolution::RefreshError,
         CredentialState::Fresh(credentials) => credentials,
     };
@@ -93,7 +96,23 @@ pub fn resolve_tenant_provider_default_model(
     Resolution::NoConnectedProviderDefault
 }
 
+/// `resolveTenantProviderDefaultModel(...) ?? modeModelId`, as `hydrateFactorySession` and the
+/// HTTP config route apply it.
+#[must_use]
+pub fn default_candidate<'a>(
+    credential_state: CredentialState<'_>,
+    mode_model_id: Option<&'a str>,
+) -> Option<&'a str> {
+    match resolve_tenant_provider_default_model(credential_state, mode_model_id) {
+        Resolution::ProviderDefault(model_id) | Resolution::GatewayDefault(model_id) => {
+            Some(model_id)
+        }
+        _ => mode_model_id,
+    }
+}
+
 /// Result of the HTTP config route's selection and exact catalog membership filter.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HttpFallback<'a> {
     /// Candidate after `resolver(...).catch(... ) ?? modeModelId`.
@@ -105,6 +124,7 @@ pub struct HttpFallback<'a> {
 
 /// Mirrors `config.js:1344-1352`. Catalog IDs are compared exactly; a selected ID absent from
 /// the catalog becomes `fallback_model_id: None`, while the candidate remains observable.
+#[cfg(test)]
 #[must_use]
 pub fn select_http_fallback<'a>(
     credential_state: CredentialState<'_>,
@@ -112,15 +132,7 @@ pub fn select_http_fallback<'a>(
     catalog_model_ids: &[&str],
 ) -> HttpFallback<'a> {
     let resolution = resolve_tenant_provider_default_model(credential_state, mode_model_id);
-    let candidate_model_id = match resolution {
-        Resolution::ProviderDefault(model_id) | Resolution::GatewayDefault(model_id) => {
-            Some(model_id)
-        }
-        Resolution::Unregistered
-        | Resolution::RefreshError
-        | Resolution::CurrentModelUsable
-        | Resolution::NoConnectedProviderDefault => mode_model_id,
-    };
+    let candidate_model_id = default_candidate(credential_state, mode_model_id);
     let fallback_model_id =
         candidate_model_id.filter(|candidate| catalog_model_ids.contains(candidate));
 

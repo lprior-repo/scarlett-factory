@@ -346,6 +346,8 @@ mod factory_router;
 mod factory_run_queue;
 #[path = "factory-run-review-scope.rs"]
 mod factory_run_review_scope;
+#[path = "factory-run-start-session.rs"]
+mod factory_run_start_session;
 #[path = "factory-sandbox-env-input.rs"]
 mod factory_sandbox_env_input;
 #[path = "factory-sandbox-env-read.rs"]
@@ -401,7 +403,8 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
-#[cfg(test)]
+#[path = "factory-tenant-credentials.rs"]
+mod factory_tenant_credentials;
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
 #[path = "factory-web-mastra-gateway.rs"]
@@ -521,6 +524,7 @@ pub(crate) mod mcp_metadata;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub sessions: Arc<dev::session_runtime::SessionRegistry>,
     pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
     /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).

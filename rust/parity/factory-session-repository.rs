@@ -23,7 +23,8 @@ const PROJECT_EXISTS: &str =
 // The route addresses the board placement, not the portable work item. The
 // first origin (or first attached source if there is no origin) owns the signal.
 const CARD: &str = "\
-    SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
+    SELECT w.id IS NOT NULL AS joined, b.work_item_id AS work_item_id,
+           b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url,
            b.factory_project_id AS stored_project, b.board, b.stages ->> 0 AS stage,
@@ -82,6 +83,7 @@ const LEGACY_CARD: &str = "\
 #[derive(Default, sqlx::FromRow)]
 struct Card {
     joined: bool,
+    work_item_id: String,
     repository: Option<Value>,
     repository_choice: Option<Value>,
     source_metadata: Option<Value>,
@@ -269,6 +271,8 @@ impl Card {
         });
         Self {
             joined: true,
+            // Legacy cards are always joined; the work item id is only read when not joined.
+            work_item_id: String::new(),
             repository,
             repository_choice,
             source_metadata: legacy.metadata.clone(),
@@ -298,7 +302,10 @@ pub(super) enum RunTarget {
     /// The card is still a legacy row; the shipped lookup copies it before using it.
     Legacy,
     /// A placement without its work item; cards.js:57 throws on the join.
-    Orphan,
+    MissingWorkItem {
+        board_id: String,
+        work_item_id: String,
+    },
 }
 
 pub(super) struct RunCard {
@@ -380,7 +387,12 @@ pub(super) async fn run_target(
     }
     let card = match card {
         Some(card) if card.joined => card,
-        Some(_) => return Ok(RunTarget::Orphan),
+        Some(card) => {
+            return Ok(RunTarget::MissingWorkItem {
+                board_id: card_id.to_owned(),
+                work_item_id: card.work_item_id,
+            });
+        }
         None if !copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {
             return Ok(RunTarget::Legacy);
         }
