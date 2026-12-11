@@ -95,11 +95,6 @@ enum OwnerTransfer {
     Conflict,
 }
 
-/// Records the owner-change signal in every thread `listFactorySessionThreads` returns, in the
-/// transfer's transaction. The original writes it after the transfer commits and logs a failure
-/// without undoing the transfer; the savepoint gives the same result here. SHARE mode conflicts
-/// with the ROW EXCLUSIVE lock every thread write takes, so no thread can appear between the
-/// listing and the commit.
 async fn transfer_owner(
     pool: &PgPool,
     integrations: &[&str],
@@ -595,10 +590,6 @@ async fn visibility_preflight(
     Ok(session)
 }
 
-/// The threads `listFactorySessionThreads` (session-threads.js:91-104) returns for a session just
-/// transferred to `LOCAL`. Its owner is `LOCAL` after the transfer (base.js:1268-1290, the row
-/// returned is the updated one), and visibility is `org`, so the Factory's resource is allowed.
-/// Slack, side-session and run-bound sessions never reach this path (refused before the transfer).
 async fn session_signal_threads(
     connection: &mut sqlx::PgConnection,
     session: &Session,
@@ -611,7 +602,6 @@ async fn session_signal_threads(
     .fetch_optional(&mut *connection)
     .await?;
     let project = session.factory_project_id.as_deref();
-    // session-threads.js:55-63 (memoryResourceOf): own thread's resource when allowed, else the Factory's.
     let resource_id = match own.as_ref().map(|(_, resource)| resource.as_str()) {
         Some(resource)
             if !resource.is_empty()
@@ -649,7 +639,6 @@ async fn session_signal_threads(
         .collect())
 }
 
-/// Collects the messages `mark_owner_change` builds so they can be written with sqlx.
 #[derive(Default)]
 struct CollectedMessages(std::cell::RefCell<Vec<Value>>);
 
@@ -660,8 +649,6 @@ impl MessageStore for CollectedMessages {
     }
 }
 
-/// Writes the owner-change signals as `saveMessages` does (@mastra/pg saveMessages): one
-/// `mastra_messages` row per signal, then `updatedAt` on each thread it touched.
 async fn write_owner_signals(
     connection: &mut sqlx::PgConnection,
     threads: &[SignalThread],

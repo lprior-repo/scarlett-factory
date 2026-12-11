@@ -60,7 +60,6 @@ pub(super) enum Read {
     Native(String),
     ProjectNotFound,
     InvalidQuery,
-    /// The original throws while indexing a null session reference; the payload is V8's message.
     ServerError(&'static str),
     Delegate,
 }
@@ -481,10 +480,6 @@ const NULL_SESSIONS: &str = "Cannot convert undefined or null to object";
 const NULL_REF_BRANCH: &str = "Cannot read properties of null (reading 'branch')";
 const NULL_REF_STARTED_BY: &str = "Cannot read properties of null (reading 'startedBy')";
 
-/// The V8 message for the first null the original's card index reads, or `None` when no card has
-/// one. Non-pull-request cards fail first, in list order. Then each card with session refs reads
-/// its own `startedBy` facts and, unless it holds a change request, those of each related card in
-/// list order. Every card is visited, so any null is reached.
 fn null_session_error(cards: &[Value]) -> Option<&'static str> {
     if !cards
         .iter()

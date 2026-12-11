@@ -1,5 +1,3 @@
-//! Records one Responses stream, event by event as it arrives, into harness events and stored rows.
-
 use std::cell::{Cell, RefCell};
 
 use factory_turn::FactoryError;
@@ -28,7 +26,6 @@ fn str_of<'v>(v: &'v Value, key: &str) -> &'v str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// Prepends `"type": kind` to a copy of the object.
 fn merge_type(kind: &str, fields: &Value) -> Value {
     let mut out = serde_json::Map::new();
     out.insert("type".to_owned(), Value::String(kind.to_owned()));
@@ -40,8 +37,6 @@ fn merge_type(kind: &str, fields: &Value) -> Value {
     Value::Object(out)
 }
 
-/// Collects one turn's events and stored rows. A function call parks the turn, so its
-/// text and usage are not reported.
 pub struct Recorder<'a, E: Env> {
     thread: &'a str,
     resource: &'a str,
@@ -79,12 +74,10 @@ impl<'a, E: Env> Recorder<'a, E> {
         self.rows.borrow_mut().push(row);
     }
 
-    /// The first error an event raised, if any.
     pub fn take_error(&self) -> Option<FactoryError> {
         self.error.take()
     }
 
-    /// The events and rows recorded so far, in order.
     pub fn into_parts(self) -> (Vec<Value>, Vec<Value>) {
         (self.events.into_inner(), self.rows.into_inner())
     }

@@ -1,12 +1,7 @@
-//! The pure rules behind the original's sidebar session title normalization: collapse
-//! whitespace, cap at 80 code points, and trim the end.
-
 use super::factory_js_text::is_whitespace;
 
-// session-title.ts MAX_SESSION_TITLE_LENGTH, counted in code points.
 const MAX_SESSION_TITLE_LENGTH: usize = 80;
 
-/// session-title.ts normalizeSessionTitle: collapse whitespace, cap at 80 code points, trim the end.
 pub(super) fn normalize_session_title(title: &str) -> Option<String> {
     let mut collapsed = String::with_capacity(title.len());
     let mut pending_space = false;
