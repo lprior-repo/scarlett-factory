@@ -311,6 +311,44 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
 mod tests {
     use super::{Route, registered_in};
     use axum::http::Method;
+    use axum::{
+        body::{Body, to_bytes},
+        extract::{Request, State},
+        http::{StatusCode, header},
+    };
+
+    #[tokio::test]
+    async fn native_unknown_web_explicit_json_is_plain_not_found() {
+        for accept in ["application/json", "application/json;q=0.5"] {
+            let request = Request::builder()
+                .method(Method::GET)
+                .uri("/web/__route-registry-absent__")
+                .header(header::ACCEPT, accept)
+                .header(header::ORIGIN, "http://localhost:3000")
+                .body(Body::empty())
+                .expect("static fixture request");
+            let response = super::fallback(State(super::Original::Disabled), request).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/plain; charset=UTF-8"
+            );
+            assert_eq!(response.headers()[header::VARY], "Origin");
+            assert_eq!(
+                response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                "http://localhost:3000"
+            );
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+            );
+            let body = to_bytes(response.into_body(), 64)
+                .await
+                .expect("short fallback body");
+            assert_eq!(body.as_ref(), b"404 Not Found");
+        }
+    }
 
     #[test]
     fn gitlab_routes_follow_configured_state_without_changing_other_routes() {
