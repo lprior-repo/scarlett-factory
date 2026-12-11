@@ -1,6 +1,9 @@
 use super::*;
 
-const DB_URL: &str = "postgres://factory@127.0.0.1:54339/scarlett_rust_parity";
+fn db_url() -> String {
+    let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
+    format!("postgres://factory@127.0.0.1:{port}/scarlett_rust_parity")
+}
 
 fn json_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -350,10 +353,13 @@ async fn replay_captured_steer_receipts() {
         std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
         Ok("yes")
     );
-    assert_eq!(std::env::var("DATABASE_URL").ok().as_deref(), Some(DB_URL));
+    assert_eq!(
+        std::env::var("DATABASE_URL").ok().as_deref(),
+        Some(db_url().as_str())
+    );
     let pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(DB_URL)
+        .connect(&db_url())
         .await
         .expect("connect to disposable database");
     sqlx::query(

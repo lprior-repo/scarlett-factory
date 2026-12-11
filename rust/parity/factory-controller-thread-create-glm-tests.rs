@@ -1,6 +1,9 @@
 use super::*;
 
-const DB_URL: &str = "postgres://factory@127.0.0.1:54339/scarlett_rust_parity";
+fn db_url() -> String {
+    let port = std::env::var("REPLAY_PGPORT").unwrap_or_else(|_| "54339".to_owned());
+    format!("postgres://factory@127.0.0.1:{port}/scarlett_rust_parity")
+}
 
 fn json_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -189,7 +192,7 @@ fn registry() -> Registry {
 
 fn storage() -> ProjectReads {
     ProjectReads {
-        pool: sqlx::PgPool::connect_lazy(DB_URL).expect("lazy pool"),
+        pool: sqlx::PgPool::connect_lazy(&db_url()).expect("lazy pool"),
         split_window: crate::units::SplitWindow::default(),
         integrations: &[],
         session_repository_registered: false,
@@ -213,7 +216,7 @@ fn storage() -> ProjectReads {
         gitlab_webhook_secret: String::new(),
         local_factory_settings: false,
         integrations_readiness: crate::units::IntegrationReadiness::new(
-            sqlx::PgPool::connect_lazy(DB_URL).expect("lazy pool"),
+            sqlx::PgPool::connect_lazy(&db_url()).expect("lazy pool"),
             crate::units::SandboxEnvKey::from_config(
                 "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
             )
@@ -285,7 +288,10 @@ async fn replay_captured_thread_create_receipts() {
         std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
         Ok("yes")
     );
-    assert_eq!(std::env::var("DATABASE_URL").ok().as_deref(), Some(DB_URL));
+    assert_eq!(
+        std::env::var("DATABASE_URL").ok().as_deref(),
+        Some(db_url().as_str())
+    );
     let registry = registry();
     let storage = storage();
     let setup: Value = serde_json::from_str(

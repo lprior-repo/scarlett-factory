@@ -101,7 +101,7 @@ start_mode() {
       PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory DATABASE_URL="$cold_url" \
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=gitlab-project-identity-cold-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token \
+      FACTORY_STATE_SECRET=gitlab-project-identity-cold-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes \
       GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=http://127.0.0.1:43935/projects/paginated \
       PORT=4128 HOST=127.0.0.1 npm --prefix "$lab" run dev >"$log" 2>&1 &
   else
@@ -110,7 +110,7 @@ start_mode() {
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       MASTRA_TELEMETRY_DISABLED=1 RUST_ANYTHING_FALLBACK_LOG="$log.fallback" \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=gitlab-project-identity-cold-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token \
+      FACTORY_STATE_SECRET=gitlab-project-identity-cold-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes \
       GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=http://127.0.0.1:43935/projects/paginated \
       PORT=4128 HOST=127.0.0.1 "$native_wrapper" >"$log" 2>&1 &
   fi

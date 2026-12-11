@@ -149,7 +149,7 @@ for profile in "${profiles[@]}"; do
             PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 \
             FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
             FACTORY_STATE_SECRET=gitlab-status-native-replay \
-            "GITLAB_ACCESS_TOKEN=synthetic-gitlab-token" "GITLAB_ACCESS_TOKEN_TYPE=$token_type" "GITLAB_BASE_URL=$base_url")
+            "GITLAB_ACCESS_TOKEN=synthetic-gitlab-token" "GITLAB_ACCESS_TOKEN_TYPE=$token_type" SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes "GITLAB_BASE_URL=$base_url")
         report=$work/$name.replay.json
         if ! "${clean[@]}" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
             cat "$report" >&2

@@ -258,10 +258,19 @@ run_case() {
         createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
-    replay-factory-work-item-starters-legacy.sh)
+    replay-work-item-starters-legacy.sh)
       dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
         createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
-        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+        bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-controller-steer.sh|replay-controller-thread-create.sh|replay-controller-thread-rename.sh)
+      REPLAY_PGPORT=54349 bash "$script"
+      ;;
+    replay-controller-mode.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    run-factory-method-fallthrough-http-oracle.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$DIOXUS_PUBLIC_DIR" "$@"
       ;;
     replay-board-phases-legacy.sh)
       dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
@@ -299,7 +308,7 @@ run_case() {
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;
-    replay-factory-source-control.sh)
+    replay-factory-source-control.sh|replay-factory-source-control-session-create.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;

@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 
 use super::super::{
     Original, ProjectReads, factory_audit_write, factory_gitlab_identity_store, native_json,
-    plain_loopback_request,
 };
 use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
@@ -25,18 +24,6 @@ pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    eprintln!(
-        "GitLab projects route called: method={} path={}",
-        request.method(),
-        request.uri().path()
-    );
-    let has_gitlab = storage.gitlab.is_some();
-    let is_get = request.method() == Method::GET;
-    let is_loopback = plain_loopback_request(&request);
-    eprintln!(
-        "GitLab projects debug: has_gitlab={} is_get={} is_loopback={}",
-        has_gitlab, is_get, is_loopback
-    );
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
