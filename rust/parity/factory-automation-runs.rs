@@ -8,7 +8,7 @@ use sqlx::{PgConnection, PgPool};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_automation_ingress::{self, Enqueue};
-use super::factory_decision_list::{ReadError, stored_projection_ready, work_roles};
+use super::factory_decision_list::{ReadError, work_board_ready, work_roles};
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
@@ -25,7 +25,7 @@ const LEGACY_CARD: &str = "SELECT id::text, title, COALESCE(board, 'work') FROM 
 const STORED_CONTEXTS: &str = "SELECT COALESCE(runner->>'context', 'work') \
     FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 \
     AND board_key = $3 AND kind = 'working'";
-const CARD: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board, w.title \
+const CARD: &str = "SELECT b.id::text AS id, b.work_item_id AS work_item_id, COALESCE(b.board, 'work') AS board, w.title \
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
       AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid";
@@ -33,6 +33,7 @@ const CARD: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board,
 #[derive(sqlx::FromRow)]
 struct Card {
     id: String,
+    work_item_id: String,
     board: String,
     title: Option<String>,
 }
@@ -41,6 +42,7 @@ enum Prepared {
     Ready { id: String, title: Option<String> },
     Missing,
     InvalidRole,
+    Orphan { id: String, work_item_id: String },
     Delegate,
 }
 
@@ -107,18 +109,27 @@ async fn prepare(
         });
     };
     let Some(title) = card_row.title else {
-        return Ok(Prepared::Delegate);
+        return Ok(Prepared::Orphan {
+            id: card_row.id,
+            work_item_id: card_row.work_item_id,
+        });
     };
-    if card_row.board != "work" || !stored_projection_ready(&mut connection, LOCAL, project).await?
-    {
-        return Ok(Prepared::Delegate);
-    }
-    if !matches!(role, "triage" | "plan" | "work" | "review")
-        && !work_roles(&mut connection, LOCAL, project)
+    let seated = if card_row.board == "work" {
+        if !work_board_ready(&mut connection, LOCAL, project).await? {
+            return Ok(Prepared::Delegate);
+        }
+        matches!(role, "triage" | "plan" | "work" | "review")
+            || work_roles(&mut connection, LOCAL, project)
+                .await?
+                .values()
+                .any(|context| context == role)
+    } else {
+        stored_contexts(&mut connection, project, &card_row.board)
             .await?
-            .values()
+            .iter()
             .any(|context| context == role)
-    {
+    };
+    if !seated {
         return Ok(Prepared::InvalidRole);
     }
     Ok(Prepared::Ready {
@@ -224,6 +235,16 @@ pub(super) async fn handle(
         Ok(Prepared::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Prepared::InvalidRole) => {
             return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
+        }
+        Ok(Prepared::Orphan { id, work_item_id }) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({
+                    "error": "internal_error",
+                    "message": format!("Board item {id} has no work item {work_item_id}."),
+                }),
+                &parts.headers,
+            );
         }
         Ok(Prepared::Delegate) => {
             return internal(
