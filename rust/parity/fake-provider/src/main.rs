@@ -70,18 +70,17 @@ fn canonical_json(value: &Value) -> String {
 // Deterministic structured output: a json_schema text format yields a JSON value
 // that satisfies the schema (one element per array, strings name their path).
 fn schema_value(schema: &Value, path: &str) -> Value {
-    if let Some(enumerated) = schema["enum"].as_array() {
-        if let Some(first) = enumerated.first() {
-            return first.clone();
-        }
+    if let Some(enumerated) = schema["enum"].as_array()
+        && let Some(first) = enumerated.first()
+    {
+        return first.clone();
     }
     if let Some(variants) = schema["anyOf"]
         .as_array()
         .or_else(|| schema["oneOf"].as_array())
+        && let Some(first) = variants.first()
     {
-        if let Some(first) = variants.first() {
-            return schema_value(first, path);
-        }
+        return schema_value(first, path);
     }
     if schema["type"] == "object" {
         let mut value = serde_json::Map::new();
@@ -273,6 +272,7 @@ fn tool_args(schema: &Value) -> Value {
         }
     }
     Value::Object(value)
+}
 // `FAKE_TOOL_CALL <name> <json>` on a line of the last user message asks for that tool call with
 // those exact arguments. Without the marker the first function tool is called with the prompt as
 // its `input`, as before.
@@ -724,14 +724,15 @@ fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Valu
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
     let (head, request_body) = request.into_parts();
+    let method = head.method.clone();
 
-    let user_agent: Vec<Vec<u8>> = request
-        .headers()
+    let user_agent: Vec<Vec<u8>> = head
+        .headers
         .get_all(axum::http::header::USER_AGENT)
         .iter()
         .map(|value| value.as_bytes().to_vec())
         .collect();
-    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+    let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(
@@ -753,8 +754,8 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
 
     let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
-    let response = respond(&state, &method, &path, &body, &request_id).await;
-    log_exchange(&state, &method, &path, &user_agent, &body, response).await
+    let response = respond(&state, &method, path, &body, &request_id).await;
+    log_exchange(&state, &method, path, &user_agent, &body, response).await
 }
 
 // Logs one exchange as request plus the exact response bytes, so recorders can replay it.

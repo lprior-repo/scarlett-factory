@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use factory_live_sessions::org_seed::seed_session_org;
 use factory_live_sessions::session_sandbox_start::HostError;
 use mastra_sandbox::local_sandbox::LocalFactorySandbox;
-#[cfg(test)]
 use mastra_sandbox::local_sandbox::SandboxEnv;
 use serde_json::{Map, Value};
 
@@ -121,8 +120,7 @@ fn check_resource(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn test_registry() -> SessionRegistry {
+pub fn test_registry() -> SessionRegistry {
     let sandboxes = LocalFactorySandbox::new(
         "/unused/sandboxes",
         SandboxEnv::Fixed(std::collections::BTreeMap::new()),

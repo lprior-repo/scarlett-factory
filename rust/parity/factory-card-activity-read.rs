@@ -134,7 +134,7 @@ mod tests {
             "stages": ["done"],
             "stageHistory": history,
         });
-        body([&card], 0)
+        body([&card], 0, true).ok().flatten()
     }
 
     #[test]
