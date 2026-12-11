@@ -23,6 +23,7 @@ Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA
 | `/factories/:id/activity` | Activity (home, per original) |
 | `/factories/:id/metrics` | Metrics (home, per original) |
 | `/factories/:id/audit` | Audit (home, per original) |
+| `/factories/:id/cards/:workItemId` | Card detail with title, ID, and a metadata editor; browser/API parity not verified by this audit. |
 | `/factories/:id/overview` | Overview |
 | `/factories/:id/attention` | Attention |
 | `/factories/:id/knowledge` | Knowledge |
@@ -64,7 +65,6 @@ original. `resourceId` is the factory project id (assumed). Card-bound tags are 
 |---|---|
 | `/signin` | No client page; original's sign-in and OAuth flow not captured. |
 | `/settings/:section` (non-factory) | Global settings without a factory context; original shows a factory picker. |
-| `/factories/:id/cards/:workItemId` | Card detail page; owned by the vi-w-e card-detail worker. |
 
 ## UI component gaps
 
