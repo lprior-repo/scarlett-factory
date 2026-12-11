@@ -12,7 +12,7 @@ if (($# == 2)) && { [[ $2 != /* ]] || [[ ! -x $2 ]]; }; then
 fi
 native_binary=${2:-}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Run against a fresh disposable Scarlett database.\n' >&2
     exit 2
 fi

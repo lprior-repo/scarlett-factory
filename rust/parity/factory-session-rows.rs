@@ -305,6 +305,25 @@ pub(super) async fn activity(
     if !supported_board_scope(&mut tx, project_id).await? {
         return Ok(Read::Delegate);
     }
+    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        let needs_original: bool = sqlx::query_scalar(NEEDS_ORIGINAL)
+            .bind(LOCAL)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if needs_original {
+            return Ok(Read::Delegate);
+        }
+        let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
+            .bind(LOCAL)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !stored {
+            tx.commit().await?;
+            return Ok(Read::Native(serde_json::to_string(&idle_activity())?));
+        }
+    }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
@@ -372,6 +391,19 @@ struct ColdActivity<'a> {
 struct ActivityCounts {
     working: usize,
     waiting: usize,
+}
+
+fn idle_activity<'a>() -> ColdActivity<'a> {
+    ColdActivity {
+        running_session_ids: [],
+        parked_session_ids: [],
+        card_statuses: BTreeMap::new(),
+        session_held_card_ids: [],
+        cards: ActivityCounts {
+            working: 0,
+            waiting: 0,
+        },
+    }
 }
 
 fn cold_activity<'a>(

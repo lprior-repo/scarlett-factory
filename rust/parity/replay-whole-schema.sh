@@ -31,8 +31,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
   --setenv PATH "$PATH" --setenv HOME "$lab/home" \
   --setenv APP "$app" --setenv LAB "$lab" --setenv STAGE "$stage" \
   /bin/bash -euo pipefail -c '
-    # TCP only: a socket under a nested TMPDIR exceeds the 107-byte Unix socket path limit.
-    pg_ctl -D "$LAB/pgdata" -w -t 15 -o "-h 127.0.0.1 -p 55439 -c unix_socket_directories=" -l "$LAB/pg.log" start >/dev/null
+    pg_ctl -D "$LAB/pgdata" -w -t 15 -o "-h 127.0.0.1 -p 55439 -c unix_socket_directories=" -l "$LAB/pg.log" start >/dev/null || exit 1
+    pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
     server=""
     cleanup() {
       [[ -z $server ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -57,8 +57,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
       (( SECONDS < deadline )) || { echo "Original app did not become ready within 120 seconds" >&2; cat "$LAB/app.log" >&2; exit 1; }
       sleep .2
     done
-    # Health answers before background migrations finish: wait until relations, columns and
-    # constraints in public stay unchanged for five seconds.
     previous=""
     stable=0
     while (( stable < 10 )); do

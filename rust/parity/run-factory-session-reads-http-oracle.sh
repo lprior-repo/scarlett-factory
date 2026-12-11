@@ -18,25 +18,27 @@ lab=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
 chmod 700 "$lab"
 mkdir -p "$lab/home" "$lab/mastra" "$lab/pgsock"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+mkdir -p "$lab/tmp"
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$lab/tmp" \
   --ro-bind / / --bind "$lab" "$lab" --bind "$lab/mastra" "$app/.mastra" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" \
   --setenv APP "$app" --setenv PROBE "$probe" --setenv ROOT "$root" --setenv LAB "$lab" \
   /bin/bash -c '
 set -euo pipefail
 cd "$APP"
-pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
 encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 start_original() {
   setsid env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-    DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes \
+    DATABASE_URL=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} SCARLETT_PARITY_DISPOSABLE_DB=yes \
     MASTRA_TELEMETRY_DISABLED=1 npm_config_update_notifier=false FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
     MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$LAB/original.log" 2>&1 & server=$!
   wait_ready "$LAB/original.log"
 }
 start_native() {
-  setsid env -i PATH=/nonexistent HOME="$HOME" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+  setsid env -i PATH=/nonexistent HOME="$HOME" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
     SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 "$PROBE" >"$LAB/native.log" 2>&1 & server=$!
   wait_ready "$LAB/native.log"
 }
@@ -76,12 +78,12 @@ inputs="$ROOT/factory-session-reads-project-inputs.jsonl"
 start_original; replay "$inputs" "$LAB/original-cold"; stop_server
 start_native; replay "$inputs" "$LAB/native-cold"; stop_server
 compare_pair "$LAB/original-cold" "$LAB/native-cold"
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-fixtures.sh"; transcript_fixtures_sql)
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-arm-fixtures.sh"; transcript_arm_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-fixtures.sh"; transcript_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-arm-fixtures.sh"; transcript_arm_fixtures_sql)
 start_original; stop_server
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/project-storage-fixtures.sql"
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/session-storage-fixtures.sh"; session_storage_fixtures_sql)
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-session-reads-project-fixtures.sh"; factory_session_reads_project_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/project-storage-fixtures.sql"
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/session-storage-fixtures.sh"; session_storage_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-session-reads-project-fixtures.sh"; factory_session_reads_project_fixtures_sql)
 start_original; replay "$inputs" "$LAB/original-seeded"; stop_server
 start_original; replay "$ROOT/transcript-arm-inputs.jsonl" "$LAB/original-arms"; stop_server
 printf "transcript arm originals recorded: %s\n" "$LAB/original-arms"

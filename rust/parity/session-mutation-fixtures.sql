@@ -2,7 +2,8 @@ BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$
 BEGIN
-  IF current_database() <> 'scarlett_rust_parity'
+  IF current_database() !~ '^scarlett_rust_parity(_[0-9]+_[0-9]+)?$'
+
      OR NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id = 'parity-title-other-user')
      OR NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id = 'parity-title-main') THEN
     RAISE EXCEPTION 'load session-title-fixtures.sql in the disposable parity database first';

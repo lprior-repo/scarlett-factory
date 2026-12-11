@@ -716,6 +716,7 @@ dependencies = [
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
+ "mastra-contracts",
  "regex",
  "serde_json",
 ]
@@ -733,12 +734,20 @@ dependencies = [
  "log",
  "mastra-contracts",
  "mastra-memory",
+ "mastra-sessions",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

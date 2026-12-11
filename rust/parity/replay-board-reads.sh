@@ -10,7 +10,7 @@ if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The board replay requires the isolated Scarlett parity database.\n' >&2
     exit 2
@@ -77,7 +77,7 @@ PORT=4127 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false n
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then break; fi
     kill -0 "$server" || { cat "$recording/seed.log" >&2; exit 1; }
     sleep 0.2

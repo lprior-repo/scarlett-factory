@@ -4,13 +4,14 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ||
       ${SCARLETT_PARITY_SOURCE_CONTROL:-} != github,gitlab ]]; then
     printf 'Use the disposable Scarlett database with synthetic GitHub and GitLab integrations.\n' >&2
@@ -54,13 +55,7 @@ start_server() {
     PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
         setsid "$@" > "$recording/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$server" || break
-        sleep 0.2
-    done
-    cat -- "$recording/$label.log" >&2
-    return 1
+    wait_ready "$base/health" "$server" || { cat -- "$recording/$label.log" >&2; return 1; }
 }
 
 header() {

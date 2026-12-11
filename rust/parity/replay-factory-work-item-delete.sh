@@ -6,7 +6,7 @@ fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
+      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Usage in the disposable lab: %s <lab-repo> <candidate-bin>\n' "$0" >&2
     exit 2
 fi

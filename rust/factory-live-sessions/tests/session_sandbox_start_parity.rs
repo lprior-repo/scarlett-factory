@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore};
-use factory_live_sessions::session_conversation::{ConversationController, ConversationLive};
+use factory_live_sessions::session_conversation::{
+    ConversationController, ConversationLive, ThreadMetadataStore,
+};
 use factory_live_sessions::session_sandbox_start::{
     HostError, StartController, StartLive, StartSession, start_sandbox,
 };
@@ -36,6 +38,27 @@ struct FakeController {
     log: Log,
     warnings: Log,
     errors: Log,
+    threads: FakeThreads,
+}
+
+#[derive(Default)]
+struct FakeThreads {
+    metadata: RefCell<Map<String, Value>>,
+    writes: RefCell<Vec<(String, Value)>>,
+}
+
+impl ThreadMetadataStore for FakeThreads {
+    fn metadata(&self, _thread_id: &str) -> Result<Map<String, Value>, HostError> {
+        Ok(self.metadata.borrow().clone())
+    }
+
+    fn set_metadata(&self, _thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
+        self.metadata
+            .borrow_mut()
+            .insert(key.to_owned(), value.clone());
+        self.writes.borrow_mut().push((key.to_owned(), value));
+        Ok(())
+    }
 }
 
 struct FakeLive {
@@ -114,6 +137,7 @@ fn controller_for(
         log,
         warnings,
         errors,
+        threads: FakeThreads::default(),
     })
 }
 
@@ -124,6 +148,7 @@ fn start_session(value: &Value) -> Result<StartSession, Box<dyn Error>> {
         user_id: text(value, "userId")?.to_owned(),
         factory_project_id: opt(value, "factoryProjectId"),
         project_repository_id: opt(value, "projectRepositoryId"),
+        sandbox_available: true,
     })
 }
 
@@ -238,6 +263,7 @@ fn sandbox_start_replays_capture() -> TestResult {
 
 impl ConversationController for FakeController {
     type Live = FakeLive;
+    type Threads = FakeThreads;
 
     fn create_session(
         &self,
@@ -262,6 +288,10 @@ impl ConversationController for FakeController {
         self.warnings
             .borrow_mut()
             .push(format!("{message}|{error}"));
+    }
+
+    fn threads(&self) -> &FakeThreads {
+        &self.threads
     }
 }
 

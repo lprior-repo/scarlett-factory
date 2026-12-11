@@ -400,6 +400,11 @@ None at 134/134. History: the `4adc15bb` gate recorded 21/128 with 107 `501 nati
 
 At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, and a measured benchmark speedup of `0.01346x`. On the config-providers slice's measurement the report again resolves the unit's `index.cjs` (restored at `202f05b0`): 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, with a measured benchmark 17x slower (geometric mean; Rust ~412 ns vs original ~25 ns per call) — a performance result that does not change the passing behavior gate. `rust-anything log . --json` carries one gate entry per run.
 
+## OM observability + workspace slices (land/om-workspace, 2026-12-11)
+
+Merged the OM observability/tenant stack (`port/om-record-h`, `port/om-buffer`, `port/om-orchestrate`, `port/om-reflect`, `port/om-observe`, `port/om-observe-call`, `port/om-tenant-session`) and the workspace slices (`port/workspace-runtime`, `port/workspace-sandbox-start`) into `land/om-workspace`. The workspace merge touched 97 files; the resolution restored `factory_session_reads::{Read, get, parse_query, digits}` and `PAGE_SQL` that the main-era auto-merge had dropped (main's `project_source_control::Read` supplies them instead), deleted the superseded `factory_source_control_connection_create` module, opened `session_runtime::test_registry` to the bin-side parity test initializers, and added the `sessions` registry and `version_control_configured` fields those initializers now require.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed 20261205), at `3e7b442f3ba7511f9d1d90d582a69057cb1df1ef`, Rust Anything 5.2.0, toolchain 1.97.1. `cargo +1.97.1 clippy --all-targets -- -D warnings` is clean for the workspace and the fake-provider oracle; `cargo +1.97.1 test --no-fail-fast` exits 0 (units suite: 342 passed, 0 failed, 20 ignored).
 ## Session/patch/live-thread routes slice (land/sessions, 2026-12-10)
 
 Landed six `origin/port/*` slices onto `land/sessions` (base `bae3ba85`, a subset of `origin/main`) covering the session, patch, and live-thread route surfaces. Each slice merged as its true latest iteration:
@@ -429,6 +434,32 @@ Verification at `3665227a` (default toolchain for crates without rig; `+1.97.1` 
 | `factory-turn` test `+1.97.1` | 158 passed, 0 failed |
 
 Gate at `3665227a`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** passed, **20/20** checks, held-out 50 fresh + 50 perturbed (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.
+
+## Session runtime + workspace main merge (land/om-workspace, 2026-12-11)
+
+The workspace/OM slice (`ce6a38a7`, nine port merges over `origin/main` `83330254`) then merged the session landing (`origin/land/sessions`, `dc23502c`) at `dc23502c` and main at `df75403c`. Resolutions kept main's newer agent-generate `factory-turn` turn loop (`step_records`, `responses_*`, `WireKind` rig boundary), the session branch's `factory-live-sessions` null-session/`thread_state` additions and `factory-session-rows` native branch, parity unions for the session, patch, live-thread and mastra-api routes, and the app `Cargo.toml`/`lib.rs` union; sessions-only `factory-turn` modules (`complete_text`, `models_dev`, `om_model`, `om_observer`, `om_observer_parse.json`) had no callers left and were deleted.
+
+Port fixes needed on the merged tree:
+
+- **`/api` HEAD framing.** After the gate rewrites HEAD to GET and empties the body, the response carried neither `content-length` nor a chunk terminator, so a HEAD client waited on the connection; the shipped Node server answers HEAD with a bodyless, keep-alive response. `factory_mastra_api_gate::handle` now sets `content-length` from the GET body's exact size hint (or `connection: close` for a streamed body) before emptying it, and the agents oracle replays HEAD cases with `--head` and a cleared body on both sides.
+- **Parity clippy debt.** Removed the dead `items_without_provider_reads` helper from `factory-intake-catalog` and bundled `run_target`'s eight parameters (`SeedCard` struct) in `factory-session-repository`.
+- **Test lint/lab hygiene.** `mastra-om`'s redundant `ttl as f64`, `factory-turn`'s complex turn signature (type alias) and `factory-live-sessions`' four test `expect`s (asserted helper) are gone; `factory-turn`'s cancel test runs with the `SCARLETT_CARGO`/`SCARLETT_RUSTC` exports, and `mastra-om`/`mastra-pg`'s lab-gated suites ran inside a disposable PostgreSQL 18 cluster.
+
+Verification at `f9ef1885` (toolchain 1.97.1; rig crates `rust/app`, `factory-turn`, `mastra-harness` on `+1.97.1`):
+
+| Check | Result |
+| --- | --- |
+| `rust/app` fmt / clippy `--all-targets -D warnings` | clean / 0 warnings |
+| `rust/app` test `+1.97.1` | 38 + 371 passed, 0 failed, 35 ignored |
+| `factory-turn`, `mastra-harness`, `mastra-om`, `mastra-memory`, `mastra-pg`, `mastra-settings`, `mastra-agent`, `factory-live-sessions`, `factory-board-engine`, `mastra-sessions`, `mastra-sandbox`, `factory-feed`, `mastra-embed` fmt + clippy | clean, 0 warnings each |
+| `factory-turn` test (`SCARLETT_CARGO`/`SCARLETT_RUSTC` set) | 0 failed |
+| `mastra-om` test (disposable PostgreSQL lab) | 0 failed, including `observe_commit` and `persist` |
+| `mastra-pg` test (two lab passes: constant marker and `lab_url` marker) | 0 failed; only the other pass's guard rejects |
+| `mastra-harness`, `mastra-memory`, `mastra-settings`, `mastra-agent`, `factory-live-sessions`, `factory-board-engine`, `mastra-sessions`, `mastra-sandbox`, `factory-feed`, `mastra-embed` test | 0 failed each |
+| `rust/parity/run-factory-mastra-api-agents-http-oracle.sh` (agents/tools HTTP, 119 cases) | exit 0, original and native responses identical |
+| `node rust/parity/generate-mastra-listing.mjs --lab <clean app copy> --check` | exit 0 |
+
+Gate at `f9ef1885`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** behavior cases, **20/20** checks, held-out 50 fresh + 50 perturbed inputs matching (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.
 ## Rig core slice (land/rig-core, 2026-12-11)
 
 Measured on branch `land/rig-core` (final `8101f6c8`, the gate-fixed `f95c8300` tree with `origin/main` `83330254` merged), Rust Anything 5.2.0, toolchain 1.97.1. The branch lands the Rig adoption chain — `port/rig-native-cutover`, `port/rig-incremental-sse`, `port/rig-adoption`, `port/rig-model-dispatch`, `port/rig-native-main`, `port/rig-terminal-ua`, `port/rig-default-provider-bases` (adoption 7/7) — and then merges `origin/main`.
@@ -444,3 +475,9 @@ Merge decisions: main's newer agent-generate integration wins (`WireKind` provid
 Gate fixes on the merged tree: dropped the dead `items_without_provider_reads` from `parity/factory-intake-catalog.rs`; bundled `run_target`'s card id, metadata and `copy_attempted` into `CardSeed` (8 → 6 arguments, caller in `parity/factory-manual-run-preflight.rs` updated); named the `replay_rig_boundary` captured-turn vectors; restored main's `launch_environment.rs`, `stored_board_replay.rs` and `factory-route-registry.rs`, which the port merges had picked in their older form.
 
 Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/app` (460 diff lines) and `rust/factory-turn` (53), so this branch does not reformat main's files; every file the branch edits or adds is `rustfmt`-clean.
+
+Main moved to `ef36c2ce` (rig-core slice: provider transport, `run_turn_as`, `retry`, newer `mastra-harness` turn loop) while the branch was landing, so the branch merged it at `dbe17733`. The resolution takes `mastra-harness` wholesale from main (the branch's unreferenced `kickoff`/`rig` additions and their tests are dropped), main's `CardSeed` `run_target` signature and `subscribe-*` oracle inputs, and the `PG_PORT` datasets oracle with the branch's `SCARLETT_PARITY_DB` override layered back on; `rust/app/Cargo.toml` keeps one copy of each harness dependency and `session_runtime` stays.
+
+Re-verified at `dbe17733`: `rust/app` fmt clean, clippy `--all-targets -D warnings` 0 warnings, `cargo test` 38 + 371 passed (35 ignored); `factory-turn`, `mastra-harness`, `mastra-om`, `mastra-memory`, `mastra-pg` fmt + clippy clean, tests 0 failed (`mastra-om` and both `mastra-pg` lab passes), the agents HTTP oracle at 129 cases now including the `subscribe-*` contracts exits 0 with original and native identical, and the listing check exits 0. Gate: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** cases, **20/20** checks, held-out seed `20261205`, zero fallback cases.
+
+Main then landed `ebccccfd` (fleet-landing comment cleanup, with the session slice), merged at `df2a1d7d`. The comment pass is taken wholesale with rustfmt touching up its stray blank/one-line forms; the branch's `factory-live-sessions` run-reservation API (`BlockingRun`, `Reservation`, `reserve`, `blocking_run_on`) is newer than main's copy and stays. Re-verified at `df2a1d7d`: `rust/app` fmt clean, clippy 0 warnings, tests 38 + 371 passed (35 ignored); `factory-turn`, `factory-live-sessions`, `mastra-harness`, `mastra-om`, `mastra-memory`, `mastra-pg` fmt + clippy clean with 0 test failures (`mastra-om` and both `mastra-pg` lab passes); agents HTTP oracle 129/129 cases identical; listing check exit 0; gate **289/289** cases, **20/20** checks (seed `20261205`).

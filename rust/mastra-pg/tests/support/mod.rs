@@ -16,7 +16,9 @@ const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_
 
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
-    Ok(format!("postgres://factory@127.0.0.1:{port}/{database}"))
+    Ok(format!(
+        "postgres://factory:factory@127.0.0.1:{port}/{database}"
+    ))
 }
 
 fn pg_test_url() -> Result<String, Box<dyn Error>> {

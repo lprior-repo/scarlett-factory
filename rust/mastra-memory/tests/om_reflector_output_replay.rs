@@ -67,10 +67,11 @@ fn parse_matches_original_for_every_case() -> TestResult {
         );
         for (got, want) in parsed.extraction_failures.iter().zip(expected_failures) {
             assert_eq!(got.slug, str_field(want, "slug")?, "{name}: failure slug");
-            match want["error"].as_str() {
-                Some(exact) => assert_eq!(got.error, exact, "{name}: failure error"),
-                None => assert!(!got.error.is_empty(), "{name}: failure error is empty"),
-            }
+            assert_eq!(
+                got.error,
+                str_field(want, "error")?,
+                "{name}: failure error"
+            );
         }
     }
     Ok(())

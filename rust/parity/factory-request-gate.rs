@@ -343,8 +343,7 @@ fn unmatched(request: &Request) -> Option<Response> {
         .and_then(|accept| accept.to_str().ok())
         .is_some_and(|accept| accept.contains("text/html"));
     if navigation {
-        let target = request
-            .uri()
+        let target = super::raw_uri(request)
             .path_and_query()
             .map_or("/", |target| target.as_str());
         let return_to = sanitize_return_to(target);
@@ -390,6 +389,7 @@ enum AuthMode {
 fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
+        "/web/source-control/projects/{id}/sessions" => Some(AuthMode::AuthRequired),
         "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
             Some(AuthMode::AuthRequired)
         }

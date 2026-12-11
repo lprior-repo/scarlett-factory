@@ -1260,7 +1260,7 @@ pub(super) async fn get_agent_listener(
         .and_then(|agents| agents.get(&agent_id))
         .is_none()
     {
-        return not_found("Agent not found".to_owned(), &request);
+        return not_found(format!("Agent with id {agent_id} not found"), &request);
     }
     if registry
         .get("voiceConfigured")
