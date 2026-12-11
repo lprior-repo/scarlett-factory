@@ -2,7 +2,7 @@
 //! `ToolSet`, whose definitions feed the provider request; the handlers stay
 //! this crate's and run behind rig's dynamic tools.
 
-use std::sync::Arc;
+use std::future::ready;
 
 use rig_agent::tool::ToolSet as RigToolSet;
 use rig_core::message::ToolName;
@@ -15,14 +15,9 @@ use crate::FactoryError;
 /// The tools of one turn, in registration order.
 pub type ToolSet = RigToolSet;
 
-/// The outcome of one tool call, owned by the future that runs it.
-pub type ToolFuture = WasmBoxedFuture<'static, Result<Value, FactoryError>>;
-
-/// Runs one tool. The input is the model's `tool_use` input, unchanged. The
-/// future owns everything it needs, so a durable handler awaits its store per
-/// call and the turn loop never blocks.
+/// Runs one tool. The input is the model's `tool_use` input, unchanged.
 pub trait ToolHandler: Send + Sync {
-    fn call(&self, input: Value) -> ToolFuture;
+    fn call(&self, input: &Value) -> Result<Value, FactoryError>;
 }
 
 /// A tool as the provider sees it, plus the handler that runs it.
@@ -48,19 +43,17 @@ pub fn tool_set(tools: Vec<Tool>) -> Result<ToolSet, FactoryError> {
         }
         let name = ToolName::new(tool.name)
             .map_err(|_| FactoryError::new("tool name must not be empty"))?;
-        let run: Arc<dyn ToolHandler> = Arc::from(tool.handler);
+        let handler = tool.handler;
         set.add_dynamic_tool(DynamicTool::new(
             name,
             tool.description,
             tool.input_schema,
             move |input| {
-                let run = Arc::clone(&run);
-                Box::pin(async move {
-                    match run.call(input).await {
-                        Ok(value) => Ok(ToolOutput::json(value)),
-                        Err(error) => Err(ToolExecutionError::new(ToolErrorKind::Other, error.0)),
-                    }
-                }) as WasmBoxedFuture<'static, _>
+                let outcome = match handler.call(&input) {
+                    Ok(value) => Ok(ToolOutput::json(value)),
+                    Err(error) => Err(ToolExecutionError::new(ToolErrorKind::Other, error.0)),
+                };
+                Box::pin(ready(outcome)) as WasmBoxedFuture<'static, _>
             },
         ));
     }

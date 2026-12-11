@@ -40,6 +40,17 @@ pub struct TurnOutput<T = Vec<Message>> {
     pub transcript: T,
     /// The call the turn stopped at, if it is waiting for an answer.
     pub parked: Option<ParkedCall>,
+    /// Usage and tool activity of each model step, in order.
+    pub step_records: Vec<StepRecord>,
+}
+
+impl<T> TurnOutput<T> {
+    /// The turn's usage: every step's usage summed.
+    pub fn usage(&self) -> Usage {
+        self.step_records
+            .iter()
+            .fold(Usage::default(), |total, record| total + record.usage)
+    }
 }
 
 /// A call the turn stopped at. Its step is in the transcript, without results.
@@ -48,6 +59,15 @@ pub struct ParkedCall {
     pub id: String,
     pub name: String,
     pub input: Value,
+}
+
+/// One model step: its usage, the tool calls it asked for, and their results.
+/// The results stay empty when the step ended the turn or parked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRecord {
+    pub usage: Usage,
+    pub tool_calls: Vec<Part>,
+    pub tool_results: Vec<Part>,
 }
 
 /// Why a turn did not finish.
@@ -181,7 +201,7 @@ where
     let mut transcript = W::Transcript::default();
     let mut text = String::new();
     let mut finish_reason = "stop";
-    let mut steps = 0;
+    let mut step_records: Vec<StepRecord> = Vec::new();
     loop {
         match run.next_step() {
             Ok(AgentRunStep::CallModel { .. }) => {
@@ -196,10 +216,14 @@ where
                     return Err(api_error(reply));
                 }
                 let step = wire.read(&reply.body).map_err(TurnFailure::Other)?;
-                steps += 1;
                 text = step_text(&step);
                 finish_reason = step.stop.finish_reason();
                 let turn = model_turn(&step, &reply.body)?;
+                step_records.push(StepRecord {
+                    usage: step_usage(&reply.body),
+                    tool_calls: tool_calls_of(&step),
+                    tool_results: Vec::new(),
+                });
                 wire.record_step(&mut transcript, &request, &reply.body, step);
                 match run.model_response(turn).map_err(run_error)? {
                     ModelTurnOutcome::Continue { .. } => {}
@@ -230,7 +254,8 @@ where
                                 name: call.name().to_string(),
                                 input,
                             };
-                            let mut output = finished(text, finish_reason, steps, transcript);
+                            let mut output =
+                                finished(text, finish_reason, step_records, transcript);
                             output.parked = Some(parked);
                             return Ok(output);
                         }
@@ -259,14 +284,17 @@ where
                     answers.push(call.answer(result));
                 }
                 run.answer_all(answers).map_err(run_error)?;
+                if let Some(record) = step_records.last_mut() {
+                    record.tool_results.clone_from(&parts);
+                }
                 wire.record_results(&mut transcript, parts);
-                lifecycle.checkpoint(steps, W::messages(&transcript));
+                lifecycle.checkpoint(step_records.len(), W::messages(&transcript));
             }
             Ok(AgentRunStep::Done(_)) => {
-                return Ok(finished(text, finish_reason, steps, transcript));
+                return Ok(finished(text, finish_reason, step_records, transcript));
             }
             Err(PromptError::MaxTurns { .. }) => {
-                return Ok(finished(text, "tool-calls", steps, transcript));
+                return Ok(finished(text, "tool-calls", step_records, transcript));
             }
             Err(error) => return Err(run_error(error)),
         }
@@ -276,13 +304,14 @@ where
 fn finished<T>(
     text: String,
     finish_reason: &'static str,
-    steps: usize,
+    step_records: Vec<StepRecord>,
     transcript: T,
 ) -> TurnOutput<T> {
     TurnOutput {
         text,
         finish_reason,
-        steps,
+        steps: step_records.len(),
+        step_records,
         transcript,
         parked: None,
     }
@@ -298,6 +327,24 @@ fn step_text(step: &ModelStep) -> String {
         .collect()
 }
 
+fn step_usage(body: &Value) -> Usage {
+    let usage = &body["usage"];
+    let mut total = Usage::default();
+    total.input_tokens = usage["input_tokens"].as_u64();
+    total.output_tokens = usage["output_tokens"].as_u64();
+    total.cached_input_tokens = usage["cache_read_input_tokens"].as_u64();
+    total.cache_creation_input_tokens = usage["cache_creation_input_tokens"].as_u64();
+    total
+}
+
+fn tool_calls_of(step: &ModelStep) -> Vec<Part> {
+    step.parts
+        .iter()
+        .filter(|part| matches!(part, Part::ToolCall { .. }))
+        .cloned()
+        .collect()
+}
+
 fn api_error(reply: ProviderReply) -> TurnFailure {
     let message = reply.body["error"]["message"]
         .as_str()
@@ -305,8 +352,8 @@ fn api_error(reply: ProviderReply) -> TurnFailure {
     TurnFailure::ApiCall {
         status: reply.status,
         message,
-        is_retryable: is_retryable(reply.status),
         response_body: reply.raw,
+        is_retryable: is_retryable(reply.status),
     }
 }
 

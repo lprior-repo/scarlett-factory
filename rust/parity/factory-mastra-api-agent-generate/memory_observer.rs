@@ -76,14 +76,17 @@ pub(super) async fn prepare(
         .iter()
         .map(history_message)
         .collect::<Result<Vec<_>, _>>()?;
-    messages.push(OmMessage {
-        // The input has not been persisted, so it cannot match an observed ID.
-        id: String::new(),
-        role: "user".to_owned(),
-        message_type: None,
-        created_at_ms: Some(now.timestamp_millis()),
-        content: user_content(&run.user_text, now.timestamp_millis()),
-    });
+    messages.extend(run.inputs.iter().enumerate().map(|(index, (role, text))| {
+        let ms = now.timestamp_millis() + index as i64;
+        OmMessage {
+            // The input has not been persisted, so it cannot match an observed ID.
+            id: String::new(),
+            role: role.clone(),
+            message_type: None,
+            created_at_ms: Some(ms),
+            content: user_content(text, ms),
+        }
+    }));
     let unobserved = get_unobserved_messages(&messages, &record, false);
     let pending_tokens = count_messages(&unobserved)?;
     let status = status_input(config, &record, pending_tokens)?;

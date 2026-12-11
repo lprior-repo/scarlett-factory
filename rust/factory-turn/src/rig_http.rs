@@ -136,11 +136,6 @@ impl RigProvider {
             runtime,
         })
     }
-
-    /// Sends `request` and waits for the whole reply, driving the owned runtime.
-    pub fn send_raw_blocking(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
-        self.runtime.block_on(self.http.send_raw(request))
-    }
 }
 
 fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
@@ -149,7 +144,7 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
 
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw_blocking(request)?;
+        let reply = self.runtime.block_on(self.http.send_raw(request))?;
         Ok(ProviderReply {
             status: reply.status,
             body: parse_json(&reply.body)?,
