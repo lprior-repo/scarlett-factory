@@ -350,9 +350,9 @@ At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` 
 
 ## Rig core slice (land/rig-core, 2026-12-11)
 
-Measured on branch `land/rig-core` (final `f95c8300`, the `origin/main` `b2cf93ee` merge plus the gate fixes), Rust Anything 5.2.0, toolchain 1.97.1. The branch lands the Rig adoption chain — `port/rig-native-cutover`, `port/rig-incremental-sse`, `port/rig-adoption`, `port/rig-model-dispatch`, `port/rig-native-main`, `port/rig-terminal-ua`, `port/rig-default-provider-bases` (adoption 7/7) — and then merges `origin/main`.
+Measured on branch `land/rig-core` (final `8101f6c8`, the gate-fixed `f95c8300` tree with `origin/main` `83330254` merged), Rust Anything 5.2.0, toolchain 1.97.1. The branch lands the Rig adoption chain — `port/rig-native-cutover`, `port/rig-incremental-sse`, `port/rig-adoption`, `port/rig-model-dispatch`, `port/rig-native-main`, `port/rig-terminal-ua`, `port/rig-default-provider-bases` (adoption 7/7) — and then merges `origin/main`.
 
-**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed 20261205).** `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` exits 0 and appends the `f95c8300` entry to `rust/audit.jsonl`.
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed 20261205).** `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` exits 0 on both the pre-merge `f95c8300` and the merged `8101f6c8` tree, appending one entry each to `rust/audit.jsonl` (the merged run reports no notes: the tests baseline is present).
 
 **`rust/factory-turn`: clippy `--all-targets -D warnings` clean; 152 tests across 27 test binaries, 0 failed.** `sandbox_runner_cancel` needs `SCARLETT_CARGO` and `SCARLETT_RUSTC` (the 1.97.1 `rustup which` paths `run-slice-03-approved-tool.sh` exports).
 
