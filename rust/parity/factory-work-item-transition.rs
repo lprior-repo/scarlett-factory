@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
+use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{compile, identifier};
 use super::factory_intake_registry::registry_snapshot;
@@ -68,7 +69,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !matches!(original, Original::Disabled) {
+    if !matches!(original, Original::Disabled) && !split_requires_original() {
         return original::proxy(State(original), request).await;
     }
     if !storage.native_features {
@@ -124,8 +125,11 @@ pub(super) async fn handle(
         );
     };
     // board-work-items.js:318 ensures WorkItemsStorage before asking the board engine to move.
-    // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603).
-    if let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await {
+    // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603); dry-run
+    // evaluates the legacy row in place instead (factory-work-item-transition-store.rs commit_legacy).
+    if !split_requires_original()
+        && let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await
+    {
         return internal(failure, headers);
     }
     let identity = format!("human:{LOCAL}:{}", input.request_id);
@@ -186,8 +190,11 @@ pub(super) async fn handle(
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let is_terminal = |stage: &str| phase_kind(stage) == Some("terminal");
     // The installed Work board allows explicit intake-to-terminal moves (work.js:24-32).
-    if !is_resting(input.stage) && !(input.board == "work" && is_terminal(input.stage)) {
-        // Working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+    // Unknown stages reach the commit, whose revision check reports a stale card before the stage is judged (transition-service.js:194-214).
+    // Known working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+    if phase_kind(input.stage).is_some_and(|kind| kind != "resting")
+        && !(input.board == "work" && is_terminal(input.stage))
+    {
         return unavailable();
     }
     let request = Move {

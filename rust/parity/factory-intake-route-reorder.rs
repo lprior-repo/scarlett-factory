@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Request};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use super::factory_intake_rules::{
 };
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -113,14 +113,10 @@ fn parse(value: &Value) -> Result<Reorder<'_>, String> {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
@@ -135,7 +131,6 @@ pub(super) async fn handle(
         // routeId "reorder" (intake-routes.js:480-541): project first, then the non-UUID id
         // refusal.
         return factory_intake_route_edit::handle(
-            State(original),
             Extension(storage),
             Ok(Path((project, "reorder".to_owned()))),
             request,

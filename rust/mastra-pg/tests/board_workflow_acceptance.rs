@@ -17,9 +17,8 @@ use serde_json::{Map, Value};
 
 mod support;
 
-const FIXTURE: &str = include_str!(
-    "../../factory-board-workflow/tests/fixtures/board_workflow_acceptance.json"
-);
+const FIXTURE: &str =
+    include_str!("../../factory-board-workflow/tests/fixtures/board_workflow_acceptance.json");
 const ORG: &str = "org-1";
 const PROJ: &str = "proj-1";
 const BOARD: &str = "acceptance-board";
@@ -64,7 +63,10 @@ impl AutoStart for NoAutoStart {
 }
 
 fn board_from_facts(facts: &Value) -> Result<Board, String> {
-    let id = facts.get("id").and_then(Value::as_str).ok_or("boardFacts.id")?;
+    let id = facts
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("boardFacts.id")?;
     let phases: Map<String, Value> = facts
         .get("phases")
         .and_then(Value::as_object)
@@ -157,7 +159,7 @@ fn apply_entry(items: &Items, step: &Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable local PostgreSQL"]
 async fn board_workflow_acceptance_replays_through_pg_bridge_with_restart()
-    -> Result<(), Box<dyn Error>> {
+-> Result<(), Box<dyn Error>> {
     let fixture: Value = serde_json::from_str(FIXTURE)?;
     let steps = fixture
         .pointer("/journal/steps")
@@ -171,8 +173,13 @@ async fn board_workflow_acceptance_replays_through_pg_bridge_with_restart()
     let cleanup = FactoryBoardWorkflow::new(&pool);
     let _ = cleanup.delete(CARD, "acceptance-cleanup").await;
 
-    let items = Items(RefCell::new(BTreeMap::from([(CARD.to_owned(), seeded.clone())])));
-    let boards = Board0(board_from_facts(fixture.get("boardFacts").ok_or("boardFacts")?)?);
+    let items = Items(RefCell::new(BTreeMap::from([(
+        CARD.to_owned(),
+        seeded.clone(),
+    )])));
+    let boards = Board0(board_from_facts(
+        fixture.get("boardFacts").ok_or("boardFacts")?,
+    )?);
     let recorded = Recorded::default();
     let no_outcomes = NoOutcomes;
     let no_auto_start = NoAutoStart;
@@ -195,10 +202,7 @@ async fn board_workflow_acceptance_replays_through_pg_bridge_with_restart()
         outcomes: &no_outcomes,
     };
 
-    let mut expected_revision = seeded
-        .get("revision")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let mut expected_revision = seeded.get("revision").and_then(Value::as_u64).unwrap_or(0);
 
     for step in steps {
         let name = step.get("name").and_then(Value::as_str).unwrap_or("");

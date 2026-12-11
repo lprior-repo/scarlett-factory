@@ -1,0 +1,305 @@
+[
+  {
+    "name": "fresh thread, title and extracted values",
+    "thread": {
+      "title": null,
+      "metadata": null
+    },
+    "processed": {
+      "threadTitle": "  Plan the rollout  ",
+      "currentTask": "ship it",
+      "suggestedContinuation": "continue",
+      "extractedValues": {
+        "topic": "rust",
+        "budget": 42,
+        "notes": "skipped"
+      }
+    },
+    "extractors": [
+      {
+        "slug": "topic",
+        "metadataKeyPath": "research.topic"
+      },
+      {
+        "slug": "budget",
+        "metadataKeyPath": "budget"
+      },
+      {
+        "slug": "notes",
+        "metadataKeyPath": false
+      }
+    ],
+    "messages": [
+      {
+        "id": "m1",
+        "createdAtMs": 1000
+      },
+      {
+        "id": "m2",
+        "createdAtMs": 2000
+      }
+    ],
+    "expected": {
+      "title": "Plan the rollout",
+      "metadata": {
+        "mastra": {
+          "om": {
+            "suggestedResponse": "continue",
+            "currentTask": "ship it",
+            "threadTitle": "  Plan the rollout  ",
+            "extracted": {},
+            "lastObservedMessageCursor": {
+              "createdAt": "1970-01-01T00:00:02.000Z",
+              "id": "m2"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "pinned title keeps the stored title",
+    "thread": {
+      "title": "Old",
+      "metadata": {
+        "titlePinned": true
+      }
+    },
+    "processed": {
+      "threadTitle": "A better title",
+      "extractedValues": {}
+    },
+    "extractors": [
+      {
+        "slug": "topic",
+        "metadataKeyPath": "research.topic"
+      },
+      {
+        "slug": "budget",
+        "metadataKeyPath": "budget"
+      },
+      {
+        "slug": "notes",
+        "metadataKeyPath": false
+      }
+    ],
+    "messages": [],
+    "expected": {
+      "metadata": {
+        "titlePinned": true,
+        "mastra": {
+          "om": {
+            "threadTitle": "A better title",
+            "extracted": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "short candidate title is not persisted",
+    "thread": {
+      "title": "Keep me",
+      "metadata": {}
+    },
+    "processed": {
+      "threadTitle": "ab"
+    },
+    "extractors": [
+      {
+        "slug": "topic",
+        "metadataKeyPath": "research.topic"
+      },
+      {
+        "slug": "budget",
+        "metadataKeyPath": "budget"
+      },
+      {
+        "slug": "notes",
+        "metadataKeyPath": false
+      }
+    ],
+    "messages": [],
+    "expected": {
+      "metadata": {
+        "mastra": {
+          "om": {
+            "threadTitle": "ab",
+            "extracted": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "merge over stored extracted values and sibling keys",
+    "thread": {
+      "title": "Same",
+      "metadata": {
+        "other": {
+          "keep": true
+        },
+        "mastra": {
+          "keep": 1,
+          "om": {
+            "currentTask": "old task",
+            "suggestedResponse": "old",
+            "extracted": {
+              "topic": "old",
+              "extra": "kept"
+            }
+          }
+        }
+      }
+    },
+    "processed": {
+      "threadTitle": "Same",
+      "extractedValues": {
+        "topic": "new",
+        "budget": null
+      }
+    },
+    "extractors": [
+      {
+        "slug": "topic",
+        "metadataKeyPath": "research.topic"
+      },
+      {
+        "slug": "budget",
+        "metadataKeyPath": "budget"
+      },
+      {
+        "slug": "notes",
+        "metadataKeyPath": false
+      }
+    ],
+    "messages": [
+      {
+        "id": "m9",
+        "createdAtMs": 5000
+      }
+    ],
+    "expected": {
+      "metadata": {
+        "other": {
+          "keep": true
+        },
+        "mastra": {
+          "keep": 1,
+          "om": {
+            "extracted": {
+              "topic": "old",
+              "extra": "kept"
+            },
+            "threadTitle": "Same",
+            "lastObservedMessageCursor": {
+              "createdAt": "1970-01-01T00:00:05.000Z",
+              "id": "m9"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "absent fields remove stored om keys",
+    "thread": {
+      "title": null,
+      "metadata": {
+        "mastra": {
+          "om": {
+            "currentTask": "gone",
+            "threadTitle": "gone",
+            "suggestedResponse": "gone"
+          }
+        }
+      }
+    },
+    "processed": {},
+    "extractors": [
+      {
+        "slug": "topic",
+        "metadataKeyPath": "research.topic"
+      },
+      {
+        "slug": "budget",
+        "metadataKeyPath": "budget"
+      },
+      {
+        "slug": "notes",
+        "metadataKeyPath": false
+      }
+    ],
+    "messages": [
+      {
+        "id": "",
+        "createdAtMs": 100
+      }
+    ],
+    "expected": {
+      "metadata": {
+        "mastra": {
+          "om": {
+            "extracted": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "extractor list from processed overrides the config list",
+    "thread": {
+      "title": null,
+      "metadata": null
+    },
+    "processed": {
+      "extractors": [
+        {
+          "slug": "budget",
+          "metadataKeyPath": "x.y"
+        }
+      ],
+      "extractedValues": {
+        "topic": "dropped",
+        "budget": "kept"
+      }
+    },
+    "extractors": [
+      {
+        "slug": "topic",
+        "metadataKeyPath": "research.topic"
+      },
+      {
+        "slug": "budget",
+        "metadataKeyPath": "budget"
+      },
+      {
+        "slug": "notes",
+        "metadataKeyPath": false
+      }
+    ],
+    "messages": [
+      {
+        "id": "a",
+        "createdAtMs": 1
+      },
+      {
+        "id": "b",
+        "createdAtMs": 1
+      }
+    ],
+    "expected": {
+      "metadata": {
+        "mastra": {
+          "om": {
+            "extracted": {},
+            "lastObservedMessageCursor": {
+              "createdAt": "1970-01-01T00:00:00.001Z",
+              "id": "a"
+            }
+          }
+        }
+      }
+    }
+  }
+]

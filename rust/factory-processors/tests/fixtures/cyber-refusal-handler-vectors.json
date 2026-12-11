@@ -1,0 +1,787 @@
+[
+  {
+    "name": "api_code_cyber_policy",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "code": "cyber_policy"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_code_mixed_case",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "code": "CYBER_Policy"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_code_other",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "code": "rate_limit"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_code_not_string",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "code": 7
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_message_refusal",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "message": "This content was flagged for possible cybersecurity risk."
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_message_refusal_uppercase",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "message": "THIS CONTENT WAS FLAGGED FOR POSSIBLE CYBERSECURITY RISK."
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_message_partial_no_match",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "message": "flagged for possible cybersecurity"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_retry_count_one_ignored",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "code": "cyber_policy"
+      },
+      "retryCount": 1
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_retry_count_two_ignored",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "code": "cyber_policy"
+      },
+      "retryCount": 2
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_nested_error",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "error": {
+          "code": "cyber_policy"
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_nested_response_error",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "response": {
+          "error": {
+            "code": "cyber_policy"
+          }
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_nested_data",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "data": {
+          "error": {
+            "code": "cyber_policy"
+          }
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_cause_chain_message",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "cause": {
+          "cause": {
+            "message": "This content was flagged for possible cybersecurity risk."
+          }
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_response_body_json_cyber",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "responseBody": "{\"error\":{\"code\":\"cyber_policy\"}}"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_response_body_invalid_json",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "responseBody": "{not json"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_response_body_json_no_match",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "responseBody": "{\"error\":{\"code\":\"other\"}}"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_response_body_array_not_descended",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "responseBody": "[{\"code\":\"cyber_policy\"}]"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_response_body_string_not_descended",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "responseBody": "\"cyber_policy\""
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_response_body_nested_string_message",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "responseBody": "{\"message\":\"This content was flagged for possible cybersecurity risk.\"}"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_data_response_body",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "data": {
+          "responseBody": "{\"code\":\"cyber_policy\"}"
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_string_error_no_match",
+    "kind": "api_error",
+    "input": {
+      "error": "cyber_policy",
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_null_error",
+    "kind": "api_error",
+    "input": {
+      "error": null,
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_array_error_no_match",
+    "kind": "api_error",
+    "input": {
+      "error": [
+        {
+          "code": "cyber_policy"
+        }
+      ],
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "api_stream_event_flat_code",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "type": "error",
+        "code": "cyber_policy"
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_response_failed_event",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "type": "response.failed",
+        "response": {
+          "error": {
+            "message": "This content was flagged for possible cybersecurity risk."
+          }
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_deep_nesting_match",
+    "kind": "api_error",
+    "input": {
+      "error": {
+        "cause": {
+          "data": {
+            "response": {
+              "error": {
+                "code": "cyber_policy"
+              }
+            }
+          }
+        }
+      },
+      "retryCount": 0
+    },
+    "output": {
+      "signal": {
+        "type": "reactive",
+        "tagName": "system-reminder",
+        "contents": "continue"
+      },
+      "result": {
+        "retry": true
+      }
+    }
+  },
+  {
+    "name": "api_missing_error",
+    "kind": "api_error",
+    "input": {
+      "retryCount": 0
+    },
+    "output": {
+      "signal": null,
+      "result": null
+    }
+  },
+  {
+    "name": "out_anthropic_cyber_refusal",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "type": "refusal",
+            "category": "cyber"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": {
+        "reason": "continue",
+        "options": {
+          "retry": true
+        }
+      },
+      "returned": null
+    }
+  },
+  {
+    "name": "out_category_uppercase",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "type": "refusal",
+            "category": "CYBER"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": {
+        "reason": "continue",
+        "options": {
+          "retry": true
+        }
+      },
+      "returned": null
+    }
+  },
+  {
+    "name": "out_other_category",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "type": "refusal",
+            "category": "bio"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_finish_stop_no_retry",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "stop",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "category": "cyber"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_finish_missing",
+    "kind": "output_step",
+    "input": {
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "category": "cyber"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_retry_count_one_passes",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 1,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "category": "cyber"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_second_namespace_matches",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "openai": {
+          "x": 1
+        },
+        "bedrock": {
+          "stopDetails": {
+            "category": "cyber"
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": {
+        "reason": "continue",
+        "options": {
+          "retry": true
+        }
+      },
+      "returned": null
+    }
+  },
+  {
+    "name": "out_stop_details_not_record",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": "cyber"
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_category_not_string",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": {
+          "stopDetails": {
+            "category": [
+              "cyber"
+            ]
+          }
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_stop_details_at_top_level",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "stopDetails": {
+          "category": "cyber"
+        }
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_namespace_array_no_match",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": {
+        "anthropic": [
+          {
+            "stopDetails": {
+              "category": "cyber"
+            }
+          }
+        ]
+      }
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_provider_metadata_null",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": null
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_provider_metadata_missing",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0
+    },
+    "output": {
+      "abort": null,
+      "returned": {
+        "messageList": "sentinel"
+      }
+    }
+  },
+  {
+    "name": "out_provider_metadata_array",
+    "kind": "output_step",
+    "input": {
+      "finishReason": "content-filter",
+      "retryCount": 0,
+      "providerMetadata": [
+        {
+          "stopDetails": {
+            "category": "cyber"
+          }
+        }
+      ]
+    },
+    "output": {
+      "abort": {
+        "reason": "continue",
+        "options": {
+          "retry": true
+        }
+      },
+      "returned": null
+    }
+  }
+]

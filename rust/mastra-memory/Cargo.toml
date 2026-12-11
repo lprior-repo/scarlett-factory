@@ -8,6 +8,7 @@ license = "Apache-2.0"
 [dependencies]
 regex = "1.13.2"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+regex = "1.13.2"
 
 [lints.rust]
 unsafe_code = "forbid"

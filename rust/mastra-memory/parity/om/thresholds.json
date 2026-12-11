@@ -1,0 +1,335 @@
+[
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   30000,
+   0
+  ],
+  "output": 30000
+ },
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   30000,
+   10000
+  ],
+  "output": 30000
+ },
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   {
+    "min": 30000,
+    "max": 70000
+   },
+   0
+  ],
+  "output": 70000
+ },
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   {
+    "min": 30000,
+    "max": 70000
+   },
+   10000
+  ],
+  "output": 60000
+ },
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   {
+    "min": 30000,
+    "max": 70000
+   },
+   40000
+  ],
+  "output": 30000
+ },
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   {
+    "min": 30000,
+    "max": 70000
+   },
+   90000
+  ],
+  "output": 30000
+ },
+ {
+  "fn": "calculateDynamicThreshold",
+  "args": [
+   {
+    "min": 30000,
+    "max": 70000
+   },
+   12345.6
+  ],
+  "output": 57654
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   false,
+   20000
+  ],
+  "output": null
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   null,
+   20000
+  ],
+  "output": null
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   0.25,
+   20000
+  ],
+  "output": 5000
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   0.3333,
+   7
+  ],
+  "output": 2
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   1,
+   20000
+  ],
+  "output": 1
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   0,
+   20000
+  ],
+  "output": 0
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   5000,
+   20000
+  ],
+  "output": 5000
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   0.5,
+   {
+    "min": 20000,
+    "max": 30000
+   }
+  ],
+  "output": 15000
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   99.5,
+   20000
+  ],
+  "output": 99.5
+ },
+ {
+  "fn": "resolveBufferTokens",
+  "args": [
+   1.5,
+   20000
+  ],
+  "output": 1.5
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   null,
+   20000
+  ],
+  "output": null
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   1.5,
+   20000
+  ],
+  "output": 30000
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   1,
+   20000
+  ],
+  "output": 20000
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   2,
+   {
+    "min": 20000,
+    "max": 30000
+   }
+  ],
+  "output": 60000
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   100,
+   20000
+  ],
+  "output": 100
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   99.99,
+   20000
+  ],
+  "output": 1999800
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   0.5,
+   20000
+  ],
+  "output": 0.5
+ },
+ {
+  "fn": "resolveBlockAfter",
+  "args": [
+   1.25,
+   7
+  ],
+  "output": 9
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   0.5,
+   20000
+  ],
+  "output": 10000
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   0,
+   20000
+  ],
+  "output": 20000
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   1,
+   20000
+  ],
+  "output": 0
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   2,
+   20000
+  ],
+  "output": 0
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   1000,
+   20000
+  ],
+  "output": 1000
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   999.5,
+   20000
+  ],
+  "output": 0
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   -3,
+   100
+  ],
+  "output": 100
+ },
+ {
+  "fn": "resolveRetentionFloor",
+  "args": [
+   7000,
+   1
+  ],
+  "output": 7000
+ },
+ {
+  "fn": "resolveActivationRatio",
+  "args": [
+   0.5,
+   20000
+  ],
+  "output": 0.5
+ },
+ {
+  "fn": "resolveActivationRatio",
+  "args": [
+   2,
+   20000
+  ],
+  "output": 1
+ },
+ {
+  "fn": "resolveActivationRatio",
+  "args": [
+   1000,
+   20000
+  ],
+  "output": 0.95
+ },
+ {
+  "fn": "resolveActivationRatio",
+  "args": [
+   5000,
+   4000
+  ],
+  "output": 0
+ },
+ {
+  "fn": "resolveActivationRatio",
+  "args": [
+   -1,
+   20000
+  ],
+  "output": 0
+ },
+ {
+  "fn": "resolveActivationRatio",
+  "args": [
+   1000,
+   0
+  ],
+  "output": 0
+ }
+]

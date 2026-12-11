@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::FactoryError;
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::reply_source::ReplySource;
+use crate::retry::is_retryable;
 use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
@@ -73,7 +74,12 @@ pub struct StepRecord {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TurnFailure {
     MissingApiKey,
-    ApiCall { status: u16, message: String },
+    ApiCall {
+        status: u16,
+        message: String,
+        response_body: String,
+        is_retryable: bool,
+    },
     Other(FactoryError),
 }
 
@@ -191,36 +197,8 @@ where
     L: RunLifecycle,
     W: TurnWire,
 {
-    drive_turn_seeded(
-        provider,
-        authorizer,
-        lifecycle,
-        wire,
-        prompt,
-        tools,
-        W::Transcript::default(),
-    )
-    .await
-}
-
-/// Runs one turn over `wire` from `transcript`, the steps and results a parked turn
-/// left behind. The first model call carries the transcript after the prompt.
-pub async fn drive_turn_seeded<P, A, L, W>(
-    provider: &P,
-    authorizer: &A,
-    lifecycle: &L,
-    wire: &W,
-    prompt: &str,
-    tools: &TurnTools,
-    mut transcript: W::Transcript,
-) -> Result<TurnOutput<W::Transcript>, TurnFailure>
-where
-    P: ReplySource,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
-    W: TurnWire,
-{
     let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
+    let mut transcript = W::Transcript::default();
     let mut text = String::new();
     let mut finish_reason = "stop";
     let mut step_records: Vec<StepRecord> = Vec::new();
@@ -370,10 +348,12 @@ fn tool_calls_of(step: &ModelStep) -> Vec<Part> {
 fn api_error(reply: ProviderReply) -> TurnFailure {
     let message = reply.body["error"]["message"]
         .as_str()
-        .map_or_else(|| reply.body.to_string(), str::to_owned);
+        .map_or_else(|| reply.raw.clone(), str::to_owned);
     TurnFailure::ApiCall {
         status: reply.status,
         message,
+        response_body: reply.raw,
+        is_retryable: is_retryable(reply.status),
     }
 }
 
@@ -460,11 +440,18 @@ pub fn outcome_json(result: &Result<TurnOutput, TurnFailure>) -> Result<Value, F
             "message": MISSING_KEY_MESSAGE,
             "statusCode": null,
         })),
-        Err(TurnFailure::ApiCall { status, message }) => Ok(json!({
+        Err(TurnFailure::ApiCall {
+            status,
+            message,
+            response_body,
+            is_retryable,
+        }) => Ok(json!({
             "ok": false,
             "name": "AI_APICallError",
             "message": message,
             "statusCode": status,
+            "isRetryable": is_retryable,
+            "responseBody": response_body,
         })),
         Err(TurnFailure::Other(error)) => Err(error.clone()),
     }

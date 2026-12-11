@@ -23,6 +23,7 @@ sha2 = "=0.10.9"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"
+
 [lints.rust]
 unsafe_code = "forbid"
 

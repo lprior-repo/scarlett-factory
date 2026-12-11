@@ -185,10 +185,6 @@ else
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
-  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
-    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
-      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
-  fi
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-generate.XXXXXX")
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT

@@ -1,0 +1,114 @@
+{
+  "throws": false,
+  "result": {
+    "models": {
+      "activeModelPackId": "custom:varied",
+      "modePackOverrides": {},
+      "packFallbacks": {},
+      "packAccountPreferences": {},
+      "modeDefaults": {
+        "plan": "openai/gpt-5.4",
+        "build": "anthropic/claude-sonnet-4-5",
+        "fast": "anthropic/claude-haiku-4-5"
+      },
+      "modeThinkingDefaults": {},
+      "activeOmPackId": null,
+      "omModelOverride": null,
+      "observerModelOverride": null,
+      "observerModelSelection": null,
+      "reflectorModelOverride": null,
+      "reflectorModelSelection": null,
+      "omObservationThreshold": null,
+      "omReflectionThreshold": null,
+      "omCavemanObservations": null,
+      "omObserveAttachments": null,
+      "subagentModels": {},
+      "goalJudgeModel": null,
+      "goalMaxTurns": null
+    },
+    "customModelPacks": [
+      {
+        "name": "varied",
+        "models": {
+          "plan": "openai/gpt-5.4",
+          "build": "anthropic/claude-sonnet-4-5",
+          "fast": "anthropic/claude-haiku-4-5"
+        },
+        "createdAt": "2020-01-01T00:00:00.000Z"
+      }
+    ],
+    "onboarding": {
+      "completedAt": null,
+      "skippedAt": null,
+      "version": 0,
+      "modePackId": null,
+      "omPackId": null
+    },
+    "preferences": {
+      "yolo": null,
+      "theme": "auto",
+      "thinkingLevel": "off",
+      "subagentsEnabled": false,
+      "previewLines": 2,
+      "webSearchProvider": "auto",
+      "mouseDialogs": false,
+      "mouseInput": false
+    },
+    "storage": {
+      "backend": "libsql",
+      "libsql": {},
+      "pg": {}
+    },
+    "customProviders": [],
+    "modelUseCounts": {},
+    "updateDismissedVersion": null,
+    "memoryGateway": {},
+    "browser": {
+      "enabled": false,
+      "provider": "stagehand",
+      "headless": false,
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "stagehand": {
+        "env": "LOCAL"
+      }
+    },
+    "shellPassthrough": {
+      "mode": "default"
+    },
+    "voice": {
+      "enabled": false,
+      "engine": "cloud",
+      "provider": "openai",
+      "model": "whisper-1"
+    },
+    "experimentalAgent": null,
+    "backgroundTools": {
+      "enabled": false
+    },
+    "signals": {
+      "unixSocketPubSub": false,
+      "experimentalGithubSignals": false,
+      "experimentalCrossAgentSignals": false,
+      "experimentalScheduleTools": false,
+      "experimentalKnowledge": false,
+      "githubPollIntervalMs": 300000
+    },
+    "mcp": {
+      "claudeCodeGlobal": false,
+      "codexGlobal": false
+    },
+    "observability": {
+      "resources": {},
+      "localTracing": false
+    },
+    "factory": null
+  },
+  "experimentalAgentSettingsPath": null,
+  "files": {
+    "settings.json": "{\n  \"models\": {\n    \"activeModelPackId\": \"custom:varied\",\n    \"modePackOverrides\": {},\n    \"packFallbacks\": {},\n    \"packAccountPreferences\": {},\n    \"modeDefaults\": {\n      \"plan\": \"openai/gpt-5.4\",\n      \"build\": \"anthropic/claude-sonnet-4-5\",\n      \"fast\": \"anthropic/claude-haiku-4-5\"\n    },\n    \"modeThinkingDefaults\": {},\n    \"activeOmPackId\": null,\n    \"omModelOverride\": null,\n    \"observerModelOverride\": null,\n    \"observerModelSelection\": null,\n    \"reflectorModelOverride\": null,\n    \"reflectorModelSelection\": null,\n    \"omObservationThreshold\": null,\n    \"omReflectionThreshold\": null,\n    \"omCavemanObservations\": null,\n    \"omObserveAttachments\": null,\n    \"subagentModels\": {},\n    \"goalJudgeModel\": null,\n    \"goalMaxTurns\": null\n  },\n  \"customModelPacks\": [\n    {\n      \"name\": \"varied\",\n      \"models\": {\n        \"plan\": \"openai/gpt-5.4\",\n        \"build\": \"anthropic/claude-sonnet-4-5\",\n        \"fast\": \"anthropic/claude-haiku-4-5\"\n      },\n      \"createdAt\": \"<ts>\"\n    }\n  ],\n  \"onboarding\": {\n    \"completedAt\": null,\n    \"skippedAt\": null,\n    \"version\": 0,\n    \"modePackId\": null,\n    \"omPackId\": null\n  },\n  \"preferences\": {\n    \"yolo\": null,\n    \"theme\": \"auto\",\n    \"thinkingLevel\": \"off\",\n    \"subagentsEnabled\": false,\n    \"previewLines\": 2,\n    \"webSearchProvider\": \"auto\",\n    \"mouseDialogs\": false,\n    \"mouseInput\": false\n  },\n  \"storage\": {\n    \"backend\": \"libsql\",\n    \"libsql\": {},\n    \"pg\": {}\n  },\n  \"customProviders\": [],\n  \"modelUseCounts\": {},\n  \"updateDismissedVersion\": null,\n  \"memoryGateway\": {},\n  \"browser\": {\n    \"enabled\": false,\n    \"provider\": \"stagehand\",\n    \"headless\": false,\n    \"viewport\": {\n      \"width\": 1280,\n      \"height\": 720\n    },\n    \"stagehand\": {\n      \"env\": \"LOCAL\"\n    }\n  },\n  \"shellPassthrough\": {\n    \"mode\": \"default\"\n  },\n  \"voice\": {\n    \"enabled\": false,\n    \"engine\": \"cloud\",\n    \"provider\": \"openai\",\n    \"model\": \"whisper-1\"\n  },\n  \"experimentalAgent\": null,\n  \"backgroundTools\": {\n    \"enabled\": false\n  },\n  \"signals\": {\n    \"unixSocketPubSub\": false,\n    \"experimentalGithubSignals\": false,\n    \"experimentalCrossAgentSignals\": false,\n    \"experimentalScheduleTools\": false,\n    \"experimentalKnowledge\": false,\n    \"githubPollIntervalMs\": 300000\n  },\n  \"mcp\": {\n    \"claudeCodeGlobal\": false,\n    \"codexGlobal\": false\n  },\n  \"observability\": {\n    \"resources\": {},\n    \"localTracing\": false\n  },\n  \"factory\": null\n}",
+    "auth.json": null
+  }
+}

@@ -56,8 +56,8 @@ PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 export PGPORT=$PG_PORT
 summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
 replay_only=${SCARLETT_REPLAY_ONLY:-}
-# One database per run: concurrent runs never share a name, and the run's Postgres dies with its namespace.
-export SCARLETT_PARITY_DB="scarlett_rust_parity_${$}_${RANDOM}"
+# The run's own Postgres cluster and namespace isolate it, so the database keeps its recorded name.
+export SCARLETT_PARITY_DB=scarlett_rust_parity
 # Ports are picked per run so concurrent agents never bind the same listener.
 free_port() {
   local port
@@ -72,7 +72,7 @@ export SCARLETT_PARITY_WARMUP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
 [[ -n $SCARLETT_PARITY_PG_PORT && -n $SCARLETT_PARITY_HTTP_PORT && -n $SCARLETT_PARITY_WARMUP_PORT ]] || { printf 'No free loopback ports for this run.\n' >&2; exit 2; }
 : > "$summary"
 PG_PORT=$SCARLETT_PARITY_PG_PORT
-export PGPORT=$PG_PORT
+export PG_PORT PGPORT=$PG_PORT
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
 chmod 700 "$run_root"
@@ -148,7 +148,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv FAKE_PROVIDER_SERVER "${FAKE_PROVIDER_SERVER:-}" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
-  --setenv PGHOST 127.0.0.1 --setenv PGPORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_HTTP_PORT "$SCARLETT_PARITY_HTTP_PORT" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_WARMUP_PORT "$SCARLETT_PARITY_WARMUP_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv PGHOST 127.0.0.1 --setenv PG_PORT "$PG_PORT" --setenv PGPORT "$PG_PORT" --setenv SCARLETT_PARITY_HTTP_PORT "$SCARLETT_PARITY_HTTP_PORT" --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_WARMUP_PORT "$SCARLETT_PARITY_WARMUP_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv SCARLETT_PARITY_DB "$SCARLETT_PARITY_DB" --setenv DATABASE_URL "postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/$SCARLETT_PARITY_DB" \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
@@ -262,6 +262,18 @@ run_case() {
         createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
+    replay-factory-intake-order-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database too; this replay takes the recorder argument.
+      dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
+        createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-work-item-transition-legacy.sh|replay-factory-work-item-working-pr-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database, as replay-factory-work-item-legacy-delete.sh does.
+      dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
+        createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
+        bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
     replay-factory-work-item-starters-legacy.sh)
       dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
         createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
@@ -271,6 +283,10 @@ run_case() {
       dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
         createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} &&
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-legacy-reroute.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key"
       ;;
     replay-custom-provider-mutations.sh)
       mkdir -p "$RUN_ROOT/output/$key"

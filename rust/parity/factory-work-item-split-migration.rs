@@ -528,7 +528,11 @@ fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, O
             }
         }
         Value::String(text) => {
-            for (index, character) in text.chars().enumerate() {
+            // Object.entries(string) yields UTF-16 code units. A lone surrogate reaches the database
+            // as U+FFFD, the replacement the original's UTF-8 write produces (replay-split-metadata-astral.sh).
+            for (index, unit) in text.encode_utf16().enumerate() {
+                let character =
+                    char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
                 place(index.to_string(), Value::String(character.to_string()));
             }
         }
@@ -916,7 +920,11 @@ pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+use super::*;
+
+    use serde_json::json;
+
+    use super::source_row;
 
     #[test]
     fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
@@ -953,6 +961,12 @@ mod tests {
             (json!(-1.5), github, None, Some(json!({}))),
             (json!("ab"), github, None, Some(json!({"0": "a", "1": "b"}))),
             (json!("ab"), None, None, Some(json!({"0": "a", "1": "b"}))),
+            (
+                json!("\u{1F600}\u{e9}"),
+                github,
+                None,
+                Some(json!({"0": "\u{FFFD}", "1": "\u{FFFD}", "2": "\u{e9}"})),
+            ),
             (json!([]), github, None, Some(json!({}))),
             (
                 json!(["x", null, {"a": 1}]),
@@ -992,5 +1006,23 @@ mod tests {
                 "metadata {metadata} provider {provider:?}"
             );
         }
+    }
+
+    #[test]
+    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
+        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
+        // adapter, which returns null key and state (providers/slack.js:7-12).
+        let source = json!({
+            "integrationId": "slack-conn-1",
+            "type": "slack-thread",
+            "externalId": "1712345.0001"
+        });
+        let metadata = json!({"identifier": "ENG-42", "state": "open"});
+        let row = source_row(Some(&source), &metadata)
+            .flatten()
+            .expect("slack-thread source is a row");
+        assert_eq!(row.provider, "slack-conn-1");
+        assert_eq!(row.key, None);
+        assert_eq!(row.state, None);
     }
 }

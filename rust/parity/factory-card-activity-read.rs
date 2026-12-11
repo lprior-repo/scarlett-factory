@@ -119,3 +119,43 @@ fn js_date_parse(raw: &str) -> Option<i64> {
         .ok()
         .map(|at| at.timestamp_millis())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAST: &str = "2026-12-10T12:00:00Z";
+    const FIRST: &str = "2026-12-09T12:00:00Z";
+
+    fn activity(history: Value) -> Option<String> {
+        let card = json!({
+            "board": "work",
+            "createdAt": FIRST,
+            "stages": ["done"],
+            "stageHistory": history,
+        });
+        body([&card], 0, true).ok().flatten()
+    }
+
+    #[test]
+    fn accepts_last_completion_and_does_not_read_earlier_entries() {
+        let result = activity(json!([
+            {"stage": "done", "enteredAt": FIRST},
+            null,
+            {"stage": "done", "enteredAt": LAST},
+            {"stage": "intake"},
+        ]));
+        let expected = json!({"total": 1, "createdAt": [FIRST], "doneAt": [LAST]});
+        assert_eq!(result, Some(expected.to_string()));
+    }
+
+    #[test]
+    fn delegates_when_null_would_throw_before_last_completion() {
+        let result = activity(json!([
+            {"stage": "done", "enteredAt": FIRST},
+            null,
+            {"stage": "intake"},
+        ]));
+        assert_eq!(result, None);
+    }
+}

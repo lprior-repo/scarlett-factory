@@ -177,6 +177,10 @@ mod factory_integration_settings_store;
 mod factory_js_fault;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
+#[path = "factory-legacy-commit.rs"]
+mod factory_legacy_commit;
+#[path = "factory-legacy-reroute-store.rs"]
+mod factory_legacy_reroute_store;
 #[path = "factory-legacy-work-items.rs"]
 mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
@@ -225,6 +229,10 @@ mod factory_mastra_api_stored_resources;
 mod factory_mastra_api_tool_approval;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
+#[path = "factory-mastra-api-workflow-resume.rs"]
+mod factory_mastra_api_workflow_resume;
+#[path = "factory-mastra-api-workflow-stream.rs"]
+mod factory_mastra_api_workflow_stream;
 #[path = "factory-mastra-api-workflows.rs"]
 mod factory_mastra_api_workflows;
 #[path = "factory-mastra-api-workspaces.rs"]
@@ -234,10 +242,13 @@ mod factory_mastra_model_dispatch;
 #[path = "factory-mastra-task-tools.rs"]
 mod factory_mastra_task_tools;
 #[path = "factory-mastra-task-ids.rs"]
+#[allow(dead_code)]
 mod factory_mastra_task_ids;
 #[path = "factory-mastra-task-list.rs"]
+#[allow(dead_code)]
 mod factory_mastra_task_list;
 #[path = "factory-mastra-task-store.rs"]
+#[allow(dead_code)]
 mod factory_mastra_task_store;
 #[path = "factory-mastra-tool-input.rs"]
 mod factory_mastra_tool_input;
@@ -375,6 +386,8 @@ mod factory_web_voice;
 mod factory_tenant_model_fallback;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
+#[path = "factory-work-item-card-update.rs"]
+mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]

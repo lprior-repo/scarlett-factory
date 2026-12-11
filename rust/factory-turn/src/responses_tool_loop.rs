@@ -265,7 +265,11 @@ mod tests {
     }
 
     fn ok(body: Value) -> ProviderReply {
-        ProviderReply { status: 200, body }
+        ProviderReply {
+            status: 200,
+            body,
+            raw: String::new(),
+        }
     }
 
     #[tokio::test]

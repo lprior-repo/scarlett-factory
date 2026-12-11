@@ -1,0 +1,17 @@
+
+## CRITICAL COMPRESSION REQUIRED
+
+Your previous reflections have failed to compress sufficiently after multiple attempts.
+
+Please re-process with maximum compression:
+- Summarize the oldest observations (first 50-70%) into brief high-level paragraphs — only key facts, decisions, and outcomes
+- For the most recent observations (last 30-50%), retain important details but still use a condensed style
+- Ruthlessly merge related observations — if 10 observations are about the same topic, combine into 1-2 lines
+- Combine all tool call sequences (file views, searches, edits, builds) into outcome-only summaries — drop individual steps entirely
+- Drop procedural details (tool calls, retries, intermediate steps) — keep only final outcomes
+- Drop observations that are no longer relevant or have been superseded by newer information
+- Preserve ✅ completion markers — they are memory signals that tell the assistant what is already resolved and help prevent repeated work
+- Preserve the concrete resolved outcome captured by ✅ markers so the assistant knows what exactly is done
+- Preserve: names, dates, decisions, errors, user preferences, and architectural choices
+
+Aim for a 4/10 detail level.
