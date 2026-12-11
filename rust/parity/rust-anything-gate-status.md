@@ -245,6 +245,44 @@ The intake cursor decode in `factory_intake_reads.rs` reproduces the original `d
 | `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
 | `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
 
+## Work-item routes slice (land/work-items, 2026-12-10)
+
+Landed six `origin/port/work-item-*` slices — native and legacy work-item create, read, activity, run-start, and starters routes — into local `main` on branch `land/work-items`. Base `468ad557` (`origin/main`), branch tip `3a9c7900`. The slices stack, so `git merge-base --is-ancestor` confirms each stack's latest carries its ancestors; three sequential merge commits land all six:
+
+| Merge commit | Lands | Carries (stacked ancestors) |
+|---|---|---|
+| `0d7725c0` | `port/work-item-reads-legacy` (`0ecea5aa`) | `reads-native` + `reads-activity` (`242f9e51`) |
+| `0d4535ef` | `port/work-item-run-start-cards` (`6189483b`) | `create-native` (`61702889`) |
+| `3a9c7900` | `port/work-item-starters` (`de92d1a7`) | — (independent) |
+
+### Work-item routes
+
+The shipped-app route registry declares the work-item family; this slice lands the native and legacy handlers and parity suites that serve it:
+
+| Route | Method | Serving path |
+|---|---|---|
+| `/web/factory/projects/:id/work-items` | GET | `work_items_or_original` → `factory_work_item_reads::get` |
+| `/web/factory/projects/:id/work-items` | POST | `factory_work_item_create_route::handle` |
+| `/web/factory/projects/:id/work-items/activity` | GET | `work_items_or_original` → `factory_work_item_reads::get_activity` |
+| `/web/factory/projects/:id/work-items/filter-options` | GET | `work_items_or_original` → `factory_work_item_reads::get_filter_options` |
+| `/web/factory/projects/:id/work-items/starters` | GET | `work_item_starters_or_original` → `factory_work_item_starters::read` |
+| `/web/factory/projects/:id/work-items/:workItemId/session-repository` | GET | `factory_session_repository::handle` |
+| `/web/factory/projects/:id/work-items/:workItemId/transition` | POST | `factory_work_item_transition::handle` |
+| `/web/factory/projects/:id/work-items/:workItemId/working-pull-request` | PUT | `factory_work_item_working_pr::handle` |
+| `/web/factory/projects/:id/work-items/:workItemId/automation-runs` | POST | `factory_automation_runs::handle` |
+| `/web/factory/work-items/:id` | PATCH | `factory_work_item_patch_route::handle` |
+| `/web/factory/work-items/:id` | DELETE | `factory_work_item_delete::handle` |
+
+New parity suites from this slice: the legacy work-item read shape (`factory-legacy-work-items.rs` with recorded cases and seed), the shared card stamp/merge used by create, patch, and run-start prep (`factory-work-item-card-update.rs`), and lifecycle transitions (`factory-work-item-lifecycle.rs`, `factory-work-item-lifecycle-cli.rs`). Each route family carries an origin-recorded replay (`replay-factory-work-item-*.sh`, `replay-work-item-*.sh`, and the `*-legacy.sh` variants) and SQL fixtures (`sql/work-item-*.sh`, `sql/work-item-*.sql`) wired into `run-all-replays.sh`.
+
+### Verification
+
+- `cargo +1.97.1 clippy --all-targets -- -D warnings` (`rust/app`): clean.
+- `cargo +1.97.1 test --no-fail-fast` (`rust/app`): 349 passed (lib 9, main 340), 0 failed, 33 ignored (ignored tests require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB`).
+- `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true`.
+
+The work-item routes are verified by the embedded parity suites (`factory-work-item-*.rs`, `factory-legacy-work-items.rs`, `factory-card-activity-read.rs`) and the shared gate. The 134-case recorded replay has no dedicated work-item case, as with the intake, voice, and status routes; the work-item replays run through `run-all-replays.sh`.
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
