@@ -10,7 +10,7 @@ if (($# != 5)); then
     exit 2
 fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
+      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Run against the disposable Scarlett database.\n' >&2
     exit 2
 fi
@@ -26,7 +26,7 @@ recorder=$(realpath -e -- "$3")
 fixture=$(realpath -e -- "$4")
 native=$(realpath -e -- "$5")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || exit 2
+    [[ ! -e $env_file || ${env_file#
 done
 recording=$(mktemp -d "$output/factory-provider-check-replay.XXXXXX")
 printf 'Provider check replay: %s\n' "$recording"

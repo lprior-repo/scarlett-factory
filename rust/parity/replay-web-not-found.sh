@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "${0##*/}" >&2; exit 2; fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     echo 'Requires the isolated Scarlett parity database.' >&2; exit 2
 fi
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3"); test -x "$candidate"
 for file in "$lab"/.env*; do
-    [[ (! -e $file && ! -L $file) || ${file##*/} == .env.example ]] || {
+    [[ (! -e $file && ! -L $file) || ${file#
         echo 'Original lab has a runtime env file.' >&2; exit 2
     }
 done

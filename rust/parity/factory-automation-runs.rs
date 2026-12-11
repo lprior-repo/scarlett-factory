@@ -1,6 +1,6 @@
 use axum::Extension;
-use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -8,32 +8,27 @@ use sqlx::PgPool;
 
 use super::factory_audit_write::{self, Event};
 use super::factory_automation_ingress::{self, Enqueue};
-use super::factory_decision_list::{ReadError, stored_work_board_ready, work_roles};
-use super::factory_intake_registry::{RegistryError, registry_snapshot};
+use super::factory_decision_list::{ReadError, stored_projection_ready, work_roles};
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
-use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
+use super::factory_work_item_parent::needs_legacy_card;
 use super::factory_work_item_reads::scoped_project_exists;
-use super::factory_work_item_split_migration::copy_legacy_card;
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const ORCHESTRATOR: &str = "factory-external-orchestrator";
 const BODY_LIMIT: usize = 4_718_592;
 const NOT_FOUND: &str = "Work item not found";
 const INVALID: &str = "invalid_automation_run_request";
-const CARD: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board, b.work_item_id, w.title \
+const CARD: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board, w.title \
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
       AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid";
-const LEGACY_CARD: &str = "SELECT w.id::text AS id, COALESCE(w.board, 'work') AS board, w.id::text AS work_item_id, w.title \
-    FROM work_items w WHERE w.org_id = $1 AND w.factory_project_id = $2 AND w.id = $3::uuid";
 
 #[derive(sqlx::FromRow)]
 struct Card {
     id: String,
     board: String,
-    work_item_id: String,
     title: Option<String>,
 }
 
@@ -83,79 +78,32 @@ fn bounded_trimmed(value: &Value, max: usize) -> Option<&str> {
     (!value.is_empty() && value.encode_utf16().take(max + 1).count() <= max).then_some(value)
 }
 
-#[derive(Debug, thiserror::Error)]
-enum PrepareError {
-    #[error("storage: {0}")]
-    Storage(#[from] sqlx::Error),
-    #[error(transparent)]
-    Read(#[from] ReadError),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
-    #[error("Board item {board_id} has no work item {work_item_id}.")]
-    WorkItemMissing {
-        board_id: String,
-        work_item_id: String,
-    },
-}
-
-async fn find_card(
+async fn prepare(
     pool: &PgPool,
-    legacy: bool,
     project: &str,
     card: &str,
-) -> Result<Option<Card>, sqlx::Error> {
+    role: &str,
+) -> Result<Prepared, ReadError> {
     let mut connection = pool.acquire().await?;
-    sqlx::query_as::<_, Card>(if legacy { LEGACY_CARD } else { CARD })
+    let card_row = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(project)
         .bind(card)
         .fetch_optional(&mut *connection)
-        .await
-}
-
-async fn prepare(
-    pool: &PgPool,
-    window: &SplitWindow,
-    project: &str,
-    card: &str,
-    role: &str,
-) -> Result<Prepared, PrepareError> {
-    let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
-    let mut card_row = find_card(pool, legacy, project, card).await?;
-    if card_row.is_none()
-        && !legacy
-        && copy_legacy_card(pool, window, LOCAL, Some(project), card).await?
-    {
-        card_row = find_card(pool, legacy, project, card).await?;
-    }
+        .await?;
     let Some(card_row) = card_row else {
-        return Ok(Prepared::Missing);
+        return Ok(if needs_legacy_card(&mut connection, LOCAL, card).await? {
+            Prepared::Delegate
+        } else {
+            Prepared::Missing
+        });
     };
     let Some(title) = card_row.title else {
-        return Err(PrepareError::WorkItemMissing {
-            board_id: card_row.id,
-            work_item_id: card_row.work_item_id,
-        });
-    };
-    let snapshot = registry_snapshot(pool, LOCAL, project).await?;
-    let mut connection = pool.acquire().await?;
-    if !stored_work_board_ready(&mut connection, LOCAL, project).await? {
         return Ok(Prepared::Delegate);
-    }
-    if card_row.board != "work" {
-        let seated = snapshot
-            .compile()
-            .into_iter()
-            .find(|board| board.arrival.id == card_row.board)
-            .is_some_and(|board| board.arrival.working_roles.contains(role));
-        return Ok(if seated {
-            Prepared::Ready {
-                id: card_row.id,
-                title,
-            }
-        } else {
-            Prepared::InvalidRole
-        });
+    };
+    if card_row.board != "work" || !stored_projection_ready(&mut connection, LOCAL, project).await?
+    {
+        return Ok(Prepared::Delegate);
     }
     if !matches!(role, "triage" | "plan" | "work" | "review")
         && !work_roles(&mut connection, LOCAL, project)
@@ -172,7 +120,6 @@ async fn prepare(
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
@@ -217,37 +164,15 @@ pub(super) async fn handle(
     let Some(input) = parse_input(&body) else {
         return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
     };
-    let (id, title) = match prepare(
-        &storage.pool,
-        &storage.split_window,
-        &project,
-        &card,
-        input.role,
-    )
-    .await
-    {
+    let (id, title) = match prepare(&storage.pool, &project, &card, input.role).await {
         Ok(Prepared::Ready { id, title }) => (id, title),
         Ok(Prepared::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Prepared::InvalidRole) => {
             return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
         }
         Ok(Prepared::Delegate) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
-        }
-        Err(PrepareError::WorkItemMissing {
-            board_id,
-            work_item_id,
-        }) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({
-                    "error": "internal_error",
-                    "message": format!("Board item {board_id} has no work item {work_item_id}."),
-                }),
+            return internal(
+                "native automation ingress projection unavailable",
                 &parts.headers,
             );
         }

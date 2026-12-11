@@ -5,18 +5,18 @@ PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 APP_PORT=${SCARLETT_PARITY_APP_PORT:-4127}
 
 run_inner() {
-  local database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
+  local database_url=postgres://factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   SERVER_PID=''
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $PGSOCK" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     if [[ -n $SERVER_PID ]]; then kill -TERM -- -"$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
-    dropdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity >/dev/null 2>&1 || true
+    dropdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null 2>&1 || true
     pg_ctl -D "$LAB/pgdata" -m immediate stop >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
 
   start_app() {
@@ -37,7 +37,7 @@ run_inner() {
   start_native() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=$APP_PORT \
       MASTRACODE_UI_DIST="$DIOXUS_UI_DIST" "$PROBE" >"$log" 2>&1 &
@@ -158,7 +158,7 @@ else
   [[ -f $DIOXUS_UI_DIST/index.html ]] || { echo "Dioxus index.html missing: $DIOXUS_UI_DIST/index.html" >&2; exit 2; }
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
+    [[ ! -e $file || ${file#
   done
   for tool in bwrap initdb pg_ctl createdb dropdb curl npm node sha256sum; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }

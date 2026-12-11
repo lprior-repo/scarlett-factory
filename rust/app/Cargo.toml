@@ -38,9 +38,9 @@ factory-turn-pg = { path = "../factory-turn-pg" }
 flate2 = "1"
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-iana-time-zone = "0.1"
 icu_collator = "=2.4.0"
 icu_locale = "=2.4.0"
+iana-time-zone = "0.1"
 indexmap = "2"
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-agent = { path = "../mastra-agent" }

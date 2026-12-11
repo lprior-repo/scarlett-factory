@@ -3,7 +3,7 @@ PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 set -euo pipefail
 
 run_inner() {
-  local database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
+  local database_url=postgres://factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   local server=''
   local inputs="$LAB/intake-inputs.jsonl"
@@ -16,7 +16,7 @@ run_inner() {
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_original() {
     local log="$LAB/$1.log" deadline=$((SECONDS + 60))
     env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=factory \
@@ -35,7 +35,7 @@ run_inner() {
   start_native() {
     local log="$LAB/$1.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       SCARLETT_PARITY_SOURCE_CONTROL=github SCARLETT_PARITY_INTAKE_FAKE_PROVIDER=yes \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4129 \
@@ -81,12 +81,12 @@ run_inner() {
     done <"$source_file"
   }
   restore_snapshot() {
-    dropdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
-    createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
-    pg_restore -h 127.0.0.1 -p $PG_PORT -U factory --no-owner --no-privileges -d scarlett_rust_parity "$1"
+    dropdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+    createdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+    pg_restore -h 127.0.0.1 -p $PG_PORT -U factory --no-owner --no-privileges -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} "$1"
   }
   sql() {
-    psql -h 127.0.0.1 -p $PG_PORT -U factory -d scarlett_rust_parity -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@"
+    psql -h 127.0.0.1 -p $PG_PORT -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@"
   }
   seed_legacy() {
     sql <<'SQL'
@@ -157,7 +157,7 @@ SQL
       sql -c 'DROP TABLE IF EXISTS intake_org_settings, intake_source_subscriptions, intake_data_migrations, intake_settings, intake_source_bindings'
       if [[ $mode == legacy ]]; then seed_legacy; fi
     fi
-    pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$snapshot" scarlett_rust_parity
+    pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$snapshot" ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     restore_snapshot "$snapshot"
     start_original "$name-original"
     replay "$name-original" "$cold_inputs" >"$LAB/$name-original.jsonl"
@@ -201,7 +201,7 @@ SQL
 
   start_original original
   curl -fsS --max-time 10 http://127.0.0.1:4129/web/intake/config >/dev/null
-  pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$baseline" scarlett_rust_parity
+  pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$baseline" ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   replay original >"$LAB/original.jsonl"
   stop_app
   restore_snapshot "$baseline"
@@ -227,7 +227,7 @@ else
   PROBE=$(realpath -e -- "$probe")
   [[ -x $PROBE ]] || { echo "Rust binary is not executable: $PROBE" >&2; exit 2; }
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
+    [[ ! -e $file || ${file#
   done
   for tool in bwrap initdb pg_ctl createdb dropdb pg_dump pg_restore psql curl jq npm node; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }

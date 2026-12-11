@@ -10,9 +10,7 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 use super::factory_board_reads::review_board_in_use;
 use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, encode_cursor};
 use super::factory_intake_registry::{RegistryError, registry_snapshot};
-use super::factory_metrics_storage::{
-    MetricsStorageError, SplitWindow, require_seeded_work, require_seeded_work_board,
-};
+use super::factory_metrics_storage::{MetricsStorageError, SplitWindow, require_seeded_work};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_split_migration::copy_legacy_card;
 
@@ -289,18 +287,6 @@ pub(super) async fn stored_projection_ready(
     project: &str,
 ) -> Result<bool, ReadError> {
     match require_seeded_work(&mut *connection, org, project).await {
-        Ok(()) => Ok(!review_board_in_use(connection, org, project).await?),
-        Err(MetricsStorageError::UnsupportedBoard) => Ok(false),
-        Err(error) => Err(ReadError::Board(error)),
-    }
-}
-
-pub(super) async fn stored_work_board_ready(
-    connection: &mut PgConnection,
-    org: &str,
-    project: &str,
-) -> Result<bool, ReadError> {
-    match require_seeded_work_board(&mut *connection, org, project).await {
         Ok(()) => Ok(!review_board_in_use(connection, org, project).await?),
         Err(MetricsStorageError::UnsupportedBoard) => Ok(false),
         Err(error) => Err(ReadError::Board(error)),

@@ -281,7 +281,6 @@ impl RegistrySnapshot {
                         .collect(),
                     build: None,
                     pull_request_review: Some(REVIEW.to_owned()),
-                    working_roles: std::collections::BTreeSet::from(["review".to_owned()]),
                     completed_phase: Some("done".to_owned()),
                 },
             });
@@ -611,7 +610,6 @@ fn compile_board(board: StoredBoard) -> Option<RegisteredBoard> {
                 .collect(),
             build: compiled.build_phase,
             pull_request_review: compiled.pr_review_phase,
-            working_roles: compiled.working_roles,
             completed_phase,
         },
     })

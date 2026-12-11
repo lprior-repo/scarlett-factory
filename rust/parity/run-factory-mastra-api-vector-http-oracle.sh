@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() { [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true; pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true; }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
       setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
+      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
@@ -39,13 +39,13 @@ run_inner() {
   start_app original
   replay "$ROOT/factory-mastra-api-vector-empty-inputs.jsonl" >"$LAB/original-empty.jsonl"
   stop_app
-  dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_app native
   replay "$ROOT/factory-mastra-api-vector-empty-inputs.jsonl" >"$LAB/native-empty.jsonl"
   stop_app
-  dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_app original
   curl -sS -D "$LAB/vectors.headers" -o "$LAB/vectors.json" -w 'vectors_status=%{http_code}\n' http://127.0.0.1:4127/api/vectors
   cat "$LAB/vectors.json"
@@ -61,7 +61,7 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner; else
   app=$(realpath -e -- "${1:?usage: run-factory-mastra-api-vector-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}"); binary=$(realpath -e -- "${2:?usage: run-factory-mastra-api-vector-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P); [[ -x $binary ]] || exit 2
-  for file in "$app"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || exit 2; done
+  for file in "$app"/.env*; do [[ ! -e $file || ${file#
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do command -v "$tool" >/dev/null || exit 2; done
   if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \

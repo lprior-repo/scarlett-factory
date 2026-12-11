@@ -9,7 +9,7 @@ if (($# != 3)); then
   printf 'usage: %s ORIGINAL_LAB NATIVE_BINARY GITLAB_PROJECTS_FIXTURE\n' "${0##*/}" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Run against the exact opted-in disposable Scarlett parity database.\n' >&2
   exit 2
@@ -50,7 +50,7 @@ grep -Fq 'per_page: 100' "$pinned_api" && grep -Fq 'if (projects.length < 100) b
   }
 [[ -x $candidate && -x $fixture ]] || { printf 'Native binary and fixture must be executable.\n' >&2; exit 2; }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || {
+  [[ ${env_file#
     printf 'Refusing lab containing dotenv config: %s\n' "$env_file" >&2; exit 2;
   }
 done
