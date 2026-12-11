@@ -196,7 +196,11 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     if !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
     if ready(&storage.pool).await.is_err() {
         return native_json(

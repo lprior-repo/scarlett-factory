@@ -282,6 +282,53 @@ New parity suites from this slice: the legacy work-item read shape (`factory-leg
 - `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true`.
 
 The work-item routes are verified by the embedded parity suites (`factory-work-item-*.rs`, `factory-legacy-work-items.rs`, `factory-card-activity-read.rs`) and the shared gate. The 134-case recorded replay has no dedicated work-item case, as with the intake, voice, and status routes; the work-item replays run through `run-all-replays.sh`.
+## Agent controller slice (gap/agent-controller, 2026-12-10)
+
+Measured on the `gap/agent-controller` worktree (branch `gap/agent-controller`) off local `main` `15cb9a29`. The slice native-ifies the Mastra-API agent-controller family: sessions lifecycle, mode and model-select routes, approval, permissions, goal-view, OM read/resource/overview, thread CRUD/clone/owner/rename/switch, tool-suspension, and agent-generate. Rust Anything 5.2.0, toolchain 1.97.1. Implementation commits `5377e1c5` (native agent-generate routes, refreshed goldens), `674b8dbd` (cold-session resume before the overview resource lookup), `76ae6e93` (thread-rename capture node unpin, om-read borrow repair).
+
+**Native app replay: PASS, 134/134 cases, fallback rate 0.0.** The controller family is not recorded in `rust/app-cases/http/*.toml`; its evidence track is the capture baseline below.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed `20261205`).** `cargo test`: 333 passed, 0 failed. `cargo clippy --all-targets -- -D warnings`: clean.
+
+### Capture baseline: 20 of 20 families MATCH
+
+Each family captures the original server and the native binary over the same request fixtures and diffs internally; the baseline run resolves node through the caller's PATH.
+
+| Family | Cases | Verdict |
+|---|---|---|
+| abort | 13 | MATCH |
+| active-run | 18 | MATCH |
+| approval | 2 | MATCH |
+| goal-view | 9 | MATCH |
+| lifecycle | FLAT | MATCH (golden-vs-native FLAT clean) |
+| mode | 13 | MATCH |
+| model-select | 32 | MATCH |
+| om-overview | 30 | MATCH |
+| om-read | 14 | MATCH |
+| perm-view | FLAT | MATCH (golden-vs-native FLAT clean) |
+| permissions-write | FLAT | MATCH (golden-vs-native FLAT clean) |
+| resource-view | 7 | MATCH |
+| state-write | 17 | MATCH |
+| thread-clone | 32 | MATCH |
+| thread-create | 49 | MATCH |
+| thread-delete | 18 | MATCH |
+| thread-owner | 19 | MATCH |
+| thread-rename | 29 | MATCH |
+| thread-switch | 9 | MATCH |
+| tool-suspension | 34 | MATCH |
+
+### Before/after
+
+The pre-slice matrix was 13 MATCH, 3 DIFF (`om-overview`, `thread-rename`, `tool-suspension`), and 4 FLAT-style OTHER. The three diffs closed: `om-overview`/`om-read` diverged because a cold session's latest thread was not materialized before the overview resource lookup (`674b8dbd` added the resume); `thread-rename` diverged because the capture script pinned `node/20.20.2`, whose V8 11.3 omits `(line N column M)` from JSON parse diagnostics while the native `json_parse_error` and the node 26.15.0 goldens carry them (`76ae6e93` removed the pin); `tool-suspension` diverged on golden port `4137` vs script port `4127` (`5377e1c5` refreshed the goldens). The four FLAT-style families (lifecycle, perm-view, permissions-write, thread-owner) verify golden-vs-native FLAT clean.
+
+Node parity is environment-sensitive: the capture originals resolve node through the caller's PATH, so a rerun with a node-20-prefixed PATH flips the JSON-parse-message families. The `state-write` capture script keeps its `node/20.20.2` pin; it carries no JSON parse case, so the pin is invisible in its output. `capture-controller-steer.sh` is an original-only harness (golden derivation, no internal diff); steer's native parity is pinned by `factory-mastra-api-agent-controller-steer-tests.rs` (V8 wording match, green in the 333-test run).
+## Agent generate family slice (land/agent-generate, 2026-12-10)
+
+Merged the agent-generate family into `land/agent-generate` off `origin/main` `bae3ba85`: `port/agent-generate-variants` (`378eea52`) is the final superset — it carries `port/agent-generate-on-harness` and `snap/agent-generate-vnext` (both `d694a35a`) and `port/agent-generate-native` (`348b5771`) by ancestry. `port/agent-generate-land2` (`df039009`) and `port/agent-generate-land3` (`e72060b5`) are parallel slices whose content the variants tree subsumes (land3's turn-wire redaction kept), merged on top. The superseded native-only parity leftovers were dropped. `port/agent-generate-l7` (`c1b82c16`) diverged and stayed out. Post-merge integration restored the `ProviderReply.raw` wiring, the captured retry outcome shape (`isRetryable`, `responseBody`), and the rig-based turn tool registry API in the replay tests.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `89dabde8`, Rust Anything 5.2.0, toolchain 1.97.1).
+
+Verify on the landed tree: `rust/app` clippy `--all-targets -D warnings` clean, 359 tests passing (19 ignored). `factory-turn` 150 tests passing — `sandbox_runner_cancel` needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` environment `run-slice-03-approved-tool.sh` exports. `mastra-pg` and `mastra-harness` suites pass.
 
 ## Unit gate checks
 
