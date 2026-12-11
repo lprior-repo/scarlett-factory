@@ -64,10 +64,7 @@ const AUTOMATION_ACTORS: &[&str] = &[
 ];
 
 pub(super) enum Read {
-    Reply {
-        status: StatusCode,
-        body: Value,
-    },
+    Reply { status: StatusCode, body: Value },
     UseOriginal,
 }
 

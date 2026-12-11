@@ -169,7 +169,9 @@ async fn guard_request(State(guard): State<Guard>, request: Request, next: Next)
             }
             headers.insert(
                 axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                axum::http::HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate"),
+                axum::http::HeaderValue::from_static(
+                    "Content-Length,X-Requested-With,WWW-Authenticate",
+                ),
             );
             headers.insert(
                 axum::http::header::VARY,

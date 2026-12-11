@@ -151,7 +151,10 @@ pub(super) fn check(tasks: &[Task]) -> Value {
         .iter()
         .filter(|t| t.status == Status::InProgress)
         .collect();
-    let pending: Vec<&Task> = tasks.iter().filter(|t| t.status == Status::Pending).collect();
+    let pending: Vec<&Task> = tasks
+        .iter()
+        .filter(|t| t.status == Status::Pending)
+        .collect();
     let completed = tasks
         .iter()
         .filter(|t| t.status == Status::Completed)
@@ -255,12 +258,7 @@ fn format_list_result(tasks: &[Task]) -> String {
 }
 
 fn task_line(task: &Task) -> String {
-    format!(
-        "- {}: {} ({})",
-        task.id,
-        task.content,
-        task.status.as_str()
-    )
+    format!("- {}: {} ({})", task.id, task.content, task.status.as_str())
 }
 
 fn format_available_ids(tasks: &[Task]) -> String {

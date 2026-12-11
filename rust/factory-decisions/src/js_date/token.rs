@@ -9,17 +9,10 @@ pub(super) enum Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Token {
-    Number {
-        value: i64,
-        len: usize,
-    },
+    Number { value: i64, len: usize },
     Symbol(char),
     Space,
-    Keyword {
-        kind: Kind,
-        value: i64,
-        len: usize,
-    },
+    Keyword { kind: Kind, value: i64, len: usize },
     Unknown,
     End,
 }

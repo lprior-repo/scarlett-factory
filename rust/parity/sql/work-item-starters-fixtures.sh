@@ -93,6 +93,10 @@ FROM (VALUES
 ) AS fixtures(n,card,status,age);
 UPDATE factory_deferred_decisions SET lease_expires_at=now()+interval '1 day'
 WHERE id='d5400000-0000-4000-8000-000000000055';
+-- A board item whose work item row is missing: the original's card read cannot parse it.
+INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at,changed_at)
+VALUES ('d5200000-0000-4000-8000-0000000000ee','local','d5000000-0000-4000-8000-000000000002','d5100000-0000-4000-8000-0000000000ee',
+ 'work','["intake"]'::jsonb,'[]'::jsonb,'{}'::jsonb,'{}'::jsonb,1,'local',now(),now(),now());
 COMMIT;
 SQL
 }

@@ -19,7 +19,9 @@ pub struct EnvironmentRepo {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkippedLink {
-    MissingRepository { project_repository_id: String },
+    MissingRepository {
+        project_repository_id: String,
+    },
     DuplicateDirectory {
         project_repository_id: String,
         slug: String,

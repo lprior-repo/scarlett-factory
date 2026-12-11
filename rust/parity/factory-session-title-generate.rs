@@ -1,4 +1,3 @@
-
 use super::factory_js_text::is_whitespace;
 
 const MAX_SESSION_TITLE_LENGTH: usize = 80;
@@ -28,7 +27,10 @@ mod tests {
 
     #[test]
     fn titles_collapse_whitespace_and_cap_at_eighty_code_points() {
-        assert_eq!(normalize_session_title("  a \n\t b  "), Some("a b".to_owned()));
+        assert_eq!(
+            normalize_session_title("  a \n\t b  "),
+            Some("a b".to_owned())
+        );
         let long = "🙂".repeat(90);
         let capped = normalize_session_title(&long).unwrap_or_default();
         assert_eq!(capped.chars().count(), 80);

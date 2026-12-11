@@ -32,7 +32,10 @@ pub enum Gate {
         resource_context: Option<String>,
         filter_active_runs: bool,
     },
-    Reject { status: u16, error: &'static str },
+    Reject {
+        status: u16,
+        error: &'static str,
+    },
 }
 
 pub trait AccessHost {

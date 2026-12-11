@@ -28,7 +28,10 @@ pub enum CatalogProfile {
     ColdOrdinaryOffline,
     TenantFallbackV1,
     #[cfg(test)]
-    SyntheticTenantFallbackV2 { status: u16, body: &'static str },
+    SyntheticTenantFallbackV2 {
+        status: u16,
+        body: &'static str,
+    },
     #[cfg(test)]
     Unsupported(&'static str),
 }

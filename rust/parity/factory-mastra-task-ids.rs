@@ -25,7 +25,11 @@ fn slugify(content: &str) -> String {
 
 fn deterministic_id(content: &str, occurrence: usize) -> String {
     let slug = slugify(content);
-    let slug = if slug.is_empty() { "item" } else { slug.as_str() };
+    let slug = if slug.is_empty() {
+        "item"
+    } else {
+        slug.as_str()
+    };
     if occurrence > 1 {
         format!("task_{slug}_{occurrence}")
     } else {
@@ -124,7 +128,11 @@ mod tests {
     #[test]
     fn omitted_ids_slugify_and_number_repeated_content() {
         let ids: Vec<String> = assign_task_ids(
-            &[input(None, "Fix  the Bug!"), input(None, "fix the bug"), input(None, "  ")],
+            &[
+                input(None, "Fix  the Bug!"),
+                input(None, "fix the bug"),
+                input(None, "  "),
+            ],
             &[],
         )
         .into_iter()

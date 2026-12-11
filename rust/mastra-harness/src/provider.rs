@@ -3,7 +3,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub enum ProviderResponse {
-    Ok { body: String },
+    Ok {
+        body: String,
+    },
     Http {
         url: String,
         status: u16,

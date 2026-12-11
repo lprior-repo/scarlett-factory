@@ -335,7 +335,7 @@ async fn select_working_pr(
             return Ok(decision);
         }
     } else {
-        copy_legacy_card(pool, window, LOCAL, work_item).await?;
+        copy_legacy_card(pool, window, LOCAL, Some(project), work_item).await?;
     }
     let mut conn = pool.acquire().await?;
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {

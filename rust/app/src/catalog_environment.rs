@@ -38,8 +38,7 @@ pub(crate) fn catalog_state() -> CatalogState {
 }
 
 pub(crate) fn server_gateway_key() -> bool {
-    launch_environment::var("MASTRA_GATEWAY_API_KEY")
-        .is_some_and(|key| !key.is_empty())
+    launch_environment::var("MASTRA_GATEWAY_API_KEY").is_some_and(|key| !key.is_empty())
         || app_data_dir().is_some_and(|dir| auth_file_holds_gateway_key(&dir.join("auth.json")))
 }
 

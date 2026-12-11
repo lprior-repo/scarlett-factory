@@ -1,4 +1,3 @@
-
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -116,9 +115,7 @@ pub fn stamp_text(now_ms: i64) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshError {
-    InvalidGatewayResponse {
-        gateway: &'static str,
-    },
+    InvalidGatewayResponse { gateway: &'static str },
     Catalog(CatalogError),
     Merge(crate::provider_merge::MergeError),
     Json(String),

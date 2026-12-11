@@ -23,10 +23,7 @@ pub struct Due {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseOutcome {
     NotLoaded,
-    Marked {
-        generation: u64,
-        idle_since_ms: u64,
-    },
+    Marked { generation: u64, idle_since_ms: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

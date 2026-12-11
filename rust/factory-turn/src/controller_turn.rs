@@ -34,9 +34,7 @@ pub trait ToolRunner {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApprovalDecision {
     Approved,
-    Denied {
-        reason: String,
-    },
+    Denied { reason: String },
     Detached,
 }
 

@@ -71,9 +71,7 @@ pub enum TurnFailure {
 
 pub enum Authorization {
     Allow,
-    Deny {
-        reason: String,
-    },
+    Deny { reason: String },
     Park,
 }
 

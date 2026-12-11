@@ -2,15 +2,9 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveEvent {
-    ToolSuspended {
-        tool_call_id: String,
-    },
-    ToolSuspensionCancelled {
-        tool_call_id: String,
-    },
-    AgentEnd {
-        suspended: bool,
-    },
+    ToolSuspended { tool_call_id: String },
+    ToolSuspensionCancelled { tool_call_id: String },
+    AgentEnd { suspended: bool },
     RunMayHaveChanged,
     Other,
 }

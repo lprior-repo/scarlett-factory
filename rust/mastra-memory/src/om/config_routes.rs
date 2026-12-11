@@ -71,10 +71,7 @@ pub struct OmConfigPorts<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    Json {
-        status: u16,
-        body: Value,
-    },
+    Json { status: u16, body: Value },
     Threw(&'static str),
     TenantPathRequired(&'static str),
 }

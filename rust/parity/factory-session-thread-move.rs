@@ -1,4 +1,3 @@
-
 use sqlx::PgPool;
 
 const OBSERVATION_INDEX_PREFIX: &str = "memory_observations";

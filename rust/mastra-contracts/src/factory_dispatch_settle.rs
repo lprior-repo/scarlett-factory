@@ -6,7 +6,9 @@ use crate::factory_dispatch_policy::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttemptError {
     Superseded,
-    Postponed { available_at_ms: Option<i64> },
+    Postponed {
+        available_at_ms: Option<i64>,
+    },
     Failed {
         code: FailureCode,
         rule_rejected_settled: bool,

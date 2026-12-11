@@ -1,4 +1,3 @@
-
 use serde_json::{Map, Value, json};
 
 const TYPES_HEADER: &str = "/**

@@ -1,4 +1,3 @@
-
 use std::cell::{Cell, RefCell};
 
 use factory_turn::FactoryError;

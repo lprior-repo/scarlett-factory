@@ -156,15 +156,28 @@ fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     )
 }
 
-async fn unavailable(pool: &PgPool, session_id: &str, headers: &HeaderMap, message: &str) -> Response {
+async fn unavailable(
+    pool: &PgPool,
+    session_id: &str,
+    headers: &HeaderMap,
+    message: &str,
+) -> Response {
     match sqlx::query_scalar::<_, bool>(OWNED_SESSION_EXISTS)
         .bind(session_id)
         .bind(LOCAL)
         .fetch_one(pool)
         .await
     {
-        Ok(true) => native_json(StatusCode::SERVICE_UNAVAILABLE, json!({"error": message}), headers),
-        Ok(false) => native_json(StatusCode::NOT_FOUND, json!({"error":"Session not found"}), headers),
+        Ok(true) => native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": message}),
+            headers,
+        ),
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            headers,
+        ),
         Err(error) => internal_error(&error, headers),
     }
 }

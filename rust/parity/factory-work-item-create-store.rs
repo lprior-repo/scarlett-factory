@@ -114,7 +114,7 @@ async fn file_once(
         match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
-                copy_legacy_card_on(&mut tx, window, org, parent).await?;
+                copy_legacy_card_on(&mut tx, window, org, Some(project), parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await?
                 {
                     Relation::Valid => {}

@@ -155,10 +155,10 @@ async fn custom_detail(
         .into_iter()
         .find(|board| board.key == board_key)
     else {
-        if board_key == REVIEW_BOARD_KEY {
-            if let Some(hidden) = hidden_review_board(pool, org_id, project_id).await? {
-                return hidden_review_detail(hidden, review_in_use);
-            }
+        if board_key == REVIEW_BOARD_KEY
+            && let Some(hidden) = hidden_review_board(pool, org_id, project_id).await?
+        {
+            return hidden_review_detail(hidden, review_in_use);
         }
         return Ok(BoardRead::BoardNotFound(json!({
             "error": "board_not_found",

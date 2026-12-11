@@ -189,7 +189,9 @@ fn has_whole(text: &str, word: &str) -> bool {
 enum Kind {
     Word,
     Reference,
-    Card { id: String },
+    Card {
+        id: String,
+    },
     Link {
         url: String,
         source_key: Option<String>,
