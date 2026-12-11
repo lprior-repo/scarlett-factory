@@ -382,3 +382,29 @@ Verification at `3665227a` (default toolchain for crates without rig; `+1.97.1` 
 | `factory-turn` test `+1.97.1` | 158 passed, 0 failed |
 
 Gate at `3665227a`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** passed, **20/20** checks, held-out 50 fresh + 50 perturbed (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.
+
+## Session runtime + workspace main merge (land/om-workspace, 2026-12-11)
+
+The workspace/OM slice (`ce6a38a7`, nine port merges over `origin/main` `83330254`) then merged the session landing (`origin/land/sessions`, `dc23502c`) at `dc23502c` and main at `df75403c`. Resolutions kept main's newer agent-generate `factory-turn` turn loop (`step_records`, `responses_*`, `WireKind` rig boundary), the session branch's `factory-live-sessions` null-session/`thread_state` additions and `factory-session-rows` native branch, parity unions for the session, patch, live-thread and mastra-api routes, and the app `Cargo.toml`/`lib.rs` union; sessions-only `factory-turn` modules (`complete_text`, `models_dev`, `om_model`, `om_observer`, `om_observer_parse.json`) had no callers left and were deleted.
+
+Port fixes needed on the merged tree:
+
+- **`/api` HEAD framing.** After the gate rewrites HEAD to GET and empties the body, the response carried neither `content-length` nor a chunk terminator, so a HEAD client waited on the connection; the shipped Node server answers HEAD with a bodyless, keep-alive response. `factory_mastra_api_gate::handle` now sets `content-length` from the GET body's exact size hint (or `connection: close` for a streamed body) before emptying it, and the agents oracle replays HEAD cases with `--head` and a cleared body on both sides.
+- **Parity clippy debt.** Removed the dead `items_without_provider_reads` helper from `factory-intake-catalog` and bundled `run_target`'s eight parameters (`SeedCard` struct) in `factory-session-repository`.
+- **Test lint/lab hygiene.** `mastra-om`'s redundant `ttl as f64`, `factory-turn`'s complex turn signature (type alias) and `factory-live-sessions`' four test `expect`s (asserted helper) are gone; `factory-turn`'s cancel test runs with the `SCARLETT_CARGO`/`SCARLETT_RUSTC` exports, and `mastra-om`/`mastra-pg`'s lab-gated suites ran inside a disposable PostgreSQL 18 cluster.
+
+Verification at `f9ef1885` (toolchain 1.97.1; rig crates `rust/app`, `factory-turn`, `mastra-harness` on `+1.97.1`):
+
+| Check | Result |
+| --- | --- |
+| `rust/app` fmt / clippy `--all-targets -D warnings` | clean / 0 warnings |
+| `rust/app` test `+1.97.1` | 38 + 371 passed, 0 failed, 35 ignored |
+| `factory-turn`, `mastra-harness`, `mastra-om`, `mastra-memory`, `mastra-pg`, `mastra-settings`, `mastra-agent`, `factory-live-sessions`, `factory-board-engine`, `mastra-sessions`, `mastra-sandbox`, `factory-feed`, `mastra-embed` fmt + clippy | clean, 0 warnings each |
+| `factory-turn` test (`SCARLETT_CARGO`/`SCARLETT_RUSTC` set) | 0 failed |
+| `mastra-om` test (disposable PostgreSQL lab) | 0 failed, including `observe_commit` and `persist` |
+| `mastra-pg` test (two lab passes: constant marker and `lab_url` marker) | 0 failed; only the other pass's guard rejects |
+| `mastra-harness`, `mastra-memory`, `mastra-settings`, `mastra-agent`, `factory-live-sessions`, `factory-board-engine`, `mastra-sessions`, `mastra-sandbox`, `factory-feed`, `mastra-embed` test | 0 failed each |
+| `rust/parity/run-factory-mastra-api-agents-http-oracle.sh` (agents/tools HTTP, 119 cases) | exit 0, original and native responses identical |
+| `node rust/parity/generate-mastra-listing.mjs --lab <clean app copy> --check` | exit 0 |
+
+Gate at `f9ef1885`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** behavior cases, **20/20** checks, held-out 50 fresh + 50 perturbed inputs matching (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.
