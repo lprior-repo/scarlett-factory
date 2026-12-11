@@ -1,29 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+APP_PORT=${SCARLETT_PARITY_APP_PORT:-4127}
+
 run_inner() {
-  local database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local database_url=postgres://factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   SERVER_PID=''
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $PGSOCK" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     if [[ -n $SERVER_PID ]]; then kill -TERM -- -"$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
-    dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity >/dev/null 2>&1 || true
+    dropdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null 2>&1 || true
     pg_ctl -D "$LAB/pgdata" -m immediate stop >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p $PG_PORT -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
 
   start_app() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
-    env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+    env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=factory \
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
-      PORT=4127 HOST=127.0.0.1 setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+      PORT=$APP_PORT HOST=127.0.0.1 setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     SERVER_PID=$!
     while (( SECONDS < deadline )); do
-      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+      if curl -fsS --max-time 1 http://127.0.0.1:$APP_PORT/health >/dev/null 2>&1; then return; fi
       kill -0 "$SERVER_PID" || { cat "$log" >&2; return 1; }
       sleep .2
     done
@@ -33,13 +37,13 @@ run_inner() {
   start_native() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=$APP_PORT \
       MASTRACODE_UI_DIST="$DIOXUS_UI_DIST" "$PROBE" >"$log" 2>&1 &
     SERVER_PID=$!
     while (( SECONDS < deadline )); do
-      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+      if curl -fsS --max-time 1 http://127.0.0.1:$APP_PORT/health >/dev/null 2>&1; then return; fi
       kill -0 "$SERVER_PID" || { cat "$log" >&2; return 1; }
       sleep .1
     done
@@ -51,7 +55,7 @@ run_inner() {
   capture() {
     local label=$1 method=$2 path=$3 mode=${4:-}
     local raw="$LAB/$label.raw" body="$LAB/$label.body"
-    local -a args=(--path-as-is -sS --max-time 10 -H 'Host: 127.0.0.1:4127' -H 'Origin: http://localhost:3000')
+    local -a args=(--path-as-is -sS --max-time 10 -H "Host: 127.0.0.1:$APP_PORT" -H 'Origin: http://localhost:3000')
     if [[ $method == HEAD ]]; then args+=(--head); else args+=(-X "$method"); fi
     case $mode in
       preflight) args+=(-H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: Authorization,Content-Type') ;;
@@ -61,7 +65,7 @@ run_inner() {
       spa-json-half) args+=(-H 'Accept: application/json;q=0.5') ;;
     esac
     local status
-    status=$(curl "${args[@]}" -D "$raw" -o "$body" -w '%{http_code}' "http://127.0.0.1:4127$path")
+    status=$(curl "${args[@]}" -D "$raw" -o "$body" -w '%{http_code}' "http://127.0.0.1:$APP_PORT$path")
     {
       printf '%s\n' "$status"
       awk -v mode="$mode" 'BEGIN { IGNORECASE = 1 } /^[^:]+:/ {
@@ -165,17 +169,16 @@ else
   fi
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   chmod 700 "$LAB"
-  trap 'rm -rf "$LAB"' EXIT
-  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/app"
-  cp -as -- "$APP/." "$LAB/app/"
-  APP="$LAB/app"
-  [[ ! -L $APP/.mastra ]] || unlink "$APP/.mastra"
-  mkdir -p "$APP/.mastra" "$APP/src/mastra/public"
+  PGSOCK=$(mktemp -d "${TMPDIR:-/tmp}/pgs.XXXXXX")
+  chmod 700 "$PGSOCK"
+  trap 'rm -rf "$LAB" "$PGSOCK"' EXIT
+  mkdir -p "$LAB/home" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
-    --ro-bind / / --bind "$LAB" "$LAB" \
-    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
-    --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" \
+    --ro-bind / / --bind "$ROOT" "$ROOT" --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" --bind "$LAB/mastra" "$APP/.mastra" \
+    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv HOME "$LAB/home" \
+    --setenv APP "$APP" --setenv LAB "$LAB" --setenv PGSOCK "$PGSOCK" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
     --setenv DIOXUS_UI_DIST "$DIOXUS_UI_DIST" \
     /bin/bash "$ROOT/run-factory-unknown-route-http-oracle.sh" --inner
 fi

@@ -383,6 +383,8 @@ mod factory_status_voice;
 mod factory_tenant_model_fallback;
 #[path = "factory-web-mastra-gateway.rs"]
 mod factory_web_mastra_gateway;
+#[path = "factory-web-not-found.rs"]
+mod factory_web_not_found;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
 #[path = "factory-web-voice.rs"]

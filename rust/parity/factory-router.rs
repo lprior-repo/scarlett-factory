@@ -222,7 +222,8 @@ async fn source_control_settings_write_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
+    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
+        .await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -852,6 +853,26 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/generate/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/streamVNext",
+            any(factory_mastra_api_agent_generate::gone_stream_vnext),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
             "/api/agents/{agent_id}/approve-tool-call",
             any(factory_mastra_api_tool_approval::handle),
         )
@@ -878,26 +899,6 @@ pub fn router(
         .route(
             "/api/agents/{agent_id}/send-tool-approval",
             any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/generate/vnext",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/vnext",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/streamVNext",
-            any(factory_mastra_api_agent_generate::gone_stream_vnext),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/ui",
-            any(factory_mastra_api_agent_generate::refused_stream_ui),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/vnext/ui",
-            any(factory_mastra_api_agent_generate::refused_stream_ui),
         )
         .route(
             "/api/auth/capabilities",
@@ -1073,7 +1074,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_route_registry::fallback)
+            any(factory_web_not_found::handle)
                 .delete(factory_custom_providers::remove)
                 .post(factory_custom_providers::check),
         )
