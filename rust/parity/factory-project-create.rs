@@ -1,11 +1,9 @@
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-
-use crate::original::{self, Original};
 
 use super::factory_intake_registry::seed_new_project;
 use super::factory_project_patch::NewProject;
@@ -15,13 +13,9 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !storage.native_features || !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {

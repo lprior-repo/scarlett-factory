@@ -254,4 +254,35 @@ run_failure failure-original original
 run_failure failure-native native
 compare_response "$root/failure-original.patch" "$root/failure-native.patch"
 sql -c 'DROP TRIGGER scarlett_environment_patch_failure ON factory_projects; DROP FUNCTION scarlett_environment_patch_fail()' >/dev/null
+# Stored settings are read back unchanged: the local schema declares no properties, so GET never
+# prunes a rejected key. Each shape is compared with the shipped original on the same database rows.
+stored_values=('{"retiredSetting":true}' '{"retiredSetting":true,"nested":{"items":[1,"two"]}}' '["kept"]' '"legacy text"')
+run_stored_get() {
+    local label=$1 mode=$2 output_dir index value
+    output_dir=$root/stored-$label
+    reset_fixture
+    mkdir -p "$output_dir"
+    if [[ $mode == original ]]; then
+        start_server "stored-$label" "${original_cmd[@]}"
+    else
+        start_server "stored-$label" "$wrapper"
+    fi
+    index=0
+    for value in "${stored_values[@]}"; do
+        index=$((index + 1))
+        sql -c "UPDATE factory_projects SET sandbox_settings='$value'::jsonb WHERE id='$project'" >/dev/null
+        timestamps "$output_dir/$index.before-times.tsv"
+        get_environment "$project" "$output_dir/$index.get"
+        [[ $(<"$output_dir/$index.get.status") == 200 ]]
+        jq -e --argjson expected "$value" '.environment.settings == $expected' "$output_dir/$index.get" >/dev/null
+        timestamps "$output_dir/$index.after-times.tsv"
+        diff -u "$output_dir/$index.before-times.tsv" "$output_dir/$index.after-times.tsv"
+    done
+    stop_server
+}
+run_stored_get original original
+run_stored_get native native
+for ((index = 1; index <= ${#stored_values[@]}; index++)); do
+    compare_response "$root/stored-original/$index.get" "$root/stored-native/$index.get"
+done
 printf 'PASS: environment PATCH refusals, stateful PATCH/GET effects, and rollback matched the shipped original.\n'

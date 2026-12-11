@@ -87,11 +87,6 @@ pub(super) async fn get(
     else {
         return Ok(Read::NotFound);
     };
-    match &environment.sandbox_settings {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(settings)) if settings.is_empty() => {}
-        Some(_) => return Ok(Read::UseOriginal),
-    }
     Ok(
         match project_payload(pool, org_id, environment, integrations).await? {
             Some(body) => Read::Native(body),
