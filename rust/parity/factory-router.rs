@@ -126,7 +126,7 @@ async fn health_or_original(State(original): State<Original>, request: Request) 
     match *request.method() {
         Method::GET => factory_health::get(request.headers()),
         Method::OPTIONS => factory_health::options(request.headers()),
-        _ => original::proxy(State(original), request).await,
+        _ => factory_route_registry::fallback(State(original), request).await,
     }
 }
 async fn user_session_or_original(
@@ -148,7 +148,7 @@ async fn user_session_or_original(
         Method::DELETE => {
             factory_session_mutations::delete(Extension(storage), path, request).await
         }
-        _ => original::proxy(State(original), request).await,
+        _ => factory_route_registry::fallback(State(original), request).await,
     }
 }
 
@@ -1459,7 +1459,7 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/source-control-connections",
-            any(original::proxy)
+            any(factory_route_registry::fallback)
                 .get(source_control_connections_or_original)
                 .post(source_control_connection_create),
         )
@@ -1516,11 +1516,11 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/transition",
-            any(original::proxy).post(factory_work_item_transition::handle),
+            any(factory_route_registry::fallback).post(factory_work_item_transition::handle),
         )
         .route(
             "/web/factory/projects/{id}/runs/start",
-            any(original::proxy).post(factory_manual_run_preflight::handle),
+            any(factory_route_registry::fallback).post(factory_manual_run_preflight::handle),
         )
         .route(
             "/web/factory/work-items/{id}",
@@ -1689,15 +1689,15 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/environment/build",
-            any(original::proxy).post(local_build_unavailable_or_original),
+            any(factory_route_registry::fallback).post(local_build_unavailable_or_original),
         )
         .route(
             "/web/factory/projects/{id}/environment/builds",
-            any(original::proxy).get(local_build_unavailable_or_original),
+            any(factory_route_registry::fallback).get(local_build_unavailable_or_original),
         )
         .route(
             "/web/factory/projects/{id}/environment/builds/{build_id}",
-            any(original::proxy).get(local_build_unavailable_or_original),
+            any(factory_route_registry::fallback).get(local_build_unavailable_or_original),
         )
         .route(
             "/web/factory/projects/{id}/health/thresholds",
@@ -1857,13 +1857,13 @@ pub fn router(
         )
         .route(
             "/web/source-control/projects/{id}/settings",
-            any(original::proxy)
+            any(factory_route_registry::fallback)
                 .get(source_control_settings_or_original)
                 .post(source_control_settings_write_or_original),
         )
         .route(
             "/web/source-control/projects/{id}/sessions",
-            any(original::proxy)
+            any(factory_route_registry::fallback)
                 .get(factory_source_control_sessions::source_control_sessions)
                 .post(factory_source_control_sessions::create_source_control_session),
         )
