@@ -187,17 +187,13 @@ impl UiDist {
         }
 
         if allow_vite_html_fallback && (raw == "/" || html_navigation) {
-            return self.serve_index(method, true).await.map(Some);
+            let file = self
+                .open_file("index.html")
+                .await?
+                .ok_or(AssetError::IndexMissing)?;
+            return serve_file(file, "index.html", false, method, true).map(Some);
         }
         Ok(None)
-    }
-
-    async fn serve_index(&self, method: &Method, vite_index: bool) -> Result<Response, AssetError> {
-        let file = self
-            .open_file("index.html")
-            .await?
-            .ok_or(AssetError::IndexMissing)?;
-        serve_file(file, "index.html", false, method, vite_index)
     }
 
     async fn open_file(&self, relative: &str) -> Result<Option<OpenedFile>, AssetError> {
@@ -343,8 +339,10 @@ fn serve_file(
     } else {
         response.header(header::CACHE_CONTROL, cache)
     };
-    let response = response.header(header::CONTENT_LENGTH, opened.length);
-    response.body(body).map_err(AssetError::Response)
+    response
+        .header(header::CONTENT_LENGTH, opened.length)
+        .body(body)
+        .map_err(AssetError::Response)
 }
 
 fn bad_request() -> Result<Response, AssetError> {

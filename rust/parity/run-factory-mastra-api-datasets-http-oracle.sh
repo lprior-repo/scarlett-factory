@@ -4,7 +4,8 @@ PG_PORT=${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to a free port}
 
 run_inner() {
   local server='' fake='' database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -126,7 +127,7 @@ else
   FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh")
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
+    [[ ! -e $file || ${file#
   done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }

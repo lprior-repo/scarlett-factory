@@ -1,0 +1,10 @@
+{"kind":"event","eventType":"issue.updated","isUpdateEvent":false}
+{"kind":"event","eventType":"issue.labeled","isUpdateEvent":false}
+{"kind":"event","eventType":"issue.assigned","isUpdateEvent":false}
+{"kind":"event","eventType":"issue.opened","isUpdateEvent":false}
+{"kind":"event","eventType":"pull_request.opened","isUpdateEvent":false}
+{"kind":"event","eventType":"pull_request.updated","isUpdateEvent":true}
+{"kind":"event","eventType":"pull_request.synchronize","isUpdateEvent":false}
+{"kind":"event","eventType":"review.submitted","isUpdateEvent":false}
+{"kind":"event","eventType":"item.updated","isUpdateEvent":false}
+{"kind":"event","eventType":"","isUpdateEvent":false}

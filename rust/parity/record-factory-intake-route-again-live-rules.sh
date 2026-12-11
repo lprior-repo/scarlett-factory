@@ -66,10 +66,10 @@ SQL
 trap cleanup EXIT
 wait_for() {
     local check=$1
-    for ((attempt=0; attempt<120; attempt++)); do
+    for ((attempt=0; attempt<150; attempt++)); do
         if "$check"; then return 0; fi
         if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
+        sleep .2
     done
     printf 'Timed out waiting for %s. See %s\n' "$check" "$server_log" >&2
     return 1

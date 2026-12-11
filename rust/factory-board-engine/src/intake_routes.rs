@@ -22,6 +22,8 @@ pub struct IntakeRoute {
 pub struct RouteTarget {
     pub board_key: String,
     #[serde(default)]
+    pub phase_key: Option<String>,
+    #[serde(default)]
     pub join_closed_issue: bool,
 }
 

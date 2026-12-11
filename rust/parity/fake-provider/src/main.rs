@@ -44,30 +44,30 @@ fn canonical_json(value: &Value) -> String {
                 .map(|k| {
                     format!(
                         "{}:{}",
-                        serde_json::to_string(k).unwrap(),
+                        serde_json::to_string(k).unwrap_or_default(),
                         canonical_json(&map[k.as_str()])
                     )
                 })
                 .collect();
             format!("{{{}}}", items.join(","))
         }
-        other => serde_json::to_string(other).unwrap(),
+        other => other.to_string(),
     }
 }
 
 fn schema_value(schema: &Value, path: &str) -> Value {
-    if let Some(enumerated) = schema["enum"].as_array() {
-        if let Some(first) = enumerated.first() {
-            return first.clone();
-        }
+    if let Some(first) = schema["enum"]
+        .as_array()
+        .and_then(|enumerated| enumerated.first())
+    {
+        return first.clone();
     }
-    if let Some(variants) = schema["anyOf"]
+    if let Some(first) = schema["anyOf"]
         .as_array()
         .or_else(|| schema["oneOf"].as_array())
+        .and_then(|variants| variants.first())
     {
-        if let Some(first) = variants.first() {
-            return schema_value(first, path);
-        }
+        return schema_value(first, path);
     }
     if schema["type"] == "object" {
         let mut value = serde_json::Map::new();
@@ -212,7 +212,7 @@ fn response_text(request: &Value) -> String {
                     .collect::<Vec<_>>()
                     .join("")
             } else if input.is_string() {
-                input.as_str().unwrap().to_string()
+                input.as_str().unwrap_or_default().to_string()
             } else {
                 String::new()
             }
@@ -359,7 +359,7 @@ fn json_response(status: StatusCode, body: Value) -> Response {
         .status(status)
         .header("content-type", "application/json")
         .body(body.to_string().into())
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(body.to_string().into()))
 }
 
 fn sse_response(events: String) -> Response {
@@ -368,8 +368,8 @@ fn sse_response(events: String) -> Response {
         .header("content-type", "text/event-stream")
         .header("cache-control", "no-cache")
         .header("connection", "keep-alive")
-        .body(events.into())
-        .unwrap()
+        .body(events.clone().into())
+        .unwrap_or_else(|_| Response::new(events.into()))
 }
 
 fn sse_event(events: &mut String, name: &str, data: &Value) {
@@ -677,6 +677,22 @@ async fn log_exchange(
     Response::from_parts(parts, bytes.into())
 }
 
+async fn wait_for_release(step: &Value) -> Value {
+    if let Some(arrived) = step["arrived"].as_str() {
+        let _ = std::fs::write(arrived, b"");
+    }
+    let release = std::path::Path::new(step["release"].as_str().unwrap_or_default());
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(step["timeoutSecs"].as_u64().unwrap_or(120));
+    while !release.exists() {
+        if std::time::Instant::now() >= deadline {
+            return json!({"kind": "error", "status": 504, "body": {"error": "fake-provider hold was never released"}});
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    step["then"].clone()
+}
+
 async fn respond(
     state: &ProviderState,
     method: &axum::http::Method,
@@ -685,7 +701,11 @@ async fn respond(
     request_id: &str,
 ) -> Response {
     let scripted = match (&state.script, *method == axum::http::Method::POST) {
-        (Some(script), true) => match script.lock().expect("script lock").next() {
+        (Some(script), true) => match script
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .next()
+        {
             Some(step) => Some(step),
             None => {
                 return json_response(
@@ -696,15 +716,20 @@ async fn respond(
         },
         _ => None,
     };
+    let scripted = match scripted {
+        Some(step) if step["kind"] == "hold" => Some(wait_for_release(&step).await),
+        other => other,
+    };
+
     let (text, call) = match scripted {
-        Some(step) => match scripted_reply(&step, &request_id) {
+        Some(step) => match scripted_reply(&step, request_id) {
             Ok(reply) => reply,
             Err(response) => return response,
         },
         None => {
-            let prompt = response_text(&body);
-            let text = structured_text(&body, &prompt).unwrap_or(prompt);
-            let call = tool_call(&body, &request_id, &text);
+            let prompt = response_text(body);
+            let text = structured_text(body, &prompt).unwrap_or(prompt);
+            let call = tool_call(body, request_id, &text);
             (text, call)
         }
     };
@@ -727,28 +752,28 @@ async fn respond(
         {
             let answer = format!("oracle:{prompt}");
             sse_response(messages_stream(
-                message_object(&body, &request_id, &answer),
+                message_object(body, request_id, &answer),
                 &answer,
             ))
         } else {
-            json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+            json_response(StatusCode::OK, message_object(body, request_id, &text))
         }
     } else if path.ends_with("/responses") {
         if body["stream"] == true {
-            sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
+            sse_response(responses_stream(body, request_id, &text, call.as_ref()))
         } else {
             json_response(
                 StatusCode::OK,
-                response_object(&body, &request_id, &text, call.as_ref()),
+                response_object(body, request_id, &text, call.as_ref()),
             )
         }
     } else if path.ends_with("/chat/completions") {
         if body["stream"] == true {
-            sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
+            sse_response(chat_stream(body, request_id, &text, call.as_ref()))
         } else {
             json_response(
                 StatusCode::OK,
-                chat_completion(&body, &request_id, &text, call.as_ref()),
+                chat_completion(body, request_id, &text, call.as_ref()),
             )
         }
     } else {
@@ -760,19 +785,19 @@ async fn respond(
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = env::var("FAKE_PROVIDER_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
-        let raw = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read FAKE_PROVIDER_SCRIPT {path}: {error}"));
-        let steps: Vec<Value> = serde_json::from_str(&raw)
-            .unwrap_or_else(|error| panic!("parse FAKE_PROVIDER_SCRIPT {path}: {error}"));
-        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().and_then(|path| {
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let steps: Vec<Value> = serde_json::from_str(&raw).ok()?;
+        Some(std::sync::Arc::new(std::sync::Mutex::new(
+            steps.into_iter(),
+        )))
     });
     let state = ProviderState { log_path, script };
     let app = Router::new()
@@ -781,7 +806,8 @@ async fn main() {
         .with_state(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fake-provider listening on {addr}");
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app).await?;
+    Ok(())
 }

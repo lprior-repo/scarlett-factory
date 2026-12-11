@@ -5,7 +5,7 @@ app=$(realpath -e -- "${1:?usage: run-factory-session-reads-http-oracle.sh SHIPP
 probe=$(realpath -e -- "${2:?native dev binary required}")
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 for file in "$app"/.env*; do
-  [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
+  [[ ! -e $file || ${file#
 done
 for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }

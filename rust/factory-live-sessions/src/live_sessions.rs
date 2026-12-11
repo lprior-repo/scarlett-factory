@@ -23,6 +23,24 @@ pub trait LiveSession {
     fn pending_suspensions(&self) -> Vec<PendingSuspension>;
 }
 
+impl<S: LiveSession + ?Sized> LiveSession for std::sync::Arc<S> {
+    fn id(&self) -> &str {
+        (**self).id()
+    }
+    fn is_running(&self) -> bool {
+        (**self).is_running()
+    }
+    fn thread_id(&self) -> Option<String> {
+        (**self).thread_id()
+    }
+    fn project_id(&self) -> Option<String> {
+        (**self).project_id()
+    }
+    fn pending_suspensions(&self) -> Vec<PendingSuspension> {
+        (**self).pending_suspensions()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
     pub tool_name: String,

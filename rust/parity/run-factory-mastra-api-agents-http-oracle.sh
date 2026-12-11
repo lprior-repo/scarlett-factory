@@ -56,10 +56,16 @@ run_inner() {
       [[ $path != *'@latest'* ]] || path=${path//@latest/$(version_id DESC)}
       [[ $path != *'@first'* ]] || path=${path//@first/$(version_id ASC)}
       body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}')
+      if [[ $method == HEAD ]]; then
+        args+=(-I -o /dev/null)
+      else
+        args+=(-X "$method" -o "$LAB/body")
+      fi
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
+      : >"$LAB/body"
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         def norm: walk(if type == "string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";"i") then "<uuid>" elif type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T") then "<timestamp>" else . end);

@@ -16,10 +16,10 @@ use crate::FactoryError;
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::reply_source::ReplySource;
 use crate::retry::is_retryable;
-use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
+use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
-use crate::turn_wire::{AnthropicWire, ModelConfig, ModelStep, TurnWire};
+use crate::turn_wire::{AnthropicWire, ModelConfig, ModelStep, StopReason, TurnWire};
 
 pub const MAX_STEPS: usize = 5;
 
@@ -166,11 +166,140 @@ where
     L: RunLifecycle,
     W: TurnWire,
 {
+    let start = TurnStart {
+        run: AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS),
+        transcript: W::Transcript::default(),
+        text: String::new(),
+        finish_reason: "stop",
+        steps: 0,
+        step_records: Vec::new(),
+        pending: None,
+    };
+    drive_from(provider, authorizer, lifecycle, wire, tools, start).await
+}
+
+pub struct Resume<T> {
+    pub transcript: T,
+    pub call_id: String,
+    pub decision: Authorization,
+}
+
+pub async fn resume_turn<P, A, L>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    config: &ModelConfig,
+    prompt: &str,
+    tools: &TurnTools,
+    resume: Resume<Vec<Message>>,
+) -> Result<TurnOutput, TurnFailure>
+where
+    P: AsyncProvider,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+{
+    let api_key = config
+        .api_key
+        .as_deref()
+        .ok_or(TurnFailure::MissingApiKey)?;
+    let wire = AnthropicWire {
+        config,
+        api_key,
+        prompt,
+    };
+    resume_turn_with(
+        provider, authorizer, lifecycle, &wire, prompt, tools, resume,
+    )
+    .await
+}
+
+pub async fn resume_turn_with<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    prompt: &str,
+    tools: &TurnTools,
+    resume: Resume<W::Transcript>,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+{
+    let parked_error =
+        || TurnFailure::Other(FactoryError::new("parked turn has no step to resume"));
+    let messages = W::messages(&resume.transcript);
+    let last = messages.last().ok_or_else(parked_error)?;
+    if last.role != Role::Assistant {
+        return Err(parked_error());
+    }
+    let parked = ModelStep {
+        parts: last.parts.clone(),
+        stop: StopReason::ToolUse,
+    };
+    let steps = messages
+        .iter()
+        .filter(|message| message.role == Role::Assistant)
+        .count();
     let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
-    let mut transcript = W::Transcript::default();
-    let mut text = String::new();
-    let mut finish_reason = "stop";
-    let mut step_records: Vec<StepRecord> = Vec::new();
+    match run.next_step().map_err(run_error)? {
+        AgentRunStep::CallModel { .. } => {}
+        _ => return Err(parked_error()),
+    }
+    let turn = model_turn(&parked, &Value::Null)?;
+    match run.model_response(turn).map_err(run_error)? {
+        ModelTurnOutcome::Continue { .. } => {}
+        ModelTurnOutcome::NeedsResolution(_) | ModelTurnOutcome::TurnRetried => {
+            return Err(parked_error());
+        }
+    }
+    let start = TurnStart {
+        run,
+        transcript: resume.transcript,
+        text: step_text(&parked),
+        finish_reason: parked.stop.finish_reason(),
+        steps,
+        step_records: Vec::new(),
+        pending: Some((resume.call_id, resume.decision)),
+    };
+    drive_from(provider, authorizer, lifecycle, wire, tools, start).await
+}
+
+struct TurnStart<T> {
+    run: AgentRun,
+    transcript: T,
+    text: String,
+    finish_reason: &'static str,
+    steps: usize,
+    step_records: Vec<StepRecord>,
+    pending: Option<(String, Authorization)>,
+}
+
+async fn drive_from<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    tools: &TurnTools,
+    start: TurnStart<W::Transcript>,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+{
+    let TurnStart {
+        mut run,
+        mut transcript,
+        mut text,
+        mut finish_reason,
+        mut steps,
+        mut step_records,
+        mut pending,
+    } = start;
     loop {
         match run.next_step() {
             Ok(AgentRunStep::CallModel { .. }) => {
@@ -185,6 +314,7 @@ where
                     return Err(api_error(reply));
                 }
                 let step = wire.read(&reply.body).map_err(TurnFailure::Other)?;
+                steps += 1;
                 text = step_text(&step);
                 finish_reason = step.stop.finish_reason();
                 let turn = model_turn(&step, &reply.body)?;
@@ -212,7 +342,11 @@ where
                         )));
                     };
                     let input = call.arguments();
-                    match authorizer.authorize(call.name().as_str(), &input) {
+                    let decision = match pending.take_if(|(id, _)| *id == call.id().to_string()) {
+                        Some((_, decision)) => decision,
+                        None => authorizer.authorize(call.name().as_str(), &input),
+                    };
+                    match decision {
                         Authorization::Allow => decided.push((call, input, None)),
                         Authorization::Deny { reason } => {
                             decided.push((call, input, Some(reason)));
@@ -224,7 +358,7 @@ where
                                 input,
                             };
                             let mut output =
-                                finished(text, finish_reason, step_records, transcript);
+                                finished(text, finish_reason, steps, step_records, transcript);
                             output.parked = Some(parked);
                             return Ok(output);
                         }
@@ -257,13 +391,25 @@ where
                     record.tool_results.clone_from(&parts);
                 }
                 wire.record_results(&mut transcript, parts);
-                lifecycle.checkpoint(step_records.len(), W::messages(&transcript));
+                lifecycle.checkpoint(steps, W::messages(&transcript));
             }
             Ok(AgentRunStep::Done(_)) => {
-                return Ok(finished(text, finish_reason, step_records, transcript));
+                return Ok(finished(
+                    text,
+                    finish_reason,
+                    steps,
+                    step_records,
+                    transcript,
+                ));
             }
             Err(PromptError::MaxTurns { .. }) => {
-                return Ok(finished(text, "tool-calls", step_records, transcript));
+                return Ok(finished(
+                    text,
+                    "tool-calls",
+                    steps,
+                    step_records,
+                    transcript,
+                ));
             }
             Err(error) => return Err(run_error(error)),
         }
@@ -273,13 +419,14 @@ where
 fn finished<T>(
     text: String,
     finish_reason: &'static str,
+    steps: usize,
     step_records: Vec<StepRecord>,
     transcript: T,
 ) -> TurnOutput<T> {
     TurnOutput {
         text,
         finish_reason,
-        steps: step_records.len(),
+        steps,
         step_records,
         transcript,
         parked: None,
