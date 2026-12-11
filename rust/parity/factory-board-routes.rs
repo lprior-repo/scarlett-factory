@@ -160,7 +160,7 @@ async fn boards_or_original(
         else {
             return original::proxy(State(original), request).await;
         };
-        return factory_board_delete::handle(&storage.pool, &id, &key, request).await;
+        return factory_board_delete::handle(&storage.pool, &id, &key, original, request).await;
     }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;

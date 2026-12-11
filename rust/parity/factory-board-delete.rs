@@ -1,13 +1,16 @@
 use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use crate::original::{self, Original};
+
 use super::factory_audit_write::{self, Event};
 use super::factory_intake_order_store::{forget_derived_order, lock_order};
 use super::factory_intake_registry::bump_definition_version;
-use super::factory_intake_rules::project_not_found_body;
+use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_body};
 use super::factory_js_text::parse_expected_revision;
 use super::factory_projects::is_uuid;
 use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs_lenient};
@@ -30,6 +33,10 @@ const FIRST_ORPHAN: &str = "SELECT b.id::text, b.work_item_id FROM factory_board
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
 
+const INTAKE_READY: &str = "SELECT EXISTS (SELECT 1 FROM factory_intake_route_locks \
+    WHERE org_id = $1 AND factory_project_id = $2 AND jsonb_typeof(seeded_defaults::jsonb) = 'array' \
+        AND seeded_defaults::jsonb ?& $3)";
+
 struct Refusal {
     status: StatusCode,
     body: Value,
@@ -37,6 +44,7 @@ struct Refusal {
 
 enum Preflight {
     Refuse(Refusal),
+    Delegate,
     Ready(i64),
 }
 
@@ -44,14 +52,21 @@ fn refuse(status: StatusCode, body: Value) -> Preflight {
     Preflight::Refuse(Refusal { status, body })
 }
 
-pub(super) async fn handle(pool: &PgPool, project: &str, key: &str, request: Request) -> Response {
+pub(super) async fn handle(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    original: Original,
+    request: Request,
+) -> Response {
     let query = query_pairs_lenient(&request);
     let expected = query
         .iter()
         .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
+    let native = matches!(original, Original::Disabled);
     let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
     let headers = request.headers();
-    match preflight(pool, "local", project, key, expected, legacy).await {
+    match preflight(pool, "local", project, key, expected, native, legacy).await {
         Ok(Preflight::Refuse(refusal)) => native_json(refusal.status, refusal.body, headers),
         Ok(Preflight::Ready(expected)) => match delete(pool, "local", project, key, expected).await
         {
@@ -64,7 +79,12 @@ pub(super) async fn handle(pool: &PgPool, project: &str, key: &str, request: Req
             Ok(Err(refusal)) => native_json(refusal.status, refusal.body, headers),
             Err(error) => internal(error, headers),
         },
-        Err(error) => internal(error, headers),
+        Ok(Preflight::Delegate) => original::proxy(State(original), request).await,
+        Err(error) if native => internal(error, headers),
+        Err(error) => {
+            eprintln!("Native board delete refusal fallback: {error}");
+            original::proxy(State(original), request).await
+        }
     }
 }
 
@@ -74,6 +94,7 @@ async fn preflight(
     project_id: &str,
     board_key: &str,
     expected_revision: Option<&str>,
+    native: bool,
     legacy: bool,
 ) -> Result<Preflight, sqlx::Error> {
     if !is_uuid(project_id) {
@@ -112,7 +133,7 @@ async fn preflight(
             ));
         }
     };
-    let Some(_): Option<i64> = sqlx::query_scalar(BOARD_REVISION)
+    let Some(current): Option<i64> = sqlx::query_scalar(BOARD_REVISION)
         .bind(org_id)
         .bind(project_id)
         .bind(board_key)
@@ -157,6 +178,23 @@ async fn preflight(
         ));
     }
     Ok(Preflight::Ready(expected))
+    if native {
+        return Ok(Preflight::Ready(expected));
+    }
+    if current == expected {
+        return Ok(Preflight::Delegate);
+    }
+    let intake_ready: bool = sqlx::query_scalar(INTAKE_READY)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(DEFAULT_INTAKE_ROUTE_KEYS)
+        .fetch_one(&mut *tx)
+        .await?;
+    Ok(if intake_ready {
+        Preflight::Refuse(stale(board_key, current, expected))
+    } else {
+        Preflight::Ready(expected)
+    })
 }
 
 fn stale(key: &str, current: i64, expected: i64) -> Refusal {

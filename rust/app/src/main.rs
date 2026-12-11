@@ -342,18 +342,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let gitlab = (native_only
         && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
-    .then(|| {
-        let gitlab_auth = source_control_config
-            .gitlab
-            .as_ref()
-            .ok_or_else(|| environment::required_message("GITLAB_ACCESS_TOKEN"))?;
+    .then_some(source_control_config.gitlab.as_ref())
+    .flatten()
+    .map(|gitlab_auth| {
         let base_url = gitlab_auth
             .base_url
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| environment::required_message("GITLAB_BASE_URL"))?;
-        units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
+            .unwrap_or("https://gitlab.com");
+        units::gitlab::DirectGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
     #[cfg(feature = "native-only")]
@@ -382,6 +380,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     tokio::pin!(signal);
     let package_dir = dev::provider_registry_sync::package_root(&launch_root::root());
+    let package_dir = dev::provider_registry_sync::package_root(&generated_original::root());
     let dist_json = package_dir.join("dist/provider-registry.json");
     let registry_candidates =
         dev::provider_registry_sync::load::candidate_paths(&package_dir, &std::env::current_dir()?);
@@ -447,6 +446,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
+            sessions: Arc::new(dev::session_runtime::SessionRegistry::new()),
             split_window,
             integrations,
             session_repository_registered: session_repository_registered(&source_control_config),

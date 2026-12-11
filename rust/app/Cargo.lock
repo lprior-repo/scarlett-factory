@@ -814,7 +814,9 @@ dependencies = [
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
  "factory-decisions",
+ "factory-integration-core",
  "futures-util",
  "hmac 0.13.0",
  "icu_collator",
@@ -827,6 +829,14 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "factory-integration-core"
+version = "0.1.0"
+dependencies = [
+ "mastra-memory",
+ "serde_json",
 ]
 
 [[package]]

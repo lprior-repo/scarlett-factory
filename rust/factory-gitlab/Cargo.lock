@@ -223,7 +223,9 @@ dependencies = [
 name = "factory-github"
 version = "0.1.0"
 dependencies = [
+ "factory-board-engine",
  "factory-decisions",
+ "factory-integration-core",
  "futures-util",
  "hmac",
  "icu_collator",

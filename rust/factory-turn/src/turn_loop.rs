@@ -20,6 +20,7 @@ use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
 use crate::turn_wire::{AnthropicWire, ModelConfig, ModelStep, StopReason, TurnWire};
+use crate::turn_wire::{AnthropicWire, ModelConfig, ModelStep, TurnWire};
 
 pub const MAX_STEPS: usize = 5;
 
@@ -300,6 +301,10 @@ where
         mut step_records,
         mut pending,
     } = start;
+    let mut transcript = W::Transcript::default();
+    let mut text = String::new();
+    let mut finish_reason = "stop";
+    let mut step_records: Vec<StepRecord> = Vec::new();
     loop {
         match run.next_step() {
             Ok(AgentRunStep::CallModel { .. }) => {
@@ -347,6 +352,7 @@ where
                         None => authorizer.authorize(call.name().as_str(), &input),
                     };
                     match decision {
+                    match authorizer.authorize(call.name().as_str(), &input) {
                         Authorization::Allow => decided.push((call, input, None)),
                         Authorization::Deny { reason } => {
                             decided.push((call, input, Some(reason)));
@@ -410,6 +416,7 @@ where
                     step_records,
                     transcript,
                 ));
+                return Ok(finished(text, "tool-calls", step_records, transcript));
             }
             Err(error) => return Err(run_error(error)),
         }

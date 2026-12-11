@@ -11,12 +11,17 @@ use super::factory_board_reads::review_board_in_use;
 use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, encode_cursor};
 use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, SplitWindow, require_seeded_work};
+use super::factory_intake_registry::{RegistryError, ready_registry_snapshot, registry_snapshot};
+use super::factory_metrics_storage::{
+    MetricsStorageError, SplitWindow, require_seeded_work, require_seeded_work_board,
+};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_split_migration::copy_legacy_card;
 
 pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
     COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at";
 const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.stage_history, w.id IS NOT NULL AS has_work, \
+    COALESCE(b.board, 'work') AS board, \
     (COALESCE(b.board, 'work') IN ('work', 'review')) AS built_in_work, \
     (b.board = 'review' OR (b.board IS NULL AND source.source_type = 'pull-request')) IS TRUE AS alias_review \
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id = b.work_item_id::uuid \
@@ -79,6 +84,7 @@ struct Card {
     has_work: bool,
     alias_review: bool,
     built_in_work: bool,
+    board: String,
 }
 
 enum CardRows {
@@ -220,7 +226,6 @@ pub(super) async fn read(
     for (evaluation, stage) in &siblings {
         transitions.entry(evaluation).or_default().insert(stage);
     }
-    let work_phase_roles = roles.get("work");
     let decisions = rows
         .iter()
         .map(|row| {
@@ -230,7 +235,7 @@ pub(super) async fn read(
                         row,
                         role,
                         card,
-                        work_phase_roles,
+                        roles.get(card.board.as_str()),
                         transitions.get(row.evaluation_id.as_str()),
                     )
                 })
@@ -463,7 +468,7 @@ pub(super) async fn retry_phase_overtaken(
     org: &str,
     project: &str,
     row: &Decision,
-) -> Result<Option<bool>, sqlx::Error> {
+) -> Result<Option<bool>, ReadError> {
     let Some((work_item_id, role)) = row.skill_card() else {
         return Ok(Some(false));
     };
@@ -476,10 +481,13 @@ pub(super) async fn retry_phase_overtaken(
     let Some(card) = card else {
         return Ok(Some(true));
     };
-    if !card.has_work || !card.built_in_work {
+    if !card.has_work {
         return Ok(None);
     }
-    let roles = work_roles(connection, org, project).await?;
+    let Some(registry) = ready_registry_snapshot(connection, org, project).await? else {
+        return Ok(None);
+    };
+    let boards = registry.phase_roles();
     let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
         .bind(org)
         .bind(project)
@@ -491,7 +499,7 @@ pub(super) async fn retry_phase_overtaken(
         row,
         role,
         &card,
-        Some(&roles),
+        boards.get(card.board.as_str()),
         Some(&sibling_stages),
     )))
 }
@@ -507,16 +515,16 @@ fn overtaken(
     let skill = row.field("skillName");
     let history = &card.stage_history.0;
     let carries = |stage: &str| {
-        if !card.built_in_work {
-            return false;
-        }
-        if role == "plan" {
+        if card.built_in_work && role == "plan" {
             return stage == "planning";
         }
-        roles
+        let carries_role = roles
             .and_then(|roles| roles.get(stage))
-            .is_some_and(|context| context == role)
-            && (role != "work" || (stage == "planning") == (skill == Some("factory-plan")))
+            .is_some_and(|context| context == role);
+        carries_role
+            && (!card.built_in_work
+                || role != "work"
+                || (stage == "planning") == (skill == Some("factory-plan")))
     };
     let date = |value: &Value| {
         if value.is_null() {

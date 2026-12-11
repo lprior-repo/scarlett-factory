@@ -6,7 +6,9 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+factory-board-engine = { path = "../factory-board-engine" }
 factory-decisions = { path = "../factory-decisions" }
+factory-integration-core = { path = "../factory-integration-core" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hmac = "0.13"
 icu_collator = "=2.4.0"

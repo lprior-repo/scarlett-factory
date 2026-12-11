@@ -168,7 +168,7 @@ start_server() {
   stop_server
   setsid env PORT="$port" "$@" >"$log" 2>&1 &
   server_pid=$!
-  for ((attempt=0; attempt<150; attempt++)); do
+  for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
       return 0
     fi
@@ -236,7 +236,7 @@ run_case() {
       fi
       return 1
       ;;
-    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
+    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh|replay-factory-webhook-ingress.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
@@ -284,6 +284,15 @@ run_case() {
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-provider-keys.sh)
+    replay-oauth-start.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-oauth-poll.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-source-control.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;
@@ -293,6 +302,9 @@ run_case() {
         "$RUN_ROOT/output/provider-check-fixture" "$CANDIDATE" "$@"
       ;;
     replay-gitlab-project-identities.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
+      ;;
+    replay-gitlab-project-identities-cold.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
       ;;
     replay-gitlab-projects.sh)

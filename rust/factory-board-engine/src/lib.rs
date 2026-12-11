@@ -16,6 +16,7 @@ pub mod provider_adapters;
 pub mod pull_requests;
 pub mod relocate;
 pub mod requested_decision;
+pub mod rule_eval;
 pub mod rule_group;
 pub mod rules;
 pub mod store;

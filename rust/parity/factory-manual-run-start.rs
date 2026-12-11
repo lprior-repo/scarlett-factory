@@ -1,13 +1,17 @@
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
+use dev::session_runtime::{SessionError, SessionRegistry};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, types::Json};
 
+use super::ProjectReads;
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
+use super::factory_tenant_credentials::{prime_tenant_credentials_for_tenant, snapshot_providers};
+use super::factory_tenant_model_fallback::{CredentialState, FreshCredentials, default_candidate};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_store::{legacy_review_in_use, normalize_split_legacy_review};
 use super::factory_work_item_split_migration::{
@@ -15,8 +19,8 @@ use super::factory_work_item_split_migration::{
 };
 
 const LOCAL: &str = "local";
-const JOURNAL_ENV: &str = "SCARLETT_RUN_START_CONTROLLER_JOURNAL";
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
+const BUILD_MODE_MODEL: &str = "openai/gpt-5.6-sol";
 const WORK_MODELS: &[&str] = &[
     "local-5090/qwen3.8-27b-uncensored",
     "local-3090/qwen3.8-27b-uncensored",
@@ -27,9 +31,11 @@ const UNNAMED_INSTRUCTION: &str = "This card names no repository.";
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ControllerError {
     #[error(transparent)]
-    Journal(#[from] std::io::Error),
-    #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error("session {0} is not live")]
+    NotLive(String),
 }
 
 pub(super) trait RunStartController {
@@ -37,44 +43,55 @@ pub(super) trait RunStartController {
         &self,
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError>;
-    async fn create_session(&self, request: Value) -> Result<Vec<String>, ControllerError>;
+    async fn create_session(
+        &self,
+        request: &CreateSession<'_>,
+    ) -> Result<Vec<String>, ControllerError>;
+    async fn set_state(
+        &self,
+        session: &str,
+        state: Map<String, Value>,
+    ) -> Result<(), ControllerError>;
+    async fn rename_thread(
+        &self,
+        thread: &str,
+        title: &str,
+        pin: bool,
+    ) -> Result<(), ControllerError>;
+    async fn set_thread_setting(
+        &self,
+        thread: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<(), ControllerError>;
+    async fn set_tool_policy(
+        &self,
+        session: &str,
+        tool: &str,
+        policy: &str,
+    ) -> Result<(), ControllerError>;
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError>;
-    async fn call(&self, name: &'static str, args: Vec<Value>) -> Result<(), ControllerError>;
 }
 
-pub(super) struct JournalController {
-    path: PathBuf,
+pub(super) struct LiveController {
     pool: PgPool,
+    sessions: Arc<SessionRegistry>,
 }
 
-impl JournalController {
-    pub(super) fn from_env(pool: &PgPool) -> Option<Self> {
-        let path = std::env::var_os(JOURNAL_ENV).filter(|path| !path.is_empty())?;
-        Some(Self {
-            path: path.into(),
+impl LiveController {
+    pub(super) fn new(pool: &PgPool, sessions: Arc<SessionRegistry>) -> Self {
+        Self {
             pool: pool.clone(),
-        })
-    }
-
-    fn record(&self, call: &str, args: Vec<Value>) -> Result<(), ControllerError> {
-        let mut line = serde_json::to_vec(&json!({"call": call, "args": args}))
-            .map_err(std::io::Error::other)?;
-        line.push(b'\n');
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?
-            .write_all(&line)?;
-        Ok(())
+            sessions,
+        }
     }
 }
 
-impl RunStartController for JournalController {
+impl RunStartController for LiveController {
     async fn thread_resource(
         &self,
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError> {
-        self.record("queryThreadById", vec![json!({"threadId": thread_id})])?;
         Ok(
             sqlx::query_scalar("SELECT \"resourceId\" FROM mastra_threads WHERE id = $1")
                 .bind(thread_id)
@@ -83,20 +100,79 @@ impl RunStartController for JournalController {
         )
     }
 
-    async fn create_session(&self, request: Value) -> Result<Vec<String>, ControllerError> {
-        self.record("createSession", vec![request])?;
-        self.record("state.get", Vec::new())?;
-        Ok(Vec::new())
+    async fn create_session(
+        &self,
+        request: &CreateSession<'_>,
+    ) -> Result<Vec<String>, ControllerError> {
+        let session = factory_run_start_session::seed(&self.sessions, request)?;
+        Ok(factory_run_start_session::plugin_instructions(&session))
     }
 
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError> {
-        let model = request["defaultModelId"].as_str().map(str::to_owned);
-        self.record("hydrateFactorySession", vec![request])?;
-        Ok(model)
+        if let Some(model) = request["defaultModelId"].as_str() {
+            return Ok(Some(model.to_owned()));
+        }
+        let org = request["orgId"].as_str().unwrap_or(LOCAL);
+        let user = request["ownerUserId"].as_str().unwrap_or(LOCAL);
+        let scope = request["modelScope"].as_str().unwrap_or_default();
+        let providers = snapshot_providers(org, user, scope);
+        let ids: Vec<&str> = providers.iter().flatten().map(String::as_str).collect();
+        let state = if providers.is_some() {
+            CredentialState::Fresh(FreshCredentials {
+                available_provider_ids: &ids,
+                deployment_provider_allowlist: &[],
+            })
+        } else {
+            CredentialState::Unregistered
+        };
+        Ok(default_candidate(state, Some(BUILD_MODE_MODEL)).map(str::to_owned))
     }
 
-    async fn call(&self, name: &'static str, args: Vec<Value>) -> Result<(), ControllerError> {
-        self.record(name, args)
+    async fn set_state(
+        &self,
+        session: &str,
+        state: Map<String, Value>,
+    ) -> Result<(), ControllerError> {
+        let live = self
+            .sessions
+            .get_session(session)
+            .ok_or_else(|| ControllerError::NotLive(session.to_owned()))?;
+        live.state().merge(state);
+        Ok(())
+    }
+
+    async fn set_tool_policy(
+        &self,
+        session: &str,
+        tool: &str,
+        policy: &str,
+    ) -> Result<(), ControllerError> {
+        let live = self
+            .sessions
+            .get_session(session)
+            .ok_or_else(|| ControllerError::NotLive(session.to_owned()))?;
+        live.state().set_policy(tool, policy);
+        Ok(())
+    }
+
+    async fn rename_thread(
+        &self,
+        thread: &str,
+        title: &str,
+        pin: bool,
+    ) -> Result<(), ControllerError> {
+        factory_run_start_session::rename_thread(&self.pool, thread, title, pin).await?;
+        Ok(())
+    }
+
+    async fn set_thread_setting(
+        &self,
+        thread: &str,
+        key: &str,
+        value: &Value,
+    ) -> Result<(), ControllerError> {
+        factory_run_start_session::set_thread_setting(&self.pool, thread, key, value).await?;
+        Ok(())
     }
 }
 
@@ -105,7 +181,8 @@ pub(super) struct StartRequest<'a> {
     pub(super) session: &'a str,
     pub(super) thread_title: &'a str,
     pub(super) kickoff_key: &'a str,
-    pub(super) card: &'a str,
+    pub(super) card: Option<&'a str>,
+    pub(super) expected_binding: Option<&'a str>,
     pub(super) role: &'a str,
     pub(super) input: &'a Map<String, Value>,
 }
@@ -125,6 +202,15 @@ pub(super) struct Accepted {
 pub(super) enum Started {
     Prepared(Value),
     Refused(String),
+    Superseded,
+}
+
+pub(super) const SUPERSEDED_MESSAGE: &str =
+    "Factory run binding was superseded before preparation.";
+
+enum Rejection {
+    Refused(String),
+    Superseded,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -136,7 +222,7 @@ pub(super) enum StartError {
 }
 
 pub(super) async fn start(
-    pool: &PgPool,
+    storage: &ProjectReads,
     window: &SplitWindow,
     feed: &Feed,
     controller: &impl RunStartController,
@@ -144,6 +230,7 @@ pub(super) async fn start(
     source: &SourceSession,
     accepted: &Accepted,
 ) -> Result<Started, StartError> {
+    let pool = &storage.pool;
     let (scope, session_model) = session_model(pool, request.project).await?;
     let stored = accepted.card.stored.as_ref();
     let item_metadata = match stored {
@@ -167,18 +254,13 @@ pub(super) async fn start(
         None => request.session.to_owned(),
     };
 
-    let tags = json!({
-        "factoryProjectId": request.project,
-        "projectRepositoryId": source.link,
-    });
     let existing_instructions = controller
-        .create_session(json!({
-            "id": request.session,
-            "ownerId": LOCAL,
-            "resourceId": resource,
-            "threadId": request.session,
-            "tags": tags,
-        }))
+        .create_session(&CreateSession {
+            owner: LOCAL,
+            session: request.session,
+            resource: &resource,
+            project: request.project,
+        })
         .await?;
     let mut instructions = existing_instructions
         .into_iter()
@@ -189,16 +271,16 @@ pub(super) async fn start(
         .map(Value::String)
         .collect::<Vec<_>>();
     instructions.push(Value::String(accepted.card.repository.instruction()));
-    let mut state = json!({
-        "factoryProjectId": request.project,
-        "projectRepositoryId": source.link,
-        "factoryOrgId": LOCAL,
-        "factoryModelScope": scope,
-        "factoryOwnerUserId": LOCAL,
-        "pluginInstructions": instructions,
-    });
+    let mut state = Map::from_iter([
+        ("factoryProjectId".to_owned(), json!(request.project)),
+        ("projectRepositoryId".to_owned(), json!(source.link)),
+        ("factoryOrgId".to_owned(), json!(LOCAL)),
+        ("factoryModelScope".to_owned(), json!(scope)),
+        ("factoryOwnerUserId".to_owned(), json!(LOCAL)),
+        ("pluginInstructions".to_owned(), Value::Array(instructions)),
+    ]);
     if accepted.untrusted_checkout {
-        state["untrustedCheckout"] = Value::Bool(true);
+        state.insert("untrustedCheckout".to_owned(), Value::Bool(true));
         let metadata_base = item_metadata
             .and_then(|metadata| metadata.get("baseBranch"))
             .and_then(Value::as_str);
@@ -208,16 +290,11 @@ pub(super) async fn start(
             .or(metadata_base)
             .filter(|base| !base.is_empty())
         {
-            state["baseRef"] = Value::String(base.to_owned());
+            state.insert("baseRef".to_owned(), Value::String(base.to_owned()));
         }
     }
-    controller.call("state.set", vec![state]).await?;
-    controller
-        .call(
-            "primeTenantCredentialsForTenant",
-            vec![json!({"orgId": LOCAL, "userId": LOCAL, "credentialScope": scope})],
-        )
-        .await?;
+    controller.set_state(request.session, state).await?;
+    prime_tenant_credentials_for_tenant(pool, &storage.sandbox_env_key, LOCAL, LOCAL, scope).await;
 
     let context_model = (request.role == "review").then_some(REVIEW_MODEL);
     let pinned = item_metadata
@@ -237,40 +314,27 @@ pub(super) async fn start(
         )));
     }
     controller
-        .call(
-            "permissions.setForTool",
-            vec![json!({"toolName": "factory_report_outcome", "policy": "allow"})],
-        )
+        .set_tool_policy(request.session, "factory_report_outcome", "allow")
         .await?;
     controller
-        .call(
-            "thread.rename",
-            vec![json!({"title": request.thread_title, "pin": false})],
-        )
+        .rename_thread(request.session, request.thread_title, false)
         .await?;
     controller
-        .call(
-            "thread.setSetting",
-            vec![json!({"key": "factorySessionId", "value": request.session})],
-        )
+        .set_thread_setting(request.session, "factorySessionId", &json!(request.session))
         .await?;
 
-    controller.call("prepareRunStart", Vec::new()).await?;
     let prepared = match prepare_with_retry(pool, window, request, source, &resource).await? {
         Ok(prepared) => prepared,
-        Err(message) => return Ok(Started::Refused(message)),
+        Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
+        Err(Rejection::Superseded) => return Ok(Started::Superseded),
     };
     if prepared.card_written {
         bump_board_version(pool, LOCAL, request.project).await?;
         feed.touch(request.project);
     }
     controller
-        .call(
-            "thread.setSetting",
-            vec![json!({"key": "factoryWorkItemId", "value": prepared.item})],
-        )
+        .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
         .await?;
-    controller.call("markPendingStart", Vec::new()).await?;
     sqlx::query(
         "UPDATE factory_pending_starts SET status = 'sent', \
          updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE binding_id = $1",
@@ -338,10 +402,16 @@ async fn prepare_with_retry(
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
-) -> Result<Result<Prepared, String>, sqlx::Error> {
+) -> Result<Result<Prepared, Rejection>, sqlx::Error> {
     let mut attempt = 0;
     loop {
         let mut tx = pool.begin().await?;
+        if let Some(expected) = request.expected_binding
+            && !expected_binding_live(&mut tx, request, expected).await?
+        {
+            tx.rollback().await?;
+            return Ok(Err(Rejection::Superseded));
+        }
         match prepare(&mut tx, window, request, source, resource).await {
             Ok(Ok(prepared)) => {
                 tx.commit().await?;
@@ -349,7 +419,7 @@ async fn prepare_with_retry(
             }
             Ok(Err(message)) => {
                 tx.rollback().await?;
-                return Ok(Err(message));
+                return Ok(Err(Rejection::Refused(message)));
             }
             Err(failure) => {
                 tx.rollback().await?;
@@ -409,6 +479,137 @@ fn orphan(card: &StoredCard) -> String {
         "Board item {} has no work item {}.",
         card.id, card.work_item_id
     )
+}
+
+async fn expected_binding_live(
+    tx: &mut PgConnection,
+    request: &StartRequest<'_>,
+    expected: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(card) = request.card else {
+        return Ok(false);
+    };
+    let live: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM factory_run_bindings \
+         WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3 \
+           AND work_item_id = $4 AND role = $5 AND status = 'active'",
+    )
+    .bind(expected)
+    .bind(LOCAL)
+    .bind(request.project)
+    .bind(card)
+    .bind(request.role)
+    .fetch_optional(tx)
+    .await?;
+    Ok(live.is_some())
+}
+
+const SOURCE_CARD_SQL: &str = "SELECT b.id::text FROM factory_work_item_sources s \
+    JOIN factory_board_items b ON b.work_item_id = s.work_item_id \
+        AND b.org_id = s.org_id AND b.factory_project_id = s.factory_project_id \
+    WHERE s.org_id = $1 AND s.factory_project_id = $2 AND s.source_key = $3 \
+    ORDER BY s.created_at, s.id LIMIT 1";
+
+async fn source_card_id(
+    tx: &mut PgConnection,
+    project: &str,
+    source: Option<&Value>,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(key) = external_source_key(source) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(SOURCE_CARD_SQL)
+        .bind(LOCAL)
+        .bind(project)
+        .bind(key)
+        .fetch_optional(tx)
+        .await
+}
+
+fn external_source_key(source: Option<&Value>) -> Option<String> {
+    if !js_truthy(source) {
+        return None;
+    }
+    let field = |key: &str| source.and_then(|value| value.get(key));
+    let workspace = if js_truthy(field("workspaceId")) {
+        format!("{}:", js_string(field("workspaceId")))
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{}:{}:{workspace}{}",
+        js_string(field("integrationId")),
+        js_string(field("type")),
+        js_string(field("externalId")),
+    ))
+}
+
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(_) | Value::Object(_)) => true,
+    }
+}
+
+fn js_string(value: Option<&Value>) -> String {
+    match value {
+        None => "undefined".to_owned(),
+        Some(Value::Null) => "null".to_owned(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .map_or_else(|| number.to_string(), js_number),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Object(_)) => "[object Object]".to_owned(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Null => String::new(),
+                other => js_string(Some(other)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+    }
+}
+
+fn js_number(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    let scientific = format!("{:e}", value.abs());
+    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+        return scientific;
+    };
+    let Ok(exponent) = exponent.parse::<i32>() else {
+        return scientific;
+    };
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let len = digits.len() as i32;
+    let point = exponent + 1;
+    let body = if (len..=21).contains(&point) {
+        format!("{digits}{}", "0".repeat((point - len) as usize))
+    } else if (1..=21).contains(&point) {
+        format!(
+            "{}.{}",
+            &digits[..point as usize],
+            &digits[point as usize..]
+        )
+    } else if (-5..=0).contains(&point) {
+        format!("0.{}{digits}", "0".repeat((-point) as usize))
+    } else {
+        let tail = if len == 1 {
+            String::new()
+        } else {
+            format!(".{}", &digits[1..])
+        };
+        let exp_sign = if exponent >= 0 { "+" } else { "-" };
+        format!("{}{tail}e{exp_sign}{}", &digits[..1], exponent.abs())
+    };
+    format!("{sign}{body}")
 }
 
 async fn prepare(
@@ -472,7 +673,14 @@ async fn prepare(
         "threadId": request.session,
         "startedBy": LOCAL,
     });
-    let (item, revision) = match stored_card(tx, request.card, project, true).await? {
+    let existing = match request.card {
+        Some(card) => stored_card(tx, card, project, true).await?,
+        None => match source_card_id(tx, project, request.input.get("externalSource")).await? {
+            Some(card) => stored_card(tx, &card, project, true).await?,
+            None => None,
+        },
+    };
+    let (item, revision) = match existing {
         Some(card) if !card.joined => return Ok(Err(orphan(&card))),
         Some(card) => {
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
@@ -652,4 +860,21 @@ async fn insert_card(
         ));
     }
     Ok(Ok(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VECTORS: &str = include_str!("external-source-key-vectors.json");
+
+    #[test]
+    fn external_source_key_matches_the_shipped_original() {
+        let recorded: Value = serde_json::from_str(VECTORS).expect("vectors are JSON");
+        for vector in recorded["vectors"].as_array().expect("vector list") {
+            let expected = vector["key"].as_str();
+            let actual = external_source_key(vector.get("source"));
+            assert_eq!(actual.as_deref(), expected, "vector {}", vector["name"]);
+        }
+    }
 }

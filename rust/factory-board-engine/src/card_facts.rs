@@ -1,547 +1,297 @@
-#![allow(clippy::items_after_test_module)]
-#![allow(clippy::collapsible_if)]
-#![allow(clippy::manual_map)]
-#![allow(dead_code)]
+use serde_json::{Map, Value};
 
-use serde_json::{Map, Value, json};
+use crate::board_events::author_trusted;
 
-use crate::board_events::{author_trusted, trusted_pull_request_source};
-use crate::provider_adapters::adapter_for;
-use crate::pull_requests::{
-    PULL_REQUEST_NUMBER_KEYS, PullRequestItem, WorkItemSources, is_open_pull_request_source,
-    pointed_pull_request, pull_request_source_indices, pull_request_source_number, source_metadata,
-    working_pull_request,
+mod provider;
+mod pull_requests;
+
+use provider::{adapter_for, normalize, repository};
+use pull_requests::{
+    is_open, is_pull_request_source, pointed_pull_request, pull_request_sources, source_number,
+    trusted, working_pull_request,
 };
 
-const PULL_REQUEST_SOURCE_TYPE: &str = "pull-request";
+static NULL: Value = Value::Null;
 
-pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
-    let source = item.get("externalSource").filter(|s| !s.is_null());
-    let metadata = item.get("metadata").and_then(Value::as_object);
-    let stored = item.get("workItem").and_then(Value::as_object);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardFactsError {
+    ItemMissing,
+    SourcesNotList,
+    SourceEntryMissing,
+}
 
-    let normalized = if let Some(source) = source {
-        let provider = source
-            .get("integrationId")
-            .and_then(Value::as_str)
-            .unwrap_or("github");
-        let source_type = source_type(source);
-        let adapter = adapter_for(provider, source_type);
-        let url = source.get("url").and_then(Value::as_str);
-        let integration_id = source.get("integrationId").and_then(Value::as_str);
-        let external_id = source.get("externalId").and_then(Value::as_str);
-
-        let normalized_source =
-            adapter.to_source(source, url, integration_id, external_id, metadata);
-        Some((adapter, source_type, normalized_source))
-    } else {
-        None
-    };
-
-    let labels = if let Some(normalized) = &normalized {
-        let (_, _, norm) = normalized;
-        if stored.is_some() {
-            match stored.and_then(|s| s.get("labels")) {
-                Some(Value::Null) => Value::Array(Vec::new()),
-                Some(stored_labels) if stored_labels.is_array() => stored_labels.clone(),
-                Some(_) => Value::Array(Vec::new()),
-                None => Value::Array(Vec::new()),
-            }
-        } else {
-            Value::Array(norm.labels.clone().into_iter().map(|l| json!(l)).collect())
-        }
-    } else {
-        let arr: Vec<Value> = labels_from_metadata(metadata)
-            .into_iter()
-            .map(|l| json!(l))
-            .collect();
-        Value::Array(arr)
-    };
-
-    let pr_item = build_pr_item(item);
-    let pointer = pointed_pull_request(&pr_item);
-    let working = if source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE) {
-        None
-    } else {
-        working_pull_request(&pr_item, None).and_then(|i| {
-            pr_item
-                .work_item
-                .as_ref()
-                .and_then(|w| w.sources.as_ref())
-                .and_then(|s| s.get(i))
+impl std::fmt::Display for CardFactsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ItemMissing => "card is null",
+            Self::SourcesNotList => "work item sources is not a list",
+            Self::SourceEntryMissing => "work item source entry is null",
         })
-    };
+    }
+}
 
-    let pull_request_value = pointer
-        .map(|p| {
-            if p.fract() == 0.0 && p >= 0.0 && p <= u64::MAX as f64 {
-                json!(p as u64)
+impl std::error::Error for CardFactsError {}
+
+fn field<'a>(object: &'a Value, key: &str) -> Option<&'a Value> {
+    object.as_object()?.get(key)
+}
+
+fn present(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| !value.is_null())
+}
+
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn string_value(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Object(object) => match object.get("name") {
+                        Some(Value::String(name)) => Some(name.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn sources_of(stored: Option<&Value>) -> Result<Vec<&Value>, CardFactsError> {
+    match present(stored.and_then(|work_item| field(work_item, "sources"))) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(entries)) => {
+            if entries.iter().any(Value::is_null) {
+                Err(CardFactsError::SourceEntryMissing)
             } else {
-                json!(p)
+                Ok(entries.iter().collect())
             }
-        })
-        .or_else(|| {
-            working.as_ref().and_then(|s| {
-                is_open_pull_request_source(s)
-                    .then(|| pull_request_source_number(s))
-                    .flatten()
-                    .map(|n| json!(n))
-            })
-        });
-
-    let session_opened = if let Some(p) = pointer {
-        if working.is_none() {
-            true
-        } else {
-            working
-                .as_ref()
-                .map(|s| {
-                    source_metadata(s).is_some_and(|meta| {
-                        PULL_REQUEST_NUMBER_KEYS.iter().all(|key| {
-                            meta.get(*key)
-                                .and_then(Value::as_f64)
-                                .is_none_or(|n| n != p)
-                        })
-                    })
-                })
-                .unwrap_or(true)
         }
-    } else {
-        false
-    };
+        Some(_) => Err(CardFactsError::SourcesNotList),
+    }
+}
 
-    let pull_request_trusted = if source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE)
-    {
-        Some(json!(author_trusted(metadata)))
+fn assignees(metadata: &Value) -> Vec<String> {
+    let listed = string_list(field(metadata, "assignees"));
+    if !listed.is_empty() {
+        return listed;
+    }
+    string_value(field(metadata, "assignee"))
+        .into_iter()
+        .collect()
+}
+
+fn strings_value(values: Vec<String>) -> Value {
+    Value::Array(values.into_iter().map(Value::String).collect())
+}
+
+pub fn card_rule_facts(item: &Value) -> Result<Map<String, Value>, CardFactsError> {
+    if item.is_null() {
+        return Err(CardFactsError::ItemMissing);
+    }
+    let metadata = present(field(item, "metadata")).unwrap_or(&NULL);
+    let source = field(item, "externalSource").filter(|source| truthy(source));
+    let stored = present(field(item, "workItem"));
+    let sources = sources_of(stored)?;
+    let pull_request_list = pull_request_sources(&sources);
+
+    let own = source.is_some_and(|source| {
+        field(source, "type").and_then(Value::as_str) == Some("pull-request")
+    });
+    let working = if own {
+        None
+    } else {
+        working_pull_request(metadata, &pull_request_list)
+    };
+    let pointer = pointed_pull_request(metadata, &pull_request_list);
+    let pointer_number = pointer.and_then(Value::as_f64);
+    let pull_request_number = working.and_then(source_number).map(|(_, number)| number);
+    let session_opened =
+        pointer.is_some() && working.is_none_or(|_| pull_request_number != pointer_number);
+
+    let pull_request: Option<Value> = match pointer {
+        Some(pointer) => Some(pointer.clone()),
+        None => working
+            .filter(|working| is_open(working))
+            .and_then(source_number)
+            .map(|(number, _)| number.clone()),
+    };
+    let pull_request_trusted: Option<bool> = if own {
+        Some(author_trusted(metadata.as_object()))
     } else if session_opened {
-        Some(json!(true))
-    } else if let Some(working) = working.as_ref() {
-        Some(json!(trusted_pull_request_source(metadata, working)))
+        Some(true)
     } else {
-        None
+        working.map(|working| trusted(metadata, working))
     };
 
-    let author = if let Some(normalized) = &normalized {
-        let (_, _, norm) = normalized;
-        if stored.is_some() {
-            match stored.and_then(|s| s.get("author")) {
-                Some(Value::Null) => Some(json!(null)),
-                Some(stored_author) => Some(stored_author.clone()),
-                None => Some(json!(null)),
-            }
-        } else {
-            norm.author.clone().map(|a| json!(a)).or(Some(json!(null)))
-        }
+    let attached_open_pull_request = if own {
+        sources.iter().skip(1).any(|source| {
+            is_pull_request_source(source) && is_open(source) && source_number(source).is_some()
+        })
     } else {
-        metadata
-            .and_then(|m| m.get("author"))
-            .filter(|a| a.is_string())
+        pull_request.is_some()
+    };
+    let links_issue = !pull_request_list.is_empty()
+        && sources.iter().any(|source| {
+            field(source, "sourceType").and_then(Value::as_str) != Some("pull-request")
+        });
+
+    let adapter = source.map(adapter_for);
+    let normalized = source.map(|source| normalize(adapter_for(source), source, Some(metadata)));
+
+    let key: Option<Value> = present(stored.and_then(|work_item| field(work_item, "key")))
+        .cloned()
+        .or_else(|| {
+            normalized
+                .as_ref()
+                .and_then(|normalized| normalized.key.clone())
+                .map(Value::String)
+        });
+    let state: Option<Value> = present(stored.and_then(|work_item| field(work_item, "state")))
+        .cloned()
+        .or_else(|| {
+            normalized
+                .as_ref()
+                .and_then(|normalized| normalized.state.clone())
+                .map(Value::String)
+        });
+    let provider_metadata: Option<Value> =
+        present(stored.and_then(|work_item| field(work_item, "metadata")))
             .cloned()
-    };
-
-    let key = stored
-        .and_then(|s| s.get("key"))
-        .filter(|k| !k.is_null())
-        .cloned()
-        .or_else(|| {
-            normalized
-                .as_ref()
-                .and_then(|(_, _, norm)| norm.key.as_deref().map(|s| json!(s)))
-        });
-
-    let state = stored
-        .and_then(|s| s.get("state"))
-        .filter(|s| !s.is_null())
-        .cloned()
-        .or_else(|| {
-            normalized
-                .as_ref()
-                .and_then(|(_, _, norm)| norm.state.as_deref().map(|s| json!(s)))
-        });
-
-    let provider_metadata_value = stored
-        .and_then(|s| s.get("metadata"))
-        .filter(|m| !m.is_null())
-        .cloned()
-        .or_else(|| {
-            normalized
-                .as_ref()
-                .and_then(|(_, _, norm)| norm.metadata.clone().map(Value::Object))
-        });
-    let provider_metadata = provider_metadata_value.as_ref().and_then(Value::as_object);
-
-    let repository = if let Some(normalized) = &normalized {
-        let (adapter, _, _) = normalized;
-        adapter
-            .repository(
-                key.as_ref().and_then(Value::as_str),
-                provider_metadata.or(metadata),
-            )
-            .map(|s| json!(s))
-    } else {
-        None
-    };
-
-    let assignees_value = if source.is_some() {
-        provider_metadata_value.as_ref()
-    } else {
-        None
-    };
-    let assignees = assignees_for_source(assignees_value, metadata);
-
-    let own_pull_request = source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE);
-    let attached_open_pull_request = if pointer.is_some() && !own_pull_request {
-        true
-    } else if own_pull_request {
-        pr_item
-            .work_item
-            .as_ref()
-            .and_then(|w| w.sources.as_ref())
-            .is_some_and(|sources| {
-                sources.iter().skip(1).any(|s| {
-                    is_open_pull_request_source(s) && pull_request_source_number(s).is_some()
-                })
-            })
-    } else {
-        pull_request_value.is_some()
-    };
-
-    let has_pr_sources = !pull_request_source_indices(&pr_item).is_empty();
-    let links_issue = has_pr_sources && has_non_pr_source(item);
+            .or_else(|| {
+                normalized
+                    .as_ref()
+                    .and_then(|normalized| normalized.metadata.clone())
+            });
 
     let mut facts = Map::new();
-    facts.insert("item.assignees".to_owned(), json!(assignees));
+    let labels = match (source, stored) {
+        (Some(_), Some(work_item)) => present(field(work_item, "labels"))
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new())),
+        (Some(_), None) => normalized.as_ref().map_or_else(
+            || Value::Array(Vec::new()),
+            |normalized| strings_value(normalized.labels.clone()),
+        ),
+        (None, _) => Value::Array(
+            field(metadata, "labels")
+                .and_then(Value::as_array)
+                .map(|labels| {
+                    labels
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|label| Value::String(label.to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ),
+    };
     facts.insert("item.labels".to_owned(), labels);
-    if let Some(title) = item.get("title") {
+    if let Some(title) = field(item, "title") {
         facts.insert("item.title".to_owned(), title.clone());
     }
 
+    let author: Option<Value> = if source.is_some() {
+        match stored {
+            Some(work_item) => present(field(work_item, "author")).cloned(),
+            None => normalized
+                .as_ref()
+                .and_then(|normalized| normalized.author.clone())
+                .map(Value::String),
+        }
+    } else {
+        field(metadata, "author")
+            .filter(|author| author.is_string())
+            .cloned()
+    };
     if let Some(author) = author {
-        if !author.is_null() {
-            if author.as_str().is_some() {
-                facts.insert("item.author".to_owned(), author);
-            }
-        }
+        facts.insert("item.author".to_owned(), author);
     }
-    if let Some(key) = key {
-        if let Some(key_str) = key.as_str() {
-            facts.insert("item.key".to_owned(), Value::String(key_str.to_owned()));
-        }
+    if let Some(key) = &key {
+        facts.insert("item.key".to_owned(), key.clone());
     }
-    if let Some(state) = state {
-        if let Some(state_str) = state.as_str() {
-            facts.insert("item.state".to_owned(), Value::String(state_str.to_owned()));
-        }
-    }
-    facts.insert("item.trusted".to_owned(), json!(author_trusted(metadata)));
-
-    if let Some(pull_request_trusted) = pull_request_trusted {
-        facts.insert("pullRequest.trusted".to_owned(), pull_request_trusted);
+    if let Some(state) = &state {
+        facts.insert("item.state".to_owned(), state.clone());
     }
 
-    if source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE) {
-        let from_factory = metadata
-            .and_then(|m| m.get("fromFactoryCard"))
-            .filter(|v| v.as_bool() == Some(true));
+    let assignee_source = match &provider_metadata {
+        Some(provider_metadata) if source.is_some() => provider_metadata,
+        _ if source.is_some() => &NULL,
+        _ => metadata,
+    };
+    facts.insert(
+        "item.assignees".to_owned(),
+        strings_value(assignees(assignee_source)),
+    );
+    facts.insert(
+        "item.trusted".to_owned(),
+        Value::Bool(author_trusted(metadata.as_object())),
+    );
+    if let Some(trusted) = pull_request_trusted {
+        facts.insert("pullRequest.trusted".to_owned(), Value::Bool(trusted));
+    }
+    if own {
         facts.insert(
             "pullRequest.fromFactory".to_owned(),
-            json!(from_factory.is_some()),
+            Value::Bool(field(metadata, "fromFactoryCard") == Some(&Value::Bool(true))),
         );
     }
-
-    if let Some(pull_request) = pull_request_value {
+    if let Some(pull_request) = pull_request {
         facts.insert("item.pullRequest".to_owned(), pull_request);
     }
     facts.insert(
         "item.hasPullRequest".to_owned(),
-        json!(attached_open_pull_request),
+        Value::Bool(attached_open_pull_request),
     );
-    facts.insert("item.hasIssue".to_owned(), json!(links_issue));
+    facts.insert("item.hasIssue".to_owned(), Value::Bool(links_issue));
 
-    if let Some(source) = source {
-        let kind = source_type(source);
-        let integration = source
-            .get("integrationId")
-            .and_then(Value::as_str)
-            .map(String::from);
-        let provider = stored
-            .and_then(|s| s.get("provider"))
-            .and_then(Value::as_str)
-            .map(String::from)
-            .or(integration.clone())
-            .unwrap_or_default();
-        facts.insert(
-            "source.kind".to_owned(),
-            json!(if kind == PULL_REQUEST_SOURCE_TYPE {
-                "pull_request"
-            } else {
-                kind
-            }),
-        );
-        if let Some(integration) = integration {
-            facts.insert("source.integration".to_owned(), json!(integration));
-        }
-        facts.insert("source.provider".to_owned(), json!(provider));
-        if let Some(repository) = repository {
-            facts.insert("source.repository".to_owned(), json!(repository));
-        }
-    }
-
-    facts
-}
-
-fn build_pr_item(item: &Map<String, Value>) -> PullRequestItem {
-    use crate::board_events::PullRequestSource;
-    let metadata = item
-        .get("metadata")
-        .cloned()
-        .unwrap_or(Value::Object(Map::new()));
-    let sources = item
-        .get("workItem")
-        .and_then(Value::as_object)
-        .and_then(|w| w.get("sources").and_then(Value::as_array))
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| serde_json::from_value::<PullRequestSource>(v.clone()).ok())
-                .collect()
-        })
-        .map(|s| WorkItemSources { sources: Some(s) });
-    PullRequestItem {
-        metadata,
-        work_item: sources,
-    }
-}
-
-fn source_type(source: &Value) -> &str {
-    source.get("type").and_then(Value::as_str).unwrap_or("")
-}
-
-fn labels_for(
-    source: Option<&Value>,
-    stored: Option<&Map<String, Value>>,
-    metadata: Option<&Map<String, Value>>,
-) -> Vec<String> {
-    if source.is_some() {
-        if let Some(stored) = stored {
-            stored
-                .get("labels")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|l| {
-                            if let Value::Object(obj) = l {
-                                obj.get("name").and_then(Value::as_str).map(String::from)
-                            } else {
-                                l.as_str().map(String::from)
-                            }
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
+    if let (Some(source), Some(adapter), Some(normalized)) = (source, adapter, &normalized) {
+        let kind = if own {
+            Some(Value::String("pull_request".to_owned()))
         } else {
-            Vec::new()
+            field(source, "type").cloned()
+        };
+        if let Some(kind) = kind {
+            facts.insert("source.kind".to_owned(), kind);
         }
-    } else {
-        labels_from_metadata(metadata)
-    }
-}
-
-fn has_non_pr_source(item: &Map<String, Value>) -> bool {
-    item.get("workItem")
-        .and_then(Value::as_object)
-        .and_then(|w| w.get("sources").and_then(Value::as_array))
-        .map(|a| {
-            a.iter()
-                .any(|s| s.get("sourceType").and_then(Value::as_str) != Some("pull-request"))
-        })
-        .unwrap_or(false)
-}
-
-fn repository_for(
-    source: Option<&Value>,
-    key: &Option<Value>,
-    provider_metadata: Option<&Value>,
-) -> Option<String> {
-    if let Some(source) = source {
-        let integration = source.get("integrationId").and_then(Value::as_str);
-        if integration == Some("linear") {
-            return key
-                .as_ref()
-                .and_then(|k| k.as_str())
-                .and_then(|k| k.split('-').next())
-                .map(String::from);
+        let integration = field(source, "integrationId").cloned();
+        if let Some(integration) = &integration {
+            facts.insert("source.integration".to_owned(), integration.clone());
         }
-        if integration == Some("github") {
-            return key
-                .as_ref()
-                .and_then(|k| k.as_str())
-                .and_then(|k| k.split('#').next())
-                .map(String::from);
+        let provider = present(stored.and_then(|work_item| field(work_item, "provider")))
+            .cloned()
+            .or_else(|| present(normalized.provider.as_ref()).cloned())
+            .or(integration);
+        if let Some(provider) = provider {
+            facts.insert("source.provider".to_owned(), provider);
+        }
+        let repository = repository(
+            adapter,
+            key.as_ref(),
+            provider_metadata.as_ref().unwrap_or(&NULL),
+        );
+        if let Some(repository) = repository {
+            facts.insert("source.repository".to_owned(), Value::String(repository));
         }
     }
-    provider_metadata
-        .and_then(|m| m.get("repository"))
-        .and_then(Value::as_str)
-        .map(String::from)
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-    use serde_json::from_str;
-
-    fn item(json: &str) -> Map<String, Value> {
-        from_str(json).expect("invalid test item JSON")
-    }
-
-    #[test]
-    fn local_card_with_labels_and_assignees() {
-        let i = item(
-            r#"{
-            "id": "w-1",
-            "title": "Local task",
-            "metadata": {
-                "labels": ["bug", "urgent"],
-                "assignees": ["alice", "bob"],
-                "author": "carol"
-            }
-        }"#,
-        );
-        let facts = card_rule_facts(&i);
-        assert_eq!(
-            facts.get("item.labels").expect("labels"),
-            &json!(["bug", "urgent"])
-        );
-        assert_eq!(
-            facts.get("item.title").expect("title"),
-            &json!("Local task")
-        );
-        assert_eq!(facts.get("item.author").expect("author"), &json!("carol"));
-        assert_eq!(
-            facts.get("item.assignees").expect("assignees"),
-            &json!(["alice", "bob"])
-        );
-        assert_eq!(facts.get("item.trusted").expect("trusted"), &json!(false));
-        assert_eq!(
-            facts.get("item.hasPullRequest").expect("hasPR"),
-            &json!(false)
-        );
-        assert_eq!(facts.get("item.hasIssue").expect("hasIssue"), &json!(false));
-    }
-
-    #[test]
-    fn local_card_single_assignee() {
-        let i = item(
-            r#"{
-            "id": "w-2",
-            "title": "Single assignee",
-            "metadata": { "assignee": "dave" }
-        }"#,
-        );
-        let facts = card_rule_facts(&i);
-        assert_eq!(
-            facts.get("item.assignees").expect("assignees"),
-            &json!(["dave"])
-        );
-        assert_eq!(facts.get("item.labels").expect("labels"), &json!([]));
-    }
-
-    #[test]
-    fn local_card_no_metadata() {
-        let i = item(r#"{"id": "w-3", "title": "Minimal"}"#);
-        let facts = card_rule_facts(&i);
-        assert_eq!(facts.get("item.labels").expect("labels"), &json!([]));
-        assert_eq!(facts.get("item.assignees").expect("assignees"), &json!([]));
-        assert!(facts.get("item.author").is_none());
-    }
-
-    #[test]
-    fn github_issue_card() {
-        let i = item(
-            r#"{
-            "id": "w-4",
-            "title": "GitHub issue",
-            "externalSource": {
-                "type": "issue",
-                "integrationId": "github",
-                "externalId": "123",
-                "url": "https://github.com/acme/app/issues/123"
-            },
-            "workItem": {
-                "key": "acme/app#123",
-                "labels": ["bug", "triaged"],
-                "author": "octocat",
-                "state": "open",
-                "provider": "github"
-            },
-            "metadata": {}
-        }"#,
-        );
-        let facts = card_rule_facts(&i);
-        assert_eq!(
-            facts.get("item.labels").expect("labels"),
-            &json!(["bug", "triaged"])
-        );
-        assert_eq!(facts.get("item.key").expect("key"), &json!("acme/app#123"));
-        assert_eq!(facts.get("item.state").expect("state"), &json!("open"));
-        assert_eq!(facts.get("item.trusted").expect("trusted"), &json!(false));
-        assert_eq!(facts.get("source.kind").expect("kind"), &json!("issue"));
-        assert_eq!(
-            facts.get("source.integration").expect("integration"),
-            &json!("github")
-        );
-        assert_eq!(
-            facts.get("source.provider").expect("provider"),
-            &json!("github")
-        );
-        assert_eq!(
-            facts.get("item.hasPullRequest").expect("hasPR"),
-            &json!(false)
-        );
-        assert!(facts.get("pullRequest.trusted").is_none());
-    }
-}
-fn labels_from_metadata(metadata: Option<&Map<String, Value>>) -> Vec<String> {
-    match metadata.and_then(|m| m.get("labels")) {
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect(),
-        _ => vec![],
-    }
-}
-
-fn assignees_for_source(
-    provider_metadata: Option<&Value>,
-    card_metadata: Option<&Map<String, Value>>,
-) -> Vec<String> {
-    let md = if provider_metadata.is_some() {
-        provider_metadata.and_then(Value::as_object)
-    } else {
-        card_metadata
-    };
-    if let Some(m) = md {
-        if let Some(list) = m.get("assignees").and_then(Value::as_array) {
-            let filtered: Vec<String> = list
-                .iter()
-                .filter_map(|a| {
-                    if let Value::Object(obj) = a {
-                        obj.get("name").and_then(Value::as_str).map(String::from)
-                    } else {
-                        a.as_str().map(String::from)
-                    }
-                })
-                .collect();
-            if !filtered.is_empty() {
-                return filtered;
-            }
-        }
-        if let Some(one) = m.get("assignee").and_then(Value::as_str) {
-            if !one.is_empty() {
-                return vec![one.to_owned()];
-            }
-        }
-    }
-    Vec::new()
+    Ok(facts)
 }

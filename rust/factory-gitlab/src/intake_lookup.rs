@@ -170,8 +170,8 @@ fn found(
     }
     input.insert("metadata".to_owned(), Value::Object(metadata));
     input.insert("externalSource".to_owned(), external_source);
-    let facts = Value::Object(card_rule_facts(&input));
-
+    let facts =
+        card_rule_facts(&Value::Object(input)).map_err(|error| Failure(error.to_string()))?;
     let mut result = Map::new();
     result.insert("status".to_owned(), json!("found"));
     if let Some(title) = work_item.get("title") {
@@ -180,7 +180,7 @@ fn found(
     if let Some(url) = url {
         result.insert("url".to_owned(), url);
     }
-    result.insert("facts".to_owned(), facts);
+    result.insert("facts".to_owned(), Value::Object(facts));
     Ok(Value::Object(result))
 }
 

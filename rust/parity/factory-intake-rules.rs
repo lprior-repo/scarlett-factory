@@ -13,6 +13,21 @@ use super::factory_intake_order_store::{arrival_kinds, kinds_taken_whole};
 use super::factory_intake_registry::{RegisteredBoard, RegistryError, registry};
 use super::factory_sandbox_env_read::project_exists;
 
+pub(super) const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
+    "outside-authors",
+    "outside-author-pull-requests",
+    "pull-requests",
+    "closed-completed",
+    "closed-canceled",
+    "reopened",
+    "pull-request-merged",
+    "pull-request-closed",
+    "pull-request-closed-issue",
+    "pull-request-updated",
+    "pull-request-review-requested",
+    "linked-pull-request",
+    "everything-else",
+];
 pub(super) const DEFAULT_ROUTE_EVENTS: &[&str] = &["work_item.created"];
 const PROJECT_NOT_FOUND_BODY: &str = "Project not found";
 

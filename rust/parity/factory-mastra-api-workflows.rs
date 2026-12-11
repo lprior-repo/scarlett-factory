@@ -82,7 +82,7 @@ struct StoredRun {
     updated_at: DateTime<Utc>,
 }
 
-fn workflow_map() -> Result<Value, serde_json::Error> {
+pub(super) fn workflow_map() -> Result<Value, serde_json::Error> {
     serde_json::from_str(WORKFLOWS)
 }
 

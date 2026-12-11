@@ -3,15 +3,9 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeltaOp {
-    Add {
-        task: Value,
-    },
-    Update {
-        task: Value,
-    },
-    Remove {
-        id: Option<Value>,
-    },
+    Add { task: Value },
+    Update { task: Value },
+    Remove { id: Option<Value> },
 }
 
 impl DeltaOp {

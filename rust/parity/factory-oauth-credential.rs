@@ -100,6 +100,18 @@ async fn stored_sign_in(
     }))
 }
 
+pub(super) async fn refresh_stored_sign_in(
+    pool: &PgPool,
+    key: &SecretKey,
+    org_id: &str,
+    user_id: &str,
+    provider_id: &str,
+) -> Result<bool, CredentialError> {
+    Ok(stored_sign_in(pool, key, org_id, user_id, provider_id)
+        .await?
+        .is_some())
+}
+
 #[allow(dead_code)]
 pub(super) async fn get_fresh_access_token(
     pool: &PgPool,

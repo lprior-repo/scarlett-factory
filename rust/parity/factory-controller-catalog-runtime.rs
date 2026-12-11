@@ -96,6 +96,10 @@ pub struct SourceModel {
     pub model_name: Option<String>,
     #[serde(rename = "releaseDate")]
     pub release_date: Option<String>,
+    #[serde(skip)]
+    pub has_api_key: bool,
+    #[serde(skip)]
+    pub api_key_env_var: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

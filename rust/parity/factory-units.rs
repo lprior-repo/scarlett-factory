@@ -61,6 +61,9 @@ mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
 pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
+#[path = "factory-credential-writer.rs"]
+#[allow(dead_code)]
+mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -223,6 +226,8 @@ mod factory_mastra_api_providers;
 mod factory_mastra_api_schedules;
 #[path = "factory-mastra-api-scores.rs"]
 mod factory_mastra_api_scores;
+#[path = "factory-mastra-api-scores-json.rs"]
+mod factory_mastra_api_scores_json;
 #[path = "factory-mastra-api-stored-agent-schema.rs"]
 mod factory_mastra_api_stored_agent_schema;
 #[path = "factory-mastra-api-stored-agents.rs"]
@@ -332,6 +337,8 @@ mod factory_projects;
 #[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
+#[path = "factory-provider-listing.rs"]
+mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
@@ -348,6 +355,8 @@ mod factory_router;
 mod factory_run_queue;
 #[path = "factory-run-review-scope.rs"]
 mod factory_run_review_scope;
+#[path = "factory-run-start-session.rs"]
+mod factory_run_start_session;
 #[path = "factory-sandbox-env-input.rs"]
 mod factory_sandbox_env_input;
 #[path = "factory-sandbox-env-read.rs"]
@@ -411,7 +420,8 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
-#[cfg(test)]
+#[path = "factory-tenant-credentials.rs"]
+mod factory_tenant_credentials;
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
 #[path = "factory-web-mastra-gateway.rs"]
@@ -471,6 +481,8 @@ mod factory_work_item_working_pr;
 mod factory_workspace_fs;
 #[path = "github-collaborator.rs"]
 pub(crate) mod github_collaborator;
+#[path = "github-intake-ports.rs"]
+pub(crate) mod github_intake_ports;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 
@@ -577,6 +589,7 @@ pub(crate) mod mcp_metadata;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub sessions: Arc<dev::session_runtime::SessionRegistry>,
     pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
     pub session_repository_registered: bool,
@@ -590,7 +603,7 @@ pub struct ProjectReads {
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
-    pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
+    pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,

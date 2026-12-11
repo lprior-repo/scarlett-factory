@@ -4,16 +4,23 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::board_events::{ArrivalKind, arrival_kinds};
+use crate::rule_eval::{RuleGroup, RuleMember};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntakeRoute {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
     pub enabled: bool,
     pub on: Vec<String>,
     #[serde(default)]
     pub pull_request_opened_moves_only: bool,
+    #[serde(default, rename = "outsiderPullRequestsGated")]
+    pub outsider_pull_request_gated: bool,
     #[serde(default)]
-    pub when: Option<RouteWhen>,
+    pub when: Option<RuleGroup>,
     pub target: RouteTarget,
 }
 
@@ -45,7 +52,9 @@ pub struct FieldCondition {
     pub field: String,
     pub operator: String,
     #[serde(default)]
-    pub value: Value,
+    pub move_to_board_key: Option<String>,
+    #[serde(default)]
+    pub join_closed_issue: bool,
 }
 
 pub fn kinds_taken_whole(route: &IntakeRoute) -> Vec<ArrivalKind> {
@@ -56,7 +65,7 @@ pub fn kinds_taken_whole(route: &IntakeRoute) -> Vec<ArrivalKind> {
     if when.operator != "AND" {
         return Vec::new();
     }
-    let [RouteCondition::Field(only)] = when.conditions.as_slice() else {
+    let [RuleMember::Leaf(only)] = when.conditions.as_slice() else {
         return Vec::new();
     };
     if only.field != "source.kind" || only.operator != "equals" {
@@ -64,7 +73,7 @@ pub fn kinds_taken_whole(route: &IntakeRoute) -> Vec<ArrivalKind> {
     }
     kinds
         .into_iter()
-        .filter(|kind| only.value.as_str() == Some(kind.as_str()))
+        .filter(|kind| only.value.as_ref().and_then(Value::as_str) == Some(kind.as_str()))
         .collect()
 }
 
