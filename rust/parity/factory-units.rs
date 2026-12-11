@@ -500,7 +500,7 @@ use mastra_contracts::factory_dispatch_policy::DispatchLimits;
 use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::original::{self, Original};
+use crate::original::Original;
 pub(crate) fn should_serve_vite_html_fallback(
     method: &axum::http::Method,
     path: &str,
@@ -541,13 +541,6 @@ pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
         .extensions()
         .get::<RawTarget>()
         .map_or(request.uri(), |raw| &raw.0)
-}
-
-#[cfg(not(feature = "native-only"))]
-pub(crate) fn restore_raw_uri(request: &mut Request) {
-    if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
-        *request.uri_mut() = uri;
-    }
 }
 
 fn whatwg_path(raw: &str) -> Option<String> {
@@ -770,5 +763,36 @@ fn decode_uri_component(raw: &str) -> Cow<'_, str> {
     match String::from_utf8(out) {
         Ok(decoded) => Cow::Owned(decoded),
         Err(_) => Cow::Borrowed(raw),
+    }
+}
+
+pub(crate) mod original {
+    use std::convert::Infallible;
+
+    use axum::{
+        extract::{Request, State},
+        http::StatusCode,
+        response::{IntoResponse, Response},
+    };
+
+    #[derive(Clone)]
+    pub enum Original {
+        #[allow(dead_code)]
+        Comparison(Infallible),
+        Disabled,
+    }
+
+    pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
+        match original {
+            Original::Comparison(process) => match process {},
+            Original::Disabled => {
+                drop(request);
+                (
+                    StatusCode::NOT_IMPLEMENTED,
+                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
+                )
+                    .into_response()
+            }
+        }
     }
 }

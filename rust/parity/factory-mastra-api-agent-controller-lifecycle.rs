@@ -978,6 +978,11 @@ mod tests {
             gitlab_webhook_secret: String::new(),
             local_factory_settings: false,
             integrations_readiness: readiness,
+            run_slots: factory_dispatcher::slots::SlotsLedger::new(),
+            dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
+                Some(8.0),
+                Some(2.0),
+            ),
         }
     }
 

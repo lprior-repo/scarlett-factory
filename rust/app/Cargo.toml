@@ -14,10 +14,6 @@ path = "src/lib.rs"
 name = "dev"
 path = "src/main.rs"
 
-[features]
-# Compiles the comparison original out: each remaining delegation site fails to build.
-native-only = []
-
 [dependencies]
 factory-turn = { path = "../factory-turn" }
 aes-gcm = "0.10.3"

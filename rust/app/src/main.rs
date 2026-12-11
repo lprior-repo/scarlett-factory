@@ -5,13 +5,12 @@ mod launch_root;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
-#[cfg(not(feature = "native-only"))]
-#[path = "original.rs"]
-mod generated_original;
 #[path = "../../parity/factory-host-gate.rs"]
 mod host_gate;
 #[path = "../../parity/factory-units.rs"]
 mod units;
+pub(crate) use units::original;
+use units::original as delegation;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
@@ -51,109 +50,10 @@ fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
 }
 
-#[cfg(feature = "native-only")]
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     launch_environment::var("DATABASE_URL")
         .filter(|url| !url.trim().is_empty())
         .ok_or_else(|| "DATABASE_URL is required".into())
-}
-
-#[cfg(not(feature = "native-only"))]
-fn is_parity_database_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
-        return false;
-    };
-    if rest.is_empty() {
-        return true;
-    }
-    let Some(ids) = rest.strip_prefix('_') else {
-        return false;
-    };
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let mut parts = ids.split('_');
-    matches!((parts.next(), parts.next(), parts.next()), (Some(pid), Some(rand), None) if digits(pid) && digits(rand))
-}
-
-#[cfg(not(feature = "native-only"))]
-fn disposable_database_url() -> Result<String, Box<dyn Error>> {
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-        return Err("the Rust front door requires the isolated Scarlett parity database".into());
-    }
-    let database_url = std::env::var("DATABASE_URL")?;
-    if let Some(socket_dir) =
-        database_url.strip_prefix("postgres://factory@localhost/scarlett_rust_parity?host=")
-    {
-        if !socket_dir.starts_with('/') {
-            return Err(
-                "the Rust front door requires an absolute parity database socket dir".into(),
-            );
-        }
-        return Ok(database_url);
-    }
-    let (port, database) = database_url
-        .strip_prefix("postgres://factory:factory@127.0.0.1:")
-        .and_then(|value| value.split_once('/'))
-        .ok_or("the Rust front door requires the isolated Scarlett parity database")?;
-    if !is_parity_database_name(database) {
-        return Err("the Rust front door requires the isolated Scarlett parity database".into());
-    }
-    if port.parse::<u16>().is_err() {
-        return Err("the Rust front door requires a loopback parity database port".into());
-    }
-    Ok(database_url)
-}
-mod original {
-    #[cfg(feature = "native-only")]
-    use std::convert::Infallible;
-
-    use axum::{
-        extract::{Request, State},
-        http::StatusCode,
-        response::{IntoResponse, Response},
-    };
-
-    #[cfg(not(feature = "native-only"))]
-    use super::generated_original;
-
-    #[cfg(not(feature = "native-only"))]
-    type ComparisonProcess = generated_original::Original;
-    #[cfg(feature = "native-only")]
-    type ComparisonProcess = Infallible;
-
-    #[derive(Clone)]
-    pub enum Original {
-        #[cfg_attr(feature = "native-only", allow(dead_code))]
-        Comparison(ComparisonProcess),
-        Disabled,
-    }
-
-    pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
-        match original {
-            Original::Comparison(process) => comparison_proxy(process, request).await,
-            Original::Disabled => {
-                drop(request);
-                (
-                    StatusCode::NOT_IMPLEMENTED,
-                    axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
-                )
-                    .into_response()
-            }
-        }
-    }
-
-    #[cfg(not(feature = "native-only"))]
-    async fn comparison_proxy(
-        original: generated_original::Original,
-        mut request: Request,
-    ) -> Response {
-        super::units::restore_raw_uri(&mut request);
-        generated_original::proxy(State(original), request).await
-    }
-
-    #[cfg(feature = "native-only")]
-    async fn comparison_proxy(original: Infallible, _request: Request) -> Response {
-        match original {}
-    }
 }
 
 fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
@@ -301,10 +201,7 @@ fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
-#[cfg(feature = "native-only")]
 const BUILD_MODE: &str = "scarlett-build-mode:native-only";
-#[cfg(not(feature = "native-only"))]
-const BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -442,14 +339,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         units::gitlab::DirectGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
-    #[cfg(feature = "native-only")]
-    let original = original::Original::Disabled;
-    #[cfg(not(feature = "native-only"))]
-    let original = if native_only {
-        original::Original::Disabled
-    } else {
-        original::Original::Comparison(generated_original::Original::start().await)
-    };
+    let original = delegation::Original::Disabled;
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
@@ -645,10 +535,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     if let Some(backfill) = backfill {
         drop(backfill.await);
-    }
-    #[cfg(not(feature = "native-only"))]
-    if let original::Original::Comparison(process) = original {
-        process.stop();
     }
     result?;
     stage_result?;
