@@ -2,9 +2,10 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use super::factory_board_shape_issues::rule_group_normalize_error;
 use super::factory_intake_board_compile::{
     identifier, identifier_of_max, js_length_truthy, js_truthy, only_keys, phase_order_key,
-    valid_group, valid_text,
+    valid_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,8 +382,11 @@ fn check_auto_start(phase: &Phase) -> Check {
     else {
         return Ok(());
     };
-    if !valid_group(when, 1) {
-        return unported();
+    if let Some(message) = rule_group_normalize_error(when, 1) {
+        return fail(format!(
+            "Phase \"{}\" autoStartWhen is not a valid condition: {}",
+            phase.key, message
+        ));
     }
     if !phase.fields.get("autoStart").is_some_and(js_truthy) {
         return fail(format!(
@@ -431,8 +435,11 @@ fn check_exit_tool(phase: &Phase) -> Result<bool, Problem> {
         }
     };
     if let Some(group) = tool.get("autoApproveWhen") {
-        if !valid_group(group, 1) {
-            return Err(Problem::Unported);
+        if let Some(message) = rule_group_normalize_error(group, 1) {
+            return Err(Problem::Message(format!(
+                "Phase \"{id}\" exitTool.autoApproveWhen is not a valid condition: {}",
+                message
+            )));
         }
         if !auto_approve {
             return Err(Problem::Message(format!(
