@@ -92,7 +92,7 @@ seed_fixture
 dump_state >"$root/before.json"
 inputs=$source_dir/working-pull-request-inputs.jsonl
 "$recorder" app record "$root" --name working-pull-request --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 report=$root/native.json
 "$recorder" app replay "$root" --build "$wrapper" --json >"$report" || {
     jq '{passed,total,fallback,groups}' "$report" >&2

@@ -60,7 +60,7 @@ fn resume(scenario: &Value) -> Result<RequestedDecision, Box<dyn Error>> {
     let phase = route_phase(&routes, route_id, CARD_BOARD);
     Ok(resume_routed_card(
         decision, existing, &board, route_id, phase,
-    )?)
+    ))
 }
 
 #[test]

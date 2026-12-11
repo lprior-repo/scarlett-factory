@@ -277,10 +277,6 @@ run_case() {
     replay-session-active-run.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
-    replay-factory-source-control.sh|replay-factory-source-control-session-create.sh)
-      mkdir -p "$RUN_ROOT/output/$key"
-      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
-      ;;
     replay-factory-provider-checks.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" \

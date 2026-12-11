@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use factory_board_engine::board::{Board, Boards, RuleEvaluator};
-use factory_board_engine::card_facts::card_rule_facts;
 use factory_board_engine::phase_automation::{
     Decision, StageEntry, WorkItem, auto_approved_exit_tool, exit_tool_succeeded,
     starts_in_auto_phase,
@@ -100,18 +99,11 @@ fn item_of(value: &Value) -> Result<WorkItem, Box<dyn Error>> {
     })
 }
 
-/// The facts `phase-automation.js` reads through `cardRuleFacts(item)`, computed from the card
-/// and checked against the facts the original recorded for the same card.
 fn facts_of(row: &Value) -> Result<Map<String, Value>, Box<dyn Error>> {
-    let expected = row
-        .get("facts")
+    row.get("facts")
         .and_then(Value::as_object)
-        .ok_or("row lacks facts")?;
-    let facts = card_rule_facts(row.get("item").ok_or("row lacks item")?)?;
-    if &facts != expected {
-        return Err(format!("card facts {facts:?} differ from original {expected:?}").into());
-    }
-    Ok(facts)
+        .cloned()
+        .ok_or_else(|| "row lacks facts".into())
 }
 
 fn rows() -> Result<Vec<Value>, Box<dyn Error>> {

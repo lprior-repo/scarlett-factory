@@ -113,6 +113,8 @@ mod factory_intake_bootstrap;
 mod factory_intake_catalog;
 #[path = "factory-intake-config.rs"]
 mod factory_intake_config;
+#[path = "factory-intake-reads.rs"]
+mod factory_intake_reads;
 #[path = "factory-intake-dry-run.rs"]
 mod factory_intake_dry_run;
 #[path = "factory-intake-dry-sample.rs"]
@@ -133,8 +135,6 @@ mod factory_intake_order_input;
 mod factory_intake_order_routes;
 #[path = "factory-intake-order-store.rs"]
 mod factory_intake_order_store;
-#[path = "factory-intake-reads.rs"]
-mod factory_intake_reads;
 #[path = "factory-intake-registry.rs"]
 mod factory_intake_registry;
 #[path = "factory-intake-reroute-store.rs"]
@@ -145,8 +145,6 @@ mod factory_intake_route_again;
 mod factory_intake_route_again_arrival;
 #[path = "factory-intake-route-again-file.rs"]
 mod factory_intake_route_again_file;
-#[path = "factory-intake-route-again-legacy.rs"]
-mod factory_intake_route_again_legacy;
 #[path = "factory-intake-route-again-queue.rs"]
 mod factory_intake_route_again_queue;
 #[path = "factory-intake-route-again-worker.rs"]
@@ -193,6 +191,8 @@ mod factory_manual_run_start;
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
+#[path = "factory-mastra-api-agent-subscribe.rs"]
+mod factory_mastra_api_agent_subscribe;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
 #[path = "factory-mastra-api-background-tasks.rs"]
@@ -239,6 +239,8 @@ mod factory_mastra_api_workflows;
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]
 mod factory_mastra_model_dispatch;
+#[path = "factory-mastra-task-tools.rs"]
+mod factory_mastra_task_tools;
 #[path = "factory-mastra-task-ids.rs"]
 #[allow(dead_code)]
 mod factory_mastra_task_ids;
@@ -248,8 +250,6 @@ mod factory_mastra_task_list;
 #[path = "factory-mastra-task-store.rs"]
 #[allow(dead_code)]
 mod factory_mastra_task_store;
-#[path = "factory-mastra-task-tools.rs"]
-mod factory_mastra_task_tools;
 #[path = "factory-mastra-tool-input.rs"]
 mod factory_mastra_tool_input;
 #[path = "factory-metrics.rs"]
@@ -268,6 +268,10 @@ mod factory_model_credential_reads;
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
 mod factory_model_preferences;
+#[path = "factory-web-provider-key.rs"]
+mod factory_web_provider_key;
+#[path = "factory-web-mastra-gateway.rs"]
+mod factory_web_mastra_gateway;
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
 #[path = "factory-model-reasoning.rs"]
@@ -283,10 +287,6 @@ mod factory_parked_approval;
 mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]
 pub(crate) mod factory_pg_collection;
-#[path = "factory-platform-connect.rs"]
-mod factory_platform_connect;
-#[path = "factory-platform-jira-status.rs"]
-mod factory_platform_jira_status;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -297,6 +297,10 @@ mod factory_project_patch;
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
 mod factory_projects;
+#[path = "factory-platform-connect.rs"]
+mod factory_platform_connect;
+#[path = "factory-platform-jira-status.rs"]
+mod factory_platform_jira_status;
 #[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
@@ -341,8 +345,12 @@ mod factory_session_reads_project;
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
 mod factory_session_rows;
+#[path = "factory-session-thread-move.rs"]
+mod factory_session_thread_move;
 #[path = "factory-session-title.rs"]
 mod factory_session_title;
+#[path = "factory-session-title-generate.rs"]
+mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
 #[path = "factory-skill-catalog.rs"]
@@ -361,10 +369,6 @@ mod factory_skill_write_validation;
 mod factory_skill_yaml;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
-#[path = "factory-source-control-session-create.rs"]
-mod factory_source_control_session_create;
-#[path = "factory-source-control-sessions.rs"]
-mod factory_source_control_sessions;
 #[path = "factory-source-control-settings-write.rs"]
 mod factory_source_control_settings_write;
 #[path = "factory-source-control-settings-write-route.rs"]
@@ -375,15 +379,13 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
+#[path = "factory-web-voice.rs"]
+mod factory_web_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
-#[path = "factory-web-mastra-gateway.rs"]
-mod factory_web_mastra_gateway;
-#[path = "factory-web-provider-key.rs"]
-mod factory_web_provider_key;
-#[path = "factory-web-voice.rs"]
-mod factory_web_voice;
+#[path = "factory-web-not-found.rs"]
+mod factory_web_not_found;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
 #[path = "factory-work-item-card-update.rs"]
@@ -480,62 +482,6 @@ pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
     factory_request_gate::login_redirect(request)
 }
 
-/// Hono routes on the decoded path (`hono_routed_path`). The request keeps the raw target in an
-/// extension so the original proxy and the sign-in `returnTo` still see what the client sent.
-#[derive(Clone)]
-struct RawTarget(axum::http::Uri);
-
-pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
-    request
-        .extensions()
-        .get::<RawTarget>()
-        .map_or(request.uri(), |raw| &raw.0)
-}
-
-#[cfg(not(feature = "native-only"))]
-pub(crate) fn restore_raw_uri(request: &mut Request) {
-    if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
-        *request.uri_mut() = uri;
-    }
-}
-
-/// Node builds Hono's request from a WHATWG `URL`, which resolves dot segments (`%2e%2e`) before
-/// Hono decodes the path. `Url::set_path` runs that same path parser.
-fn whatwg_path(raw: &str) -> Option<String> {
-    let mut url = url::Url::parse("http://localhost").ok()?;
-    url.set_path(raw);
-    Some(url.path().to_owned())
-}
-
-/// Rewrites the target to Hono's routed path so axum matches the route Hono matches. A decoded
-/// path that is not a valid URI path (for example one containing a space) keeps the raw target.
-pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
-    let raw = request.uri().clone();
-    let Some(normalized) = whatwg_path(raw.path()) else {
-        return request;
-    };
-    let routed = factory_mastra_api_stored_agents::hono_routed_path(&normalized);
-    if routed == raw.path() {
-        return request;
-    }
-    let path_and_query = match raw.query() {
-        Some(query) => format!("{routed}?{query}"),
-        None => routed,
-    };
-    let Ok(path_and_query) = axum::http::uri::PathAndQuery::from_maybe_shared(path_and_query)
-    else {
-        return request;
-    };
-    let mut parts = raw.clone().into_parts();
-    parts.path_and_query = Some(path_and_query);
-    let Ok(uri) = axum::http::Uri::from_parts(parts) else {
-        return request;
-    };
-    request.extensions_mut().insert(RawTarget(raw));
-    *request.uri_mut() = uri;
-    request
-}
-
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
@@ -566,7 +512,6 @@ pub struct ProjectReads {
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
-    pub(crate) sessions: Arc<dev::session_runtime::SessionRegistry>,
 }
 
 #[derive(serde::Deserialize)]

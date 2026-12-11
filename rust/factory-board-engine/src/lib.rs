@@ -12,6 +12,7 @@ pub mod linked_renamed;
 pub mod materialized_move;
 pub mod phase_automation;
 pub mod phase_outcome_move;
+pub mod provider_adapters;
 pub mod pull_requests;
 pub mod relocate;
 pub mod requested_decision;

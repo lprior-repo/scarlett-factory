@@ -3,7 +3,7 @@
 //! re-run, so an edit cannot send the card to a board it isn't on. The route listing and the board
 //! registry stay with the caller, which lists routes only for a routed card on a known board.
 
-use factory_board_engine::card_facts::{CardFactsError, card_rule_facts};
+use factory_board_engine::card_facts::card_rule_facts;
 use factory_board_engine::factory_contract::has_pull_request;
 use factory_board_engine::intake_routes::IntakeRoute;
 use factory_board_engine::requested_decision::RequestedDecision;
@@ -42,16 +42,18 @@ pub fn resume_routed_card(
     board: &Board,
     route_id: &str,
     route_phase: Option<&str>,
-) -> Result<RequestedDecision, CardFactsError> {
-    let facts = card_rule_facts(existing)?;
+) -> RequestedDecision {
+    let facts = existing
+        .as_object()
+        .map_or_else(serde_json::Map::new, card_rule_facts);
     let source_kind = facts.get("source.kind").and_then(Value::as_str);
     let stage = resume_landing_phase(board, route_phase, source_kind, has_pull_request(existing));
     let mut metadata = decision.metadata.clone().unwrap_or_default();
     metadata.insert(INTAKE_ROUTE_METADATA_KEY.to_owned(), json!(route_id));
-    Ok(RequestedDecision {
+    RequestedDecision {
         board: board.id().to_owned(),
         stage: stage.to_owned(),
         metadata: Some(metadata),
         ..decision
-    })
+    }
 }
