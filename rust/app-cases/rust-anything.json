@@ -152,6 +152,16 @@
     "auth-me",
     "auth-github-connect",
     "auth-github-callback",
-    "auth-logout"
+    "auth-logout",
+    "native-board-reset-put-method",
+    "native-environment-build-get-method",
+    "native-environment-builds-post-method",
+    "native-health-post-method",
+    "native-manual-run-start-put-method",
+    "native-sc-connections-put-method",
+    "native-sc-settings-put-method",
+    "native-sc-sessions-put-method",
+    "native-user-session-put-method",
+    "native-work-item-transition-put-method"
   ]
 }

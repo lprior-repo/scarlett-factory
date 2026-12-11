@@ -21,7 +21,7 @@ pub(super) fn router(original: Original) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/boards/{board_key}/reset",
-            any(original::proxy).post(factory_board_replace::handle),
+            any(factory_route_registry::fallback).post(factory_board_replace::handle),
         )
         .route(
             "/web/factory/projects/{id}/boards/{board_key}/phases",

@@ -28,8 +28,8 @@ use std::net::{Ipv6Addr, SocketAddr, TcpListener};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use super::launch_root::{FALLBACK_LOG, log};
 pub(crate) use super::launch_root::root;
+use super::launch_root::{FALLBACK_LOG, log};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
