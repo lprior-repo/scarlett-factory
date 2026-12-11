@@ -99,7 +99,6 @@ pub fn anthropic_body(
     })
 }
 
-/// The unary Anthropic Messages request for `exchange`, the body the original sends for a whole reply.
 pub fn anthropic_unary(
     api_key: &str,
     exchange: &Exchange<'_>,
@@ -107,7 +106,6 @@ pub fn anthropic_unary(
     anthropic_body(api_key, exchange, Mode::Unary)
 }
 
-/// The streamed Anthropic Messages request for `exchange`.
 pub fn anthropic_stream(
     api_key: &str,
     exchange: &Exchange<'_>,
@@ -144,8 +142,6 @@ pub fn decode_anthropic_sse(bytes: &[u8]) -> Vec<WireEvent<MessagesEvent>> {
     decode_sse(&MessagesDecoder::new(Quirks::anthropic()), bytes)
 }
 
-/// The typed payloads of a Messages SSE reply, in order. `None` when a recognized frame is
-/// corrupt. Frames Rig does not model are skipped.
 pub fn anthropic_stream_frames(bytes: &[u8]) -> Option<Vec<Value>> {
     decode_anthropic_sse(bytes)
         .into_iter()
@@ -395,7 +391,6 @@ fn restore_responses_items(body: &mut Value) {
     }
 }
 
-/// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
 pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
     const LIMITS: &[(&[&str], u64)] = &[
         (

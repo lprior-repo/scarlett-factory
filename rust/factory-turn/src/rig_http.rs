@@ -33,13 +33,6 @@ pub struct RigHttp {
 }
 
 impl RigHttp {
-    pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
-
-    /// A transport that sends what the original's `fetch` sends: the headers undici adds to every
-    /// request, and fetch's redirect rules (up to 20 hops; 301/302 turn a POST into a GET, 307/308
-    /// keep method and body). Callers add the provider's `user-agent` and auth headers themselves.
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let http = reqwest::Client::builder()
             .no_proxy()
@@ -130,7 +123,6 @@ impl RigHttp {
     }
 }
 
-/// The headers undici's `fetch` sends on every request, as the original's fixture log records them.
 fn fetch_default_headers() -> HeaderMap {
     [
         ("accept", "*/*"),
@@ -156,11 +148,6 @@ pub struct RigProvider {
 }
 
 impl RigProvider {
-    /// The base URL every request is posted under.
-    pub fn base_url(&self) -> &str {
-        self.http.base_url()
-    }
-
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -170,11 +157,6 @@ impl RigProvider {
             http: RigHttp::new(base_url)?,
             runtime,
         })
-    }
-
-    /// Sends `request` and waits for the whole reply, driving the owned runtime.
-    pub fn send_raw_blocking(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
-        self.runtime.block_on(self.http.send_raw(request))
     }
 }
 

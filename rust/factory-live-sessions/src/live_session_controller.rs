@@ -1,6 +1,3 @@
-//! Native `LiveSessionController` over the materialized-session registry (`live_sessions`):
-//! the `deleteSession` ordering of `AgentController` and `setResourceId` for the visibility
-//! route. A deleted session's thread ends its runs (`live_runs`), parked ones included.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -9,18 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::live_runs::{LiveRunRegistry, LiveSessionController};
 use crate::live_sessions::{LiveSession, LiveSessions};
 
-/// What the native runtime does to a session during deletion and resource changes.
 pub trait SessionHost<S>: Sync {
-    /// `session.abort({ localOnly: true })`.
     fn abort_local(&self, session: &mut S);
-    /// `session.thread.clearAndReleaseLock()` on the session's thread.
     fn clear_and_release_lock(
         &self,
         thread_id: &str,
     ) -> impl Future<Output = Result<(), String>> + Send;
-    /// `session.setResourceId({ resourceId })`.
     fn set_resource_id(&self, session: &mut S, resource_id: &str);
-    /// The deleted notification, fired once the session has left the registry.
     fn session_deleted(&self, session: &S);
 }
 
@@ -29,7 +21,6 @@ struct Inner<S> {
     deleting: HashSet<String>,
 }
 
-/// The sessions this process has materialized, with the controller operations on them.
 pub struct NativeLiveSessions<S, H> {
     inner: Mutex<Inner<S>>,
     runs: Arc<LiveRunRegistry>,
@@ -48,7 +39,6 @@ impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
         }
     }
 
-    /// Track a session materialized at `now_ms`.
     pub fn track(&self, session: S, now_ms: u64) {
         self.lock().sessions.track(session, now_ms);
     }
@@ -67,8 +57,6 @@ where
         self.lock().sessions.session(session_id).is_some()
     }
 
-    /// Absent sessions, and sessions already being deleted, are a no-op, as `deleteSession`
-    /// returns false for them. The lock is never held across the lock release.
     async fn delete_session(&self, session_id: &str) -> Result<(), String> {
         let thread_id = {
             let mut guard = self.lock();

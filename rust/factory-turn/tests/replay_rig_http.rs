@@ -2,7 +2,6 @@
 //! to a loopback stub, and checks what reached the wire: the path, the body bytes
 //! (the compact encoding of the captured body) and every captured header. Also
 //! checks that a non-success status is returned as the reply, and that a redirect
-//! is followed the way the original's `fetch` follows it.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -24,10 +23,8 @@ struct Received {
     body: Vec<u8>,
 }
 
-/// The stub's thread: it yields what it received.
 type Server = thread::JoinHandle<Result<Received, String>>;
 
-/// Reads one request off `stream`: its head, and the body bytes its `Content-Length` promises.
 fn read_request(stream: TcpStream) -> Result<(Received, TcpStream), String> {
     let mut reader = BufReader::new(stream);
     let mut head = String::new();
@@ -48,7 +45,6 @@ fn read_request(stream: TcpStream) -> Result<(Received, TcpStream), String> {
     Ok((Received { head, body }, reader.into_inner()))
 }
 
-/// Writes one reply and closes the connection, so a follow-up request needs a new connection.
 fn write_reply(
     mut stream: TcpStream,
     status: &str,
@@ -165,8 +161,6 @@ fn error_status_comes_back_as_the_reply() -> TestResult {
 
 #[test]
 fn redirect_is_followed_as_fetch_does() -> TestResult {
-    // The first reply is a 307 to `/moved` on the same stub. A 307 keeps the method and
-    // the body, so the redirected request is a POST carrying the same bytes.
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let base = format!("http://{}", listener.local_addr()?);
     let answer = json!({"moved": true}).to_string();
