@@ -3,7 +3,7 @@ set -euo pipefail
 
 run_inner() {
   TMPDIR=$LAB node "$ROOT/generate-mastra-listing.mjs" --lab "$APP" --check || { printf 'Listing snapshot drifted from the lab app\n' >&2; exit 2; }
-  local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
@@ -11,7 +11,7 @@ run_inner() {
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
@@ -21,7 +21,7 @@ run_inner() {
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -C "$APP" -i PATH="$NATIVE_PATH" HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 \
@@ -43,7 +43,7 @@ run_inner() {
     server=''
   }
   version_id() {
-    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAtq -v ON_ERROR_STOP=1 \
+    psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAtq -v ON_ERROR_STOP=1 \
       -c 'SELECT id FROM mastra_agent_versions WHERE "agentId"='"'oracle-agent'"' ORDER BY "versionNumber" '"$1"' LIMIT 1'
   }
   replay() {
@@ -73,8 +73,8 @@ run_inner() {
     done <"$input"
   }
   for kind in original native; do
-    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+    createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     start_app "$kind"
     psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-mastra-api-memory-seed.sh"; factory_mastra_api_memory_seed_sql) >/dev/null
     replay >"$LAB/$kind.jsonl"

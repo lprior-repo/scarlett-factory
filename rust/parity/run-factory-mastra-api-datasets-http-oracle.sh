@@ -140,8 +140,7 @@ else
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  mkdir -p "$LAB/tmp"
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" \
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv SCARLETT_PARITY_PG_PORT "$PG_PORT" --setenv PG_PORT "$PG_PORT" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \

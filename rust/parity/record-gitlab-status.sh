@@ -5,7 +5,7 @@ if (($# != 3)); then
   echo "usage: $0 ISOLATED_LAB RECORDER GITLAB_STATUS_FIXTURE" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   echo 'Refusing: exact disposable parity DB opt-in and URL are required.' >&2
   exit 2
@@ -44,7 +44,7 @@ grep -Fq '"private-token": direct.accessToken' "$gitlab_api" || {
   echo 'Refusing: pinned GitLab SDK no longer sends the expected private-token header spelling.' >&2; exit 2;
 }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || {
+  [[ ${env_file#
     echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2;
   }
 done

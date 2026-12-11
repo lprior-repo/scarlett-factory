@@ -226,6 +226,8 @@ mod factory_mastra_api_stored_agents;
 mod factory_mastra_api_stored_extra;
 #[path = "factory-mastra-api-stored-resources.rs"]
 mod factory_mastra_api_stored_resources;
+#[path = "factory-mastra-api-tool-approval.rs"]
+mod factory_mastra_api_tool_approval;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
 #[path = "factory-mastra-api-workflow-resume.rs"]
@@ -364,6 +366,8 @@ mod factory_skill_write_validation;
 mod factory_skill_yaml;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
+#[path = "factory-source-control-sessions.rs"]
+mod factory_source_control_sessions;
 #[path = "factory-source-control-settings-write.rs"]
 mod factory_source_control_settings_write;
 #[path = "factory-source-control-settings-write-route.rs"]
@@ -479,6 +483,16 @@ pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
 }
 pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
     factory_request_gate::login_redirect(request)
+}
+
+#[derive(Clone)]
+struct RawTarget(axum::http::Uri);
+
+pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
+    request
+        .extensions()
+        .get::<RawTarget>()
+        .map_or(request.uri(), |raw| &raw.0)
 }
 
 pub(crate) use factory_intake_registry::preload as preload_boards;

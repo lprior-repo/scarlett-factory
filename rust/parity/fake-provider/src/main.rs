@@ -44,14 +44,14 @@ fn canonical_json(value: &Value) -> String {
                 .map(|k| {
                     format!(
                         "{}:{}",
-                        serde_json::to_string(k).unwrap(),
+                        serde_json::to_string(k).unwrap_or_default(),
                         canonical_json(&map[k.as_str()])
                     )
                 })
                 .collect();
             format!("{{{}}}", items.join(","))
         }
-        other => serde_json::to_string(other).unwrap(),
+        other => other.to_string(),
     }
 }
 
@@ -212,7 +212,7 @@ fn response_text(request: &Value) -> String {
                     .collect::<Vec<_>>()
                     .join("")
             } else if input.is_string() {
-                input.as_str().unwrap().to_string()
+                input.as_str().unwrap_or_default().to_string()
             } else {
                 String::new()
             }
@@ -359,7 +359,7 @@ fn json_response(status: StatusCode, body: Value) -> Response {
         .status(status)
         .header("content-type", "application/json")
         .body(body.to_string().into())
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(body.to_string().into()))
 }
 
 fn sse_response(events: String) -> Response {
@@ -368,8 +368,8 @@ fn sse_response(events: String) -> Response {
         .header("content-type", "text/event-stream")
         .header("cache-control", "no-cache")
         .header("connection", "keep-alive")
-        .body(events.into())
-        .unwrap()
+        .body(events.clone().into())
+        .unwrap_or_else(|_| Response::new(events.into()))
 }
 
 fn sse_event(events: &mut String, name: &str, data: &Value) {
@@ -701,7 +701,11 @@ async fn respond(
     request_id: &str,
 ) -> Response {
     let scripted = match (&state.script, *method == axum::http::Method::POST) {
-        (Some(script), true) => match script.lock().expect("script lock").next() {
+        (Some(script), true) => match script
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .next()
+        {
             Some(step) => Some(step),
             None => {
                 return json_response(
@@ -781,19 +785,19 @@ async fn respond(
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = env::var("FAKE_PROVIDER_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
-        let raw = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read FAKE_PROVIDER_SCRIPT {path}: {error}"));
-        let steps: Vec<Value> = serde_json::from_str(&raw)
-            .unwrap_or_else(|error| panic!("parse FAKE_PROVIDER_SCRIPT {path}: {error}"));
-        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().and_then(|path| {
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let steps: Vec<Value> = serde_json::from_str(&raw).ok()?;
+        Some(std::sync::Arc::new(std::sync::Mutex::new(
+            steps.into_iter(),
+        )))
     });
     let state = ProviderState { log_path, script };
     let app = Router::new()
@@ -802,7 +806,8 @@ async fn main() {
         .with_state(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fake-provider listening on {addr}");
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app).await?;
+    Ok(())
 }

@@ -4,7 +4,7 @@ if (($# != 3)); then
   echo "usage: $0 ISOLATED_LAB RECORDER GITLAB_MERGE_REQUEST_FIXTURE" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   echo 'Refusing: exact disposable parity DB opt-in and URL are required.' >&2
   exit 2
@@ -38,7 +38,7 @@ grep -Fq 'connection.type === "oauth" && typeof connection.accessToken === "stri
 grep -Fq 'connection: {' "$gitlab_integration" && grep -Fq 'accessToken: DIRECT_CONNECTION_TOKEN' "$gitlab_integration" || { echo 'Refusing: pinned direct-connection sentinel changed.' >&2; exit 2; }
 grep -Fq 'registerApiRoute("/web/gitlab/projects/:id/prs/:number"' "$gitlab_routes" || { echo 'Refusing: pinned merge-request route changed.' >&2; exit 2; }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || { echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2; }
+  [[ ${env_file#
 done
 for port in 4128 43935; do
   if ss -Hln "sport = :$port" | grep -q .; then echo "Refusing: TCP port $port is already occupied." >&2; exit 2; fi

@@ -9,7 +9,7 @@ if (($# != 3)); then
     echo "usage: $0 <installed-original-lab> <rust-anything> <native-candidate>" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     echo 'refusing non-disposable parity database' >&2; exit 1
 fi

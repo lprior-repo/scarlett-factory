@@ -2,7 +2,7 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' fake='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local server='' fake='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   local -a kinds=(original native)
   if [[ ${ORIGINAL_ONLY:-no} == yes ]]; then kinds=(original); fi
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
@@ -13,7 +13,7 @@ run_inner() {
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   start_fake() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
@@ -63,7 +63,7 @@ run_inner() {
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle PORT=4127 \
@@ -108,7 +108,7 @@ run_inner() {
       if [[ $method == POST && $path == */run && $status == 200 ]]; then wait_for_schedule_trigger "$path" || true; fi
       table_state=null
       if [[ ${DUMP_SCHEDULE_TABLES:-no} == yes ]]; then
-        table_state=$(psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -Atc \
+        table_state=$(psql -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Atc \
           "SELECT jsonb_build_object('schedules', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM mastra_schedules AS s), '[]'::jsonb), 'triggers', COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM mastra_schedule_triggers AS t), '[]'::jsonb), 'threads', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', th.id, 'resourceId', th.\"resourceId\", 'title', th.title, 'metadata', th.metadata, 'updatedAfterCreated', th.\"updatedAt\" >= th.\"createdAt\") ORDER BY th.\"resourceId\", th.title, th.metadata::text, th.id, (th.\"updatedAt\" >= th.\"createdAt\")) FROM mastra_threads AS th), '[]'::jsonb), 'messages', COALESCE((SELECT jsonb_agg(jsonb_build_object('threadId', m.thread_id, 'resourceId', m.\"resourceId\", 'role', m.role, 'type', m.type, 'content', m.content) ORDER BY m.thread_id, m.role, m.type, m.content, m.\"resourceId\") FROM mastra_messages AS m), '[]'::jsonb), 'workflowRuns', COALESCE((SELECT jsonb_agg(jsonb_build_object('workflowName', r.workflow_name, 'status', r.status, 'threadId', r.\"threadId\", 'resourceId', r.\"resourceId\", 'lastSeq', r.\"lastSeq\") ORDER BY r.workflow_name, r.status, r.\"threadId\", r.\"lastSeq\", r.\"resourceId\") FROM mastra_workflow_runs AS r), '[]'::jsonb), 'workflowSnapshots', COALESCE((SELECT jsonb_agg(jsonb_build_object('workflowName', w.workflow_name, 'resourceId', w.\"resourceId\") ORDER BY w.workflow_name, w.\"resourceId\") FROM mastra_workflow_snapshot AS w), '[]'::jsonb), 'backgroundTasks', COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName', b.tool_name, 'agentId', b.agent_id, 'status', b.status, 'threadId', b.thread_id, 'resourceId', b.resource_id) ORDER BY b.tool_name, b.agent_id, b.status, b.thread_id, b.resource_id) FROM mastra_background_tasks AS b), '[]'::jsonb))::text")
       fi
       jq -nc --arg name "$name" --argjson status "$status" --argjson table_state "$table_state" \
@@ -118,14 +118,14 @@ run_inner() {
     done <"$input"
   }
   for kind in "${kinds[@]}"; do
-    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+    createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     start_fake "$kind"
     start_app "$kind"
     replay >"$LAB/$kind.jsonl"
     curl -fsS http://127.0.0.1:4127/api/schedules >/dev/null
     curl -fsS http://127.0.0.1:4127/api/schedules/schedule-fixture/triggers >/dev/null
-    psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -v ON_ERROR_STOP=1 \
+    psql -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -v ON_ERROR_STOP=1 \
       -f "$ROOT/factory-mastra-api-schedules-fixtures.sql" >/dev/null
     DUMP_SCHEDULE_TABLES=yes replay "$ROOT/factory-mastra-api-schedules-mutations-inputs.jsonl" \
       >"$LAB/$kind-mutations.jsonl"
