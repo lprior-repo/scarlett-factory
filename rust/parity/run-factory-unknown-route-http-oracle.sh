@@ -169,17 +169,6 @@ else
   fi
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
   chmod 700 "$LAB"
-  trap 'rm -rf "$LAB"' EXIT
-  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/app"
-  cp -as -- "$APP/." "$LAB/app/"
-  APP="$LAB/app"
-  [[ ! -L $APP/.mastra ]] || unlink "$APP/.mastra"
-  mkdir -p "$APP/.mastra" "$APP/src/mastra/public"
-  initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
-    --ro-bind / / --bind "$LAB" "$LAB" \
-    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
-    --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
   PGSOCK=$(mktemp -d "${TMPDIR:-/tmp}/pgs.XXXXXX")
   chmod 700 "$PGSOCK"
   trap 'rm -rf "$LAB" "$PGSOCK"' EXIT

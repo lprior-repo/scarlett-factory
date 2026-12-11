@@ -11,7 +11,6 @@ if [[ ${1:-} == --inner ]]; then
       pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
-    createdb -T template0 -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
       DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \

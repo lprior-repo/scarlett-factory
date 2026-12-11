@@ -45,13 +45,13 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         let mut response = super::factory_mastra_api_gate::handle(request, next).await;
         if is_head {
-            *response.body_mut() = head_body();
+            *response.body_mut() = Body::empty();
         }
         return response;
     }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
-            *response.body_mut() = head_body();
+            *response.body_mut() = Body::empty();
         }
         return response;
     }
@@ -185,28 +185,18 @@ async fn source_control_connections_or_original(
     }
 }
 
-async fn source_control_settings(
+async fn source_control_settings_or_original(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let Ok(Path(repository_id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "project_repository_not_found" }),
-            request.headers(),
-        );
-    };
-    if !factory_projects::is_uuid(&repository_id) {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({
-                "error": "internal_error",
-                "message": format!("invalid input syntax for type uuid: \"{repository_id}\""),
-            }),
-            request.headers(),
-        );
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
     }
+    let Ok(Path(repository_id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {
             native_json(StatusCode::CONFLICT, body, request.headers())
@@ -219,28 +209,25 @@ async fn source_control_settings(
         ),
         Err(error) => {
             eprintln!("Native source-control settings read failed: {error}");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"internal_error", "message":"Internal server error"}),
-                request.headers(),
-            )
+            original::proxy(State(original), request).await
         }
     }
 }
 
-async fn source_control_settings_write(
+async fn source_control_settings_write_or_original(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if request.method() != Method::POST || !local_mutation_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
     let Ok(Path(repository_id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "project_repository_not_found" }),
-            request.headers(),
-        );
+        return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
+    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
+        .await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -940,6 +927,34 @@ pub fn router(
             any(factory_mastra_api_agent_generate::refused_stream_ui),
         )
         .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-tool-approval",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )
@@ -1113,7 +1128,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_route_registry::fallback)
+            any(factory_web_not_found::handle)
                 .delete(factory_custom_providers::remove)
                 .post(factory_custom_providers::check),
         )
@@ -1787,8 +1802,8 @@ pub fn router(
         .route(
             "/web/source-control/projects/{id}/settings",
             any(original::proxy)
-                .get(source_control_settings)
-                .post(source_control_settings_write),
+                .get(source_control_settings_or_original)
+                .post(source_control_settings_write_or_original),
         )
         .route(
             "/web/source-control/projects/{id}/sessions",

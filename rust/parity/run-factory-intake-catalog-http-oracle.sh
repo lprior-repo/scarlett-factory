@@ -238,7 +238,7 @@ else
       run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
   PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX")
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-oracle.XXXXXX")
   printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/home/gh"

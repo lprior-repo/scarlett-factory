@@ -6,9 +6,9 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
-regex = "1.13.2"
 mastra-contracts = { path = "../mastra-contracts" }
+regex = "1.13.2"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 [lints.rust]
 unsafe_code = "forbid"

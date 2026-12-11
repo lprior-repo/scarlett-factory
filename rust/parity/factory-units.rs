@@ -226,6 +226,8 @@ mod factory_mastra_api_stored_agents;
 mod factory_mastra_api_stored_extra;
 #[path = "factory-mastra-api-stored-resources.rs"]
 mod factory_mastra_api_stored_resources;
+#[path = "factory-mastra-api-tool-approval.rs"]
+mod factory_mastra_api_tool_approval;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
 #[path = "factory-mastra-api-workflow-resume.rs"]
@@ -383,6 +385,8 @@ mod factory_status_voice;
 mod factory_tenant_model_fallback;
 #[path = "factory-web-mastra-gateway.rs"]
 mod factory_web_mastra_gateway;
+#[path = "factory-web-not-found.rs"]
+mod factory_web_not_found;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
 #[path = "factory-web-voice.rs"]
