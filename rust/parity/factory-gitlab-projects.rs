@@ -14,10 +14,10 @@ use super::super::{
     Original, ProjectReads, factory_audit_write, factory_gitlab_identity_store, native_json,
     plain_loopback_request,
 };
-use super::{LoopbackGitLab, error, respond};
 use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
 };
+use super::{LoopbackGitLab, error, respond};
 use list::Projects;
 
 const LOCAL: &str = "local";

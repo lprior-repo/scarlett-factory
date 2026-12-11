@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Memory-backed task tools: `@mastra/core/dist/state-processor-B9kxpM53.js:317-404` (store
 //! resolution, `readTaskStore`, `applyTaskMutation`) and `:410-590` (tool bodies, catch blocks).
 //! The thread's list is the `threadState` row `(threadId, "task")` in `mastra_thread_state`, read

@@ -431,53 +431,6 @@ pub(super) fn json_string_literal(units: &[u16]) -> String {
     out
 }
 
-/// `JSON.stringify(value, null, 2)`: the same escapes and key order as [`json_stringify`], laid
-/// out with two-space indentation.
-pub(super) fn json_stringify_indented(value: &JsValue) -> String {
-    let mut out = String::new();
-    write_js_json_indented(value, 0, &mut out);
-    out
-}
-
-fn write_js_json_indented(value: &JsValue, depth: usize, out: &mut String) {
-    match value {
-        JsValue::Array(items) if !items.is_empty() => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                newline_indent(out, depth + 1);
-                write_js_json_indented(item, depth + 1, out);
-            }
-            newline_indent(out, depth);
-            out.push(']');
-        }
-        JsValue::Object(fields) if !fields.is_empty() => {
-            out.push('{');
-            for (index, (key, field)) in ordered_fields(fields).enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                newline_indent(out, depth + 1);
-                write_js_string(key, out);
-                out.push_str(": ");
-                write_js_json_indented(field, depth + 1, out);
-            }
-            newline_indent(out, depth);
-            out.push('}');
-        }
-        other => write_js_json(other, out),
-    }
-}
-
-fn newline_indent(out: &mut String, depth: usize) {
-    out.push('\n');
-    for _ in 0..depth {
-        out.push_str("  ");
-    }
-}
-
 fn write_js_json(value: &JsValue, out: &mut String) {
     match value {
         JsValue::Null => out.push_str("null"),

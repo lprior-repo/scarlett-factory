@@ -111,7 +111,11 @@ pub fn responses_body(
         exchange.model,
     );
     let marks = Marks::new(exchange.turns);
-    let messages = merged_messages(exchange.turns, |turn| marks.delimited(turn), UserTurns::Keep);
+    let messages = merged_messages(
+        exchange.turns,
+        |turn| marks.delimited(turn),
+        UserTurns::Keep,
+    );
     let request = completion_request(messages, exchange.max_tokens)?;
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
@@ -197,7 +201,10 @@ impl Marks {
         let mut n = 0_u64;
         let tag = loop {
             let tag = format!("\u{E000}{n}\u{E000}");
-            if turns.iter().all(|turn| turn.parts.iter().all(|part| !part.contains(tag.as_str()))) {
+            if turns
+                .iter()
+                .all(|turn| turn.parts.iter().all(|part| !part.contains(tag.as_str())))
+            {
                 break tag;
             }
             n += 1;
@@ -313,7 +320,11 @@ fn to_rig(turn: &Turn<'_>) -> RigMessage {
             content: turn.text().into_owned(),
         },
         Speaker::User => RigMessage::User {
-            content: turn.parts.iter().map(|part| UserContent::text(*part)).collect(),
+            content: turn
+                .parts
+                .iter()
+                .map(|part| UserContent::text(*part))
+                .collect(),
         },
         Speaker::Assistant => RigMessage::assistant(turn.text()),
     }

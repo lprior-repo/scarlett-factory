@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agents::{
     agent_is_registered, json_type_name, malformed_json, optional_string_schema_issue,
-    root_not_object, route_gate_failure, string_schema_issue, value_received,
+    root_not_object, route_gate_failure, string_schema_issue,
 };
 use super::{factory_request_gate, native_json};
 
@@ -151,8 +151,9 @@ async fn read_body(
     }
     let payload = serde_json::from_slice::<Value>(&bytes)
         .map_err(|error| malformed_json(&bytes, &error, headers))?;
-    let Value::Object(object) = payload else {
-        return Err(root_not_object(value_received(&payload), headers));
+    let object = match payload {
+        Value::Object(object) => object,
+        other => return Err(root_not_object(&other, headers)),
     };
     let issues = issues(&object);
     if !issues.is_empty() {

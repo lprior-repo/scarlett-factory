@@ -11,12 +11,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    CustomProviders, ProjectReads,
-    factory_health,
+    CustomProviders, ProjectReads, factory_health,
     factory_model_projection::{CredentialScope, get_auth_provider_id},
-    factory_request_gate,
-    factory_web_provider_key,
-    native_json,
+    factory_request_gate, factory_web_provider_key, native_json,
 };
 
 const SIGN_IN_REQUIRED: &str =
@@ -50,13 +47,12 @@ pub(super) async fn connect(
         Ok(scope) => scope,
         Err(response) => return response,
     };
-    let has_credential =
-        match gateway_credential(&storage.pool, scope).await {
-            Ok(has) => has,
-            Err(message) => {
-                return gateway_error(headers, message, StatusCode::INTERNAL_SERVER_ERROR);
-            }
-        };
+    let has_credential = match gateway_credential(&storage.pool, scope).await {
+        Ok(has) => has,
+        Err(message) => {
+            return gateway_error(headers, message, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
     if !crate::catalog_environment::server_gateway_key() && !has_credential {
         return gateway_error(headers, SIGN_IN_REQUIRED, StatusCode::BAD_REQUEST);
     }
@@ -87,10 +83,7 @@ fn gateway_error(headers: &HeaderMap, message: &str, status: StatusCode) -> Resp
     native_json(status, json!({"error": message}), headers)
 }
 
-async fn gateway_credential(
-    pool: &PgPool,
-    scope: CredentialScope,
-) -> Result<bool, &'static str> {
+async fn gateway_credential(pool: &PgPool, scope: CredentialScope) -> Result<bool, &'static str> {
     let user = (scope == CredentialScope::User).then_some(LOCAL);
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM model_provider_credentials \
@@ -112,11 +105,19 @@ async fn read_scope(
         .upper()
         .is_some_and(|size| size > BODY_LIMIT as u64)
     {
-        return Err(factory_web_provider_key::failed(headers, "Request body too large"));
+        return Err(factory_web_provider_key::failed(
+            headers,
+            "Request body too large",
+        ));
     }
     let bytes = match to_bytes(body, BODY_LIMIT).await {
         Ok(bytes) => bytes,
-        Err(_) => return Err(factory_web_provider_key::failed(headers, "Request body too large")),
+        Err(_) => {
+            return Err(factory_web_provider_key::failed(
+                headers,
+                "Request body too large",
+            ));
+        }
     };
     parse_scope(&String::from_utf8_lossy(&bytes))
         .map_err(|(status, body)| native_json(status, body, headers))

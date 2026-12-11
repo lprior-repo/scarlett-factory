@@ -3,7 +3,6 @@
 //! answer runs the original's input validation and, for a memory-backed thread, the durable store,
 //! awaited in the turn's own future.
 
-use super::factory_js_text::json_value;
 use super::factory_mastra_task_store::answer;
 use super::factory_mastra_task_tools::TaskTool;
 use factory_turn::FactoryError;
@@ -69,10 +68,8 @@ pub(super) async fn execute(
     input: &Value,
 ) -> Result<Value, FactoryError> {
     let tool = parse(tool);
-    let bytes = serde_json::to_vec(input).map_err(|error| FactoryError::new(error.to_string()))?;
-    let js = json_value(&bytes).map_err(|_| FactoryError::new("tool input is not JSON"))?;
-    if let Some(body) = tool.invalid_input(&js) {
-        return serde_json::from_str(&body).map_err(|error| FactoryError::new(error.to_string()));
+    if let Some(body) = tool.validation_error(input) {
+        return Ok(body);
     }
     Ok(answer(pool, thread_id, tool, input).await)
 }

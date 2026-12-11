@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Task-list state and tool answers: `@mastra/core/dist/state-processor-B9kxpM53.js:145`
 //! (message), `:236-292` (formatters), `:293-404` (in-progress rules, mutation queue inputs),
 //! `:410-590` (tool bodies). Storage lives in `factory-mastra-task-store.rs`.
