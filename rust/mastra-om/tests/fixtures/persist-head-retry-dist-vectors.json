@@ -1,0 +1,180 @@
+{
+  "maxHeadCommitRetries": 3,
+  "vectors": [
+    {
+      "scenario": "applied-same-head",
+      "status": "committed",
+      "recordId": "gen-1",
+      "processedObservations": "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+      "newObservationGroupId": "anchor0000000000",
+      "threadTitle": "Queue triage",
+      "observedMessageIds": [
+        "m1",
+        "m2"
+      ],
+      "commitCount": 1,
+      "commitExpected": [
+        ""
+      ],
+      "commitObservations": [
+        "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>"
+      ],
+      "indexedGroupIds": [
+        "anchor0000000000"
+      ],
+      "threadPatched": 1,
+      "patch": {
+        "id": "thread-1",
+        "title": "Queue triage",
+        "metadata": {
+          "mastra": {
+            "om": {
+              "suggestedResponse": "keep going",
+              "currentTask": "triage the queue",
+              "threadTitle": "Queue triage",
+              "extracted": {},
+              "lastObservedMessageCursor": {
+                "createdAt": "2025-12-07T15:06:45.000Z",
+                "id": "m2"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "scenario": "head-moved-recomposes",
+      "status": "committed",
+      "recordId": "gen-2",
+      "processedObservations": "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+      "newObservationGroupId": "anchor0000000000",
+      "threadTitle": "Queue triage",
+      "observedMessageIds": [
+        "m1",
+        "m2"
+      ],
+      "commitCount": 1,
+      "commitExpected": [
+        "* prior line"
+      ],
+      "commitObservations": [
+        "* prior line\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>"
+      ],
+      "indexedGroupIds": [
+        "anchor0000000000"
+      ],
+      "threadPatched": 1,
+      "patch": {
+        "id": "thread-1",
+        "title": "Queue triage",
+        "metadata": {
+          "mastra": {
+            "om": {
+              "suggestedResponse": "keep going",
+              "currentTask": "triage the queue",
+              "threadTitle": "Queue triage",
+              "extracted": {},
+              "lastObservedMessageCursor": {
+                "createdAt": "2025-12-07T15:06:45.000Z",
+                "id": "m2"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "scenario": "already-covered-skips-thread-patch",
+      "status": "committed",
+      "alreadyCovered": true,
+      "recordId": "gen-2",
+      "processedObservations": "* other",
+      "threadTitle": "Queue triage",
+      "observedMessageIds": [
+        "m1",
+        "m2"
+      ],
+      "commitCount": 0,
+      "commitExpected": [],
+      "commitObservations": [],
+      "indexedGroupIds": [],
+      "threadPatched": 0,
+      "patch": null
+    },
+    {
+      "scenario": "retry-after-not-applied",
+      "status": "committed",
+      "recordId": "gen-2",
+      "processedObservations": "* raced\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+      "newObservationGroupId": "anchor0000000000",
+      "threadTitle": "Queue triage",
+      "observedMessageIds": [
+        "m1",
+        "m2"
+      ],
+      "commitCount": 2,
+      "commitExpected": [
+        "* raced",
+        "* raced"
+      ],
+      "commitObservations": [
+        "* raced\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "* raced\n\n--- message boundary (2025-12-07T15:06:45.000Z) ---\n\n<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>"
+      ],
+      "indexedGroupIds": [
+        "anchor0000000000"
+      ],
+      "threadPatched": 1,
+      "patch": {
+        "id": "thread-1",
+        "title": "Queue triage",
+        "metadata": {
+          "mastra": {
+            "om": {
+              "suggestedResponse": "keep going",
+              "currentTask": "triage the queue",
+              "threadTitle": "Queue triage",
+              "extracted": {},
+              "lastObservedMessageCursor": {
+                "createdAt": "2025-12-07T15:06:45.000Z",
+                "id": "m2"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "scenario": "record-cleared-not-committed",
+      "status": "not-committed",
+      "reason": "the observational memory record was cleared",
+      "commitCount": 0,
+      "commitExpected": [],
+      "commitObservations": [],
+      "indexedGroupIds": [],
+      "threadPatched": 0,
+      "patch": null
+    },
+    {
+      "scenario": "retries-exhausted-not-committed",
+      "status": "not-committed",
+      "reason": "the observational memory head kept changing during the commit",
+      "commitCount": 4,
+      "commitExpected": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "commitObservations": [
+        "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>",
+        "<observation-group id=\"anchor0000000000\" range=\"m1:m2\">\n* 🙂 observed\n* b\n</observation-group>"
+      ],
+      "indexedGroupIds": [],
+      "threadPatched": 0,
+      "patch": null
+    }
+  ]
+}

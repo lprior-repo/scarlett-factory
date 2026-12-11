@@ -1,0 +1,107 @@
+[
+ {
+  "name": "empty-existing-returns-new",
+  "existing": "",
+  "newSection": "<thread id=\"a\">\nDate: May 1, 2025\n* x\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* x\n</thread>"
+ },
+ {
+  "name": "same-thread-same-date-merges",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\nDate: May 1, 2025\n* new1\n* new2\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n* new1\n* new2\n</thread>"
+ },
+ {
+  "name": "same-thread-date-differs-appends",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\nDate: May 2, 2025\n* new\n</thread>",
+  "separator": "\n\n--- message boundary (1970-01-01T00:00:01.000Z) ---\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>\n\n--- message boundary (1970-01-01T00:00:01.000Z) ---\n\n<thread id=\"a\">\nDate: May 2, 2025\n* new\n</thread>"
+ },
+ {
+  "name": "other-thread-appends",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"b\">\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>\n\n<thread id=\"b\">\nDate: May 1, 2025\n* new\n</thread>"
+ },
+ {
+  "name": "no-thread-id-in-new-appends",
+  "existing": "keep",
+  "newSection": "Date: May 1, 2025\n* new",
+  "separator": "\n\n",
+  "expected": "keep\n\nDate: May 1, 2025\n* new"
+ },
+ {
+  "name": "no-date-in-new-appends",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>\n\n<thread id=\"a\">\n* new\n</thread>"
+ },
+ {
+  "name": "open-without-close-appends",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old",
+  "newSection": "<thread id=\"a\">\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n\n<thread id=\"a\">\nDate: May 1, 2025\n* new\n</thread>"
+ },
+ {
+  "name": "empty-new-observations-appends",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\nDate: May 1, 2025\n   \n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>\n\n<thread id=\"a\">\nDate: May 1, 2025\n   \n</thread>"
+ },
+ {
+  "name": "observation-group-before-date-merges",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\n<observation-group x=\"1\">\nDate: May 1, 2025\n* grouped\n</observation-group>\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n<observation-group x=\"1\">\nDate: May 1, 2025\n* grouped\n</observation-group>\n</thread>"
+ },
+ {
+  "name": "first-date-not-matching-regex",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\nDate: nope\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\nDate: May 1, 2025\n* new\n</thread>"
+ },
+ {
+  "name": "empty-id-no-match-appends",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"\">\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>\n\n<thread id=\"\">\nDate: May 1, 2025\n* new\n</thread>"
+ },
+ {
+  "name": "quote-not-followed-by-gt-then-real",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"x\"y>\n<thread id=\"a\">\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n* new\n</thread>"
+ },
+ {
+  "name": "date-no-space-in-existing-merges",
+  "existing": "<thread id=\"a\">\nDate:May 1, 2025\n* old\n</thread>",
+  "newSection": "<thread id=\"a\">\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate:May 1, 2025\n* old\n* new\n</thread>"
+ },
+ {
+  "name": "two-sections-replaces-target",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* a-old\n</thread>\n\n<thread id=\"b\">\nDate: May 1, 2025\n* b-old\n</thread>",
+  "newSection": "<thread id=\"b\">\nDate: May 1, 2025\n* b-new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* a-old\n</thread>\n\n<thread id=\"b\">\nDate: May 1, 2025\n* b-old\n* b-new\n</thread>"
+ },
+ {
+  "name": "trailing-whitespace-in-existing-trimmed",
+  "existing": "<thread id=\"a\">\nDate: May 1, 2025\n* old   \n\n</thread>",
+  "newSection": "<thread id=\"a\">\nDate: May 1, 2025\n* new\n</thread>",
+  "separator": "\n\n",
+  "expected": "<thread id=\"a\">\nDate: May 1, 2025\n* old\n* new\n</thread>"
+ }
+]

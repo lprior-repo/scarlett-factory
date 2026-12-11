@@ -21,9 +21,13 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
+<<<<<<< HEAD
 use super::factory_js_text::{JsValue, js_units, json_string_literal, json_value};
 use super::factory_mastra_task_tools;
 use super::factory_mastra_tool_input::js_type_name;
+=======
+use super::factory_mastra_task_tools;
+>>>>>>> origin/main
 use super::factory_request_gate;
 use super::{Original, native_json, native_raw_json, original};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
@@ -929,7 +933,20 @@ fn value_received(payload: &Value) -> &'static str {
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
+<<<<<<< HEAD
     }
+=======
+    };
+    root_not_expected(received, headers)
+}
+
+fn root_not_expected(received: &str, headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
+        headers,
+    )
+>>>>>>> origin/main
 }
 
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
@@ -1020,7 +1037,11 @@ pub(super) async fn execute_tool(
         Err(response) => return response,
     };
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(&tool_id) {
+<<<<<<< HEAD
         return native_raw_json(StatusCode::OK, task_tool.answer(&data), request.headers());
+=======
+        return native_json(StatusCode::OK, task_tool.answer(&data), request.headers());
+>>>>>>> origin/main
     }
     if tool_id == "list-available-agents" {
         return native_json(
@@ -1034,7 +1055,11 @@ pub(super) async fn execute_tool(
 
 /// Reads a tool call's JSON body and returns its `data` argument, with the request rebuilt for a
 /// later proxy. `Err` carries the native response for a body the original rejects.
+<<<<<<< HEAD
 async fn read_tool_call(request: Request) -> Result<(JsValue, Request), Response> {
+=======
+async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
+>>>>>>> origin/main
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -1053,6 +1078,7 @@ async fn read_tool_call(request: Request) -> Result<(JsValue, Request), Response
     ))
 }
 
+<<<<<<< HEAD
 /// The `data` argument of a tool call, as V8 parsed it, with the original's parse and validation
 /// errors.
 fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<JsValue, Response> {
@@ -1084,6 +1110,31 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<JsValue, Response> {
         JsValue::Array(_) | JsValue::Object(_) => false,
     };
     if falsy {
+=======
+/// The `data` argument of a tool call, with the original's parse and validation errors.
+fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
+    if bytes.is_empty() {
+        return Err(root_not_expected("undefined", headers));
+    }
+    let payload =
+        serde_json::from_slice::<Value>(bytes).map_err(|error| malformed_json(bytes, &error, headers))?;
+    let mut object = match payload {
+        Value::Object(object) => object,
+        other => return Err(root_not_object(&other, headers)),
+    };
+    let data = object.remove("data").ok_or_else(|| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
+            headers,
+        )
+    })?;
+    if data.is_null()
+        || data.as_bool() == Some(false)
+        || data.as_str() == Some("")
+        || data.as_f64() == Some(0.0)
+    {
+>>>>>>> origin/main
         return Err(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "Argument \"data\" is required"}),
@@ -1093,6 +1144,7 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<JsValue, Response> {
     Ok(data)
 }
 
+<<<<<<< HEAD
 fn data_required(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
@@ -1101,6 +1153,8 @@ fn data_required(headers: &HeaderMap) -> Response {
     )
 }
 
+=======
+>>>>>>> origin/main
 /// The generated listing for a registry-listing tool. A tool the snapshot lacks means the
 /// snapshot is broken, so this fails loudly rather than answering with a made-up payload.
 fn listing_response(tool_id: &str, headers: &HeaderMap) -> Response {

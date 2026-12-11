@@ -30,6 +30,17 @@ pub(super) async fn create_experiment(
             );
         }
     };
+    let issues = create_experiment_body_issues(&value);
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            &headers,
+        );
+    }
+    let start_requested = value.get("start").and_then(Value::as_bool) != Some(false);
+    let target_type = value.get("targetType").and_then(Value::as_str);
+    let target_id = value.get("targetId").and_then(Value::as_str);
     let dataset = sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
         "SELECT version,\"organizationId\",\"projectId\" FROM mastra_datasets WHERE id=$1",
     )
@@ -53,35 +64,12 @@ pub(super) async fn create_experiment(
             );
         }
     };
-    let start_requested = value.get("start").and_then(Value::as_bool) != Some(false);
-    let target_type = value.get("targetType").and_then(Value::as_str);
-    let target_id = value.get("targetId").and_then(Value::as_str);
-    if value
-        .get("targetType")
-        .is_some_and(|target| !target.is_string())
-        || value
-            .get("targetId")
-            .is_some_and(|target| !target.is_string())
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body"}),
-            &headers,
-        );
-    }
     if start_requested
         && (target_type.is_none_or(str::is_empty) || target_id.is_none_or(str::is_empty))
     {
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"targetType and targetId are required to start an experiment"}),
-            &headers,
-        );
-    }
-    if start_requested && value.get("agentModel").is_some() && target_type != Some("agent") {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"agentModel is only supported for agent targets (targetType: \"agent\")"}),
             &headers,
         );
     }
@@ -127,7 +115,16 @@ pub(super) async fn create_experiment(
             &headers,
         );
     }
-    if start_requested || targets_specified || scorers_specified {
+    if let (Some(target_type), Some(target_id)) = (target_type, target_id)
+        && !target_exists(target_type, target_id)
+    {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Target not found: {target_type} \"{target_id}\"")}),
+            &headers,
+        );
+    }
+    if start_requested {
         return original::proxy(
             original,
             Request::from_parts(parts, axum::body::Body::from(bytes)),
@@ -163,8 +160,8 @@ pub(super) async fn create_experiment(
                 dataset_version,
                 started_at,
             ))) if existing_dataset_id == dataset_id
-                && existing_target_type.is_none()
-                && existing_target_id.is_none() =>
+                && existing_target_type.as_deref() == target_type
+                && existing_target_id.as_deref() == target_id =>
             {
                 let (status, started_at) = if existing_status == "pending" {
                     match sqlx::query_scalar::<_, String>(
@@ -204,7 +201,7 @@ pub(super) async fn create_experiment(
             }
             Ok(Some(_)) => {
                 return native_json(
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::CONFLICT,
                     json!({"error":format!("Experiment id {id} already exists and does not match this experiment's dataset or target")}),
                     &headers,
                 );
@@ -218,6 +215,14 @@ pub(super) async fn create_experiment(
                 );
             }
         }
+    }
+    let missing = missing_scorer_ids(&value);
+    if !missing.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":format!("Experiment scorers not found: {}", missing.join(", "))}),
+            &headers,
+        );
     }
     let version = value
         .get("version")
@@ -263,7 +268,7 @@ pub(super) async fn create_experiment(
     .bind(version)
     .bind(value.get("targetType").and_then(Value::as_str))
     .bind(value.get("targetId").and_then(Value::as_str))
-    .bind(value.get("scorerIds").and_then(|scorers| (!scorers.is_null()).then(|| scorers.to_string())))
+    .bind(value.get("scorerIds").filter(|scorers| scorers.as_array().is_some_and(|items| !items.is_empty())).map(Value::to_string))
     .bind(item_count)
     .bind(organization_id)
     .bind(project_id)
@@ -372,7 +377,7 @@ pub(super) async fn get_dataset_experiment(
     experiment_id: &str,
 ) -> Response {
     match sqlx::query_scalar::<_, Value>(
-        "SELECT (to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END FROM mastra_experiments e WHERE id=$1 AND \"datasetId\"=$2",
+        "SELECT (to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata'-'name') || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END FROM mastra_experiments e WHERE id=$1 AND \"datasetId\"=$2",
     )
     .bind(experiment_id)
     .bind(dataset_id)
@@ -415,7 +420,7 @@ pub(super) async fn experiments(
     }
     if method == Method::GET && segments.len() == 1 {
         let id = segments[0];
-        return match sqlx::query_scalar::<_, Value>("SELECT (to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END FROM mastra_experiments e WHERE id=$1").bind(id).fetch_optional(pool).await {
+        return match sqlx::query_scalar::<_, Value>("SELECT (to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata'-'name') || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END FROM mastra_experiments e WHERE id=$1").bind(id).fetch_optional(pool).await {
             Ok(Some(experiment)) => native_json(StatusCode::OK, experiment, headers),
             Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Experiment not found: {id}")}), headers),
             Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error getting experiment"}), headers),
@@ -458,9 +463,9 @@ pub(super) async fn list_experiments(
         .max(1);
     let offset = page.saturating_mul(per_page);
     let sql = if dataset_id.is_some() {
-        "SELECT COALESCE(jsonb_agg(((to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments WHERE \"datasetId\"=$1) FROM (SELECT * FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY \"createdAt\" DESC,id ASC LIMIT $2 OFFSET $3) e"
+        "SELECT COALESCE(jsonb_agg(((to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata'-'name') || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments WHERE \"datasetId\"=$1) FROM (SELECT * FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY \"createdAt\" DESC,id ASC LIMIT $2 OFFSET $3) e"
     } else {
-        "SELECT COALESCE(jsonb_agg(((to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments) FROM (SELECT * FROM mastra_experiments ORDER BY \"createdAt\" DESC,id ASC LIMIT $1 OFFSET $2) e"
+        "SELECT COALESCE(jsonb_agg(((to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata'-'name') || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments) FROM (SELECT * FROM mastra_experiments ORDER BY \"createdAt\" DESC,id ASC LIMIT $1 OFFSET $2) e"
     };
     let result = if let Some(dataset_id) = dataset_id {
         sqlx::query_as::<_, (Value, i64)>(sql)
@@ -872,4 +877,68 @@ pub(super) async fn update_experiment_result(
             &headers,
         ),
     }
+}
+
+/// Zod-equivalent body issues for the trigger route (datasets-F0EduyNl.cjs L312-360), in schema order.
+fn create_experiment_body_issues(value: &Value) -> Vec<Value> {
+    let mut issues = Vec::new();
+    if let Some(start) = value.get("start").filter(|start| !start.is_boolean()) {
+        issues.push(json!({"field":"start","message":format!("Invalid input: expected boolean, received {}", json_type_name(Some(start)))}));
+    }
+    if value
+        .get("targetType")
+        .is_some_and(|target| !matches!(target.as_str(), Some("agent" | "workflow" | "scorer")))
+    {
+        issues.push(json!({"field":"targetType","message":"Invalid option: expected one of \"agent\"|\"workflow\"|\"scorer\""}));
+    }
+    if let Some(target_id) = value.get("targetId").filter(|target| !target.is_string()) {
+        issues.push(json!({"field":"targetId","message":format!("Invalid input: expected string, received {}", json_type_name(Some(target_id)))}));
+    }
+    if let Some(scorers) = value.get("scorerIds") {
+        match scorers.as_array() {
+            Some(items) => {
+                for (index, item) in items.iter().enumerate().filter(|(_, item)| !item.is_string()) {
+                    issues.push(json!({"field":format!("scorerIds.{index}"),"message":format!("Invalid input: expected string, received {}", json_type_name(Some(item)))}));
+                }
+            }
+            None => issues.push(json!({"field":"scorerIds","message":format!("Invalid input: expected array, received {}", json_type_name(Some(scorers)))})),
+        }
+    }
+    if value.get("agentModel").is_some() {
+        if value.get("targetType").and_then(Value::as_str) != Some("agent") {
+            issues.push(json!({"field":"agentModel","message":"agentModel is only supported when targetType is \"agent\""}));
+        }
+        if value.get("start").and_then(Value::as_bool) == Some(false) {
+            issues.push(json!({"field":"agentModel","message":"agentModel is not supported for create-only experiments (start: false)"}));
+        }
+    }
+    issues
+}
+
+/// Mirrors resolveTarget (manager-BUIpgltB.js L58) against the native registries.
+fn target_exists(target_type: &str, target_id: &str) -> bool {
+    match target_type {
+        "agent" => super::super::factory_mastra_api_agents::agent_is_registered(target_id),
+        "workflow" => super::super::factory_mastra_api_workflows::workflow_is_registered(target_id),
+        _ => super::super::factory_mastra_api_scores::scorer_is_registered(target_id),
+    }
+}
+
+/// Unique unresolvable run-level scorer ids, in first-occurrence order (assertExperimentScorersExist, L1152).
+fn missing_scorer_ids(value: &Value) -> Vec<&str> {
+    let mut missing: Vec<&str> = Vec::new();
+    for id in value
+        .get("scorerIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !missing.contains(&id)
+            && !super::super::factory_mastra_api_scores::scorer_is_registered(id)
+        {
+            missing.push(id);
+        }
+    }
+    missing
 }

@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::FactoryError;
+
 use crate::turn_tools::{Tool, ToolFuture, ToolHandler};
 
 /// The task tools, named as the provider sees them.
@@ -71,7 +73,7 @@ struct Bound {
 }
 
 impl ToolHandler for Bound {
-    fn call(&self, input: Value) -> ToolFuture {
-        self.list.call(self.name, input)
+    fn call(&self, input: &Value) -> Result<Value, FactoryError> {
+        tokio::runtime::Handle::current().block_on(self.list.call(self.name, input.clone()))
     }
 }

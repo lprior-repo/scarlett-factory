@@ -357,8 +357,12 @@ SQL
     wait_decisions_settled
     snapshot >"$root/$mode.legacy-snapshot.json"
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
+<<<<<<< HEAD
+=======
+    terminal_transition
+>>>>>>> origin/main
     sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
-    post ghost-stage 5 422 "$(body held 5 7 'ghost-stage')"
+    post ghost-stage 5 422 "$(body held 5 b 'ghost-stage')"
     absent_body="$(body held 9 0 'absent-card')"
     absent_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON e.ingress_id=i.id::text WHERE i.factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
     post absent-card 9 422 "$absent_body"
@@ -372,15 +376,15 @@ SQL
     [[ $first_absent == "$replay_absent" ]] || { printf '%s absent-card replay transitionId %s != %s\n' "$mode" "$replay_absent" "$first_absent" >&2; exit 1; }
     delta_absent=$(cat "$root/$mode.absent-delta")
     [[ $delta_absent == "1 0 1" ]] || { printf '%s absent-card delta (ingress evaluation audit) %s, expected 1 0 1\n' "$mode" "$delta_absent" >&2; exit 1; }
-    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000097','local','$project','Fixture 7',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
-        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}7','local','$project','71000000-0000-4000-8000-000000000097','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
+    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-8000-000000000098','local','$project','Fixture 8',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
+        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}8','local','$project','71000000-0000-4000-8000-8000-000000000098','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
     # Board edits bump factory_board_definition_versions.version, the ProjectBoardCache key (storage/domains/boards/base.js:825); a bare phase UPDATE is never seen.
     sql -c "UPDATE factory_board_phases SET next_phases='[]' WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
     # Direct SQL is seen only after the board cache's 1s recheck (project-boards.js:12); board API writes invalidate it.
     sleep 2
     refused_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
-    post disallowed 7 422 "$(body queued 5 8 'disallowed')"
-    post disallowed-replay 7 422 "$(body queued 5 8 'disallowed')"
+    post disallowed 8 422 "$(body queued 5 9 'disallowed')"
+    post disallowed-replay 8 422 "$(body queued 5 9 'disallowed')"
     [[ $(jq -r .result.transitionId "$root/$mode.disallowed.json") == "$(jq -r .result.transitionId "$root/$mode.disallowed-replay.json")" ]]
     refused_after=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
     IFS='|' read -r ingress_before audit_before <<<"$refused_before"
@@ -389,11 +393,18 @@ SQL
     [[ $(cut -d' ' -f1 "$root/$mode.refusal-delta") == 1 ]]
     sql -c "UPDATE factory_board_phases SET next_phases=NULL WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
     race_card_gone "$(body held 5 a 'card-gone')"
+<<<<<<< HEAD
     terminal_transition
     stop
 done
 [[ ! -s $root/native.journal ]]
 for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage absent-card absent-card-replay disallowed disallowed-replay card-gone terminal-stale terminal-accepted; do
+=======
+    stop
+done
+[[ ! -s $root/native.journal ]]
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay terminal-stale terminal-accepted ghost-stage absent-card absent-card-replay disallowed disallowed-replay card-gone; do
+>>>>>>> origin/main
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"

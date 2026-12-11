@@ -44,6 +44,12 @@ fn mask_created_at(v: &mut Value) {
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
+<<<<<<< HEAD
+=======
+    if !from.is_dir() {
+        return Ok(());
+    }
+>>>>>>> origin/main
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         fs::copy(entry.path(), to.join(entry.file_name()))?;
@@ -67,10 +73,14 @@ fn run_case(case: &Path) -> Result<(), String> {
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&app_dir);
+<<<<<<< HEAD
     fs::create_dir_all(&app_dir).map_err(|e| format!("{name}: {e}"))?;
     if case.join("input").is_dir() {
         copy_dir(&case.join("input"), &app_dir).map_err(|e| format!("{name}: {e}"))?;
     }
+=======
+    copy_dir(&case.join("input"), &app_dir).map_err(|e| format!("{name}: {e}"))?;
+>>>>>>> origin/main
     let settings_path = app_dir.join("settings.json");
     let outcome = load_settings(&app_dir, &settings_path);
 

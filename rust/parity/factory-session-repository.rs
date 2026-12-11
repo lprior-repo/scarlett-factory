@@ -372,7 +372,7 @@ pub(super) async fn run_target(
     provider: &str,
     bound_link: &str,
     card_id: &str,
-    new_card_metadata: Option<Value>,
+    new_card_metadata: Option<&Value>,
     copy_attempted: bool,
 ) -> Result<RunTarget, sqlx::Error> {
     let stored = sqlx::query_as::<_, StoredCard>(CARD)
@@ -393,8 +393,7 @@ pub(super) async fn run_target(
             return Ok(RunTarget::Legacy);
         }
         None => Card {
-            merged_metadata: new_card_metadata.clone(),
-            source_metadata: new_card_metadata,
+            source_metadata: new_card_metadata.cloned(),
             ..Card::default()
         },
     };

@@ -4,11 +4,15 @@
 //! body. Issues follow zod v4 (`Invalid input: expected T, received R`, non-aborting `min` issues,
 //! `refine` only when no aborting issue exists) for the object schemas declared by each tool.
 
+<<<<<<< HEAD
 use super::factory_js_text::{
     JsValue, js_number_string, json_string_literal, json_stringify_indented, json_value,
 };
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
+=======
+use serde_json::{Map, Value, json};
+>>>>>>> origin/main
 use std::collections::BTreeSet;
 
 /// A value as the original sees it. `Undefined` appears only where null stripping leaves a hole
@@ -18,7 +22,11 @@ pub(super) enum Js {
     Undefined,
     Null,
     Bool,
+<<<<<<< HEAD
     Number(f64),
+=======
+    Number,
+>>>>>>> origin/main
     String(String),
     Array(Vec<Js>),
     Object(Vec<(String, Js)>),
@@ -85,6 +93,7 @@ impl Issue {
 }
 
 impl Js {
+<<<<<<< HEAD
     /// The validation view of a parsed JSON value. Strings are decoded lossily: validation only
     /// asks whether a string is empty, matches an option, or is a key of the schema, and none of
     /// those change when an unpaired surrogate becomes U+FFFD.
@@ -99,11 +108,24 @@ impl Js {
                 fields
                     .iter()
                     .map(|(key, value)| (String::from_utf16_lossy(key), Js::from_js(value)))
+=======
+    fn from_value(value: &Value) -> Self {
+        match value {
+            Value::Null => Js::Null,
+            Value::Bool(_) => Js::Bool,
+            Value::Number(_) => Js::Number,
+            Value::String(text) => Js::String(text.clone()),
+            Value::Array(items) => Js::Array(items.iter().map(Js::from_value).collect()),
+            Value::Object(map) => Js::Object(
+                map.iter()
+                    .map(|(key, value)| (key.clone(), Js::from_value(value)))
+>>>>>>> origin/main
                     .collect(),
             ),
         }
     }
 
+<<<<<<< HEAD
     /// zod's `getParsedType` name, used in `received …` messages. A non-finite number is named by
     /// its value, as the original's messages do.
     fn received(&self) -> Cow<'static, str> {
@@ -114,11 +136,19 @@ impl Js {
     }
 
     fn type_name(&self) -> &'static str {
+=======
+    /// zod's `getParsedType` name, used in `received …` messages.
+    fn received(&self) -> &'static str {
+>>>>>>> origin/main
         match self {
             Js::Undefined => "undefined",
             Js::Null => "null",
             Js::Bool => "boolean",
+<<<<<<< HEAD
             Js::Number(_) => "number",
+=======
+            Js::Number => "number",
+>>>>>>> origin/main
             Js::String(_) => "string",
             Js::Array(_) => "array",
             Js::Object(_) => "object",
@@ -136,6 +166,7 @@ impl Js {
     }
 }
 
+<<<<<<< HEAD
 /// zod's `received` name for a parsed JSON value.
 pub(super) fn js_type_name(value: &JsValue) -> Cow<'static, str> {
     match value {
@@ -149,6 +180,8 @@ pub(super) fn js_type_name(value: &JsValue) -> Cow<'static, str> {
     }
 }
 
+=======
+>>>>>>> origin/main
 fn is_nullish(value: &Js) -> bool {
     matches!(value, Js::Null | Js::Undefined)
 }
@@ -269,6 +302,7 @@ fn coerced_field(fields: &[Field], key: &str, value: &Js) -> Option<Js> {
     {
         return None;
     }
+<<<<<<< HEAD
     // `JSON.parse` takes the text untrimmed and rejects a leading U+FEFF, which the trim above
     // would otherwise hide; `json_value` would drop a BOM, so it is refused here.
     if text.starts_with('\u{feff}') {
@@ -280,6 +314,10 @@ fn coerced_field(fields: &[Field], key: &str, value: &Js) -> Option<Js> {
         (Ty::Array(_), JsValue::Array(_)) | (Ty::Object(_), JsValue::Object(_))
     );
     matches_schema.then(|| Js::from_js(&parsed))
+=======
+    let parsed: Value = serde_json::from_str(text).ok()?;
+    Some(Js::from_value(&parsed))
+>>>>>>> origin/main
 }
 
 /// `coerceStringifiedJsonValues`: `Some` only when at least one field was replaced.
@@ -451,6 +489,7 @@ impl Formatted {
     }
 }
 
+<<<<<<< HEAD
 /// `truncateForLogging(input)`: the first 200 UTF-16 units of `JSON.stringify(input, null, 2)`,
 /// followed by `... (truncated)` when cut. The cut may leave an unpaired surrogate, so the result
 /// stays in UTF-16.
@@ -465,31 +504,183 @@ fn truncate_for_logging(raw: &JsValue) -> Vec<u16> {
 }
 
 fn validation_error_body(tool_id: &str, issues: &[Issue], raw: &JsValue) -> String {
+=======
+fn is_js_index(key: &str) -> Option<u32> {
+    let canonical = key == "0"
+        || (!key.starts_with('0')
+            && !key.is_empty()
+            && key.bytes().all(|byte| byte.is_ascii_digit()));
+    if !canonical {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|index| *index < u32::MAX)
+}
+
+/// Object members in `JSON.stringify` order: array-index keys ascending, then the rest in
+/// insertion order.
+fn js_key_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+    let mut named: Vec<(&String, &Value)> = Vec::new();
+    for (key, value) in map {
+        match is_js_index(key) {
+            Some(index) => indexed.push((index, key, value)),
+            None => named.push((key, value)),
+        }
+    }
+    indexed.sort_by_key(|(index, _, _)| *index);
+    indexed
+        .into_iter()
+        .map(|(_, key, value)| (key, value))
+        .chain(named)
+        .collect()
+}
+
+/// `Number.prototype.toString` for a finite double.
+fn js_number(number: f64) -> String {
+    if number == 0.0 {
+        return "0".to_owned();
+    }
+    let magnitude = number.abs();
+    if (1e-6..1e21).contains(&magnitude) {
+        return format!("{number}");
+    }
+    let scientific = format!("{number:e}");
+    match scientific.split_once('e') {
+        Some((mantissa, exponent)) if !exponent.starts_with('-') => {
+            format!("{mantissa}e+{exponent}")
+        }
+        _ => scientific,
+    }
+}
+
+fn js_string(text: &str, out: &mut String) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if u32::from(ch) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(ch))),
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+}
+
+fn newline_indent(out: &mut String, depth: usize) {
+    out.push('\n');
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
+
+/// `JSON.stringify(value, null, 2)`.
+fn js_json_pretty(value: &Value, depth: usize, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        Value::Number(number) => {
+            out.push_str(&number.as_f64().map_or_else(|| "null".to_owned(), js_number))
+        }
+        Value::String(text) => js_string(text, out),
+        Value::Array(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                newline_indent(out, depth + 1);
+                js_json_pretty(item, depth + 1, out);
+            }
+            newline_indent(out, depth);
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let entries = js_key_order(map);
+            if entries.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            out.push('{');
+            for (index, (key, item)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                newline_indent(out, depth + 1);
+                js_string(key, out);
+                out.push_str(": ");
+                js_json_pretty(item, depth + 1, out);
+            }
+            newline_indent(out, depth);
+            out.push('}');
+        }
+    }
+}
+
+/// `truncateForLogging(input)`: the first 200 UTF-16 units of the pretty JSON, marked when cut.
+fn truncate_for_logging(raw: &Value) -> String {
+    let mut text = String::new();
+    js_json_pretty(raw, 0, &mut text);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() <= 200 {
+        return text;
+    }
+    let head = units.get(..200).unwrap_or(&units);
+    format!("{}... (truncated)", String::from_utf16_lossy(head))
+}
+
+fn validation_error_body(tool_id: &str, issues: &[Issue], raw: &Value) -> Value {
+>>>>>>> origin/main
     let lines: Vec<String> = issues
         .iter()
         .map(|issue| format!("- {}: {}", path_label(&issue.path), issue.message))
         .collect();
+<<<<<<< HEAD
     let prefix = format!(
         "Tool input validation failed for {tool_id}. Please fix the following errors and try again:\n{}\n\nProvided arguments: ",
         lines.join("\n")
     );
     let mut message: Vec<u16> = prefix.encode_utf16().collect();
     message.extend(truncate_for_logging(raw));
+=======
+    let message = format!(
+        "Tool input validation failed for {tool_id}. Please fix the following errors and try again:\n{}\n\nProvided arguments: {}",
+        lines.join("\n"),
+        truncate_for_logging(raw)
+    );
+>>>>>>> origin/main
     let mut formatted = Formatted::default();
     for issue in issues {
         formatted.insert(&issue.path, &issue.message);
     }
+<<<<<<< HEAD
     format!(
         "{{\"error\":true,\"message\":{},\"validationErrors\":{}}}",
         json_string_literal(&message),
         formatted.to_value()
     )
+=======
+    json!({"error": true, "message": message, "validationErrors": formatted.to_value()})
+>>>>>>> origin/main
 }
 
 /// The original's answer when `raw` fails `schema`: `Some(body)` is the 200 validation error, and
 /// `None` means the input passes and the tool body runs.
+<<<<<<< HEAD
 pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &JsValue) -> Option<String> {
     let raw_js = Js::from_js(raw);
+=======
+pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &Value) -> Option<Value> {
+    let raw_js = Js::from_value(raw);
+>>>>>>> origin/main
     let normalized = normalize_object(raw_js.clone());
     let mut issues = validate(schema, &normalized);
     if issues.is_empty() {
@@ -525,8 +716,12 @@ pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &JsValue) ->
 
 #[cfg(test)]
 mod tests {
+<<<<<<< HEAD
     use super::super::factory_js_text::{JsValue, json_value};
     use super::{Field, Schema, Ty, truncate_for_logging, validation_error};
+=======
+    use super::{Field, Schema, Ty, js_number, truncate_for_logging, validation_error};
+>>>>>>> origin/main
     use serde_json::{Value, json};
 
     const NAME_FIELDS: &[Field] = &[
@@ -546,6 +741,7 @@ mod tests {
         refine: None,
     };
 
+<<<<<<< HEAD
     fn parsed(text: &str) -> JsValue {
         json_value(text.as_bytes()).unwrap_or(JsValue::Null)
     }
@@ -558,11 +754,20 @@ mod tests {
     #[test]
     fn null_on_optional_field_is_stripped_and_retried() {
         assert!(body(r#"{"name": "a", "note": null}"#).is_none());
+=======
+    #[test]
+    fn null_on_optional_field_is_stripped_and_retried() {
+        assert!(validation_error("t", &NAME_SCHEMA, &json!({"name": "a", "note": null})).is_none());
+>>>>>>> origin/main
     }
 
     #[test]
     fn required_field_reports_zod_messages_and_root_label() {
+<<<<<<< HEAD
         let body = body("[]").unwrap_or(Value::Null);
+=======
+        let body = validation_error("t", &NAME_SCHEMA, &json!([])).unwrap_or(Value::Null);
+>>>>>>> origin/main
         assert_eq!(
             body["message"],
             json!(
@@ -576,6 +781,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn overflowing_number_is_shown_as_js_json_null() {
         let body = body("[1e400]").unwrap_or(Value::Null);
         assert_eq!(
@@ -611,10 +817,18 @@ mod tests {
         let raw = parsed(&text);
         let body = validation_error("t", &NAME_SCHEMA, &raw).unwrap_or_default();
         assert!(body.contains(r#"\ud83d... (truncated)","validationErrors""#));
+=======
+    fn js_number_matches_number_to_string() {
+        assert_eq!(js_number(1.0), "1");
+        assert_eq!(js_number(1e21), "1e+21");
+        assert_eq!(js_number(1.5e-7), "1.5e-7");
+        assert_eq!(js_number(-0.0), "0");
+>>>>>>> origin/main
     }
 
     #[test]
     fn truncation_counts_utf16_units_and_marks_the_cut() {
+<<<<<<< HEAD
         let long = parsed(&format!("{{\"text\": \"{}\"}}", "x".repeat(300)));
         let units = truncate_for_logging(&long);
         assert_eq!(units.len(), 200 + "... (truncated)".len());
@@ -622,5 +836,10 @@ mod tests {
             truncate_for_logging(&parsed("{}")),
             "{}".encode_utf16().collect::<Vec<_>>()
         );
+=======
+        let long = json!({"text": "x".repeat(300)});
+        assert!(truncate_for_logging(&long).ends_with("... (truncated)"));
+        assert_eq!(truncate_for_logging(&json!({})), "{}");
+>>>>>>> origin/main
     }
 }

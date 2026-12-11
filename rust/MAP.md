@@ -997,6 +997,7 @@ Covered:
 - `server.host` `127.0.0.1`: `rust/app/src/main.rs` binds loopback.
 - `DATABASE_URL`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY` (32 base64 bytes): `rust/app/src/main.rs` reads both; the key feeds `units::SandboxEnvKey`.
 - `GITHUB_ACCESS_TOKEN`, then `gh auth token`, then disabled with the same warning text: `rust/app/src/environment.rs` (`gh_auth_token` closure, token mode only).
+- `FACTORY_URL`: the feeder worker reads it with a loopback default (`rust/velvet-feeder-rs/src/effects.rs`); the `luna-factory-url-feeder` and `luna-factory-url-merge` app cases point it at an unreachable endpoint so the original and native workers match the fetch-failure output and exit status.
 - GitHub App keys, `GITHUB_APP_WEBHOOK_SECRET`, GitLab `GITLAB_ACCESS_TOKEN`, `GITLAB_ACCESS_TOKEN_TYPE`, `GITLAB_BASE_URL`, `GITLAB_WEBHOOK_SECRET`: `SourceControlConfig` in `rust/app/src/environment.rs`; token type in `rust/mastra-contracts/src/gitlab_token_type.rs`. The GitHub App and webhook-secret fields have no consumer in Rust yet.
 - Sandbox env allow-list (`SANDBOX_ENV_KEYS`) and per-session `TMPDIR`: `rust/mastra-sandbox/src/local_sandbox.rs` (`scarlett_session_env`). No caller in `rust/app` yet, so it is not wired.
 - `PgFactoryStorage`, `PgVector`: `rust/mastra-pg` (covered there, not re-derived here).

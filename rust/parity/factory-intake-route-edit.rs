@@ -2,7 +2,7 @@
 
 use axum::body::{Body, to_bytes};
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, Path, Request};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -25,20 +25,16 @@ use super::factory_intake_rules::{
 use super::factory_js_text::parse_expected_revision;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, add_cors, native_json, original};
+use super::{ProjectReads, add_cors, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path((project, id))) = path else {
         // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
@@ -88,14 +84,10 @@ pub(super) async fn handle(
 }
 
 pub(super) async fn create(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(

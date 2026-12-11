@@ -81,13 +81,18 @@ pub fn tool_call_start_event(
     })
 }
 
+<<<<<<< HEAD
 /// Stored assistant text row. `item_id` is recorded only when the reply completed; `error`,
 /// when set, is stored after the text.
+=======
+/// Stored assistant text row.
+>>>>>>> origin/main
 pub fn text_row(
     id: &str,
     thread_id: &str,
     resource_id: &str,
     text: &str,
+<<<<<<< HEAD
     item_id: Option<&str>,
     error: Option<Value>,
     ts: &str,
@@ -101,6 +106,11 @@ pub fn text_row(
     if let Some(error) = error {
         parts.push(json!({ "type": "error", "error": error, "createdAt": ts }));
     }
+=======
+    item_id: &str,
+    ts: &str,
+) -> Value {
+>>>>>>> origin/main
     json!({
         "id": id,
         "type": "text",
@@ -109,7 +119,12 @@ pub fn text_row(
         "resourceId": resource_id,
         "content": {
             "format": 2,
+<<<<<<< HEAD
             "parts": parts,
+=======
+            "parts": [{ "type": "text", "text": text,
+                "providerMetadata": { "openai": { "itemId": item_id } }, "createdAt": ts }],
+>>>>>>> origin/main
             "content": text,
             "metadata": { "modelId": MODEL, "provider": PROVIDER }
         },

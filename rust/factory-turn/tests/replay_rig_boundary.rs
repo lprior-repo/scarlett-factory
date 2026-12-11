@@ -22,7 +22,11 @@ type TurnList = Vec<(Speaker, Vec<String>)>;
 
 /// The conversation a captured Messages body carries: its system array, then
 /// its messages in order. Each content block is one part of its turn.
+<<<<<<< HEAD
 fn messages_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
+=======
+fn messages_turns(body: &Value) -> Result<Vec<(Speaker, Vec<String>)>, Box<dyn Error>> {
+>>>>>>> origin/main
     let mut turns = Vec::new();
     for part in body["system"].as_array().ok_or("system is not an array")? {
         turns.push((Speaker::System, vec![text_of(part["text"].as_str())?]));
@@ -39,7 +43,11 @@ fn messages_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
 
 /// The conversation a captured Responses body carries. System and assistant
 /// items hold a plain string; user items hold `input_text` parts.
+<<<<<<< HEAD
 fn responses_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
+=======
+fn responses_turns(body: &Value) -> Result<Vec<(Speaker, Vec<String>)>, Box<dyn Error>> {
+>>>>>>> origin/main
     let mut turns = Vec::new();
     for item in body["input"].as_array().ok_or("input is not an array")? {
         let speaker = speaker_of(item["role"].as_str())?;

@@ -1,0 +1,2785 @@
+{
+  "cases": [
+    {
+      "name": "get_defaults_no_providers",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_default_google_key",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "google/gemini-x",
+            "provider": "google",
+            "modelName": "gemini-x",
+            "hasApiKey": true
+          }
+        ],
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "available"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_stored_explicit_available",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "anthropic/claude-x",
+            "provider": "anthropic",
+            "modelName": "claude-x",
+            "hasApiKey": true
+          }
+        ],
+        "record": {
+          "observerModelId": "anthropic/claude-x",
+          "reflectorModelId": null,
+          "observationThreshold": 5000,
+          "reflectionThreshold": 9000,
+          "observeAttachments": true
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "anthropic/claude-x",
+              "effectiveModelId": "anthropic/claude-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "anthropic/claude-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 5000,
+            "reflectionThreshold": 9000,
+            "observeAttachments": true
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "anthropic/claude-x",
+        "reflectorModelId": null,
+        "observationThreshold": 5000,
+        "reflectionThreshold": 9000,
+        "observeAttachments": true
+      }
+    },
+    {
+      "name": "get_stored_mastra_gateway",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "mastra/openai/gpt-x",
+            "provider": "mastra",
+            "modelName": "openai/gpt-x",
+            "hasApiKey": true
+          }
+        ],
+        "record": {
+          "observerModelId": "mastra/openai/gpt-x",
+          "reflectorModelId": "mastra/openai/gpt-x",
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": false
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "mastra/openai/gpt-x",
+              "effectiveModelId": "mastra/openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "mastra/openai/gpt-x",
+              "effectiveModelId": "mastra/openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "observerModelId": "mastra/openai/gpt-x",
+            "reflectorModelId": "mastra/openai/gpt-x",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": false
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "mastra/openai/gpt-x",
+        "reflectorModelId": "mastra/openai/gpt-x",
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": false
+      }
+    },
+    {
+      "name": "get_threshold_clamped_to_min",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "record": {
+          "observerModelId": null,
+          "reflectorModelId": null,
+          "observationThreshold": 1500,
+          "reflectionThreshold": 2500,
+          "observeAttachments": null
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 2001,
+            "reflectionThreshold": 2500,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": null,
+        "reflectorModelId": null,
+        "observationThreshold": 1500,
+        "reflectionThreshold": 2500,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "get_auto_resolves_from_session_model",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "openai/gpt-x",
+            "provider": "openai",
+            "modelName": "gpt-x",
+            "hasApiKey": true
+          }
+        ],
+        "session": "anthropic/claude-x",
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "anthropic/claude-haiku-4-5",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "anthropic/claude-haiku-4-5",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "anthropic/claude-haiku-4-5",
+            "reflectorModelId": "anthropic/claude-haiku-4-5",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_session_missing_uses_default",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_google_key_wins_over_session",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "google/gemini-x",
+            "provider": "google",
+            "modelName": "gemini-x",
+            "hasApiKey": true
+          }
+        ],
+        "session": "openai/gpt-x",
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_thread_without_session_rejected",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "threadId": "t1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "invalid_session_context"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_factory_fallback_default_model",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "factoryId": "p1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "factoryDefault": "openai/gpt-x",
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-6-luna",
+            "reflectorModelId": "openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_mode_default_fallback",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "modes": [
+          {
+            "defaultModelId": "openai/gpt-x"
+          }
+        ],
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-6-luna",
+            "reflectorModelId": "openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_prototype_key_provider_quirk",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "constructor/x",
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "function Object() { [native code] }",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "function Object() { [native code] }",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "function Object() { [native code] }",
+            "reflectorModelId": "function Object() { [native code] }",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_store_unavailable",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "store": "absent",
+        "authEnabled": false
+      },
+      "output": {
+        "status": 503,
+        "body": {
+          "error": "memory_settings_unavailable",
+          "message": "Memory settings storage is unavailable — the app database is not configured or failed to start."
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_store_ensure_fails",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "store": "ensureFails",
+        "authEnabled": false
+      },
+      "output": {
+        "status": 503,
+        "body": {
+          "error": "memory_settings_unavailable",
+          "message": "Memory settings storage is unavailable — the app database is not configured or failed to start."
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_role_unknown",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "planner"
+      },
+      "input": {
+        "body": {
+          "modelId": "x"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Unknown OM role \"planner\""
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_invalid_json",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "threw": true,
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Invalid JSON body"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_null_body_throws",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "body": null,
+        "authEnabled": false
+      },
+      "output": {
+        "threw": "TypeError"
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_missing",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "body": {},
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Missing required field: modelId"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_blank_trimmed_missing",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "body": {
+          "modelId": "   "
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Missing required field: modelId"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_non_string_missing",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "reflector"
+      },
+      "input": {
+        "body": {
+          "modelId": 7
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Missing required field: modelId"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_auto_stores_null",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "catalog": [
+          {
+            "id": "google/gemini-x",
+            "provider": "google",
+            "modelName": "gemini-x",
+            "hasApiKey": true
+          }
+        ],
+        "body": {
+          "modelId": " auto "
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "available"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observerModelId": null
+        }
+      ],
+      "record": {
+        "observerModelId": null
+      }
+    },
+    {
+      "name": "put_model_explicit_trimmed",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "reflector"
+      },
+      "input": {
+        "catalog": [
+          {
+            "id": "anthropic/claude-x",
+            "provider": "anthropic",
+            "modelName": "claude-x",
+            "hasApiKey": true
+          }
+        ],
+        "body": {
+          "modelId": "  anthropic/claude-x  "
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "anthropic/claude-x",
+              "effectiveModelId": "anthropic/claude-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "anthropic/claude-x",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "reflectorModelId": "anthropic/claude-x"
+        }
+      ],
+      "record": {
+        "reflectorModelId": "anthropic/claude-x"
+      }
+    },
+    {
+      "name": "put_model_session_live_source",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "catalog": [
+          {
+            "id": "openai/gpt-x",
+            "provider": "openai",
+            "modelName": "gpt-x",
+            "hasApiKey": true
+          }
+        ],
+        "session": "openai/gpt-x",
+        "body": {
+          "modelId": "openai/gpt-x",
+          "sessionId": "s1"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "openai/gpt-x",
+              "effectiveModelId": "openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "openai/gpt-x",
+            "reflectorModelId": "openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observerModelId": "openai/gpt-x"
+        }
+      ],
+      "record": {
+        "observerModelId": "openai/gpt-x"
+      }
+    },
+    {
+      "name": "put_model_thread_without_session",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "body": {
+          "modelId": "openai/gpt-x",
+          "threadId": "t1"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "invalid_session_context"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_factory_user_row",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "catalog": [
+          {
+            "id": "openai/gpt-x",
+            "provider": "openai",
+            "modelName": "gpt-x",
+            "hasApiKey": true
+          }
+        ],
+        "body": {
+          "modelId": "openai/gpt-x",
+          "factoryId": "p1"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "openai/gpt-x",
+              "effectiveModelId": "openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observerModelId": "openai/gpt-x"
+        }
+      ],
+      "record": {
+        "observerModelId": "openai/gpt-x"
+      }
+    },
+    {
+      "name": "put_model_patch_fails",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "store": "patchFails",
+        "body": {
+          "modelId": "openai/gpt-x"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 500,
+        "body": {
+          "error": "write failed"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_store_unavailable",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "store": "absent",
+        "body": {
+          "modelId": "openai/gpt-x"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 503,
+        "body": {
+          "error": "memory_settings_unavailable",
+          "message": "Memory settings storage is unavailable — the app database is not configured or failed to start."
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_neither",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {},
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_non_positive_and_string",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "observationThreshold": 0,
+          "reflectionThreshold": "3000"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Provide observationThreshold and/or reflectionThreshold (positive numbers)"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_observation_too_low",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "observationThreshold": 2000
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "observationThreshold must be greater than 2000 tokens"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_observation_rounds_below_min",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "observationThreshold": 2000.4
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "observationThreshold must be greater than 2000 tokens"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_observation_rounds_to_min",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "observationThreshold": 2000.5
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 2001,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observationThreshold": 2001
+        }
+      ],
+      "record": {
+        "observationThreshold": 2001
+      }
+    },
+    {
+      "name": "thresholds_both_rounded",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "observationThreshold": 37000.6,
+          "reflectionThreshold": 1500.4
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 37001,
+            "reflectionThreshold": 1500,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observationThreshold": 37001,
+          "reflectionThreshold": 1500
+        }
+      ],
+      "record": {
+        "observationThreshold": 37001,
+        "reflectionThreshold": 1500
+      }
+    },
+    {
+      "name": "thresholds_reflection_only",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "record": {
+          "observerModelId": null,
+          "reflectorModelId": null,
+          "observationThreshold": 6000,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "body": {
+          "reflectionThreshold": 12000
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 6000,
+            "reflectionThreshold": 12000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "reflectionThreshold": 12000
+        }
+      ],
+      "record": {
+        "observerModelId": null,
+        "reflectorModelId": null,
+        "observationThreshold": 6000,
+        "reflectionThreshold": 12000,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "thresholds_invalid_json",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "threw": true,
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Invalid JSON body"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_null_body_throws",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": null,
+        "authEnabled": false
+      },
+      "output": {
+        "threw": "TypeError"
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "thresholds_patch_fails",
+      "method": "PUT",
+      "path": "/web/config/om/thresholds",
+      "query": {},
+      "params": {},
+      "input": {
+        "store": "patchFails",
+        "body": {
+          "observationThreshold": 5000
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 500,
+        "body": {
+          "error": "write failed"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "attachments_auto",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "value": "auto"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observeAttachments": "auto"
+        }
+      ],
+      "record": {
+        "observeAttachments": "auto"
+      }
+    },
+    {
+      "name": "attachments_true",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "value": true
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": true
+          }
+        }
+      },
+      "patches": [
+        {
+          "observeAttachments": true
+        }
+      ],
+      "record": {
+        "observeAttachments": true
+      }
+    },
+    {
+      "name": "attachments_false_factory",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "value": false,
+          "factoryId": "p1"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": false
+          }
+        }
+      },
+      "patches": [
+        {
+          "observeAttachments": false
+        }
+      ],
+      "record": {
+        "observeAttachments": false
+      }
+    },
+    {
+      "name": "attachments_invalid_string",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {
+          "value": "on"
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "value must be 'auto', true, or false"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "attachments_missing_value",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": {},
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "value must be 'auto', true, or false"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "attachments_invalid_json",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "threw": true,
+        "authEnabled": false
+      },
+      "output": {
+        "status": 400,
+        "body": {
+          "error": "Invalid JSON body"
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "attachments_null_body_throws",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "body": null,
+        "authEnabled": false
+      },
+      "output": {
+        "threw": "TypeError"
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "attachments_store_unavailable",
+      "method": "PUT",
+      "path": "/web/config/om/observe-attachments",
+      "query": {},
+      "params": {},
+      "input": {
+        "store": "absent",
+        "body": {
+          "value": true
+        },
+        "authEnabled": false
+      },
+      "output": {
+        "status": 503,
+        "body": {
+          "error": "memory_settings_unavailable",
+          "message": "Memory settings storage is unavailable — the app database is not configured or failed to start."
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_oauth_openai_codex_counts_as_openai",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "openai/gpt-x",
+        "authEnabled": false,
+        "auth": {
+          "openai-codex": {
+            "type": "oauth",
+            "access": "a",
+            "refresh": "r",
+            "expires": 4102444800000
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "openai/gpt-6-luna",
+            "reflectorModelId": "openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_bare_openai_oauth_not_counted",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "openai/gpt-x",
+        "authEnabled": false,
+        "auth": {
+          "openai": {
+            "type": "oauth",
+            "access": "a",
+            "refresh": "r",
+            "expires": 4102444800000
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-6-luna",
+            "reflectorModelId": "openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_stored_openai_key_counts_by_provider",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "openai/gpt-x",
+        "authEnabled": false,
+        "auth": {
+          "apikey:openai": {
+            "type": "api_key",
+            "key": "sk-o"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "openai/gpt-6-luna",
+            "reflectorModelId": "openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_stored_anthropic_key_counts",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "anthropic/claude-x",
+        "authEnabled": false,
+        "auth": {
+          "apikey:anthropic": {
+            "type": "api_key",
+            "key": "sk-a"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "anthropic/claude-haiku-4-5",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "anthropic/claude-haiku-4-5",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "anthropic/claude-haiku-4-5",
+            "reflectorModelId": "anthropic/claude-haiku-4-5",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_empty_stored_deepseek_key_not_counted",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "deepseek/x",
+        "authEnabled": false,
+        "auth": {
+          "apikey:deepseek": {
+            "type": "api_key",
+            "key": ""
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "deepseek/deepseek-v4-flash",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "deepseek/deepseek-v4-flash",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "deepseek/deepseek-v4-flash",
+            "reflectorModelId": "deepseek/deepseek-v4-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_whitespace_stored_cerebras_key_counts",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "cerebras/x",
+        "authEnabled": false,
+        "auth": {
+          "apikey:cerebras": {
+            "type": "api_key",
+            "key": "   "
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "cerebras/x",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "cerebras/x",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "cerebras/x",
+            "reflectorModelId": "cerebras/x",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_direct_google_key_counts",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "google/gemini-x",
+        "authEnabled": false,
+        "auth": {
+          "google": {
+            "type": "api_key",
+            "key": "g"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_blank_direct_cerebras_key_not_counted",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "cerebras/x",
+        "authEnabled": false,
+        "auth": {
+          "cerebras": {
+            "type": "api_key",
+            "key": "   "
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "cerebras/x",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "cerebras/x",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "cerebras/x",
+            "reflectorModelId": "cerebras/x",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_kimi_oauth_counts_as_kimi_plan",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "kimi-code-plan-cn/kimi-k",
+            "provider": "kimi-code-plan-cn",
+            "modelName": "kimi-k",
+            "hasApiKey": false
+          }
+        ],
+        "session": "kimi-code-plan-cn/kimi-k",
+        "authEnabled": false,
+        "auth": {
+          "kimi-for-coding": {
+            "type": "oauth",
+            "access": "a",
+            "refresh": "r",
+            "expires": 4102444800000
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "kimi-code-plan-cn/kimi-k",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "kimi-code-plan-cn/kimi-k",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "kimi-code-plan-cn/kimi-k",
+            "reflectorModelId": "kimi-code-plan-cn/kimi-k",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_mastra_gateway_oauth_with_catalog_model",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "mastra/openai/gpt-x",
+            "provider": "mastra",
+            "modelName": "openai/gpt-x",
+            "hasApiKey": true
+          }
+        ],
+        "session": "mastra/openai/gpt-x",
+        "authEnabled": false,
+        "auth": {
+          "mastra-gateway": {
+            "type": "oauth",
+            "access": "a",
+            "refresh": "r",
+            "expires": 4102444800000
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "mastra/openai/gpt-6-luna",
+            "reflectorModelId": "mastra/openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_mastra_gateway_oauth_without_catalog_model",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [],
+        "session": "mastra/openai/gpt-x",
+        "authEnabled": false,
+        "auth": {
+          "mastra-gateway": {
+            "type": "oauth",
+            "access": "a",
+            "refresh": "r",
+            "expires": 4102444800000
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "mastra/openai/gpt-6-luna",
+            "reflectorModelId": "mastra/openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_mastra_gateway_oauth_via_mastra_catalog_no_key",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "mastra/openai/gpt-x",
+            "provider": "mastra",
+            "modelName": "openai/gpt-x",
+            "hasApiKey": false
+          }
+        ],
+        "session": "mastra/openai/gpt-x",
+        "authEnabled": false,
+        "auth": {
+          "mastra-gateway": {
+            "type": "oauth",
+            "access": "a",
+            "refresh": "r",
+            "expires": 4102444800000
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "available"
+            },
+            "observerModelId": "mastra/openai/gpt-6-luna",
+            "reflectorModelId": "mastra/openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "get_mastra_catalog_no_key_no_oauth_unavailable",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {
+        "sessionId": "s1"
+      },
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "mastra/openai/gpt-x",
+            "provider": "mastra",
+            "modelName": "openai/gpt-x",
+            "hasApiKey": false
+          }
+        ],
+        "session": "mastra/openai/gpt-x",
+        "authEnabled": false,
+        "auth": {}
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "mastra/openai/gpt-6-luna",
+              "effectiveModelSource": "live-session",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "mastra/openai/gpt-6-luna",
+            "reflectorModelId": "mastra/openai/gpt-6-luna",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "put_model_explicit_with_stored_key",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "catalog": [],
+        "body": {
+          "modelId": "anthropic/claude-x"
+        },
+        "authEnabled": false,
+        "auth": {
+          "apikey:anthropic": {
+            "type": "api_key",
+            "key": "sk-a"
+          }
+        }
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "anthropic/claude-x",
+              "effectiveModelId": "anthropic/claude-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "anthropic/claude-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observerModelId": "anthropic/claude-x"
+        }
+      ],
+      "record": {
+        "observerModelId": "anthropic/claude-x"
+      }
+    },
+    {
+      "name": "tenant_get_settings_available_from_user_oauth",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "record": {
+          "observerModelId": "anthropic/claude-x",
+          "reflectorModelId": null,
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": [
+          {
+            "scope": "user",
+            "provider": "anthropic",
+            "credential": {
+              "type": "oauth",
+              "access": "a",
+              "refresh": "r",
+              "expires": 9999999999999
+            }
+          }
+        ]
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "anthropic/claude-x",
+              "effectiveModelId": "anthropic/claude-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "anthropic/claude-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "anthropic/claude-x",
+        "reflectorModelId": null,
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "tenant_get_no_tenant_rows_no_providers",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": []
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "google/gemini-3.5-flash",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": null
+    },
+    {
+      "name": "tenant_get_personal_account_no_org",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "record": {
+          "observerModelId": "openai/gpt-x",
+          "reflectorModelId": null,
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "authEnabled": false,
+        "tenant": {
+          "userId": "u1"
+        },
+        "tenantCredentials": [
+          {
+            "scope": "user",
+            "provider": "openai-codex",
+            "credential": {
+              "type": "api_key",
+              "key": "sk-o"
+            }
+          }
+        ]
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "openai/gpt-x",
+              "effectiveModelId": "openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "openai/gpt-x",
+        "reflectorModelId": null,
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "tenant_get_blank_user_key_does_not_grant",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "record": {
+          "observerModelId": "openai/gpt-x",
+          "reflectorModelId": null,
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": [
+          {
+            "scope": "org",
+            "provider": "openai-codex",
+            "credential": {
+              "type": "api_key",
+              "key": "sk-org"
+            }
+          },
+          {
+            "scope": "user",
+            "provider": "openai-codex",
+            "credential": {
+              "type": "api_key",
+              "key": "   "
+            }
+          }
+        ]
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "openai/gpt-x",
+              "effectiveModelId": "openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "openai/gpt-x",
+        "reflectorModelId": null,
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "tenant_get_org_row_ignored_in_personal_settings",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "record": {
+          "observerModelId": "anthropic/claude-x",
+          "reflectorModelId": null,
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": [
+          {
+            "scope": "org",
+            "provider": "anthropic",
+            "credential": {
+              "type": "api_key",
+              "key": "sk-a"
+            }
+          }
+        ]
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "anthropic/claude-x",
+              "effectiveModelId": "anthropic/claude-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "anthropic/claude-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "anthropic/claude-x",
+        "reflectorModelId": null,
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "tenant_get_deployment_provider_needs_key_and_operator",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "amazon-bedrock/m",
+            "provider": "amazon-bedrock",
+            "modelName": "m",
+            "hasApiKey": true
+          }
+        ],
+        "record": {
+          "observerModelId": "amazon-bedrock/m",
+          "reflectorModelId": null,
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": [],
+        "deploymentProviders": [
+          "amazon-bedrock"
+        ]
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "amazon-bedrock/m",
+              "effectiveModelId": "amazon-bedrock/m",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "amazon-bedrock/m",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "amazon-bedrock/m",
+        "reflectorModelId": null,
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "tenant_get_deployment_provider_without_operator",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [
+          {
+            "id": "amazon-bedrock/m",
+            "provider": "amazon-bedrock",
+            "modelName": "m",
+            "hasApiKey": true
+          }
+        ],
+        "record": {
+          "observerModelId": "amazon-bedrock/m",
+          "reflectorModelId": null,
+          "observationThreshold": null,
+          "reflectionThreshold": null,
+          "observeAttachments": null
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": [],
+        "deploymentProviders": []
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "config": {
+            "observer": {
+              "model": "amazon-bedrock/m",
+              "effectiveModelId": "amazon-bedrock/m",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "amazon-bedrock/m",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [],
+      "record": {
+        "observerModelId": "amazon-bedrock/m",
+        "reflectorModelId": null,
+        "observationThreshold": null,
+        "reflectionThreshold": null,
+        "observeAttachments": null
+      }
+    },
+    {
+      "name": "tenant_put_model_explicit_with_user_key",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "catalog": [],
+        "body": {
+          "modelId": "openai/gpt-x"
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": [
+          {
+            "scope": "user",
+            "provider": "openai-codex",
+            "credential": {
+              "type": "api_key",
+              "key": "sk-o"
+            }
+          }
+        ]
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "openai/gpt-x",
+              "effectiveModelId": "openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "available"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observerModelId": "openai/gpt-x"
+        }
+      ],
+      "record": {
+        "observerModelId": "openai/gpt-x"
+      }
+    },
+    {
+      "name": "tenant_put_model_explicit_without_tenant_key",
+      "method": "PUT",
+      "path": "/web/config/om/:role/model",
+      "query": {},
+      "params": {
+        "role": "observer"
+      },
+      "input": {
+        "catalog": [],
+        "body": {
+          "modelId": "openai/gpt-x"
+        },
+        "authEnabled": false,
+        "tenant": {
+          "orgId": "org1",
+          "userId": "u1"
+        },
+        "tenantCredentials": []
+      },
+      "output": {
+        "status": 200,
+        "body": {
+          "ok": true,
+          "config": {
+            "observer": {
+              "model": "openai/gpt-x",
+              "effectiveModelId": "openai/gpt-x",
+              "effectiveModelSource": "explicit",
+              "providerStatus": "unavailable"
+            },
+            "reflector": {
+              "model": "auto",
+              "effectiveModelId": "google/gemini-3.5-flash",
+              "effectiveModelSource": "configured-default",
+              "providerStatus": "unavailable"
+            },
+            "observerModelId": "openai/gpt-x",
+            "reflectorModelId": "google/gemini-3.5-flash",
+            "observationThreshold": 30000,
+            "reflectionThreshold": 40000,
+            "observeAttachments": "auto"
+          }
+        }
+      },
+      "patches": [
+        {
+          "observerModelId": "openai/gpt-x"
+        }
+      ],
+      "record": {
+        "observerModelId": "openai/gpt-x"
+      }
+    },
+    {
+      "name": "tenant_auth_enabled_no_tenant_is_unauthorized",
+      "method": "GET",
+      "path": "/web/config/om",
+      "query": {},
+      "params": {},
+      "input": {
+        "catalog": [],
+        "authEnabled": true,
+        "auth": {}
+      },
+      "output": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "patches": [],
+      "record": null
+    }
+  ]
+}

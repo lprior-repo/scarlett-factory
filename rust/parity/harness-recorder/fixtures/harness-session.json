@@ -535,12 +535,17 @@
      "method": "POST",
      "path": "/v1/responses",
      "response": {
+<<<<<<< HEAD
       "body": "event: response.created\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.created\"}\n\nevent: response.in_progress\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.in_progress\"}\n\nevent: response.output_item.added\ndata: {\"item\":{\"content\":[],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"in_progress\",\"type\":\"message\"},\"output_index\":0,\"type\":\"response.output_item.added\"}\n\nevent: response.content_part.added\ndata: {\"content_index\":0,\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"part\":{\"annotations\":[],\"text\":\"\",\"type\":\"output_text\"},\"type\":\"response.content_part.added\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"Hi there.\",\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"type\":\"response.output_text.delta\"}\n\nevent: response.output_text.done\ndata: {\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"text\":\"Hi there.\",\"type\":\"response.output_text.done\"}\n\nevent: response.content_part.done\ndata: {\"content_index\":0,\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"part\":{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"},\"type\":\"response.content_part.done\"}\n\nevent: response.output_item.done\ndata: {\"item\":{\"content\":[{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"}],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"},\"output_index\":0,\"type\":\"response.output_item.done\"}\n\nevent: response.completed\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\",\"object\":\"response\",\"output\":[{\"content\":[{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"}],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}},\"sequence_number\":9,\"type\":\"response.completed\"}\n\ndata: [DONE]\n\n",
+=======
+      "body": "event: response.created\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.created\"}\n\nevent: response.in_progress\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.in_progress\"}\n\nevent: response.output_item.added\ndata: {\"item\":{\"content\":[],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"in_progress\",\"type\":\"message\"},\"output_index\":0,\"type\":\"response.output_item.added\"}\n\nevent: response.content_part.added\ndata: {\"content_index\":0,\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"part\":{\"annotations\":[],\"text\":\"\",\"type\":\"output_text\"},\"type\":\"response.content_part.added\"}\n\nevent: response.output_text.delta\ndata: {\"delta\":\"Hi there.\",\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"type\":\"response.output_text.delta\"}\n\nevent: response.output_text.done\ndata: {\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"text\":\"Hi there.\",\"type\":\"response.output_text.done\"}\n\nevent: response.content_part.done\ndata: {\"content_index\":0,\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"part\":{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"},\"type\":\"response.content_part.done\"}\n\nevent: response.output_item.done\ndata: {\"item\":{\"content\":[{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"}],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"},\"output_index\":0,\"type\":\"response.output_item.done\"}\n\nevent: response.completed\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\",\"object\":\"response\",\"output\":[{\"content\":[{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"}],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}},\"type\":\"response.completed\"}\n\ndata: [DONE]\n\n",
+>>>>>>> origin/main
       "headers": {
        "content-length": null,
        "content-type": "text/event-stream"
       },
       "status": 200
+<<<<<<< HEAD
      },
      "userAgent": [
       [
@@ -630,6 +635,9 @@
        52
       ]
      ]
+=======
+     }
+>>>>>>> origin/main
     }
    ]
   },
@@ -1163,12 +1171,17 @@
      "method": "POST",
      "path": "/v1/responses",
      "response": {
+<<<<<<< HEAD
       "body": "event: response.created\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_fe4a8a9465319b665901\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.created\"}\n\nevent: response.in_progress\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_fe4a8a9465319b665901\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.in_progress\"}\n\nevent: response.output_item.added\ndata: {\"item\":{\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"status\":\"in_progress\",\"type\":\"function_call\"},\"output_index\":0,\"type\":\"response.output_item.added\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"call_id\":\"call_fe4a8a9465319b665901\",\"delta\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"item_id\":\"fc_fe4a8a9465319b665901\",\"output_index\":0,\"type\":\"response.function_call_arguments.delta\"}\n\nevent: response.function_call_arguments.done\ndata: {\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"item_id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"output_index\":0,\"type\":\"response.function_call_arguments.done\"}\n\nevent: response.output_item.done\ndata: {\"item\":{\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"status\":\"completed\",\"type\":\"function_call\"},\"output_index\":0,\"type\":\"response.output_item.done\"}\n\nevent: response.completed\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_fe4a8a9465319b665901\",\"model\":\"gpt-4o-mini\",\"object\":\"response\",\"output\":[{\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"status\":\"completed\",\"type\":\"function_call\"}],\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}},\"sequence_number\":9,\"type\":\"response.completed\"}\n\ndata: [DONE]\n\n",
+=======
+      "body": "event: response.created\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_fe4a8a9465319b665901\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.created\"}\n\nevent: response.in_progress\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_fe4a8a9465319b665901\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.in_progress\"}\n\nevent: response.output_item.added\ndata: {\"item\":{\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"status\":\"in_progress\",\"type\":\"function_call\"},\"output_index\":0,\"type\":\"response.output_item.added\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"call_id\":\"call_fe4a8a9465319b665901\",\"delta\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"item_id\":\"fc_fe4a8a9465319b665901\",\"output_index\":0,\"type\":\"response.function_call_arguments.delta\"}\n\nevent: response.function_call_arguments.done\ndata: {\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"item_id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"output_index\":0,\"type\":\"response.function_call_arguments.done\"}\n\nevent: response.output_item.done\ndata: {\"item\":{\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"status\":\"completed\",\"type\":\"function_call\"},\"output_index\":0,\"type\":\"response.output_item.done\"}\n\nevent: response.completed\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_fe4a8a9465319b665901\",\"model\":\"gpt-4o-mini\",\"object\":\"response\",\"output\":[{\"arguments\":\"{\\\"question\\\":\\\"Which one?\\\"}\",\"call_id\":\"call_fe4a8a9465319b665901\",\"id\":\"fc_fe4a8a9465319b665901\",\"name\":\"ask_user\",\"status\":\"completed\",\"type\":\"function_call\"}],\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}},\"type\":\"response.completed\"}\n\ndata: [DONE]\n\n",
+>>>>>>> origin/main
       "headers": {
        "content-length": null,
        "content-type": "text/event-stream"
       },
       "status": 200
+<<<<<<< HEAD
      },
      "userAgent": [
       [
@@ -1258,6 +1271,9 @@
        52
       ]
      ]
+=======
+     }
+>>>>>>> origin/main
     }
    ]
   },
@@ -1787,6 +1803,7 @@
        "content-type": "application/json"
       },
       "status": 500
+<<<<<<< HEAD
      },
      "userAgent": [
       [
@@ -1876,6 +1893,9 @@
        52
       ]
      ]
+=======
+     }
+>>>>>>> origin/main
     },
     {
      "body": {
@@ -2191,6 +2211,7 @@
        "content-type": "application/json"
       },
       "status": 500
+<<<<<<< HEAD
      },
      "userAgent": [
       [
@@ -2280,6 +2301,9 @@
        52
       ]
      ]
+=======
+     }
+>>>>>>> origin/main
     },
     {
      "body": {
@@ -2595,6 +2619,7 @@
        "content-type": "application/json"
       },
       "status": 500
+<<<<<<< HEAD
      },
      "userAgent": [
       [
@@ -8526,6 +8551,9 @@
        52
       ]
      ]
+=======
+     }
+>>>>>>> origin/main
     }
    ]
   }

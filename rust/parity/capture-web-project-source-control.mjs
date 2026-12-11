@@ -20,6 +20,14 @@ async function send(name, method, path, data, headers) {
 }
 const uuid = (n) => `5c000000-0000-4000-8000-0000000000${n.slice(-2)}`;
 
+await send("parked_valid_seeded", "POST", "/web/user-sessions/sc-fixture-session-local/parked-approval", {decision: "approve"});
+await send("parked_invalid_body", "POST", "/web/user-sessions/sc-fixture-session-local/parked-approval", {});
+await send("parked_unknown_session", "POST", "/web/user-sessions/no-such-session/parked-approval", {decision: "approve"});
+await send("parked_with_tool_call_id", "POST", "/web/user-sessions/sc-fixture-session-local/parked-approval", {decision: "approve", toolCallId: "call_x"});
+await send("parked_decline_reason", "POST", "/web/user-sessions/sc-fixture-session-local/parked-approval", {decision: "decline", reason: "no"});
+await send("parked_bad_decision", "POST", "/web/user-sessions/sc-fixture-session-local/parked-approval", {decision: "maybe"});
+await send("parked_extra_key", "POST", "/web/user-sessions/sc-fixture-session-local/parked-approval", {decision: "approve", extra: 1});
+
 await send("connection_unknown_project", "POST", `${projects}/${uuid("00c9")}/source-control-connections`, {integrationId: "github", installationId: "5c000000-0000-4000-8000-0000000000a1"});
 await send("connection_invalid_project_id", "POST", `${projects}/not-a-uuid/source-control-connections`, {integrationId: "github", installationId: "5c000000-0000-4000-8000-0000000000a1"});
 await send("connection_malformed_body", "POST", `${projects}/${bare}/source-control-connections`, "{");

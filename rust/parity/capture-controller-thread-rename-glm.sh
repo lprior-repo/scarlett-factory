@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-node_path="$HOME/.local/share/mise/installs/node/20.20.2/bin:$PATH"
 if [[ ${1:-} == --inner ]]; then
   db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
   server=
@@ -14,7 +13,7 @@ if [[ ${1:-} == --inner ]]; then
   start() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 55))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$node_path" HOME="$LAB/home" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+      setsid env -i PATH="$PATH" HOME="$LAB/home" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
     fi
@@ -57,5 +56,5 @@ mkdir -p "$lab/home" "$lab/pgsock" "$lab/app"
 tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp -cf - -C "$app" . | tar -xf - -C "$lab/app"
 ln -s "$app/node_modules" "$lab/app/node_modules"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --proc /proc --dev /dev --setenv PATH "$node_path" --setenv HOME "$lab/home" --setenv APP "$lab/app" --setenv BINARY "$binary" --setenv LAB "$lab" /bin/bash "$root/capture-controller-thread-rename-glm.sh" --inner
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" --setenv BINARY "$binary" --setenv LAB "$lab" /bin/bash "$root/capture-controller-thread-rename-glm.sh" --inner
 cp "$lab/original.json" "$root/factory-controller-thread-rename-glm-original.json"

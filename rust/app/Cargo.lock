@@ -601,7 +601,10 @@ dependencies = [
  "indexmap",
  "mastra-agent",
  "mastra-contracts",
+<<<<<<< HEAD
  "mastra-harness",
+=======
+>>>>>>> origin/main
  "mastra-memory",
  "mastra-pg",
  "reqwest 0.12.28",
@@ -1772,6 +1775,7 @@ dependencies = [
 ]
 
 [[package]]
+<<<<<<< HEAD
 name = "mastra-harness"
 version = "0.1.0"
 dependencies = [
@@ -1782,6 +1786,8 @@ dependencies = [
 ]
 
 [[package]]
+=======
+>>>>>>> origin/main
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
@@ -2467,9 +2473,15 @@ dependencies = [
 
 [[package]]
 name = "rig-http"
+<<<<<<< HEAD
 version = "0.47.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d10b99f1b145617c76292507290ac44dd719c41dae0b0fe765157da5c07ec58"
+=======
+version = "0.47.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06e3c63862bb7f08460f95815ee82dc883a59409883c4e60aa19ade0556864a8"
+>>>>>>> origin/main
 dependencies = [
  "bytes",
  "futures",

@@ -166,6 +166,7 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
+<<<<<<< HEAD
     let verdict = match check_run(
         &storage.pool,
         &storage.split_window,
@@ -175,6 +176,9 @@ pub(super) async fn handle(
     )
     .await
     {
+=======
+    let verdict = match check_run(&storage, &project, &start).await {
+>>>>>>> origin/main
         Ok(verdict) => verdict,
         // Never proceed to the shipped run-start action after a failed native
         // preflight lookup; its route starts only after accepting the request
@@ -286,9 +290,12 @@ async fn check_run(
     window: &SplitWindow,
     project: &str,
     start: &Start<'_>,
-    integrations: &[&str],
 ) -> Result<Verdict, PreflightError> {
+<<<<<<< HEAD
     let mut conn = pool.acquire().await?;
+=======
+    let mut conn = storage.pool.acquire().await?;
+>>>>>>> origin/main
     let source = sqlx::query_as::<_, SourceCheck>(SOURCE_CHECK)
         .bind(LOCAL)
         .bind(project)
@@ -308,12 +315,20 @@ async fn check_run(
     let draft_is_external = externally_authored(external_source, metadata);
     let mut target = run_target(
         &mut conn,
+<<<<<<< HEAD
         window,
+=======
+        &storage.split_window,
+>>>>>>> origin/main
         project,
         &provider,
         &link,
         start.card,
+<<<<<<< HEAD
         metadata.cloned(),
+=======
+        metadata,
+>>>>>>> origin/main
         false,
     )
     .await?;
@@ -364,7 +379,8 @@ async fn check_run(
         Some(stored) => {
             if start.role == "review" && stored.has_pull_request {
                 untrusted_checkout |=
-                    is_pull_request_review(pool, &mut conn, LOCAL, project, stored).await?;
+                    is_pull_request_review(&storage.pool, &mut conn, LOCAL, project, stored)
+                        .await?;
             }
             stored.externally_authored
         }

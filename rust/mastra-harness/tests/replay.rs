@@ -1,10 +1,15 @@
 //! Replays the recorded harness sessions through the native turn loop and compares the emitted
+<<<<<<< HEAD
 //! events, stored rows and provider requests with the recorder fixture. The same cases also run
 //! through the async kickoff, which must emit the same events and rows.
+=======
+//! events, stored rows and provider requests with the recorder fixture.
+>>>>>>> origin/main
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
+<<<<<<< HEAD
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,6 +18,11 @@ use std::thread;
 use mastra_harness::{
     Env, Provider, ProviderResponse, RigResponses, RunGuard, RunLifecycle, Runtime, Turn,
 };
+=======
+use std::rc::Rc;
+
+use mastra_harness::{Env, Provider, ProviderResponse, RunGuard, RunLifecycle, Runtime};
+>>>>>>> origin/main
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -81,17 +91,26 @@ impl Provider for FakeProvider {
 
 /// Records each turn's `agent_end(suspended)` flag.
 struct Lifecycle {
+<<<<<<< HEAD
     ends: Arc<Mutex<Vec<bool>>>,
     begun: Arc<Mutex<Vec<String>>>,
 }
 
 struct Guard {
     ends: Arc<Mutex<Vec<bool>>>,
+=======
+    ends: Rc<RefCell<Vec<bool>>>,
+}
+
+struct Guard {
+    ends: Rc<RefCell<Vec<bool>>>,
+>>>>>>> origin/main
 }
 
 impl RunLifecycle for Lifecycle {
     type Guard = Guard;
 
+<<<<<<< HEAD
     fn begin_run(&self, _thread: &str, run_id: &str) -> Guard {
         self.begun
             .lock()
@@ -99,16 +118,25 @@ impl RunLifecycle for Lifecycle {
             .push(run_id.to_owned());
         Guard {
             ends: Arc::clone(&self.ends),
+=======
+    fn begin_run(&self, _thread: &str, _run_id: &str) -> Guard {
+        Guard {
+            ends: Rc::clone(&self.ends),
+>>>>>>> origin/main
         }
     }
 }
 
 impl RunGuard for Guard {
     fn agent_end(&mut self, suspended: bool) {
+<<<<<<< HEAD
         self.ends
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(suspended);
+=======
+        self.ends.borrow_mut().push(suspended);
+>>>>>>> origin/main
     }
 }
 
@@ -165,18 +193,29 @@ fn normalize(value: &Value, ids: &mut Vec<String>) -> Value {
     }
 }
 
+<<<<<<< HEAD
 fn runtime(
     exchanges: &[Value],
     ends: &Arc<Mutex<Vec<bool>>>,
     begun: &Arc<Mutex<Vec<String>>>,
 ) -> Runtime<FakeProvider, FakeEnv, Lifecycle> {
     Runtime {
+=======
+fn run_case(case: &Value) -> TestResult {
+    let name = case["name"].as_str().ok_or("case name")?;
+    let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
+    let prompt = case["prompt"].as_str().ok_or("prompt")?;
+
+    let ends = Rc::new(RefCell::new(Vec::new()));
+    let runtime = Runtime {
+>>>>>>> origin/main
         provider: FakeProvider {
             script: RefCell::new(exchanges.iter().cloned().collect()),
             seen: RefCell::new(Vec::new()),
         },
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
+<<<<<<< HEAD
             ends: Arc::clone(ends),
             begun: Arc::clone(begun),
         },
@@ -185,6 +224,13 @@ fn runtime(
 
 /// Compares the turn's events and stored rows with the recorded case.
 fn check_turn(name: &str, case: &Value, turn: &Turn) -> TestResult {
+=======
+            ends: Rc::clone(&ends),
+        },
+    };
+    let turn = runtime.run_turn(THREAD, "r1", prompt)?;
+
+>>>>>>> origin/main
     let mut ids = Vec::new();
     let events: Vec<Value> = turn.events.iter().map(|e| normalize(e, &mut ids)).collect();
     let messages: Vec<Value> = turn
@@ -194,6 +240,7 @@ fn check_turn(name: &str, case: &Value, turn: &Turn) -> TestResult {
         .collect();
     assert_eq!(Value::Array(events), case["events"], "{name}: events");
     assert_eq!(Value::Array(messages), case["messages"], "{name}: messages");
+<<<<<<< HEAD
     Ok(())
 }
 
@@ -207,6 +254,8 @@ fn run_case(case: &Value) -> TestResult {
     let runtime = runtime(exchanges, &ends, &begun);
     let turn = runtime.run_turn(THREAD, "r1", prompt)?;
     check_turn(name, case, &turn)?;
+=======
+>>>>>>> origin/main
 
     let seen = runtime.provider.seen.borrow();
     assert_eq!(seen.len(), exchanges.len(), "{name}: provider call count");
@@ -215,6 +264,7 @@ fn run_case(case: &Value) -> TestResult {
     }
 
     let parked = !turn.events.iter().any(|e| e["type"] == "agent_end");
+<<<<<<< HEAD
     let recorded = ends.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(*recorded, vec![parked], "{name}: run end");
     Ok(())
@@ -248,6 +298,9 @@ fn run_case_through_kickoff(case: &Value) -> TestResult {
     let parked = !turn.events.iter().any(|e| e["type"] == "agent_end");
     let recorded = ends.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(*recorded, vec![parked], "{name}: run end through kickoff");
+=======
+    assert_eq!(*ends.borrow(), vec![parked], "{name}: run end");
+>>>>>>> origin/main
     Ok(())
 }
 
@@ -259,6 +312,7 @@ fn recorded_sessions_replay_exactly() -> TestResult {
     }
     Ok(())
 }
+<<<<<<< HEAD
 
 #[test]
 fn recorded_sessions_replay_through_kickoff() -> TestResult {
@@ -422,3 +476,5 @@ fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     );
     Ok(())
 }
+=======
+>>>>>>> origin/main

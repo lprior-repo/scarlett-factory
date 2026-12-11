@@ -1,5 +1,5 @@
 //! Native authorization and validation for parked approval answers.
-use axum::body::{Body, to_bytes};
+use axum::body::to_bytes;
 
 use axum::Extension;
 use axum::extract::{Path, Request, State, rejection::PathRejection};
@@ -10,9 +10,7 @@ use sqlx::{FromRow, PgPool};
 
 use crate::original::{self, Original};
 
-use super::{
-    ProjectReads, factory_webhooks::proxy_or_unavailable, local_mutation_request, native_json,
-};
+use super::{ProjectReads, local_mutation_request, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -44,7 +42,10 @@ pub(super) async fn handle(
     let Ok(Path(session_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    let Some(integrations) = storage.cold_session_integrations else {
+    let Some(integrations) = storage
+        .cold_session_integrations
+        .or_else(|| matches!(&original, Original::Disabled).then_some(storage.integrations))
+    else {
         return original::proxy(State(original), request).await;
     };
     let (parts, body) = request.into_parts();
@@ -71,7 +72,12 @@ pub(super) async fn handle(
     {
         return reply(StatusCode::NOT_FOUND, "Session not found");
     }
-    proxy_or_unavailable(original, Request::from_parts(parts, Body::from(bytes))).await
+    let error = if input.get("toolCallId").is_some() {
+        "Nothing is waiting on that tool call any more: the run that asked has ended or it was already answered. Message the session with factory_signal_session if it should try again."
+    } else {
+        "This session is not waiting on an approval. Open it to see what it needs."
+    };
+    reply(StatusCode::CONFLICT, error)
 }
 
 fn parse_answer(input: &Value) -> Option<()> {

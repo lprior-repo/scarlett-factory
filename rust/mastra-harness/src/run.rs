@@ -1,4 +1,5 @@
 //! One agent turn: user signal, provider call with retries, stream reduction, and run end.
+<<<<<<< HEAD
 //!
 //! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the Responses
 //! wire, the provider adapter that streams each reply into the recorder, and the run's events.
@@ -28,6 +29,16 @@ use crate::request::turn_body;
 use crate::stream::Recorder;
 
 pub(crate) const RESPONSES_PATH: &str = "/v1/responses";
+=======
+
+use crate::env::Env;
+use crate::messages::{provider_error_row, user_row, user_signal_event};
+use crate::provider::{Provider, ProviderResponse, is_retryable, post_with_retry};
+use crate::request::turn_body;
+use crate::sse::data_events;
+use crate::stream::{Ctx, Outcome, reduce};
+use serde_json::{Value, json};
+>>>>>>> origin/main
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
@@ -48,6 +59,7 @@ pub trait RunGuard {
     fn agent_end(&mut self, suspended: bool);
 }
 
+<<<<<<< HEAD
 /// Holds a registered run until its end is reported. Dropping it while still open ends the run
 /// as a non-suspended failure, so every early exit after `begin_run` leaves no live run behind.
 struct OpenRun<G: RunGuard> {
@@ -70,12 +82,15 @@ impl<G: RunGuard> Drop for OpenRun<G> {
     }
 }
 
+=======
+>>>>>>> origin/main
 pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub provider: P,
     pub env: E,
     pub lifecycle: L,
 }
 
+<<<<<<< HEAD
 /// The request and response of a failed provider call, kept for the stored error.
 struct HttpFailure {
     url: String,
@@ -233,6 +248,8 @@ impl<P: Provider, E: Env> ReplySource for Adapter<'_, P, E> {
     }
 }
 
+=======
+>>>>>>> origin/main
 impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     /// Runs one user turn on a thread with no prior history.
     pub fn run_turn(
@@ -240,6 +257,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         thread: &str,
         resource: &str,
         prompt: &str,
+<<<<<<< HEAD
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
         self.run_turn_as(&run_id, thread, resource, prompt, || {})
@@ -260,6 +278,11 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             open: true,
         };
         registered();
+=======
+    ) -> Result<Turn, serde_json::Error> {
+        let run_id = self.env.new_id();
+        let mut guard = self.lifecycle.begin_run(thread, &run_id);
+>>>>>>> origin/main
         let mut events = vec![json!({"type": "agent_start"})];
         let mut messages = Vec::new();
 
@@ -270,6 +293,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         events.push(json!({"type": "message_end", "id": user_id}));
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
+<<<<<<< HEAD
         let tools = Registry::new(Vec::new())?.for_turn(None)?;
         let recorder = Recorder::new(thread, resource, run_id, &self.env);
         let adapter = Adapter {
@@ -330,23 +354,70 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     }
                     None => self.env.new_id(),
                 };
+=======
+        let body = turn_body(prompt)?;
+        match post_with_retry(&self.provider, &self.env, &body) {
+            ProviderResponse::Ok { body: sse } => {
+                let sse = data_events(&sse)?;
+                let ctx = Ctx {
+                    thread,
+                    resource,
+                    run_id: &run_id,
+                    env: &self.env,
+                };
+                let outcome = reduce(&ctx, &sse, &mut events, &mut messages)?;
+                match outcome {
+                    Outcome::Complete => {
+                        events.push(json!({"type": "agent_end", "reason": "complete"}));
+                        guard.agent_end(false);
+                    }
+                    Outcome::Parked => guard.agent_end(true),
+                }
+            }
+            ProviderResponse::Http {
+                url,
+                status,
+                headers,
+                body: response_body,
+            } => {
+                let ts = self.env.now_iso();
+                events.push(json!({"type": "error", "error": {
+                    "name": "AI_APICallError",
+                    "url": url,
+                    "requestBodyValues": body,
+                    "statusCode": status,
+                    "responseHeaders": headers,
+                    "responseBody": response_body,
+                    "isRetryable": is_retryable(status),
+                    "stack": format!("AI_APICallError: {status}"),
+                }}));
+                let error_id = self.env.new_id();
+>>>>>>> origin/main
                 messages.push(provider_error_row(
                     &error_id,
                     thread,
                     resource,
+<<<<<<< HEAD
                     failure.status,
                     &failure.body,
+=======
+                    status,
+                    &response_body,
+>>>>>>> origin/main
                     &ts,
                 ));
                 events.push(json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
             }
+<<<<<<< HEAD
             Err(TurnFailure::Other(error)) => {
                 return Err(error);
             }
             Err(TurnFailure::MissingApiKey) => {
                 return Err(FactoryError::new("missing API key"));
             }
+=======
+>>>>>>> origin/main
         }
         Ok(Turn { events, messages })
     }

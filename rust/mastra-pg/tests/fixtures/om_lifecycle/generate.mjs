@@ -2,7 +2,7 @@
 //
 // Usage: node generate.mjs <outDir>
 // Env:   MASTRA_PG_DIST   path to @mastra/pg dist/index.js (default: the lab install)
-//        OM_ADMIN_URL     admin connection used to create and drop a disposable database
+//        SCARLETT_PARITY_PG_PORT  PostgreSQL port the runner picked for this run (required)
 //
 // Writes <outDir>/schema.sql (pg_dump of the table the dist created) and
 // <outDir>/replay.json (table rows after every step). The Rust replay test runs the same
@@ -17,8 +17,9 @@ import process from "node:process";
 const distPath =
   process.env.MASTRA_PG_DIST ??
   "/tmp/scarlett-rust-anything.DigTexDv/node_modules/@mastra/pg/dist/index.js";
-const adminUrl =
-  process.env.OM_ADMIN_URL ?? "postgres://factory:factory@127.0.0.1:54339/postgres";
+const pgPort = process.env.SCARLETT_PARITY_PG_PORT;
+if (!pgPort) throw new Error("SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port");
+const adminUrl = `postgres://factory:factory@127.0.0.1:${pgPort}/postgres`;
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node generate.mjs <outDir>");
 

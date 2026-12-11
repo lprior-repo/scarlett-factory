@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Fail closed: refuse unless already inside netns-run.sh (only lo visible), so 127.0.0.1:54339 is this run's private cluster.
+if [[ -n $(awk 'NR>2{sub(/:.*/,""); gsub(/ /,""); if ($0!="lo") print}' /proc/net/dev) ]]; then printf 'Refusing to run outside netns-run.sh\n' >&2; exit 2; fi
 
 run_inner() {
   local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity
@@ -15,6 +17,11 @@ run_inner() {
   fi
   if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${PG_PORT} -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
     cat "$LAB/pg.log" >&2
+    return 1
+  fi
+  if ! pg_ctl -D "$LAB/pgdata" status >/dev/null; then
+    cat "$LAB/pg.log" >&2
+    printf 'Own Postgres is not running; aborting before any createdb/dropdb/app start\n' >&2
     return 1
   fi
   cleanup() {
@@ -114,7 +121,7 @@ run_inner() {
           | gsub("\"(?<timeKey>createdAt|updatedAt|timestamp|startedAt|endedAt)\"[[:space:]]*:[[:space:]]*[0-9]+";"\"\(.timeKey)\":\"<timestamp>\"");
         def norm: if type == "string" then normalize_string elif type == "array" then map(norm) elif type == "object" then with_entries(if .key == "date" and (.value|type) == "string" then .value="<timestamp>" elif (.key|test("^(createdAt|updatedAt|timestamp|startedAt|endedAt)$")) and (.value|type) == "number" then .value="<timestamp>" else .value |= norm end) else . end;
         {name:$name,status:$status,body:(try ($body|fromjson|norm) catch ($body|normalize_string)),headers:($headers|split("\n")|map(sub("\r$";"")|select(test("^[^:]+:"))|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
-    done < "$fixtures"
+    done < "${ORACLE_INPUTS:-$fixtures}"
   }
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
@@ -136,18 +143,25 @@ run_inner() {
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
+    provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
       diff -u "$LAB/original.tls.jsonl" "$LAB/native.tls.jsonl"
-      if [[ $PROVIDER_ENDPOINTS == default ]]; then
-        jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
-          and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
-          "$LAB/native.tls.jsonl" >/dev/null
-      else
-        jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+      if (( provider_calls > 0 )); then
+        if [[ $PROVIDER_ENDPOINTS == default ]]; then
+          jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
+            and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
+            "$LAB/native.tls.jsonl" >/dev/null
+        else
+          jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+        fi
       fi
     fi
-    jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
-      "$LAB/original.provider.json" >/dev/null
+    if (( provider_calls > 0 )); then
+      jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
+        "$LAB/original.provider.json" >/dev/null
+    else
+      [[ $(jq -s length "$LAB/native.provider.jsonl") == 0 ]]
+    fi
     printf 'Matched %s agent generate/stream HTTP cases and provider requests against the shipped original.\n' \
       "$(jq -s length "$LAB/original.jsonl")"
   else
@@ -171,10 +185,13 @@ else
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
+<<<<<<< HEAD
   if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
       run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
+=======
+>>>>>>> origin/main
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-generate.XXXXXX")
   chmod 700 "$LAB"
@@ -184,11 +201,15 @@ else
   # the same names and paths instead of masking changes to that prompt.
   mkdir -p "$LAB/bin"
   for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
+<<<<<<< HEAD
     # Wrap rather than symlink: node and npm derive their prefix from argv[0].
     if path=$(type -P "$name"); then
       printf '#!/bin/sh\nexec %q "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name"
       chmod 755 "$LAB/bin/$name"
     fi
+=======
+    if path=$(type -P "$name"); then printf '#!/bin/sh\nexec %s "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name" && chmod 755 "$LAB/bin/$name"; fi
+>>>>>>> origin/main
   done
   tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
     -cf - -C "$APP_SOURCE" . | tar -xf - -C "$LAB/app"
@@ -238,6 +259,7 @@ else
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \
     --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
+    --setenv ORACLE_INPUTS "${ORACLE_INPUTS:-}" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
   if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then
     mkdir -p -- "$ORACLE_ARTIFACT_DIR"

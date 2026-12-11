@@ -135,4 +135,4 @@ pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
 
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]
-mod tests;
+pub(crate) mod tests;

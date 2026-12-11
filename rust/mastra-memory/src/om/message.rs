@@ -350,7 +350,7 @@ fn compact_json(value: &Value) -> String {
 }
 
 /// `stringifyToolResult`: a string is itself; anything else is `JSON.stringify(value, redact, 2)`.
-fn stringify_tool_result(value: &Value) -> String {
+pub fn stringify_tool_result(value: &Value) -> String {
     if let Value::String(text) = value {
         return text.clone();
     }

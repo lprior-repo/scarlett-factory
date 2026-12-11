@@ -19,6 +19,7 @@ use axum::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use std::borrow::Cow;
 use std::env;
 use std::net::SocketAddr;
 
@@ -70,19 +71,6 @@ fn canonical_json(value: &Value) -> String {
 // Deterministic structured output: a json_schema text format yields a JSON value
 // that satisfies the schema (one element per array, strings name their path).
 fn schema_value(schema: &Value, path: &str) -> Value {
-    if let Some(enumerated) = schema["enum"].as_array() {
-        if let Some(first) = enumerated.first() {
-            return first.clone();
-        }
-    }
-    if let Some(variants) = schema["anyOf"]
-        .as_array()
-        .or_else(|| schema["oneOf"].as_array())
-    {
-        if let Some(first) = variants.first() {
-            return schema_value(first, path);
-        }
-    }
     if schema["type"] == "object" {
         let mut value = serde_json::Map::new();
         if let Some(properties) = schema["properties"].as_object() {
@@ -141,15 +129,15 @@ fn find_raw_output(text: &str) -> Option<&'static str> {
 }
 
 // Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
-fn request_schema(request: &Value) -> Option<Value> {
+fn request_schema<'a>(request: &'a Value) -> Option<Cow<'a, Value>> {
     if request["generationConfig"]["responseSchema"].is_object() {
-        return Some(request["generationConfig"]["responseSchema"].clone());
+        return Some(Cow::Borrowed(&request["generationConfig"]["responseSchema"]));
     }
     if request["text"]["format"]["type"] == "json_schema" {
-        return Some(request["text"]["format"]["schema"].clone());
+        return Some(Cow::Borrowed(&request["text"]["format"]["schema"]));
     }
     if request["output_config"]["format"]["type"] == "json_schema" {
-        return Some(request["output_config"]["format"]["schema"].clone());
+        return Some(Cow::Borrowed(&request["output_config"]["format"]["schema"]));
     }
     // Check tools for json tool
     if let Some(tools) = request["tools"].as_array() {
@@ -158,12 +146,16 @@ fn request_schema(request: &Value) -> Option<Value> {
                 && tool["input_schema"].is_object()
                 && request["tool_choice"]["name"] == "json"
             {
+<<<<<<< HEAD
                 return Some(tool["input_schema"].clone());
+=======
+                return Some(Cow::Borrowed(&tool["input_schema"]));
+>>>>>>> origin/main
             }
         }
     }
     if request["response_format"]["type"] == "json_schema" {
-        return Some(request["response_format"]["json_schema"]["schema"].clone());
+        return Some(Cow::Borrowed(&request["response_format"]["json_schema"]["schema"]));
     }
     if request["response_format"]["type"] != "json_object" {
         return None;
@@ -175,7 +167,11 @@ fn request_schema(request: &Value) -> Option<Value> {
                 && content.starts_with(SCHEMA_PROMPT)
                 && let Ok(schema) = serde_json::from_str(&content[SCHEMA_PROMPT.len()..])
             {
+<<<<<<< HEAD
                 return Some(schema);
+=======
+                return Some(Cow::Owned(schema));
+>>>>>>> origin/main
             }
         }
     }
@@ -252,6 +248,7 @@ fn response_text(request: &Value) -> String {
     "oracle:".to_string()
 }
 
+<<<<<<< HEAD
 fn schema_arg(schema: &Value) -> Value {
     schema_value(schema, "")
 }
@@ -294,11 +291,25 @@ fn function_name(tool: &Value) -> Option<&str> {
     }
 }
 
+=======
+>>>>>>> origin/main
 fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
+    if let Some(start) = text.find("[tool:") {
+        let rest = &text[start + "[tool:".len()..];
+        let (name, after) = rest.split_once(']').unwrap_or((rest, ""));
+        let arguments =
+            serde_json::from_str::<Value>(after.trim()).unwrap_or_else(|_| json!({"input": text}));
+        return Some(json!({
+            "id": format!("call_{request_id}"),
+            "name": name,
+            "arguments": arguments.to_string(),
+        }));
+    }
     if !text.contains("[tool]") {
         return None;
     }
     let tools = request["tools"].as_array()?;
+<<<<<<< HEAD
     let marked = marked_tool_call(text);
     let forced = env::var("FAKE_PROVIDER_TOOL").ok();
     let tool = match (&marked, forced.as_deref()) {
@@ -309,12 +320,18 @@ fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
             candidate["type"] == "function" || candidate["function"].is_object()
         })?,
     };
+=======
+    let tool = tools
+        .iter()
+        .find(|t| t["type"] == "function" || t["function"].is_object())?;
+>>>>>>> origin/main
     let fn_obj = if tool["function"].is_object() {
         &tool["function"]
     } else {
         tool
     };
     let name = fn_obj["name"].as_str().unwrap_or("oracle_tool");
+<<<<<<< HEAD
     let arguments = match marked {
         Some((_, args)) => args.to_string(),
         None => tool_args(&fn_obj["parameters"]).to_string(),
@@ -323,6 +340,12 @@ fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
         "id": format!("call_{request_id}"),
         "name": name,
         "arguments": arguments,
+=======
+    Some(json!({
+        "id": format!("call_{request_id}"),
+        "name": name,
+        "arguments": json!({"input": text}).to_string(),
+>>>>>>> origin/main
     }))
 }
 
@@ -623,11 +646,15 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
             );
         }
     }
+<<<<<<< HEAD
     sse_event(
         &mut events,
         "response.output_item.done",
         &json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
     );
+=======
+    sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
+>>>>>>> origin/main
     let frame = match text {
         "oracle:[stream-failed-type-only]" | "oracle:[stream-error-type-only]" => {
             Some(json!({"type":"invalid_request_error","message":"Typed provider failure"}))
@@ -660,6 +687,7 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
         }
         None => json!({"type":terminal,"sequence_number":9,"response":full}),
     };
+<<<<<<< HEAD
     // A stream that is cut off after its last output item: no terminal event, no [DONE].
     if text == "oracle:[stream-no-terminal]" {
         return events;
@@ -669,6 +697,9 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
         frame["type"].as_str().unwrap_or(terminal),
         &frame,
     );
+=======
+    sse_event(&mut events, frame["type"].as_str().unwrap_or(terminal), &frame);
+>>>>>>> origin/main
     events.push_str("data: [DONE]\n\n");
     events
 }
@@ -725,6 +756,12 @@ fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Valu
         )),
     }
 }
+<<<<<<< HEAD
+=======
+
+async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
+    let (head, request_body) = request.into_parts();
+>>>>>>> origin/main
 
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
     let method = request.method().clone();
@@ -757,16 +794,26 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
     };
 
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
+<<<<<<< HEAD
     let response = respond(&state, &method, &path, &body, &request_id).await;
     log_exchange(&state, &method, &path, &user_agent, &body, response).await
+=======
+    let response = respond(&state, &head.method, path, &body, &request_id).await;
+    log_exchange(&state, &head, path, &body, response).await
+>>>>>>> origin/main
 }
 
 // Logs one exchange as request plus the exact response bytes, so recorders can replay it.
 async fn log_exchange(
     state: &ProviderState,
+<<<<<<< HEAD
     method: &axum::http::Method,
     path: &str,
     user_agent: &[Vec<u8>],
+=======
+    head: &axum::http::request::Parts,
+    path: &str,
+>>>>>>> origin/main
     body: &Value,
     response: Response,
 ) -> Response {
@@ -784,8 +831,19 @@ async fn log_exchange(
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
     };
+<<<<<<< HEAD
     let entry = json!({
         "method": method.as_str(),
+=======
+    let user_agent: Vec<_> = head
+        .headers
+        .get_all(axum::http::header::USER_AGENT)
+        .iter()
+        .map(|value| value.as_bytes())
+        .collect();
+    let entry = json!({
+        "method": head.method.as_str(),
+>>>>>>> origin/main
         "path": path,
         "body": body,
         "userAgent": user_agent,
@@ -814,11 +872,15 @@ async fn respond(
     request_id: &str,
 ) -> Response {
     let scripted = match (&state.script, *method == axum::http::Method::POST) {
+<<<<<<< HEAD
         (Some(script), true) => match script
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .next()
         {
+=======
+        (Some(script), true) => match script.lock().expect("script lock").next() {
+>>>>>>> origin/main
             Some(step) => Some(step),
             None => {
                 return json_response(
@@ -830,14 +892,24 @@ async fn respond(
         _ => None,
     };
     let (text, call) = match scripted {
+<<<<<<< HEAD
         Some(step) => match scripted_reply(&step, request_id) {
+=======
+        Some(step) => match scripted_reply(&step, &request_id) {
+>>>>>>> origin/main
             Ok(reply) => reply,
             Err(response) => return response,
         },
         None => {
+<<<<<<< HEAD
             let prompt = response_text(body);
             let text = structured_text(body, &prompt).unwrap_or(prompt);
             let call = tool_call(body, request_id, &text);
+=======
+            let prompt = response_text(&body);
+            let text = structured_text(&body, &prompt).unwrap_or(prompt);
+            let call = tool_call(&body, &request_id, &text);
+>>>>>>> origin/main
             (text, call)
         }
     };
@@ -924,6 +996,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
+<<<<<<< HEAD
     let script = match env::var("FAKE_PROVIDER_SCRIPT").ok() {
         Some(path) => {
             let raw = std::fs::read_to_string(&path)
@@ -936,6 +1009,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => None,
     };
+=======
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        let steps: Vec<Value> = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("parse FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
+    });
+>>>>>>> origin/main
     let state = ProviderState { log_path, script };
     // Every provider path (`/v1/chat/completions`, `/v1/messages`, `/v1beta/models/<m>:generateContent`,
     // `/v1/responses`, ...) reaches the handler, which dispatches on the path suffix.

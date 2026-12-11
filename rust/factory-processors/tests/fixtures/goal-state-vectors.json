@@ -1,0 +1,1255 @@
+[
+  {
+    "name": "first_turn_carried_active",
+    "input": {
+      "name": "first_turn_carried_active",
+      "carry": {
+        "value": {
+          "objective": "Ship it",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:7:Ship it6:active",
+      "contents": "\n  Ship it\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Ship it",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "carried_null_falls_to_store",
+    "input": {
+      "name": "carried_null_falls_to_store",
+      "carry": {
+        "value": null
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      }
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "carried_non_record_falls_to_store",
+    "input": {
+      "name": "carried_non_record_falls_to_store",
+      "carry": {
+        "value": {
+          "objective": 5,
+          "status": "active"
+        }
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      }
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "carried_array_falls_to_prior",
+    "input": {
+      "name": "carried_array_falls_to_prior",
+      "carry": {
+        "value": [
+          {
+            "objective": "x",
+            "status": "active"
+          }
+        ]
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": "Prior"
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "carried_extra_fields_published",
+    "input": {
+      "name": "carried_extra_fields_published",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active",
+          "extra": 1,
+          "nested": {
+            "a": [
+              1,
+              null
+            ]
+          }
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:4:Ship6:active",
+      "contents": "\n  Ship\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Ship",
+            "status": "active",
+            "extra": 1,
+            "nested": {
+              "a": [
+                1,
+                null
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cleared_with_base_and_prior",
+    "input": {
+      "name": "cleared_with_base_and_prior",
+      "carry": {
+        "cleared": true
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "cleared_without_base",
+    "input": {
+      "name": "cleared_without_base",
+      "carry": {
+        "cleared": true
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": null
+  },
+  {
+    "name": "cleared_no_prior",
+    "input": {
+      "name": "cleared_no_prior",
+      "carry": {
+        "cleared": true
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {}
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": null
+  },
+  {
+    "name": "cleared_prior_number_no_base_clears_silently",
+    "input": {
+      "name": "cleared_prior_number_no_base_clears_silently",
+      "carry": {
+        "cleared": true
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": 5
+          }
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": null
+  },
+  {
+    "name": "cleared_prior_number_with_base_clears",
+    "input": {
+      "name": "cleared_prior_number_with_base_clears",
+      "carry": {
+        "cleared": true
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": 5
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "unchanged_with_base",
+    "input": {
+      "name": "unchanged_with_base",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Ship",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": null
+  },
+  {
+    "name": "changed_objective_with_base",
+    "input": {
+      "name": "changed_objective_with_base",
+      "carry": {
+        "value": {
+          "objective": "Ship v2",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Ship",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:7:Ship v26:active",
+      "contents": "\n  Ship v2\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Ship v2",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "same_objective_without_base_emits",
+    "input": {
+      "name": "same_objective_without_base_emits",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Ship",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:4:Ship6:active",
+      "contents": "\n  Ship\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Ship",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_active_used",
+    "input": {
+      "name": "cache_active_used",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": {
+          "objective": "Cached",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:6:Cached6:active",
+      "contents": "\n  Cached\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Cached",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_active_ignores_store",
+    "input": {
+      "name": "cache_active_ignores_store",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": {
+          "objective": "Cached",
+          "status": "active"
+        }
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:6:Cached6:active",
+      "contents": "\n  Cached\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Cached",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_paused_no_store_clears",
+    "input": {
+      "name": "cache_paused_no_store_clears",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": {
+          "objective": "x",
+          "status": "paused"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "cache_paused_reads_store",
+    "input": {
+      "name": "cache_paused_reads_store",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": {
+          "objective": "x",
+          "status": "paused"
+        }
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_paused_store_undefined_clears",
+    "input": {
+      "name": "cache_paused_store_undefined_clears",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": {
+          "objective": "x",
+          "status": "paused"
+        }
+      },
+      "store": {},
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "cache_other_thread_uses_store",
+    "input": {
+      "name": "cache_other_thread_uses_store",
+      "threadId": "t",
+      "cache": {
+        "threadId": "other",
+        "objective": {
+          "objective": "Cached",
+          "status": "active"
+        }
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_thread_absent_vs_entry_thread",
+    "input": {
+      "name": "cache_thread_absent_vs_entry_thread",
+      "cache": {
+        "threadId": "t",
+        "objective": {
+          "objective": "Cached",
+          "status": "active"
+        }
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_without_thread_matches_absent_thread",
+    "input": {
+      "name": "cache_without_thread_matches_absent_thread",
+      "cache": {
+        "objective": {
+          "objective": "Cached",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:6:Cached6:active",
+      "contents": "\n  Cached\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Cached",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_falsy_objective_uses_store",
+    "input": {
+      "name": "cache_falsy_objective_uses_store",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": 0
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "cache_null_entry_no_store_uses_prior",
+    "input": {
+      "name": "cache_null_entry_no_store_uses_prior",
+      "threadId": "t",
+      "cache": null,
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": null
+  },
+  {
+    "name": "cache_null_objective_uses_store",
+    "input": {
+      "name": "cache_null_objective_uses_store",
+      "threadId": "t",
+      "cache": {
+        "threadId": "t",
+        "objective": null
+      },
+      "store": {
+        "read": {
+          "objective": "Store",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:5:Store6:active",
+      "contents": "\n  Store\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Store",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "store_unavailable_prior_unchanged",
+    "input": {
+      "name": "store_unavailable_prior_unchanged",
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": null
+  },
+  {
+    "name": "store_unavailable_no_prior_nothing",
+    "input": {
+      "name": "store_unavailable_no_prior_nothing",
+      "hasSnapshot": true
+    },
+    "output": null
+  },
+  {
+    "name": "store_read_absent_clears_with_base",
+    "input": {
+      "name": "store_read_absent_clears_with_base",
+      "threadId": "t",
+      "store": {},
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "store_read_absent_no_base_nothing",
+    "input": {
+      "name": "store_read_absent_no_base_nothing",
+      "threadId": "t",
+      "store": {},
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": null
+  },
+  {
+    "name": "store_read_null_clears",
+    "input": {
+      "name": "store_read_null_clears",
+      "threadId": "t",
+      "store": {
+        "read": null
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "store_status_not_active_clears",
+    "input": {
+      "name": "store_status_not_active_clears",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": "x",
+          "status": 5
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:none",
+      "contents": "\n",
+      "attributes": {
+        "status": "none"
+      },
+      "metadata": {
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "store_empty_objective_emits",
+    "input": {
+      "name": "store_empty_objective_emits",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": "",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:0:6:active",
+      "contents": "\n  \n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "malformed_objective_number",
+    "input": {
+      "name": "malformed_objective_number",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": 5,
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:undefined:56:active",
+      "contents": "\n  5\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": 5,
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "malformed_objective_missing_throws",
+    "input": {
+      "name": "malformed_objective_missing_throws",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "malformed_objective_null_throws",
+    "input": {
+      "name": "malformed_objective_null_throws",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": null,
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "malformed_objective_array_coerces",
+    "input": {
+      "name": "malformed_objective_array_coerces",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": [
+            "a",
+            null,
+            2
+          ],
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:3:a,,26:active",
+      "contents": "\n  a,,2\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": [
+              "a",
+              null,
+              2
+            ],
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "malformed_objective_object_coerces",
+    "input": {
+      "name": "malformed_objective_object_coerces",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": {
+            "k": 1
+          },
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:undefined:[object Object]6:active",
+      "contents": "\n  [object Object]\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": {
+              "k": 1
+            },
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "objective_utf16_length",
+    "input": {
+      "name": "objective_utf16_length",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": "😀",
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:2:😀6:active",
+      "contents": "\n  😀\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "😀",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "objective_fraction_number",
+    "input": {
+      "name": "objective_fraction_number",
+      "threadId": "t",
+      "store": {
+        "read": {
+          "objective": 1.5,
+          "status": "active"
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "cacheKey": "goal:undefined:1.56:active",
+      "contents": "\n  1.5\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": 1.5,
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "prior_number_throws_no_base",
+    "input": {
+      "name": "prior_number_throws_no_base",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": 5
+          }
+        }
+      },
+      "hasSnapshot": false
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "prior_object_missing_objective_throws",
+    "input": {
+      "name": "prior_object_missing_objective_throws",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {}
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "prior_empty_string_no_throw",
+    "input": {
+      "name": "prior_empty_string_no_throw",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": ""
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:4:Ship6:active",
+      "contents": "\n  Ship\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Ship",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "prior_string_lastsnapshot_has_no_metadata",
+    "input": {
+      "name": "prior_string_lastsnapshot_has_no_metadata",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": "text",
+      "hasSnapshot": true
+    },
+    "output": {
+      "cacheKey": "goal:4:Ship6:active",
+      "contents": "\n  Ship\n",
+      "attributes": {
+        "status": "active"
+      },
+      "metadata": {
+        "value": {
+          "objective": {
+            "objective": "Ship",
+            "status": "active"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "current_null_objective_throws_with_base",
+    "input": {
+      "name": "current_null_objective_throws_with_base",
+      "store": {
+        "read": {
+          "objective": null,
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": {
+              "objective": "Prior",
+              "status": "active"
+            }
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  },
+  {
+    "name": "prior_number_throws_with_base",
+    "input": {
+      "name": "prior_number_throws_with_base",
+      "carry": {
+        "value": {
+          "objective": "Ship",
+          "status": "active"
+        }
+      },
+      "lastSnapshot": {
+        "metadata": {
+          "value": {
+            "objective": 5
+          }
+        }
+      },
+      "hasSnapshot": true
+    },
+    "output": {
+      "error": "TypeError"
+    }
+  }
+]

@@ -265,6 +265,16 @@ impl Registry {
         })
     }
 
+    pub(super) async fn resume(
+        &self,
+        storage: &ProjectReads,
+        session_id: &str,
+    ) -> Result<Option<(String, String)>, CreateError> {
+        let mut sessions = self.shard(session_id).lock().await;
+        let session = resume_session(&mut sessions, storage, session_id).await?;
+        Ok(session.map(|s| (s.resource.clone(), s.thread.clone())))
+    }
+
     pub(super) fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         let index = (self.hash.hash_one(session_id) % LOCK_STRIPES as u64) as usize;
         &self.shards[index]
@@ -630,10 +640,7 @@ async fn attach(
         .or_else(|| live.map(|session| session.thread.as_str()));
     let candidate = match lookup {
         Some(thread) => lookup_thread(&mut tx, thread, resource).await?,
-        None => match lookup_thread(&mut tx, create.id, resource).await? {
-            Some(row) => Some(row),
-            None => latest_thread(&mut tx, resource, tags).await?,
-        },
+        None => latest_thread(&mut tx, resource, tags).await?,
     };
     let candidates = candidate.as_slice();
     let (thread, create_thread) = match live {

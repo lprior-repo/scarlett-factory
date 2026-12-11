@@ -11,7 +11,7 @@
 
 use axum::{
     Extension,
-    extract::{Request, State},
+    extract::Request,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -19,12 +19,17 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, types::Json};
 
-use super::{Original, ProjectReads, native_json};
+use super::{ProjectReads, native_json};
 
 const SCORERS: &str = include_str!("factory-mastra-api-scores-registry.json");
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
+
+/// getScorerById over the embedded scorer registry (resolveTarget, manager-BUIpgltB.js L58).
+pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
+    serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
+}
 
 #[derive(Clone, Copy)]
 enum Filter<'a> {
@@ -41,7 +46,6 @@ enum Filter<'a> {
 }
 
 pub(super) async fn handle(
-    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {

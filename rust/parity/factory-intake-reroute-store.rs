@@ -13,6 +13,7 @@ pub(super) struct PlannedMove {
     id: String,
     revision: i64,
     expected_board: Option<String>,
+    raw_board: Option<String>,
     from_phase: String,
     to: String,
     to_phase: String,
@@ -29,11 +30,34 @@ impl PlannedMove {
             id: card.stored["id"].as_str().ok_or(SampleError::Shape)?.into(),
             revision: card.stored["revision"].as_i64().ok_or(SampleError::Shape)?,
             expected_board: card.board.map(str::to_owned),
+            raw_board: card.stored["board"].as_str().map(str::to_owned),
             from_phase: card.current.initial_phase.clone(),
             to: target.id.clone(),
             to_phase: target.initial_phase.clone(),
             route: route.to_owned(),
         })
+    }
+
+    /// A planned move as the replay oracle names it: the card's stored revision and raw board, and
+    /// the destination board and initial phase.
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn revision(&self) -> i64 {
+        self.revision
+    }
+
+    pub(super) fn raw_board(&self) -> Option<&str> {
+        self.raw_board.as_deref()
+    }
+
+    pub(super) fn to(&self) -> &str {
+        &self.to
+    }
+
+    pub(super) fn to_phase(&self) -> &str {
+        &self.to_phase
     }
 
     pub(super) fn can_move(&self, boards: &[RegisteredBoard]) -> bool {
@@ -161,7 +185,7 @@ pub(super) async fn move_card(
     Ok(true)
 }
 
-async fn supersede(
+pub(super) async fn supersede(
     pool: &PgPool,
     org: &str,
     project: &str,

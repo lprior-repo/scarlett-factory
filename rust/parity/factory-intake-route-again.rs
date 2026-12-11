@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ use super::factory_intake_route_again_queue::enqueue;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 pub(super) const LOCAL: &str = "local";
 type Reply = (StatusCode, Value);
@@ -49,15 +49,11 @@ pub(super) enum Resolution {
 pub(crate) struct Wake(pub(crate) Arc<Notify>);
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(wake): Extension<Wake>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if matches!(&original, Original::Comparison(_)) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path((project, decision))) = path else {
         return native_json(
             StatusCode::NOT_FOUND,

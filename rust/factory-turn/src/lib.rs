@@ -31,7 +31,10 @@ pub mod reply_credential;
 pub mod reply_source;
 pub mod request;
 pub(crate) mod retry;
+<<<<<<< HEAD
 pub mod responses_continuation;
+=======
+>>>>>>> origin/main
 pub mod responses_stream;
 pub mod responses_tool_loop;
 pub mod responses_tool_projection;
@@ -48,7 +51,10 @@ pub mod tool_call;
 pub mod turn_loop;
 pub mod turn_messages;
 pub mod turn_registry;
+<<<<<<< HEAD
 pub mod turn_task_tools;
+=======
+>>>>>>> origin/main
 pub mod turn_tools;
 pub mod turn_wire;
 

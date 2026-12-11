@@ -15,6 +15,8 @@ use crate::FactoryError;
 /// The tools of one turn, in registration order.
 pub type ToolSet = RigToolSet;
 
+pub type ToolFuture = WasmBoxedFuture<'static, Result<Value, FactoryError>>;
+
 /// Runs one tool. The input is the model's `tool_use` input, unchanged.
 pub trait ToolHandler: Send + Sync {
     fn call(&self, input: &Value) -> Result<Value, FactoryError>;

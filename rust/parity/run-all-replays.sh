@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 
 if (($# != 4)); then
   printf 'Usage: %s LAB NATIVE_RUST_ANYTHING CANDIDATE DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
@@ -52,8 +53,7 @@ cargo_home=${CARGO_HOME:?CARGO_HOME must name the shared cargo cache}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
-export TMPDIR="$host_tmp"
-PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+export TMPDIR="${TMPDIR:-$host_tmp}"
 export PGPORT=$PG_PORT
 replay_only=${SCARLETT_REPLAY_ONLY:-}
 # Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
@@ -76,8 +76,17 @@ rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/
 rustc --edition=2024 "$repo/rust/parity/jira-platform-connect-fixture.rs" -o "$run_root/output/jira-platform-connect-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
+<<<<<<< HEAD
 cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks --bin generate-factory-request-gate-routes
 feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
+=======
+feed_checks_bin=
+if [[ -z $replay_only || ",$replay_only," == *,replay-factory-work-item-patch.sh,* ]]; then
+  cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
+  feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
+fi
+cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin generate-factory-request-gate-routes
+>>>>>>> origin/main
 route_generator="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/generate-factory-request-gate-routes"
 units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
 [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
@@ -104,8 +113,13 @@ if [[ $lab_source == /tmp/* ]]; then
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" --bind "$replay_logs_dir" "$replay_logs_dir" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+<<<<<<< HEAD
   "${cargo_env[@]}" \
   --bind "$summary" "$summary" --setenv REPLAY_SUMMARY "$summary" \
+=======
+  --bind "$summary" "$summary" --setenv REPLAY_SUMMARY "$summary" \
+  "${cargo_env[@]}" \
+>>>>>>> origin/main
   --setenv PATH "$cargo_bin:$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
   --setenv TARGET_REAPER_RUN_ROOT "$run_root" \
@@ -113,10 +127,18 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" --setenv REPLAY_LOGS "$replay_logs_dir" \
+<<<<<<< HEAD
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT $PG_PORT --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
+=======
+  --setenv FAKE_PROVIDER_SERVER "${FAKE_PROVIDER_SERVER:-}" \
+  --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
+  --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
+  --setenv PGHOST 127.0.0.1 --setenv PG_PORT "$PG_PORT" --setenv PGPORT ${PG_PORT} --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity \
+>>>>>>> origin/main
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-replay \
@@ -127,7 +149,7 @@ set -uo pipefail
 
 pgdata="$RUN_ROOT/pgdata"
 template_db=scarlett_rust_parity_template
-template_url="postgres://factory:factory@127.0.0.1:$PGPORT/$template_db"
+template_url="postgres://factory:factory@127.0.0.1:${PG_PORT}/$template_db"
 server_pid=
 passed=0
 failed=0
@@ -170,14 +192,23 @@ start_server() {
 }
 
 start_template_server() {
+<<<<<<< HEAD
   pg_ctl -D "$pgdata" -w -t 120 -o "-h 127.0.0.1 -p $PGPORT -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
   pg_ctl -D "$pgdata" status >/dev/null || return
+=======
+  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p ${PG_PORT} -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null
+  pg_ctl -D "$pgdata" status >/dev/null
+>>>>>>> origin/main
 }
 
 prepare_template() {
   initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
   start_template_server || return
+<<<<<<< HEAD
   createdb -h 127.0.0.1 -p $PGPORT -U factory "$template_db" || return
+=======
+  createdb -h 127.0.0.1 -p ${PG_PORT} -U factory "$template_db" || return
+>>>>>>> origin/main
   # Let the shipped Node app create the exact schema expected by its replay scripts.
   start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \
     DATABASE_URL="$template_url" MASTRA_OFFLINE=true MASTRA_AUTO_REFRESH_PROVIDERS=false \
@@ -187,8 +218,8 @@ prepare_template() {
 }
 
 reset_database() {
-  dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
-  createdb -h 127.0.0.1 -p $PGPORT -U factory -T "$template_db" scarlett_rust_parity
+  dropdb -h 127.0.0.1 -p ${PG_PORT} -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
+  createdb -h 127.0.0.1 -p ${PG_PORT} -U factory -T "$template_db" scarlett_rust_parity
 }
 
 
@@ -229,6 +260,24 @@ run_case() {
     replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
       # Legacy (dry-run) mode refuses a database that already holds split cards, so this replay
       # builds its own schema in an empty database instead of using the split-mode template.
+      dropdb -h 127.0.0.1 -p ${PG_PORT} -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-intake-order-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database too; this replay takes the recorder argument.
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-work-item-transition-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database, as replay-factory-work-item-legacy-delete.sh does.
+      dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
+        createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
+        bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-work-item-working-pr-legacy.sh)
+      # Legacy (dry-run) mode needs an empty database, as replay-factory-work-item-legacy-delete.sh does.
       dropdb -h 127.0.0.1 -p $PGPORT -U factory --if-exists --force scarlett_rust_parity >/dev/null &&
         createdb -h 127.0.0.1 -p $PGPORT -U factory scarlett_rust_parity &&
         bash "$script" "$LAB" "$CANDIDATE" "$@"
@@ -342,6 +391,9 @@ run_case() {
     replay-provider-capability-source.sh)
       bash "$script"
       ;;
+    replay-factory-tool-run.sh)
+      bash "$script" "$LAB" "$CANDIDATE"
+      ;;
     replay-whole-schema.sh)
       bash "$script" "$LAB"
       ;;
@@ -356,6 +408,13 @@ run_case() {
       SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab \
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
+<<<<<<< HEAD
+=======
+    replay-factory-legacy-reroute.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key"
+      ;;
+>>>>>>> origin/main
     run-factory-models-http-oracle.sh)
       case ${1:-} in
         --authenticated | --custom-provider-readiness) bash "$script" "$LAB" "$1" "$UNITS_TEST" ;;

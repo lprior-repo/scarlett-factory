@@ -1,0 +1,2091 @@
+[
+ {
+  "input": {
+   "id": "m1",
+   "role": "user",
+   "createdAt": "2026-01-02T04:04:05.000Z",
+   "content": {
+    "format": 2,
+    "parts": [
+     {
+      "type": "text",
+      "text": "hi"
+     }
+    ]
+   }
+  },
+  "predicates": {
+   "isMastraDBMessage": true,
+   "isMastraMessageV1": false,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "id": "m2",
+   "role": "user",
+   "content": {
+    "format": 2
+   }
+  },
+  "predicates": {
+   "isMastraDBMessage": true,
+   "isMastraMessageV1": false,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "id": "m3",
+   "role": "user",
+   "content": {
+    "format": "2",
+    "parts": []
+   }
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "id": "m4",
+   "role": "user",
+   "content": {
+    "format": 1,
+    "parts": []
+   },
+   "threadId": "t"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": true,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "id": "m5",
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "x"
+    }
+   ],
+   "format": 2
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "id": "m6",
+   "role": "user",
+   "content": null
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "content": "hi",
+   "threadId": "t"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": true,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "content": "hi",
+   "resourceId": "r"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": true,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "content": "hi"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "content": "x"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": null,
+  "roleError": true
+ },
+ {
+  "input": {
+   "role": "tool",
+   "content": [
+    {
+     "type": "tool-result",
+     "toolCallId": "c",
+     "toolName": "t",
+     "result": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "tool",
+   "content": [
+    {
+     "type": "tool-result",
+     "toolCallId": "c",
+     "toolName": "t",
+     "output": {
+      "type": "json",
+      "value": 1
+     }
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool-call",
+     "toolCallId": "c",
+     "toolName": "t",
+     "args": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool-call",
+     "toolCallId": "c",
+     "toolName": "t",
+     "input": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool-call",
+     "toolCallId": "c",
+     "toolName": "t",
+     "input": {},
+     "args": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "a"
+    },
+    {
+     "type": "file",
+     "data": "x",
+     "mediaType": "image/png"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "file",
+     "data": "x",
+     "mimeType": "image/png"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "file",
+     "data": "x",
+     "mimeType": "image/png",
+     "mediaType": "image/png"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "experimental_providerMetadata": {},
+   "content": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "reasoning",
+     "text": "r",
+     "signature": "s"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "redacted-reasoning",
+     "data": "d"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "a",
+     "experimental_providerMetadata": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    "text",
+    5,
+    {
+     "type": "tool-call",
+     "toolCallId": "c",
+     "args": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": true,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": false
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool-approval-request",
+     "approvalId": "a",
+     "toolCallId": "c"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": true,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": true,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool-approval-response",
+     "approvalId": "a",
+     "approved": true
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": true,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": true,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": []
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "source-document",
+     "sourceId": "s",
+     "mediaType": "application/pdf"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": true,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": true,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "dynamic-tool",
+     "toolName": "t",
+     "toolCallId": "c",
+     "state": "input-available",
+     "input": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": true,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": true,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a",
+     "resultProviderMetadata": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": true,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": true,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "tool-x",
+     "toolCallId": "c",
+     "state": "approval-requested"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": true,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": true,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "tool-x",
+     "toolCallId": "c",
+     "state": "output-denied"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": true,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": true,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "tool-x",
+     "toolCallId": "c",
+     "state": "output-available"
+    },
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ],
+   "toolInvocations": []
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "source-url",
+     "sourceId": "s",
+     "url": "u"
+    }
+   ],
+   "data": {}
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "source-url",
+     "sourceId": "s",
+     "url": "u"
+    }
+   ],
+   "experimental_attachments": []
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    },
+    {
+     "type": "tool-invocation",
+     "toolInvocation": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a",
+     "metadata": {}
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    },
+    {
+     "type": "source-url",
+     "sourceId": "s",
+     "url": "u"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "source",
+     "sourceType": "url",
+     "id": "s"
+    },
+    {
+     "type": "source-url",
+     "sourceId": "s",
+     "url": "u"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "reasoning",
+     "text": "r",
+     "state": "done"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "reasoning",
+     "reasoning": "r"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "reasoning",
+     "details": []
+    },
+    {
+     "type": "file",
+     "data": "x",
+     "mediaType": "image/png"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "reasoning"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "file",
+     "data": "x",
+     "mediaType": "image/png"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "file",
+     "data": "x",
+     "url": "u"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "toolCallPlaceholder",
+     "toolCallId": "c",
+     "state": "output-available"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": []
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": null
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": false
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": ""
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ],
+   "reasoning": "x"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ],
+   "annotations": []
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ],
+   "experimental_attachments": []
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "system",
+   "content": "sys"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "system",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "signal",
+   "content": "sig"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": null,
+  "roleError": true
+ },
+ {
+  "input": {
+   "role": "bogus",
+   "content": "x"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": null,
+  "roleError": true
+ },
+ {
+  "input": {
+   "role": "user",
+   "threadId": "t",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": true,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "resourceId": "r",
+   "content": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": true,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "threadId": "t",
+   "resourceId": "r",
+   "content": {
+    "format": 2,
+    "parts": [
+     {
+      "type": "text",
+      "text": "a"
+     }
+    ]
+   }
+  },
+  "predicates": {
+   "isMastraDBMessage": true,
+   "isMastraMessageV1": false,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": {
+    "format": 2,
+    "parts": [
+     {
+      "type": "text",
+      "text": "a"
+     }
+    ]
+   },
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": true,
+   "isMastraMessageV1": false,
+   "isMastraMessage": true,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "content": "",
+   "parts": [
+    {
+     "type": "source-url"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": true,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": true,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "content": 5
+  },
+  "predicates": {
+   "isMastraDBMessage": "throws",
+   "isMastraMessageV1": "throws",
+   "isMastraMessage": "throws",
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": "throws",
+   "isAIV6CoreMessage": "throws",
+   "isAIV5CoreMessage": "throws",
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "content": true
+  },
+  "predicates": {
+   "isMastraDBMessage": "throws",
+   "isMastraMessageV1": "throws",
+   "isMastraMessage": "throws",
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": "throws",
+   "isAIV6CoreMessage": "throws",
+   "isAIV5CoreMessage": "throws",
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": 5
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": "throws",
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": {
+    "type": "text"
+   }
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": "throws",
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": "ab"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": "throws",
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    null
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": "throws",
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    5
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": "throws",
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "text",
+     "text": "a"
+    },
+    null
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": "throws",
+   "isAIV5UIMessage": "throws",
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": "throws",
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    {
+     "type": "source-document"
+    },
+    null
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": "throws",
+   "isAIV6UIMessage": true,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": true,
+   "hasAIV5UIMessageCharacteristics": "throws",
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "user",
+   "parts": [
+    []
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": true,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": false,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "user",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": "assistant",
+   "content": [
+    null,
+    {
+     "type": "text"
+    }
+   ]
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": "assistant",
+  "roleError": false
+ },
+ {
+  "input": {
+   "role": 5,
+   "content": "x"
+  },
+  "predicates": {
+   "isMastraDBMessage": false,
+   "isMastraMessageV1": false,
+   "isMastraMessage": false,
+   "isAIV4UIMessage": false,
+   "isAIV6UIMessage": false,
+   "isAIV5UIMessage": false,
+   "isAIV4CoreMessage": false,
+   "isAIV6CoreMessage": false,
+   "isAIV5CoreMessage": true,
+   "hasAIV6UIMessageCharacteristics": false,
+   "hasAIV5UIMessageCharacteristics": false,
+   "hasAIV6CoreMessageCharacteristics": false,
+   "hasAIV5CoreMessageCharacteristics": true
+  },
+  "role": null,
+  "roleError": true
+ }
+]
