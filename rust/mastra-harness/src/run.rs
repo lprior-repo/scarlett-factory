@@ -223,6 +223,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                     return Ok(ProviderReply {
                         status: 200,
                         body: completed,
+                        raw: body,
                     });
                 }
                 ProviderResponse::Transport { message } => {
@@ -241,20 +242,22 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                         attempt += 1;
                         continue;
                     }
-                    let parsed = match serde_json::from_str(&body) {
+                    let raw = body;
+                    let parsed = match serde_json::from_str(&raw) {
                         Ok(value) => value,
-                        Err(_) => Value::String(body.clone()),
+                        Err(_) => Value::String(raw.clone()),
                     };
                     *self.failure.borrow_mut() = Some(HttpFailure {
                         url,
                         status,
                         headers,
-                        body,
+                        body: raw.clone(),
                         request: request.body.clone(),
                     });
                     return Ok(ProviderReply {
                         status,
                         body: parsed,
+                        raw,
                     });
                 }
             }

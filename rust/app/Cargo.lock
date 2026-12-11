@@ -617,6 +617,7 @@ dependencies = [
  "indexmap",
  "mastra-agent",
  "mastra-contracts",
+ "mastra-harness",
  "mastra-memory",
  "mastra-pg",
  "reqwest 0.12.28",
@@ -636,7 +637,9 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tower",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -830,6 +833,7 @@ dependencies = [
  "mastra-sessions",
  "mastra-workspace",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1771,6 +1775,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mastra-harness"
+version = "0.1.0"
+dependencies = [
+ "factory-turn",
+ "futures-executor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
@@ -1790,6 +1804,7 @@ dependencies = [
  "log",
  "mastra-contracts",
  "mastra-memory",
+ "mastra-sessions",
  "serde",
  "serde_json",
  "sqlx",
@@ -1801,6 +1816,9 @@ dependencies = [
 [[package]]
 name = "mastra-sessions"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "mastra-workspace"

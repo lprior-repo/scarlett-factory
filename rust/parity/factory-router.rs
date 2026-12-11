@@ -11,7 +11,7 @@ use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
 use axum::{
     Router,
-    routing::{any, get, post},
+    routing::{any, post},
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -35,26 +35,18 @@ async fn native_route_registry_guard(
     next.run(request).await
 }
 
-// The pinned Hono server sends no Content-Length for HEAD. An empty buffer body makes hyper write
-// `content-length: 0`; an empty stream body does not.
-fn head_body() -> Body {
-    Body::from_stream(futures_util::stream::empty::<
-        Result<axum::body::Bytes, std::convert::Infallible>,
-    >())
-}
-
 async fn request_gate(mut request: Request, next: Next) -> Response {
     let is_head = request.method() == Method::HEAD;
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         let mut response = super::factory_mastra_api_gate::handle(request, next).await;
         if is_head {
-            *response.body_mut() = head_body();
+            *response.body_mut() = Body::empty();
         }
         return response;
     }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
-            *response.body_mut() = head_body();
+            *response.body_mut() = Body::empty();
         }
         return response;
     }
@@ -63,7 +55,9 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     }
     let mut response = next.run(request).await;
     if is_head {
-        *response.body_mut() = head_body();
+        *response.body_mut() = Body::from_stream(futures_util::stream::empty::<
+            Result<axum::body::Bytes, std::convert::Infallible>,
+        >());
     }
     response
 }
@@ -156,17 +150,17 @@ async fn user_session_or_original(
     }
 }
 
-async fn source_control_connections(
+async fn source_control_connections_or_original(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
     let Ok(Path(project_id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Project not found" }),
-            request.headers(),
-        );
+        return original::proxy(State(original), request).await;
     };
     match factory_source_control_reads::connections(
         &storage.pool,
@@ -184,52 +178,23 @@ async fn source_control_connections(
         ),
         Err(error) => {
             eprintln!("Native source-control connection read failed: {error}");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"internal_error", "message":"Internal server error"}),
-                request.headers(),
-            )
+            original::proxy(State(original), request).await
         }
     }
 }
 
-async fn source_control_connection_create(
+async fn source_control_settings_or_original(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let Ok(Path(project_id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Project not found" }),
-            request.headers(),
-        );
-    };
-    factory_source_control_connection_create::handle(storage, &project_id, request).await
-}
-
-async fn source_control_settings(
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<String>, PathRejection>,
-    request: Request,
-) -> Response {
-    let Ok(Path(repository_id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "project_repository_not_found" }),
-            request.headers(),
-        );
-    };
-    if !factory_projects::is_uuid(&repository_id) {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({
-                "error": "internal_error",
-                "message": format!("invalid input syntax for type uuid: \"{repository_id}\""),
-            }),
-            request.headers(),
-        );
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
     }
+    let Ok(Path(repository_id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {
             native_json(StatusCode::CONFLICT, body, request.headers())
@@ -242,26 +207,22 @@ async fn source_control_settings(
         ),
         Err(error) => {
             eprintln!("Native source-control settings read failed: {error}");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"internal_error", "message":"Internal server error"}),
-                request.headers(),
-            )
+            original::proxy(State(original), request).await
         }
     }
 }
 
-async fn source_control_settings_write(
+async fn source_control_settings_write_or_original(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if request.method() != Method::POST || !local_mutation_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
     let Ok(Path(repository_id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "project_repository_not_found" }),
-            request.headers(),
-        );
+        return original::proxy(State(original), request).await;
     };
     factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
 }
@@ -465,11 +426,7 @@ async fn work_items_or_original(
             );
         }
         Ok(WorkItemRead::Delegate) => {}
-        Err(
-            error @ (WorkItemReadError::MissingWorkItem { .. }
-            | WorkItemReadError::Js(_)
-            | WorkItemReadError::LegacyChangedAt),
-        ) => {
+        Err(error @ WorkItemReadError::MissingWorkItem { .. }) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -566,56 +523,6 @@ async fn session_rows_or_original(
         Err(error) => eprintln!("Native session rows fallback: {error}"),
     }
     original::proxy(State(original), request).await
-}
-
-#[derive(serde::Deserialize)]
-struct TranscriptPath {
-    session_id: String,
-    thread_id: String,
-}
-
-async fn transcript_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<TranscriptPath>, PathRejection>,
-    request: Request,
-) -> Response {
-    use factory_session_reads::Read;
-
-    if !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let (Some(integrations), Ok(Path(path)), Some(query)) = (
-        storage.cold_session_integrations,
-        path,
-        query_pairs(&request),
-    ) else {
-        return original::proxy(State(original), request).await;
-    };
-    let pairs = query
-        .iter()
-        .map(|(key, value)| (key.as_ref(), value.as_ref()));
-    match factory_session_reads::get(
-        &storage.pool,
-        &path.session_id,
-        &path.thread_id,
-        pairs,
-        integrations,
-    )
-    .await
-    {
-        Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
-        Ok(Read::Denied) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Session not found"}),
-            request.headers(),
-        ),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
-        Err(error) => {
-            eprintln!("Native transcript fallback: {error}");
-            original::proxy(State(original), request).await
-        }
-    }
 }
 
 async fn thresholds_or_original(
@@ -777,13 +684,7 @@ async fn intake_rules_or_original(
     use factory_intake_rules::IntakeRouteList;
 
     if request.method() == Method::POST {
-        return factory_intake_route_edit::create(
-            State(original),
-            Extension(storage),
-            path,
-            request,
-        )
-        .await;
+        return factory_intake_route_edit::create(Extension(storage), path, request).await;
     }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
@@ -860,13 +761,33 @@ async fn integration_status_or_original(
     original::proxy(State(original), request).await
 }
 
+async fn jira_status_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    use factory_platform_jira_status::Plan;
+    match factory_platform_jira_status::plan(&request) {
+        Plan::Respond(response) => return response,
+        Plan::List(listing) => {
+            if let Some(response) = listing.respond().await {
+                return response;
+            }
+        }
+        Plan::Delegate => {}
+    }
+    integration_status_or_original(State(original), Extension(storage), request).await
+}
+
 pub fn router(
     projects: ProjectReads,
     feed: Arc<Feed>,
     stage_wake: Arc<Notify>,
     original: Original,
+    shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
+    let integration_readiness = Arc::clone(&projects.integrations_readiness);
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
@@ -975,6 +896,14 @@ pub fn router(
         .route(
             "/auth/me",
             any(factory_mastra_api_auth::deployer_current_user),
+        )
+        .route(
+            "/auth/github/connect",
+            any(factory_mastra_api_auth::github_connect),
+        )
+        .route(
+            "/auth/github/callback",
+            any(factory_mastra_api_auth::github_callback),
         )
         .route(
             "/api/background-tasks/stream",
@@ -1133,7 +1062,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_route_registry::fallback)
+            any(factory_web_not_found::handle)
                 .delete(factory_custom_providers::remove)
                 .post(factory_custom_providers::check),
         )
@@ -1150,22 +1079,51 @@ pub fn router(
             "/web/config/providers",
             any(factory_model_catalog::provider_inventory),
         )
+        .route(
+            "/web/config/providers/mastra/connect",
+            any(factory_web_mastra_gateway::connect),
+        )
+        .route(
+            "/web/config/providers/mastra/credits",
+            any(factory_web_mastra_gateway::credits),
+        )
+        .route(
+            "/web/config/providers/{provider}/key",
+            any(factory_web_provider_key::handle),
+        )
         .route("/web/github/webhook", post(factory_webhooks::github))
         .route("/web/gitlab/webhook", post(factory_webhooks::gitlab))
-        .route("/web/gitlab/status", any(gitlab::handle))
-        .route("/web/gitlab/projects", any(gitlab::handle_projects))
+        .route(
+            "/web/gitlab/status",
+            integration_readiness.guard("gitlab", any(gitlab::handle)),
+        )
+        .route(
+            "/web/gitlab/projects",
+            integration_readiness.guard("gitlab", any(gitlab::handle_projects)),
+        )
+        .route(
+            "/web/integrations/platform/connect-tools",
+            any(factory_platform_connect::handle),
+        )
+        .route(
+            "/web/integrations/platform/connect-tools/tools",
+            any(factory_platform_connect::handle),
+        )
         .route(
             "/web/gitlab/projects/registration",
-            any(gitlab::handle_registration),
+            integration_readiness.guard("gitlab", any(gitlab::handle_registration)),
         )
         .route(
             "/web/gitlab/subscriptions",
-            any(gitlab::handle_subscriptions),
+            integration_readiness.guard("gitlab", any(gitlab::handle_subscriptions)),
         )
-        .route("/web/gitlab/issues/{issue_id}", any(gitlab::handle_issue))
+        .route(
+            "/web/gitlab/issues/{issue_id}",
+            integration_readiness.guard("gitlab", any(gitlab::handle_issue)),
+        )
         .route(
             "/web/gitlab/projects/{id}/prs/{number}",
-            any(gitlab::handle_merge_request),
+            integration_readiness.guard("gitlab", any(gitlab::handle_merge_request)),
         )
         .route(
             "/api/observability/{*path}",
@@ -1334,10 +1292,18 @@ pub fn router(
             any(factory_model_preferences::handle),
         )
         .route("/web/linear/status", any(integration_status_or_original))
-        .route("/web/github/status", any(factory_status_voice::handle))
+        .route(
+            "/web/github/status",
+            integration_readiness.guard("github", any(factory_status_voice::handle)),
+        )
+        .route(
+            "/web/github/pat",
+            integration_readiness.guard("github", any(factory_github_pat::handle)),
+        )
         .route("/web/status", any(factory_status_voice::handle))
         .route("/web/voice/settings", any(factory_status_voice::handle))
-        .route("/web/jira/status", any(integration_status_or_original))
+        .merge(factory_web_voice::routes())
+        .route("/web/jira/status", any(jira_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(factory_intake_catalog::handle))
         .route("/web/intake/config", any(factory_intake_catalog::handle))
@@ -1367,8 +1333,8 @@ pub fn router(
         .route(
             "/web/factory/projects/{id}/source-control-connections",
             any(original::proxy)
-                .get(source_control_connections)
-                .post(source_control_connection_create),
+                .get(source_control_connections_or_original)
+                .post(factory_project_source_control_routes::create_connection),
         )
         .route(
             "/web/factory/projects/{id}/feed-events",
@@ -1392,6 +1358,7 @@ pub fn router(
             any(factory_sandbox_env_routes::named),
         )
         .merge(boards)
+        .merge(factory_project_source_control_routes::router())
         .route(
             "/web/factory/projects/{id}/work-items",
             any(work_items_or_original).post(factory_work_item_create_route::handle),
@@ -1496,10 +1463,6 @@ pub fn router(
             any(factory_mastra_api_scores::handle),
         )
         .route(
-            "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
-            get(transcript_or_original),
-        )
-        .route(
             "/api/agent-controller",
             any(factory_mastra_api_agent_controller::handle),
         )
@@ -1553,7 +1516,7 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/reorder",
-            any(factory_intake_route_reorder::handle),
+            post(factory_intake_route_reorder::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/reroute",
@@ -1765,8 +1728,8 @@ pub fn router(
         .route(
             "/web/source-control/projects/{id}/settings",
             any(original::proxy)
-                .get(source_control_settings)
-                .post(source_control_settings_write),
+                .get(source_control_settings_or_original)
+                .post(source_control_settings_write_or_original),
         )
         .route(
             "/web/source-control/projects/{id}/sessions",
@@ -1785,6 +1748,12 @@ pub fn router(
             factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_agent_controller::Registry::new(shutdown),
+        )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_agent_controller::TurnRuntime::from_env(projects.pool.clone()),
+        )))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))

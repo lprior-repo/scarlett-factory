@@ -113,8 +113,6 @@ mod factory_intake_bootstrap;
 mod factory_intake_catalog;
 #[path = "factory-intake-config.rs"]
 mod factory_intake_config;
-#[path = "factory-intake-reads.rs"]
-mod factory_intake_reads;
 #[path = "factory-intake-dry-run.rs"]
 mod factory_intake_dry_run;
 #[path = "factory-intake-dry-sample.rs"]
@@ -135,6 +133,8 @@ mod factory_intake_order_input;
 mod factory_intake_order_routes;
 #[path = "factory-intake-order-store.rs"]
 mod factory_intake_order_store;
+#[path = "factory-intake-reads.rs"]
+mod factory_intake_reads;
 #[path = "factory-intake-registry.rs"]
 mod factory_intake_registry;
 #[path = "factory-intake-reroute-store.rs"]
@@ -239,8 +239,6 @@ mod factory_mastra_api_workflows;
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]
 mod factory_mastra_model_dispatch;
-#[path = "factory-mastra-task-tools.rs"]
-mod factory_mastra_task_tools;
 #[path = "factory-mastra-task-ids.rs"]
 #[allow(dead_code)]
 mod factory_mastra_task_ids;
@@ -250,6 +248,8 @@ mod factory_mastra_task_list;
 #[path = "factory-mastra-task-store.rs"]
 #[allow(dead_code)]
 mod factory_mastra_task_store;
+#[path = "factory-mastra-task-tools.rs"]
+mod factory_mastra_task_tools;
 #[path = "factory-mastra-tool-input.rs"]
 mod factory_mastra_tool_input;
 #[path = "factory-metrics.rs"]
@@ -268,10 +268,6 @@ mod factory_model_credential_reads;
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
 mod factory_model_preferences;
-#[path = "factory-web-provider-key.rs"]
-mod factory_web_provider_key;
-#[path = "factory-web-mastra-gateway.rs"]
-mod factory_web_mastra_gateway;
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
 #[path = "factory-model-reasoning.rs"]
@@ -287,6 +283,10 @@ mod factory_parked_approval;
 mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]
 pub(crate) mod factory_pg_collection;
+#[path = "factory-platform-connect.rs"]
+mod factory_platform_connect;
+#[path = "factory-platform-jira-status.rs"]
+mod factory_platform_jira_status;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -297,10 +297,6 @@ mod factory_project_patch;
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
 mod factory_projects;
-#[path = "factory-platform-connect.rs"]
-mod factory_platform_connect;
-#[path = "factory-platform-jira-status.rs"]
-mod factory_platform_jira_status;
 #[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
@@ -363,8 +359,6 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 #[path = "factory-skill-yaml.rs"]
 mod factory_skill_yaml;
-#[path = "factory-source-control-connection-create.rs"]
-mod factory_source_control_connection_create;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
 #[path = "factory-source-control-sessions.rs"]
@@ -379,11 +373,17 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
-#[path = "factory-web-voice.rs"]
-mod factory_web_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
+#[path = "factory-web-mastra-gateway.rs"]
+mod factory_web_mastra_gateway;
+#[path = "factory-web-not-found.rs"]
+mod factory_web_not_found;
+#[path = "factory-web-provider-key.rs"]
+mod factory_web_provider_key;
+#[path = "factory-web-voice.rs"]
+mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
 #[path = "factory-work-item-card-update.rs"]

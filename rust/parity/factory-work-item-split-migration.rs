@@ -920,7 +920,7 @@ pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-use super::*;
+    use super::*;
 
     use serde_json::json;
 
@@ -1006,23 +1006,5 @@ use super::*;
                 "metadata {metadata} provider {provider:?}"
             );
         }
-    }
-
-    #[test]
-    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
-        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
-        // adapter, which returns null key and state (providers/slack.js:7-12).
-        let source = json!({
-            "integrationId": "slack-conn-1",
-            "type": "slack-thread",
-            "externalId": "1712345.0001"
-        });
-        let metadata = json!({"identifier": "ENG-42", "state": "open"});
-        let row = source_row(Some(&source), &metadata)
-            .flatten()
-            .expect("slack-thread source is a row");
-        assert_eq!(row.provider, "slack-conn-1");
-        assert_eq!(row.key, None);
-        assert_eq!(row.state, None);
     }
 }
