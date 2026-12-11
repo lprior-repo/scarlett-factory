@@ -39,11 +39,13 @@ struct Tracked<S> {
     session: S,
     seen_at: u64,
     suspended_at: HashMap<String, u64>,
+    generation: u64,
 }
 
 pub struct LiveSessions<S> {
     entries: Vec<(String, Tracked<S>)>,
     last_park_stamp: u64,
+    next_generation: u64,
 }
 
 impl<S> Default for LiveSessions<S> {
@@ -51,6 +53,7 @@ impl<S> Default for LiveSessions<S> {
         Self {
             entries: Vec::new(),
             last_park_stamp: 0,
+            next_generation: 0,
         }
     }
 }
@@ -62,10 +65,13 @@ impl<S: LiveSession> LiveSessions<S> {
 
     pub fn track(&mut self, session: S, now_ms: u64) {
         let id = session.id().to_owned();
+        let generation = self.next_generation;
+        self.next_generation += 1;
         let tracked = Tracked {
             session,
             seen_at: now_ms,
             suspended_at: HashMap::new(),
+            generation,
         };
         match self.entries.iter_mut().find(|(key, _)| *key == id) {
             Some(entry) => entry.1 = tracked,
@@ -81,6 +87,19 @@ impl<S: LiveSession> LiveSessions<S> {
     pub fn session_mut(&mut self, session_id: &str) -> Option<&mut S> {
         let index = self.position(session_id)?;
         Some(&mut self.entries[index].1.session)
+    }
+
+    pub fn generation(&self, session_id: &str) -> Option<u64> {
+        let index = self.position(session_id)?;
+        Some(self.entries[index].1.generation)
+    }
+
+    pub fn untrack_generation(&mut self, session_id: &str, generation: u64) -> Option<S> {
+        let index = self.position(session_id)?;
+        if self.entries[index].1.generation != generation {
+            return None;
+        }
+        Some(self.entries.remove(index).1.session)
     }
 
     pub fn untrack(&mut self, session_id: &str) -> Option<S> {

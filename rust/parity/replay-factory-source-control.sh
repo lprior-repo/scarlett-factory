@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (($# != 4)); then
+    printf 'usage: %s ORIGINAL_LAB OUTPUT_DIRECTORY NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
+    exit 2
+fi
+expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
+    printf 'The source-control replay requires the disposable Scarlett database.\n' >&2
+    exit 2
+fi
+while IFS=: read -r interface _; do
+    [[ $interface != *'|'* ]] || continue
+    if [[ ${interface//[[:space:]]/} != lo ]]; then
+        printf 'Run in a network namespace with only loopback.\n' >&2
+        exit 2
+    fi
+done </proc/net/dev
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+lab=$(realpath -e -- "$1")
+output=$(realpath -e -- "$2")
+recorder=$(realpath -e -- "$3")
+candidate=$(realpath -e -- "$4")
+root=$(mktemp -d "$output/source-control-replay.XXXXXX")
+mkdir -p "$root/home"
+printf 'Source-control replay: %s\n' "$root"
+port=4157
+origin=http://127.0.0.1:$port
+project=a1000000-0000-4000-8000-000000000001
+repository=e1000000-0000-4000-8000-000000000001
+installation=b1000000-0000-4000-8000-000000000001
+env_common=("PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
+    HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
+    SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-source-control)
+wrapper=$root/run-native-only
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab\nexec %q "$@"\n' \
+    "$candidate" >"$wrapper"
+chmod +x "$wrapper"
+sql() { psql "$expected_db" -XAtq -v ON_ERROR_STOP=1 "$@"; }
+reset_fixture() {
+    psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/project-storage-fixtures.sql" >/dev/null
+    psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/source-control-sessions-fixtures.sql" >/dev/null
+    sql -c "DELETE FROM factory_project_source_control_connections WHERE id::text NOT LIKE 'd1000000-%'" >/dev/null
+}
+jq -c --arg origin "$origin" '
+  .[] | (if has("body") then .body |= (if type == "string" then . else tojson end) else . end)
+  | .headers = (.headers // {} | with_entries(.value |= (if . == "ORIGIN" then $origin else . end)))
+' >"$root/inputs.jsonl" <<JSON
+[
+ {"name":"connections-get-ok","method":"GET","path":"/web/factory/projects/$project/source-control-connections","headers":{"accept":"application/json"}},
+ {"name":"connections-get-missing-project","method":"GET","path":"/web/factory/projects/ffffffff-0000-4000-8000-000000000000/source-control-connections","headers":{"accept":"application/json"}},
+ {"name":"connections-get-malformed-id","method":"GET","path":"/web/factory/projects/not-a-uuid/source-control-connections","headers":{"accept":"application/json"}},
+ {"name":"connections-post-malformed-json","method":"POST","path":"/web/factory/projects/$project/source-control-connections","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":"{"},
+ {"name":"sessions-get-ok","method":"GET","path":"/web/source-control/projects/$repository/sessions","headers":{"accept":"application/json"}},
+ {"name":"sessions-get-missing-repository","method":"GET","path":"/web/source-control/projects/ffffffff-0000-4000-8000-000000000000/sessions","headers":{"accept":"application/json"}},
+ {"name":"sessions-get-malformed-id","method":"GET","path":"/web/source-control/projects/not-a-uuid/sessions","headers":{"accept":"application/json"}},
+ {"name":"connections-post-missing-integration","method":"POST","path":"/web/factory/projects/$project/source-control-connections","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"installationId":"$installation"}},
+ {"name":"connections-post-unknown-integration","method":"POST","path":"/web/factory/projects/$project/source-control-connections","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"integrationId":"no-such-integration","installationId":"$installation"}},
+ {"name":"connections-post-missing-installation","method":"POST","path":"/web/factory/projects/$project/source-control-connections","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"integrationId":"github","installationId":"ffffffff-0000-4000-8000-000000000000"}},
+ {"name":"connections-post-missing-project","method":"POST","path":"/web/factory/projects/ffffffff-0000-4000-8000-000000000000/source-control-connections","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"integrationId":"github","installationId":"$installation"}},
+ {"name":"connections-post-success","method":"POST","path":"/web/factory/projects/$project/source-control-connections","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"integrationId":"github","installationId":"$installation"}},
+ {"name":"connections-post-cross-origin-refused","method":"POST","path":"/web/factory/projects/$project/source-control-connections","headers":{"origin":"http://evil.example","content-type":"application/json"},"body":{"integrationId":"github","installationId":"$installation"}},
+ {"name":"connections-get-after-post","method":"GET","path":"/web/factory/projects/$project/source-control-connections","headers":{"accept":"application/json"}},
+ {"name":"settings-get-ok","method":"GET","path":"/web/source-control/projects/$repository/settings","headers":{"accept":"application/json"}},
+ {"name":"settings-get-missing","method":"GET","path":"/web/source-control/projects/ffffffff-0000-4000-8000-000000000000/settings","headers":{"accept":"application/json"}},
+ {"name":"settings-get-malformed-id","method":"GET","path":"/web/source-control/projects/not-a-uuid/settings","headers":{"accept":"application/json"}},
+ {"name":"settings-post-malformed-json","method":"POST","path":"/web/source-control/projects/$repository/settings","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":"{"},
+ {"name":"settings-post-invalid-field","method":"POST","path":"/web/source-control/projects/$repository/settings","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"setupCommand":5}},
+ {"name":"settings-post-missing-repository","method":"POST","path":"/web/source-control/projects/ffffffff-0000-4000-8000-000000000000/settings","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"setupCommand":"echo nope"}},
+ {"name":"settings-post-save","method":"POST","path":"/web/source-control/projects/$repository/settings","headers":{"origin":"ORIGIN","content-type":"application/json"},"body":{"setupCommand":"npm ci","teardownCommand":"echo bye"}},
+ {"name":"settings-get-after-post","method":"GET","path":"/web/source-control/projects/$repository/settings","headers":{"accept":"application/json"}},
+ {"name":"settings-post-cross-origin-refused","method":"POST","path":"/web/source-control/projects/$repository/settings","headers":{"origin":"http://evil.example","content-type":"application/json"},"body":{"setupCommand":"echo refused"}}
+]
+JSON
+total=$(wc -l <"$root/inputs.jsonl")
+record_dir=$root/recording
+mkdir -p "$record_dir"
+reset_fixture
+env -i "${env_common[@]}" "$recorder" app record "$record_dir" --name source-control-factory \
+    --http --no-traps --port "$port" --inputs "$root/inputs.jsonl" --ready 'GET /health' \
+    --ready-timeout 60 --normalize uuids --normalize timestamps --json -- \
+    npm --prefix "$lab" run dev >"$root/record.json"
+reset_fixture
+env -i "${env_common[@]}" "$recorder" app replay "$record_dir" --build "$wrapper" --json \
+    >"$root/replay.json" || {
+    cat -- "$root/replay.json" >&2
+    exit 1
+}
+reset_fixture
+jq -e --argjson total "$total" '.total == $total and .passed == $total and .fallback.cases == 0' \
+    "$root/replay.json" >/dev/null
+printf 'Source-control replay passed: %s/%s cases\n' "$total" "$total"

@@ -34,18 +34,24 @@ async fn native_route_registry_guard(
     next.run(request).await
 }
 
+fn head_body() -> Body {
+    Body::from_stream(futures_util::stream::empty::<
+        Result<axum::body::Bytes, std::convert::Infallible>,
+    >())
+}
+
 async fn request_gate(mut request: Request, next: Next) -> Response {
     let is_head = request.method() == Method::HEAD;
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
         let mut response = super::factory_mastra_api_gate::handle(request, next).await;
         if is_head {
-            *response.body_mut() = Body::empty();
+            *response.body_mut() = head_body();
         }
         return response;
     }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
-            *response.body_mut() = Body::empty();
+            *response.body_mut() = head_body();
         }
         return response;
     }
@@ -54,9 +60,7 @@ async fn request_gate(mut request: Request, next: Next) -> Response {
     }
     let mut response = next.run(request).await;
     if is_head {
-        *response.body_mut() = Body::from_stream(futures_util::stream::empty::<
-            Result<axum::body::Bytes, std::convert::Infallible>,
-        >());
+        *response.body_mut() = head_body();
     }
     response
 }
@@ -148,17 +152,17 @@ async fn user_session_or_original(
     }
 }
 
-async fn source_control_connections_or_original(
-    State(original): State<Original>,
+async fn source_control_connections(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     match factory_source_control_reads::connections(
         &storage.pool,
@@ -176,23 +180,52 @@ async fn source_control_connections_or_original(
         ),
         Err(error) => {
             eprintln!("Native source-control connection read failed: {error}");
-            original::proxy(State(original), request).await
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"internal_error", "message":"Internal server error"}),
+                request.headers(),
+            )
         }
     }
 }
 
-async fn source_control_settings_or_original(
-    State(original): State<Original>,
+async fn source_control_connection_create(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let Ok(Path(repository_id)) = path else {
-        return original::proxy(State(original), request).await;
+    let Ok(Path(project_id)) = path else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
+    factory_source_control_connection_create::handle(storage, &project_id, request).await
+}
+
+async fn source_control_settings(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let Ok(Path(repository_id)) = path else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "project_repository_not_found" }),
+            request.headers(),
+        );
+    };
+    if !factory_projects::is_uuid(&repository_id) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "internal_error",
+                "message": format!("invalid input syntax for type uuid: \"{repository_id}\""),
+            }),
+            request.headers(),
+        );
+    }
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {
             native_json(StatusCode::CONFLICT, body, request.headers())
@@ -205,25 +238,28 @@ async fn source_control_settings_or_original(
         ),
         Err(error) => {
             eprintln!("Native source-control settings read failed: {error}");
-            original::proxy(State(original), request).await
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"internal_error", "message":"Internal server error"}),
+                request.headers(),
+            )
         }
     }
 }
 
-async fn source_control_settings_write_or_original(
-    State(original): State<Original>,
+async fn source_control_settings_write(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(repository_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "project_repository_not_found" }),
+            request.headers(),
+        );
     };
-    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
-        .await
+    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -333,17 +369,13 @@ async fn local_build_unavailable_or_original(
     }
 }
 
-async fn audit_or_original(
-    State(original): State<Original>,
+async fn audit_route(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     use factory_audit_read::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -351,18 +383,19 @@ async fn audit_or_original(
             request.headers(),
         );
     };
-    let Some(query) = query_pairs(&request) else {
-        return original::proxy(State(original), request).await;
-    };
+    let query = hono_query_pairs(&request);
     let pairs = query
         .iter()
         .map(|(key, value)| (key.as_ref(), value.as_ref()));
     match factory_audit_read::get(&storage.pool, &id, "local", pairs).await {
         Ok(Read::Reply { status, body }) => native_json(status, body, request.headers()),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native audit fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native audit read error: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -567,7 +600,7 @@ async fn thresholds_or_original(
     }
 }
 
-async fn decisions_or_original(
+async fn decisions_route(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
@@ -575,13 +608,13 @@ async fn decisions_or_original(
 ) -> Response {
     use factory_decision_list::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
+    let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    match factory_decision_list::read(&storage.pool, "local", &id, &query).await {
+    let query = hono_query_pairs(&request);
+    match factory_decision_list::read(&storage.pool, &storage.split_window, "local", &id, &query)
+        .await
+    {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
         Ok(Read::ProjectNotFound) => native_json(
             StatusCode::NOT_FOUND,
@@ -593,10 +626,24 @@ async fn decisions_or_original(
             json!({"error": "invalid_cursor"}),
             request.headers(),
         ),
-        Ok(Read::NeedsMigration) => original::proxy(State(original), request).await,
+        Ok(Read::CorruptLinkage {
+            board_id,
+            work_item_id,
+        }) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "internal_error",
+                "message": format!("Board item {board_id} has no work item {work_item_id}."),
+            }),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native decision list read error: {error}");
-            original::proxy(State(original), request).await
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -652,17 +699,13 @@ async fn run_queue_or_original(
     }
 }
 
-async fn metrics_or_original(
-    State(original): State<Original>,
+async fn metrics_route(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     use factory_metrics_route::Overview;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -677,10 +720,13 @@ async fn metrics_or_original(
             json!({ "error": "Project not found" }),
             request.headers(),
         ),
-        Ok(Overview::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native metrics fallback: {error}");
-            original::proxy(State(original), request).await
+            eprintln!("Native metrics read error: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            )
         }
     }
 }
@@ -1046,9 +1092,29 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_web_not_found::handle)
+            any(factory_route_registry::fallback)
                 .delete(factory_custom_providers::remove)
                 .post(factory_custom_providers::check),
+        )
+        .route(
+            "/web/config/providers/{provider}/oauth/start",
+            any(factory_route_registry::fallback).post(factory_oauth_routes::start),
+        )
+        .route(
+            "/web/config/providers/{provider}/oauth/session/{session_id}",
+            any(factory_route_registry::fallback).delete(factory_oauth_routes::cancel_session),
+        )
+        .route(
+            "/web/config/providers/{provider}/oauth/complete",
+            any(factory_route_registry::fallback).post(factory_oauth_routes::complete),
+        )
+        .route(
+            "/web/config/providers/{provider}/oauth/poll",
+            any(factory_route_registry::fallback).post(factory_oauth_routes::poll),
+        )
+        .route(
+            "/web/config/providers/{provider}/oauth",
+            any(factory_route_registry::fallback).delete(factory_oauth_routes::delete_oauth),
         )
         .route(
             "/web/config/default-model",
@@ -1317,14 +1383,14 @@ pub fn router(
         .route(
             "/web/factory/projects/{id}/source-control-connections",
             any(original::proxy)
-                .get(source_control_connections_or_original)
-                .post(factory_project_source_control_routes::create_connection),
+                .get(source_control_connections)
+                .post(source_control_connection_create),
         )
         .route(
             "/web/factory/projects/{id}/feed-events",
             any(factory_feed_events::handle),
         )
-        .route("/web/factory/projects/{id}/audit", any(audit_or_original))
+        .route("/web/factory/projects/{id}/audit", any(audit_route))
         .route(
             "/web/factory/projects/{id}/skills",
             any(factory_skill_write_routes::collection),
@@ -1391,10 +1457,7 @@ pub fn router(
             "/web/factory/projects/{id}/session-activity",
             any(session_rows_or_original),
         )
-        .route(
-            "/web/factory/projects/{id}/decisions",
-            any(decisions_or_original),
-        )
+        .route("/web/factory/projects/{id}/decisions", any(decisions_route))
         .route(
             "/web/factory/projects/{id}/decisions/{decision_id}/approve",
             any(factory_decision_actions::handle)
@@ -1554,10 +1617,7 @@ pub fn router(
             "/web/factory/projects/{id}/health/thresholds",
             any(thresholds_or_original),
         )
-        .route(
-            "/web/factory/projects/{id}/metrics",
-            any(metrics_or_original),
-        )
+        .route("/web/factory/projects/{id}/metrics", any(metrics_route))
         .route("/api/vectors", any(factory_mastra_api_vector::vectors))
         .route(
             "/api/vector/{vector_name}/create-index",
@@ -1712,8 +1772,12 @@ pub fn router(
         .route(
             "/web/source-control/projects/{id}/settings",
             any(original::proxy)
-                .get(source_control_settings_or_original)
-                .post(source_control_settings_write_or_original),
+                .get(source_control_settings)
+                .post(source_control_settings_write),
+        )
+        .route(
+            "/web/source-control/projects/{id}/sessions",
+            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

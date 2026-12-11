@@ -77,7 +77,7 @@ PORT=4127 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false n
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt=0; attempt<600; attempt++)); do
     if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then break; fi
     kill -0 "$server" || { cat "$recording/seed.log" >&2; exit 1; }
     sleep 0.2

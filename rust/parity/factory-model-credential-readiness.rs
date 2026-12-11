@@ -1,9 +1,11 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use sqlx::PgPool;
 use thiserror::Error;
 
 use super::{
     factory_model_credential_reads::{self, CredentialCatalog, CredentialReadError},
-    factory_sandbox_env_input::SecretKey,
+    factory_sandbox_env_input::{SecretKey, factory_secret_read::ReadError},
 };
 
 pub(super) const MODEL_CREDENTIALS_TABLE: &str = "model_provider_credentials";
@@ -21,6 +23,7 @@ const INIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 #[derive(Default)]
 pub(super) struct ReadinessGate {
     failed_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+    secret_key_mismatch: AtomicBool,
 }
 
 impl ReadinessGate {
@@ -41,13 +44,27 @@ impl ReadinessGate {
         match ensure_ready(pool, key).await {
             Ok(()) => {
                 *self.failed_at.lock().await = None;
+                self.secret_key_mismatch.store(false, Ordering::Relaxed);
                 Ok(true)
             }
             Err(error) => {
                 *self.failed_at.lock().await = Some(tokio::time::Instant::now());
+                self.secret_key_mismatch.store(
+                    matches!(
+                        error,
+                        ReadinessError::Migration(CredentialReadError::Decryption(
+                            ReadError::WrongKey | ReadError::UnknownKeyId(_),
+                        ))
+                    ),
+                    Ordering::Relaxed,
+                );
                 Err(error)
             }
         }
+    }
+
+    pub(super) fn secret_key_mismatch(&self) -> bool {
+        self.secret_key_mismatch.load(Ordering::Relaxed)
     }
 }
 

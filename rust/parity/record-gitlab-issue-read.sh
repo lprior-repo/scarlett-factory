@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Usage: %s ISOLATED_LAB RUST_ANYTHING (disposable parity DB only)\n' "${0##*/}"
     exit 2
@@ -58,11 +59,7 @@ cleanup() {
     stop_group "$mock_pid"
 }
 trap cleanup EXIT
-for ((attempt=0; attempt<100; attempt++)); do
-    if curl -fsS --max-time 1 "http://127.0.0.1:$gitlab_port/health" >/dev/null 2>&1; then break; fi
-    kill -0 "$mock_pid" 2>/dev/null || { cat "$proof/gitlab-fixture.log" >&2; exit 1; }
-    sleep .1
-done
+wait_ready "http://127.0.0.1:$gitlab_port/health" "$mock_pid" || { cat "$proof/gitlab-fixture.log" >&2; exit 1; }
 
 mkdir -p -- "$proof/home" "$proof/tmp"
 clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 TZ=UTC
@@ -75,13 +72,7 @@ clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 T
 start_original() {
     setsid "${clean[@]}" npm --prefix "$lab" run dev >"$proof/original.log" 2>&1 &
     app_pid=$!
-    for ((attempt=0; attempt<1200; attempt++)); do
-        if curl --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$app_pid" 2>/dev/null || break
-        sleep .1
-    done
-    cat "$proof/original.log" >&2
-    return 1
+    wait_ready "$base/health" "$app_pid" --noproxy '*' || { cat "$proof/original.log" >&2; return 1; }
 }
 
 start_original

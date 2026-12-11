@@ -103,6 +103,8 @@ pub struct ArrivalBoard {
     pub pull_request_review: Option<String>,
     #[serde(default)]
     pub working_roles: std::collections::BTreeSet<String>,
+    #[serde(skip)]
+    pub completed_phase: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]

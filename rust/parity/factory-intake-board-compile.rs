@@ -7,6 +7,7 @@ pub(super) struct CompiledBoard {
     pub pr_review_phase: Option<String>,
     pub build_phase: Option<String>,
     pub working_roles: std::collections::BTreeSet<String>,
+    pub roles: Vec<(String, String)>,
 }
 
 pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
@@ -106,6 +107,11 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
         .filter(|phase| phase.kind == "working")
         .map(|phase| phase.context.clone())
         .collect();
+    let roles = ordered
+        .iter()
+        .filter(|phase| phase.kind == "working")
+        .map(|phase| (phase.key.clone(), phase.context.clone()))
+        .collect();
     Some(CompiledBoard {
         initial_phase,
         phases: ordered
@@ -115,6 +121,7 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
         pr_review_phase,
         working_roles,
         build_phase,
+        roles,
     })
 }
 

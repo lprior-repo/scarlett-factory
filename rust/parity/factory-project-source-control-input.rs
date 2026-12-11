@@ -6,11 +6,6 @@ const MAX_NAME_LENGTH: usize = 200;
 const MAX_REPOSITORY_COMMAND_LENGTH: usize = 2_000;
 const MAX_BRANCH_LENGTH: usize = 255;
 
-pub(super) struct ConnectionInput {
-    pub integration_id: String,
-    pub installation_id: String,
-}
-
 pub(super) struct RepositoryLinkInput {
     pub repository_id: Option<String>,
     pub by_slug: bool,
@@ -69,23 +64,6 @@ fn parse_optional_string(value: Option<&Value>, max_length: usize) -> OptionalSt
         return OptionalString::Invalid;
     }
     OptionalString::Value(Some(normalized.to_owned()))
-}
-
-pub(super) fn parse_connection_input(value: Option<&Value>) -> Option<ConnectionInput> {
-    let object = value?.as_object()?;
-    let integration_id = object
-        .get("integrationId")
-        .and_then(Value::as_str)
-        .map(js_trim)
-        .filter(|integration_id| !integration_id.is_empty())?;
-    let installation_id = object
-        .get("installationId")
-        .and_then(Value::as_str)
-        .filter(|installation_id| is_uuid(installation_id))?;
-    Some(ConnectionInput {
-        integration_id: integration_id.to_owned(),
-        installation_id: installation_id.to_owned(),
-    })
 }
 
 pub(super) fn parse_repository_link_input(value: Option<&Value>) -> Option<RepositoryLinkInput> {
@@ -166,36 +144,6 @@ mod tests {
     use super::*;
 
     const INSTALLATION: &str = "5c000000-0000-4000-8000-0000000000a1";
-
-    fn connection(value: Value) -> Option<ConnectionInput> {
-        parse_connection_input(Some(&value))
-    }
-
-    #[test]
-    fn parses_connection_input_like_the_shipped_route() {
-        let input =
-            connection(json!({"integrationId": " github ", "installationId": INSTALLATION}))
-                .expect("valid connection");
-        assert_eq!(input.integration_id, "github");
-        assert_eq!(input.installation_id, INSTALLATION);
-        let upper = INSTALLATION.to_uppercase();
-        assert!(connection(json!({"integrationId": "github", "installationId": upper})).is_some());
-        for invalid in [
-            json!(null),
-            json!("github"),
-            json!([]),
-            json!({}),
-            json!({"installationId": INSTALLATION}),
-            json!({"integrationId": "  ", "installationId": INSTALLATION}),
-            json!({"integrationId": 4, "installationId": INSTALLATION}),
-            json!({"integrationId": "github"}),
-            json!({"integrationId": "github", "installationId": "abc"}),
-            json!({"integrationId": "github", "installationId": 7}),
-        ] {
-            assert!(connection(invalid.clone()).is_none(), "{invalid}");
-        }
-        assert!(parse_connection_input(None).is_none());
-    }
 
     #[test]
     fn parses_repository_link_input_like_the_shipped_route() {

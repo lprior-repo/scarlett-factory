@@ -4,6 +4,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
@@ -53,13 +54,7 @@ start_server() {
     shift
     PORT=4129 setsid "$@" >"$root/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        if curl -fsS --max-time 1 http://127.0.0.1:4129/health >/dev/null 2>&1; then return; fi
-        kill -0 "$server" || break
-        sleep .2
-    done
-    cat -- "$root/$label.log" >&2
-    return 1
+    wait_ready http://127.0.0.1:4129/health "$server" || { cat -- "$root/$label.log" >&2; return 1; }
 }
 
 sql() {

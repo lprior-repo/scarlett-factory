@@ -61,6 +61,7 @@ pub mod provider_error;
 pub mod provider_merge;
 pub mod provider_model_id;
 pub mod provider_registry;
+pub mod provider_registry_port;
 pub mod rag_prompt_format;
 pub mod reasoning_identity;
 pub mod registry_refresh;
