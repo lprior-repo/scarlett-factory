@@ -886,6 +886,7 @@ pub fn router(
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
     Router::new()
+        .route("/api", any(factory_api_root::handle))
         .route(
             "/api/.well-known/{agent_id}/agent-card.json",
             any(factory_mastra_api_mcp::handle),
