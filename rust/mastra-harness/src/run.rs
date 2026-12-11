@@ -172,15 +172,18 @@ impl Reducer {
 
     fn push(&mut self, chunk: &[u8], observer: &impl StepObserver) -> Result<(), FactoryError> {
         match self {
-            Self::Responses(reducer) => reducer.push(chunk, observer),
+            Self::Responses(reducer) => reducer.push_observed(chunk, observer),
             Self::Anthropic(reducer) => reducer.push(chunk, observer),
         }
     }
 
-    fn finish(self, observer: &impl StepObserver) -> Result<Value, FactoryError> {
+    fn finish(self, observer: &impl StepObserver) -> Value {
         match self {
-            Self::Responses(reducer) => reducer.finish(),
-            Self::Anthropic(reducer) => Ok(reducer.finish(observer)),
+            Self::Responses(reducer) => reducer.finish().unwrap_or_else(|_| {
+                observer.event(&json!({"type": "stream.ended"}));
+                json!({"output": []})
+            }),
+            Self::Anthropic(reducer) => reducer.finish(observer),
         }
     }
 }
@@ -204,7 +207,7 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
                 ProviderResponse::Ok { body } => {
                     let mut reducer = Reducer::new(self.model.wire);
                     reducer.push(body.as_bytes(), self.recorder)?;
-                    let completed = reducer.finish(self.recorder)?;
+                    let completed = reducer.finish(self.recorder);
                     if let Some(error) = self.recorder.take_error() {
                         return Err(error);
                     }
