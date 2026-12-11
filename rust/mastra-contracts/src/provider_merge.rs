@@ -1,11 +1,5 @@
-//! Pure merge of per-gateway provider results into one registry, mirroring
-//! `fetchProvidersFromGateways` in `@mastra/core` `registry-generator.ts`. Network fetches
-//! happen in the shell; this only combines what each gateway returned.
-
 use serde_json::{Map, Value};
 
-/// One gateway's outcome. `providers: None` means every fetch attempt failed.
-/// A capability map of `None` means the gateway does not expose that capability.
 pub struct GatewayFetch {
     pub gateway_id: String,
     pub enabled: bool,
@@ -18,7 +12,6 @@ pub struct GatewayFetch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeError {
-    /// A provider config's `models` was not an array of strings; the original `sort()` throws.
     InvalidModels { provider: String },
 }
 impl std::fmt::Display for MergeError {
@@ -41,14 +34,11 @@ pub struct MergedRegistry {
     pub temperature: Map<String, Value>,
     pub structured_output: Map<String, Value>,
     pub reasoning: Map<String, Value>,
-    /// Gateway IDs whose fetch failed. A non-empty list means the original writes nothing.
     pub failed_gateways: Vec<String>,
 }
 
-/// `models.dev` is the provider registry, so its IDs are not prefixed.
 const PROVIDER_REGISTRY_ID: &str = "models.dev";
 
-/// Merge fetched gateways in order. Later gateways overwrite earlier keys, as the original does.
 pub fn merge_gateway_fetches(fetches: Vec<GatewayFetch>) -> Result<MergedRegistry, MergeError> {
     let mut merged = MergedRegistry::default();
     for fetch in fetches.into_iter().filter(|fetch| fetch.enabled) {
@@ -97,8 +87,6 @@ pub fn merge_gateway_fetches(fetches: Vec<GatewayFetch>) -> Result<MergedRegistr
     Ok(merged)
 }
 
-/// `config.models.sort()`: sorts the array in place (the provider config shares it) by UTF-16
-/// code units, JavaScript's default string order, and returns a copy.
 fn sorted_models(provider: &str, config: &mut Value) -> Result<Value, MergeError> {
     let invalid = || MergeError::InvalidModels {
         provider: provider.to_owned(),
@@ -117,7 +105,6 @@ fn sorted_models(provider: &str, config: &mut Value) -> Result<Value, MergeError
     Ok(Value::Array(sorted))
 }
 
-/// `if (caps?.[providerId]) merged[typeId] = caps[providerId]`: only truthy entries are copied.
 fn insert_truthy(
     target: &mut Map<String, Value>,
     caps: &Option<Map<String, Value>>,
@@ -130,7 +117,6 @@ fn insert_truthy(
     }
 }
 
-/// JavaScript truthiness for a JSON value.
 pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

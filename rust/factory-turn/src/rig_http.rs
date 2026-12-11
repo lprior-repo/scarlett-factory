@@ -33,9 +33,6 @@ pub struct RigHttp {
 }
 
 impl RigHttp {
-    /// A transport that sends what the original's `fetch` sends: the headers undici adds to every
-    /// request, and fetch's redirect rules (up to 20 hops; 301/302 turn a POST into a GET, 307/308
-    /// keep method and body). Callers add the provider's `user-agent` and auth headers themselves.
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let http = reqwest::Client::builder()
             .no_proxy()
@@ -126,7 +123,6 @@ impl RigHttp {
     }
 }
 
-/// The headers undici's `fetch` sends on every request, as the original's fixture log records them.
 fn fetch_default_headers() -> HeaderMap {
     [
         ("accept", "*/*"),

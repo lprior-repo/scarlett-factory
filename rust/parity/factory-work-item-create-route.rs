@@ -339,8 +339,6 @@ fn placed(
     }
 }
 
-// work-items/create-work-item.js:51 passes cardRuleFacts three fields: title (absent when the
-// request omits it), and metadata and externalSource, each null when absent.
 fn create_facts(input: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     let mut card = Map::new();
     if let Some(title) = input.get("title") {

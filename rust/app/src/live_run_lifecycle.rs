@@ -1,21 +1,15 @@
-//! The native turn loop's run lifecycle, over the process's `LiveRunRegistry`. A turn registers
-//! at `agent_start`; its guard reports `agent_end` and, on drop, ends the run unless it parked.
-
 use std::sync::Arc;
 
 use factory_live_sessions::live_runs::{LiveRunRegistry, RunGuard as RegistryRun};
 use mastra_harness::run::{RunGuard, RunLifecycle};
 
-/// The host's live-run registry, shared with the session controller.
 pub struct LiveRuns(pub Arc<LiveRunRegistry>);
 
-/// One turn's registration, from `begin_run`.
 pub struct LiveRun(RegistryRun);
 
 impl RunLifecycle for LiveRuns {
     type Guard = LiveRun;
 
-    /// Every native turn blocks its thread, so the run is registered as blocking.
     fn begin_run(&self, thread: &str, run_id: &str) -> LiveRun {
         LiveRun(self.0.begin_run(thread, run_id, true))
     }

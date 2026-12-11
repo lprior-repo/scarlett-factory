@@ -1,7 +1,3 @@
-//! Reasoning controls per model: port of `getModelReasoningOptions` from the installed
-//! `@mastra/core` package. The source of truth is the package's `dist/provider-registry.json`
-//! (which providers and models are listed under the enabled gateways) and its
-//! `dist/capabilities/<encodeURIComponent(provider)>.json` files (`reasoning` per model).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -13,16 +9,12 @@ use serde_json::{Map, Value, json};
 
 use crate::model_catalog::CatalogError;
 
-/// Gateways whose providers the runtime registry keeps. The Mastra gateway lists no providers
-/// in the shipped registry, so it contributes nothing either way.
 const ENABLED_GATEWAYS: [&str; 2] = ["models.dev", "netlify"];
 
-/// Bedrock region prefixes on cross-region inference profile ids.
 const BEDROCK_REGION_PREFIXES: [&str; 8] = [
     "global.", "us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "in.",
 ];
 
-/// Vendor segments that carry a fully-qualified Bedrock model id.
 const BEDROCK_VENDORS: [&str; 9] = [
     "anthropic",
     "xai",
@@ -35,7 +27,6 @@ const BEDROCK_VENDORS: [&str; 9] = [
     "openai",
 ];
 
-/// Short Bedrock ids (`claude-sonnet-5`) that omit the vendor segment.
 const BEDROCK_VENDOR_BY_PREFIX: [(&str, &str); 11] = [
     ("claude", "anthropic"),
     ("grok", "xai"),
@@ -62,22 +53,16 @@ struct RegistryProvider {
     models: Vec<String>,
 }
 
-/// Per-provider `reasoning` objects, read on first use.
 type CapabilityCache = Mutex<HashMap<String, Option<Arc<Map<String, Value>>>>>;
 
-/// Reasoning lookup over the installed package's `dist` directory.
 #[derive(Debug)]
 pub struct ReasoningCatalog {
     capabilities_dir: PathBuf,
-    /// Provider id → model ids the enabled gateways list for it.
     listed: HashMap<String, HashSet<String>>,
-    /// Parsed `reasoning` objects by provider; `None` when the capability file is absent,
-    /// unreadable, or has no `reasoning` object.
     capabilities: CapabilityCache,
 }
 
 impl ReasoningCatalog {
-    /// Reads the registry under `dist_dir`. Capability files are read on first use.
     pub fn load(dist_dir: &Path) -> Result<Self, CatalogError> {
         let path = dist_dir.join("provider-registry.json");
         let text = fs::read_to_string(&path)
@@ -102,8 +87,6 @@ impl ReasoningCatalog {
         })
     }
 
-    /// The reasoning controls for a `provider/model` router id. `None` when no source describes
-    /// the model; `Some([])` when an answering source supplies no controls.
     pub fn reasoning_options(&self, model_router_id: &str) -> Option<Value> {
         let (provider, model_id) = parse_model_string(model_router_id)?;
         let provider = if provider == "amazon-bedrock" {
@@ -144,7 +127,6 @@ impl ReasoningCatalog {
             .find_map(|(provider, model)| self.answer(provider, model))
     }
 
-    /// Port of `sourceAnswersForModel` followed by the `?? []` lookup.
     fn answer(&self, provider: &str, model_id: &str) -> Option<Value> {
         let reasoning = self.reasoning_for(provider)?;
         let listed = self
@@ -187,7 +169,6 @@ fn read_reasoning(file: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-/// Matches the first-slash split; an empty provider or model id yields no provider.
 fn parse_model_string(model: &str) -> Option<(&str, &str)> {
     let (provider, model_id) = model.split_once('/')?;
     (!provider.is_empty() && !model_id.is_empty()).then_some((provider, model_id))
@@ -205,8 +186,6 @@ fn strip_bedrock_region(model_id: &str) -> &str {
         .unwrap_or(model_id)
 }
 
-/// Port of `resolveBedrockVendorModel`: the vendor segment, or the prefix-implied vendor, and
-/// the short model id after the region prefix is removed.
 fn resolve_bedrock_vendor_model(model_id: &str) -> (Option<&'static str>, &str) {
     if !model_id.starts_with("openai.gpt-oss-")
         && let Some((segment, short_id)) = model_id.split_once('.')
@@ -222,7 +201,6 @@ fn resolve_bedrock_vendor_model(model_id: &str) -> (Option<&'static str>, &str) 
     (vendor, model_id)
 }
 
-/// `encodeURIComponent`: every byte outside the unreserved set is percent-encoded.
 fn encode_uri_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -246,7 +224,6 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn Error>>;
 
-    /// A `dist` directory with a registry and capability files, removed on drop.
     struct Dist(PathBuf);
 
     impl Dist {

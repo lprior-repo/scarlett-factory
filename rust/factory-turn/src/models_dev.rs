@@ -1,5 +1,3 @@
-//! The models.dev provider registry the Factory ships, read the way Mastra's `ModelsDevGateway`
-//! reads it: a provider is served only when its registry entry names the `models.dev` gateway.
 
 use std::sync::LazyLock;
 
@@ -12,13 +10,11 @@ fn registry() -> Option<&'static Value> {
     PARSED.as_ref()
 }
 
-/// The registry entry for `provider_id`, when its gateway is `models.dev`.
 pub fn provider(provider_id: &str) -> Option<&'static Value> {
     let entry = registry()?.get("providers")?.get(provider_id)?;
     (entry.get("gateway")?.as_str()? == "models.dev").then_some(entry)
 }
 
-/// The base url: `<PROVIDER>_BASE_URL` (uppercased, `-` as `_`) overrides the registry `url`.
 pub fn base_url(provider_id: &str) -> Option<String> {
     let env_name = format!(
         "{}_BASE_URL",
@@ -32,7 +28,6 @@ pub fn base_url(provider_id: &str) -> Option<String> {
     })
 }
 
-/// The first non-empty variable named by `apiKeyEnvVar`, which may be a string or an array.
 pub fn api_key(provider_id: &str) -> Option<String> {
     let entry = provider(provider_id)?;
     let names: Vec<&str> = match entry.get("apiKeyEnvVar")? {

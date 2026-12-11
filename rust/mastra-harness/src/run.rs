@@ -1,7 +1,4 @@
 //! One agent turn: user signal, provider call with retries, stream reduction, and run end.
-//!
-//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the Responses
-//! wire, the provider adapter that streams each reply into the recorder, and the run's events.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -54,7 +51,6 @@ pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub lifecycle: L,
 }
 
-/// The request and response of a failed provider call, kept for the stored error.
 struct HttpFailure {
     url: String,
     status: u16,
@@ -63,7 +59,6 @@ struct HttpFailure {
     request: Value,
 }
 
-/// Parks at the first tool call: the turn ends there and waits for an answer.
 struct ParkAll;
 
 impl ToolAuthorizer for ParkAll {
@@ -72,8 +67,6 @@ impl ToolAuthorizer for ParkAll {
     }
 }
 
-/// The Responses wire of one harness turn. A turn parks at its first tool call, so the
-/// model is called once per turn and the request carries only the prompt.
 struct HarnessWire<'p> {
     prompt: &'p str,
 }
@@ -123,8 +116,6 @@ impl TurnWire for HarnessWire<'_> {
     }
 }
 
-/// Serves each model request from the blocking provider and streams its body into the
-/// recorder. A non-2xx reply is stored in `failure` and returned with its parsed body.
 struct Adapter<'a, P: Provider, E: Env> {
     provider: &'a P,
     env: &'a E,
