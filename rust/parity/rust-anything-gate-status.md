@@ -416,7 +416,7 @@ Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/ap
 
 ## Studio SPA and dynamic tools slice merge with main (land/studio-dyntools, 2026-12-11)
 
-Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
+Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`, then `origin/main` `ebccccfd` (fleet-landing comment removal) on top at `1efba08f`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
 
 Cross-slice resolutions beyond the 19 textual conflicts:
 
@@ -424,15 +424,16 @@ Cross-slice resolutions beyond the 19 textual conflicts:
 - **`factory-live-sessions::live_runs` keeps the slice's admission registry.** Main's rewrite dropped `reserve`/`blocking_run_on`/`mark_suspended`/`BlockingRun`/`Reservation`; the app's `send_message` admission needs them, so the slice's superset (which still carries every main method) is restored. Main's `live_session_controller.rs` and `live_runs` callers compile unchanged against it.
 - **Module and dependency unions**: `rust/app/src/lib.rs` keeps `live_run_lifecycle` (main) and `session_runtime` (slice); `rust/app/Cargo.toml` keeps both `mastra-harness` (main) and `mastra-contracts` (slice); `factory-turn` and `mastra-agent` keep main's module additions next to the slice's.
 - **Oracles, locks, session files**: main's newer `run-factory-session-{reads,datasets}-http-oracle.sh` port hygiene, `factory-session-rows.rs`, `factory-work-item-split-migration.rs`, `factory-session-repository.rs` and the live session controllers. `rust/app/src/session_runtime/send_message.rs` drops the harness `Turn.parked` field main removed and reads the parked state from main's live registry.
+- **Comment removal (`ebccccfd`)**: `rig_http` takes main's comment-free file (the slice's unused `base_url` accessors go with it), and the restored `live_runs` superset keeps main's comment-free style.
 
 Verification on the merged tree:
 
 | Gate | Result |
 |---|---|
-| `cargo fmt --check` | no new diffs: `rust/app` flags the same 18 files as pristine `origin/main`; every slice-touched file is clean, including `factory-turn/src/lib.rs` (dirty on main) |
+| `cargo fmt --check` | no new diffs over pristine `origin/main` `ebccccfd`: `rust/app` flags 20 of its 21 baseline files, `mastra-harness` and `factory-live-sessions` match baseline, and `factory-turn`, `app/src/lib.rs` and `app/src/live_run_lifecycle.rs` are cleaner than main |
 | clippy `--all-targets -D warnings` | clean for `app`, `factory-turn`, `mastra-harness`, `mastra-pg`, `mastra-sessions`, `mastra-memory`, `mastra-agent`, `factory-live-sessions` (the two old main items stay gone) |
 | `rust/app` tests | 30 lib + 369 app passed, 0 failed, 35 ignored (`factory_work_item_split_migration` included) |
-| `rust/factory-turn` tests | 164 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`) |
+| `rust/factory-turn` tests | 172 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`); `sandbox_runner_cancel` needs `SCARLETT_CARGO`/`SCARLETT_RUSTC` from `rustup which` |
 | `rust/mastra-harness` tests | 1 passed (`recorded_sessions_replay_exactly`) |
-| `mastra-pg` / `mastra-sessions` / `mastra-memory` / `mastra-agent` / `factory-live-sessions` tests | all green with the disposable PostgreSQL environment |
-| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry appended to `rust/audit.jsonl` |
+| `mastra-pg` / `mastra-sessions` / `mastra-memory` / `mastra-agent` / `factory-live-sessions` tests | all green with the disposable PostgreSQL environment (`factory-live-sessions` 29) |
+| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry at `1efba08f` appended to `rust/audit.jsonl` |
