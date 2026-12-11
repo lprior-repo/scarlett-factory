@@ -1,20 +1,10 @@
-//! Observer output parse. Port of `parseObserverOutput` and `parseMemorySectionXml`
-//! in `@mastra/memory` `dist/src-CHDmfrJu.js` (27591-27660), `extractListItemsOnly`,
-//! `sanitizeObservationLines` with `safeSlice` (25875), and the
-//! `<extracted-values>` strip of `stripExtractorSections` (24598).
-//!
-//! Not yet ported (next slice): degenerate-repetition detection, which makes the
-//! original return empty observations, and `Date:` group time ordering. Their
-//! absence means output that triggers either one does not match the original.
 
 use regex::Regex;
 use std::borrow::Cow;
 
-/// `MAX_OBSERVATION_LINE_CHARS` (27650): lines longer than this are cut.
 const MAX_OBSERVATION_LINE_UNITS: usize = 10_000;
 const TRUNCATION_MARK: &str = " \u{2026} [truncated]";
 
-/// The fields `parseObserverOutput` returns for an observer run without extractors.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObserverOutput {
     pub observations: String,
@@ -89,7 +79,6 @@ fn parse_memory_section_xml(content: &str) -> Result<MemorySections, regex::Erro
     Ok(sections)
 }
 
-/// First match of a single-line-or-block section tag, trimmed; empty when absent.
 fn first_section(content: &str, pattern: &str) -> Result<String, regex::Error> {
     Ok(Regex::new(pattern)?
         .captures(content)
@@ -98,14 +87,12 @@ fn first_section(content: &str, pattern: &str) -> Result<String, regex::Error> {
         .unwrap_or_default())
 }
 
-/// Fallback when no `<observations>` tag exists: keep only the list-item lines.
 fn extract_list_items_only(content: &str) -> Result<String, regex::Error> {
     let item = Regex::new(r"^\s*(?:[-*]\s|[0-9]+\.\s)")?;
     let lines: Vec<&str> = content.split('\n').filter(|line| item.is_match(line)).collect();
     Ok(lines.join("\n").trim().to_owned())
 }
 
-/// Truncates each line longer than the budget to whole characters within it.
 fn sanitize_observation_lines(observations: &str) -> String {
     if !observations.split('\n').any(|line| utf16_len(line) > MAX_OBSERVATION_LINE_UNITS) {
         return observations.to_owned();
@@ -127,8 +114,6 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// The longest prefix of whole characters whose UTF-16 length is at most `units`.
-/// Matches `safeSlice` (25875): a surrogate pair straddling the cut is dropped.
 fn prefix_within_units(s: &str, units: usize) -> &str {
     let mut used = 0;
     for (idx, ch) in s.char_indices() {

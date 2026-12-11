@@ -1,5 +1,3 @@
-//! Replays `fetchProvidersFromGateways` from `@mastra/core` against the Rust merge.
-//! Golden: `provider_merge_golden.json`, recorded from the original with the same gateways.
 
 use mastra_contracts::provider_merge::{GatewayFetch, merge_gateway_fetches};
 use serde_json::{Map, Value, json};
