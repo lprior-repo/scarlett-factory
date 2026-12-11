@@ -293,6 +293,39 @@ Merged the agent-generate family into `land/agent-generate` off `origin/main` `b
 
 Verify on the landed tree: `rust/app` clippy `--all-targets -D warnings` clean, 359 tests passing (19 ignored). `factory-turn` 150 tests passing — `sandbox_runner_cancel` needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` environment `run-slice-03-approved-tool.sh` exports. `mastra-pg` and `mastra-harness` suites pass.
 
+## Rig streaming slice (land/rig-streaming, 2026-12-10)
+
+Merged `origin/main` `b2cf93ee` into `land/rig-streaming` (`0058c1f7`) and finished the slice on main's newer `factory-turn` and task-tool APIs (`08fdd915`, `f95bc45b`). Conflicts resolved toward main wherever main carried the newer integration: the rig-backed turn loop with per-step `step_records` and summed `usage`, the `WireKind` rig boundary (`Turn.parts`, `Marks`/`split_user_items`, `UserTurns`), the `responses_*` modules, `generate.rs` and the agent-generate family, the clone-free fake-provider `Cow` lookups, and the regenerate oracle fixtures (including the `tool-execute-list-agents-no-body` line). The slice's own additions stay on top of that: `responses_continuation` (the OpenAI Responses follow-up conversion with its 10 recorded vectors), `responses_task_frames` (task tool-call frames read from the stream), `tool_call`/`turn_task_tools` (the four task tools as async turn tools behind `TaskListHandle`), the observer-fed `StreamReducer` whose `finish(observer)` reports `stream.ended` and keeps the text already emitted instead of failing the reply, and the `mastra-harness` crate, which drives one harness turn through `factory-turn`'s `drive_turn_with` and records its events. `turn_tools::ToolHandler` keeps the slice's boxed-future signature (`ToolFuture`), so the merge adapted the factory-turn replay tests to it.
+
+Task-tool input validation now runs through main's `factory_mastra_tool_input::validation_error` (`TaskTool::validation_error`); the voice routes are served by `factory-mastra-api-agent-voice` alone, so the superseded `get_agent_speakers`/`get_agent_listener` handlers and the unused indented `JSON.stringify` helpers were deleted. `cargo fmt` normalized the app and parity files main left unformatted; those edits are whitespace only.
+
+Gates on `f95bc45b` (toolchain 1.97.1, `CARGO_HOME=/cache/cargo-shared`, `CARGO_TARGET_DIR=~/.cache/cargo-target-rig-streaming`):
+
+- `cargo fmt --check` clean for `rust/factory-turn`, `rust/mastra-harness`, and `rust/app`.
+- `cargo clippy --all-targets -- -D warnings` clean for `rust/factory-turn` and `rust/mastra-harness`. `rust/app` still reports exactly the two items that `origin/main` carries unchanged — `items_without_provider_reads` has no caller in `factory-intake-catalog.rs`, and `run_target` takes 8 arguments in `factory-session-repository.rs`. Neither was introduced by this slice and neither is suppressed here.
+- `cargo test`: `rust/factory-turn` 157 passed (the sandbox cancel test needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` values `run-slice-03-approved-tool.sh` exports), `rust/mastra-harness` 1 passed (`recorded_sessions_replay_exactly`), `rust/app` 372 passed and 35 ignored (the DB-gated store tests).
+- Parity gate: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → `passed: true`, `failed: []`, behavior `289/289`, 20/20 checks, port `4207c54c0184a376`, 50 fresh + 50 perturbed held-out inputs (seed `20261205`).
+
+```sh
+export RUSTUP_TOOLCHAIN=1.97.1
+export CARGO_HOME=/cache/cargo-shared
+export CARGO_TARGET_DIR="$HOME/.cache/cargo-target-rig-streaming"
+
+cargo fmt --manifest-path rust/factory-turn/Cargo.toml --check
+cargo fmt --manifest-path rust/mastra-harness/Cargo.toml --check
+cargo fmt --manifest-path rust/app/Cargo.toml --check
+cargo clippy --manifest-path rust/factory-turn/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/mastra-harness/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path rust/factory-turn/Cargo.toml
+cargo test --manifest-path rust/mastra-harness/Cargo.toml
+cargo test --manifest-path rust/app/Cargo.toml
+
+PATH="$HOME/.local/share/mise/installs/node/26.15.0/bin:$PATH" \
+  "$HOME/.local/share/mise/installs/node/20.20.2/lib/node_modules/rust-anything/node_modules/rust-anything-linux-x64/rust-anything" \
+  gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205
+```
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
