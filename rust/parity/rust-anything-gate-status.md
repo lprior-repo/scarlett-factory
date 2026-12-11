@@ -245,43 +245,6 @@ The intake cursor decode in `factory_intake_reads.rs` reproduces the original `d
 | `luna-gitlab-webhook-secret-rejects-invalid-token` | 401 `{"error":"unauthorized","message":"Invalid GitLab webhook token"}` | 404 plain | Luna slice: webhook secret not configured in the replay environment |
 | `luna-github-webhook-secret-rejects-invalid-signature` | 401 `{"error":"unauthorized","message":"Invalid GitHub webhook signature"}` | 401 `{"error":"unauthorized","message":"GitHub webhook secret is not configured"}` | Luna slice: webhook secret not configured in the replay environment |
 
-## Work-item routes slice (land/work-items, 2026-12-10)
-
-Landed six `origin/port/work-item-*` slices — native and legacy work-item create, read, activity, run-start, and starters routes — into local `main` on branch `land/work-items`. Base `468ad557` (`origin/main`), branch tip `3a9c7900`. The slices stack, so `git merge-base --is-ancestor` confirms each stack's latest carries its ancestors; three sequential merge commits land all six:
-
-| Merge commit | Lands | Carries (stacked ancestors) |
-|---|---|---|
-| `0d7725c0` | `port/work-item-reads-legacy` (`0ecea5aa`) | `reads-native` + `reads-activity` (`242f9e51`) |
-| `0d4535ef` | `port/work-item-run-start-cards` (`6189483b`) | `create-native` (`61702889`) |
-| `3a9c7900` | `port/work-item-starters` (`de92d1a7`) | — (independent) |
-
-### Work-item routes
-
-The shipped-app route registry declares the work-item family; this slice lands the native and legacy handlers and parity suites that serve it:
-
-| Route | Method | Serving path |
-|---|---|---|
-| `/web/factory/projects/:id/work-items` | GET | `work_items_or_original` → `factory_work_item_reads::get` |
-| `/web/factory/projects/:id/work-items` | POST | `factory_work_item_create_route::handle` |
-| `/web/factory/projects/:id/work-items/activity` | GET | `work_items_or_original` → `factory_work_item_reads::get_activity` |
-| `/web/factory/projects/:id/work-items/filter-options` | GET | `work_items_or_original` → `factory_work_item_reads::get_filter_options` |
-| `/web/factory/projects/:id/work-items/starters` | GET | `work_item_starters_or_original` → `factory_work_item_starters::read` |
-| `/web/factory/projects/:id/work-items/:workItemId/session-repository` | GET | `factory_session_repository::handle` |
-| `/web/factory/projects/:id/work-items/:workItemId/transition` | POST | `factory_work_item_transition::handle` |
-| `/web/factory/projects/:id/work-items/:workItemId/working-pull-request` | PUT | `factory_work_item_working_pr::handle` |
-| `/web/factory/projects/:id/work-items/:workItemId/automation-runs` | POST | `factory_automation_runs::handle` |
-| `/web/factory/work-items/:id` | PATCH | `factory_work_item_patch_route::handle` |
-| `/web/factory/work-items/:id` | DELETE | `factory_work_item_delete::handle` |
-
-New parity suites from this slice: the legacy work-item read shape (`factory-legacy-work-items.rs` with recorded cases and seed), the shared card stamp/merge used by create, patch, and run-start prep (`factory-work-item-card-update.rs`), and lifecycle transitions (`factory-work-item-lifecycle.rs`, `factory-work-item-lifecycle-cli.rs`). Each route family carries an origin-recorded replay (`replay-factory-work-item-*.sh`, `replay-work-item-*.sh`, and the `*-legacy.sh` variants) and SQL fixtures (`sql/work-item-*.sh`, `sql/work-item-*.sql`) wired into `run-all-replays.sh`.
-
-### Verification
-
-- `cargo +1.97.1 clippy --all-targets -- -D warnings` (`rust/app`): clean.
-- `cargo +1.97.1 test --no-fail-fast` (`rust/app`): 349 passed (lib 9, main 340), 0 failed, 33 ignored (ignored tests require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB`).
-- `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true`.
-
-The work-item routes are verified by the embedded parity suites (`factory-work-item-*.rs`, `factory-legacy-work-items.rs`, `factory-card-activity-read.rs`) and the shared gate. The 134-case recorded replay has no dedicated work-item case, as with the intake, voice, and status routes; the work-item replays run through `run-all-replays.sh`.
 ## Agent controller slice (gap/agent-controller, 2026-12-10)
 
 Measured on the `gap/agent-controller` worktree (branch `gap/agent-controller`) off local `main` `15cb9a29`. The slice native-ifies the Mastra-API agent-controller family: sessions lifecycle, mode and model-select routes, approval, permissions, goal-view, OM read/resource/overview, thread CRUD/clone/owner/rename/switch, tool-suspension, and agent-generate. Rust Anything 5.2.0, toolchain 1.97.1. Implementation commits `5377e1c5` (native agent-generate routes, refreshed goldens), `674b8dbd` (cold-session resume before the overview resource lookup), `76ae6e93` (thread-rename capture node unpin, om-read borrow repair).
@@ -329,6 +292,53 @@ Merged the agent-generate family into `land/agent-generate` off `origin/main` `b
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `89dabde8`, Rust Anything 5.2.0, toolchain 1.97.1).
 
 Verify on the landed tree: `rust/app` clippy `--all-targets -D warnings` clean, 359 tests passing (19 ignored). `factory-turn` 150 tests passing — `sandbox_runner_cancel` needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` environment `run-slice-03-approved-tool.sh` exports. `mastra-pg` and `mastra-harness` suites pass.
+
+## Work-item routes slice (land/work-items, 2026-12-10)
+
+Landed six `origin/port/work-item-*` slices — native and legacy work-item create, read, activity, run-start, and starters routes — onto branch `land/work-items`, then merged `origin/main` `b2cf93ee` on top. The slices stack, so `git merge-base --is-ancestor` confirms each stack's latest carries its ancestors; three sequential merge commits land all six:
+
+| Merge commit | Lands | Carries (stacked ancestors) |
+|---|---|---|
+| `0d7725c0` | `port/work-item-reads-legacy` (`0ecea5aa`) | `reads-native` + `reads-activity` (`242f9e51`) |
+| `0d4535ef` | `port/work-item-run-start-cards` (`6189483b`) | `create-native` (`61702889`) |
+| `3a9c7900` | `port/work-item-starters` (`de92d1a7`) | — (independent) |
+
+### Merge with `origin/main` `b2cf93ee`
+
+Two text conflicts and one semantic seam, resolved toward main's newer integrations:
+
+- `replay-resting-transitions.sh`: kept main's layout — the terminal fixture on ids7 before the triage-lab cases, with main's newer `ghost-stage` body. The slice's ids8 permutation of the same cases is superseded.
+- `run-all-replays.sh`: kept main's sandbox/Postgres harness (cargo overlay, per-run template server) and added the slice's two legacy replays, `replay-work-item-starters-legacy.sh` and `replay-automation-runs-legacy.sh`, to the empty-database branch.
+- `factory-work-item-split-migration.rs`, `factory-manual-run-start.rs`: `copy_legacy_card_on` gained the `project` argument in this slice while main added `copy_legacy_card_owned` and the run-start parent copy. The owned copy passes `None`, matching the unscoped `CARD` read its caller performs; the run-start parent copy passes `Some(request.project)`, matching the `validateParentRelation` project gate that follows it.
+
+### Work-item routes
+
+The shipped-app route registry declares the work-item family; this slice lands the native and legacy handlers and parity suites that serve it:
+
+| Route | Method | Serving path |
+|---|---|---|
+| `/web/factory/projects/:id/work-items` | GET | `work_items_or_original` → `factory_work_item_reads::get` |
+| `/web/factory/projects/:id/work-items` | POST | `factory_work_item_create_route::handle` |
+| `/web/factory/projects/:id/work-items/activity` | GET | `work_items_or_original` → `factory_work_item_reads::get_activity` |
+| `/web/factory/projects/:id/work-items/filter-options` | GET | `work_items_or_original` → `factory_work_item_reads::get_filter_options` |
+| `/web/factory/projects/:id/work-items/starters` | GET | `work_item_starters_or_original` → `factory_work_item_starters::read` |
+| `/web/factory/projects/:id/work-items/:workItemId/session-repository` | GET | `factory_session_repository::handle` |
+| `/web/factory/projects/:id/work-items/:workItemId/transition` | POST | `factory_work_item_transition::handle` |
+| `/web/factory/projects/:id/work-items/:workItemId/working-pull-request` | PUT | `factory_work_item_working_pr::handle` |
+| `/web/factory/projects/:id/work-items/:workItemId/automation-runs` | POST | `factory_automation_runs::handle` |
+| `/web/factory/work-items/:id` | PATCH | `factory_work_item_patch_route::handle` |
+| `/web/factory/work-items/:id` | DELETE | `factory_work_item_delete::handle` |
+
+New parity suites from this slice: the legacy work-item read shape (`factory-legacy-work-items.rs` with recorded cases and seed), the shared card stamp/merge used by create, patch, and run-start prep (`factory-work-item-card-update.rs`), and lifecycle transitions (`factory-work-item-lifecycle.rs`, `factory-work-item-lifecycle-cli.rs`). Each route family carries an origin-recorded replay (`replay-factory-work-item-*.sh`, `replay-work-item-*.sh`, and the `*-legacy.sh` variants) and SQL fixtures (`sql/work-item-*.sh`, `sql/work-item-*.sql`) wired into `run-all-replays.sh`.
+
+### Verification (merged tree `f8b79658`)
+
+- `cargo fmt --check` (`rust/app`): the slice's files are formatted. The merged tree still reports 16 files that are byte-identical to `origin/main` `b2cf93ee` (`factory-mastra-api-agents.rs`, `factory-units.rs`, `app/src/main.rs`, and 13 more); `origin/main` alone fails the same check on all 16 plus `factory-work-item-split-migration.rs`, which this slice formats. Those 16 remain main's to reformat.
+- `cargo clippy --all-targets -- -D warnings` (`rust/app`): two errors, both pre-existing on `origin/main` and byte-identical to it — dead `items_without_provider_reads` in `factory-intake-catalog.rs:204` and the 8-argument `run_target` in `factory-session-repository.rs:355`. No other lint fires.
+- `cargo test --no-fail-fast` (`rust/app`): 374 passed (lib 12, main 362), 0 failed, 35 ignored (ignored tests require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB`).
+- `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205`: 289/289 recorded behavior cases, 50 fresh plus 50 perturbed held-out inputs, 20/20 checks, `passed=true`; the audit line records `dae77d3b` (Rust Anything 5.2.0).
+
+The work-item routes are verified by the embedded parity suites (`factory-work-item-*.rs`, `factory-legacy-work-items.rs`, `factory-card-activity-read.rs`) and the shared gate. The 134-case recorded replay has no dedicated work-item case, as with the intake, voice, and status routes; the work-item replays run through `run-all-replays.sh`.
 
 ## Unit gate checks
 
