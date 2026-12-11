@@ -33,15 +33,18 @@ pub struct RigHttp {
 }
 
 impl RigHttp {
-    pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
-
+    /// A transport that sends what the original's `fetch` sends: the headers undici adds to every
+    /// request, and fetch's redirect rules (up to 20 hops; 301/302 turn a POST into a GET, 307/308
+    /// keep method and body). Callers add the provider's `user-agent` and auth headers themselves.
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let http = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::limited(20))
+            .referer(false)
             .retry(reqwest::retry::never())
+            .gzip(true)
+            .deflate(true)
+            .default_headers(fetch_default_headers())
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(Self {
@@ -123,6 +126,25 @@ impl RigHttp {
     }
 }
 
+/// The headers undici's `fetch` sends on every request, as the original's fixture log records them.
+fn fetch_default_headers() -> HeaderMap {
+    [
+        ("accept", "*/*"),
+        ("accept-encoding", "gzip, deflate"),
+        ("accept-language", "*"),
+        ("connection", "keep-alive"),
+        ("sec-fetch-mode", "cors"),
+    ]
+    .into_iter()
+    .map(|(name, value)| {
+        (
+            http::HeaderName::from_static(name),
+            http::HeaderValue::from_static(value),
+        )
+    })
+    .collect()
+}
+
 /// The synchronous [`Provider`] driver. Owns a runtime; must not be dropped inside async code.
 pub struct RigProvider {
     http: RigHttp,
@@ -130,28 +152,15 @@ pub struct RigProvider {
 }
 
 impl RigProvider {
-    /// The base URL every request is posted under.
-    pub fn base_url(&self) -> &str {
-        self.http.base_url()
-    }
-
-    /// Wraps an async transport in a runtime for a synchronous caller. Must not be called inside
-    /// async code.
-    pub fn from_http(http: RigHttp) -> Result<Self, FactoryError> {
+    pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;
-        Ok(Self { http, runtime })
-    }
-
-    pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
-        Self::from_http(RigHttp::new(base_url)?)
-    }
-
-    /// Sends `request` and waits for the whole reply, driving the owned runtime.
-    pub fn send_raw_blocking(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
-        self.runtime.block_on(self.http.send_raw(request))
+        Ok(Self {
+            http: RigHttp::new(base_url)?,
+            runtime,
+        })
     }
 }
 
@@ -161,7 +170,7 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
 
 impl Provider for RigProvider {
     fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        let reply = self.send_raw_blocking(request)?;
+        let reply = self.runtime.block_on(self.http.send_raw(request))?;
         Ok(ProviderReply {
             status: reply.status,
             body: parse_json(&reply.body)?,

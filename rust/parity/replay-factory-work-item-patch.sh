@@ -91,7 +91,7 @@ cd "$lab"
 sql -f "$fixtures"
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name factory-work-item-patch-refusals --http --no-traps \
-    --inputs "$refusals" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
+    --inputs "$refusals" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusals.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusals.json"
     exit 1

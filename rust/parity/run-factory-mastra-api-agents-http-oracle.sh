@@ -73,6 +73,7 @@ run_inner() {
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     start_app "$kind"
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-mastra-api-memory-seed.sh"; factory_mastra_api_memory_seed_sql) >/dev/null
     replay >"$LAB/$kind.jsonl"
     stop_app
   done

@@ -13,6 +13,7 @@ use axum::{
     Router,
     routing::{any, post},
 };
+use factory_live_sessions::live_runs::LiveRunRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -224,7 +225,8 @@ async fn source_control_settings_write_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
+    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
+        .await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
@@ -426,7 +428,11 @@ async fn work_items_or_original(
             );
         }
         Ok(WorkItemRead::Delegate) => {}
-        Err(error @ WorkItemReadError::MissingWorkItem { .. }) => {
+        Err(
+            error @ (WorkItemReadError::MissingWorkItem { .. }
+            | WorkItemReadError::Js(_)
+            | WorkItemReadError::LegacyChangedAt),
+        ) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
@@ -837,8 +843,32 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/threads/subscribe",
+            any(factory_mastra_api_agent_subscribe::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/stream",
             any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/generate/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/streamVNext",
+            any(factory_mastra_api_agent_generate::gone_stream_vnext),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
         )
         .route(
             "/api/agents/{agent_id}/approve-tool-call",
@@ -867,26 +897,6 @@ pub fn router(
         .route(
             "/api/agents/{agent_id}/send-tool-approval",
             any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/generate/vnext",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/vnext",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/streamVNext",
-            any(factory_mastra_api_agent_generate::gone_stream_vnext),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/ui",
-            any(factory_mastra_api_agent_generate::refused_stream_ui),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/vnext/ui",
-            any(factory_mastra_api_agent_generate::refused_stream_ui),
         )
         .route(
             "/api/auth/capabilities",
@@ -1754,6 +1764,7 @@ pub fn router(
         .layer(Extension(Arc::new(
             factory_mastra_api_agent_controller::TurnRuntime::from_env(projects.pool.clone()),
         )))
+        .layer(Extension(Arc::new(LiveRunRegistry::default())))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))

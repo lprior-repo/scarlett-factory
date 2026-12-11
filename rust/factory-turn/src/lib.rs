@@ -9,7 +9,6 @@
 use std::fmt;
 
 pub mod agent_catalog;
-pub mod anthropic_stream;
 pub mod approval_park;
 pub mod controller_chat;
 pub mod controller_rows;
@@ -46,7 +45,6 @@ pub mod text_token_estimate;
 pub mod thread_history;
 pub mod turn_loop;
 pub mod turn_messages;
-pub mod turn_model;
 pub mod turn_registry;
 pub mod turn_tools;
 pub mod turn_wire;

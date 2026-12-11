@@ -6,19 +6,19 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
-bytes = "1.12.2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 factory-sandbox = { path = "../factory-sandbox" }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+bytes = "1.12.2"
 futures-executor = "0.3.34"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http = "1.6.0"
 regex = "=1.13.2"
-reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "gzip", "deflate"] }
 rig-agent = { version = "=0.47.1", default-features = false }
 rig-core = { version = "=0.47.1", default-features = false }
 rig-reqwest = "=0.47.1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "=0.10.9"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }

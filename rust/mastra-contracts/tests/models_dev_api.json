@@ -1,0 +1,33 @@
+{
+  "github-copilot": {"name": "Copilot", "npm": "@ai-sdk/openai-compatible", "models": {"x": {}}},
+  "openai": {
+    "name": "OpenAI",
+    "npm": "@ai-sdk/openai",
+    "doc": "https://platform.openai.com/docs",
+    "models": {
+      "gpt-4o": {"attachment": true, "temperature": true, "release_date": "2024-05-13", "structured_output": true, "reasoning_options": [{"id": "low"}, {"id": "high"}]},
+      "gpt-4o-mini": {"attachment": false, "temperature": true, "status": "deprecated"},
+      "a-model": {"release_date": ""}
+    }
+  },
+  "moonshotai/x": {
+    "name": "",
+    "api": "https://example.test/v1",
+    "env": ["X_KEY"],
+    "models": {"m2": {"temperature": false}, "m1": {"temperature": true, "provider": {"api": "https://m1.example/v1", "npm": "@ai-sdk/openai-compatible"}}}
+  },
+  "google": {
+    "name": "Google",
+    "env": ["GEMINI_API_KEY"],
+    "models": {"gemini-2": {"attachment": true, "reasoning_options": []}}
+  },
+  "groq": {"name": "groq", "models": {"llama": {"structured_output": true}}},
+  "moonshotai": {"name": "Moonshot", "models": {"k2": {}}},
+  "deepseek": {"name": "DeepSeek", "models": null},
+  "acme": {"name": "Acme", "api": "https://acme.example", "env": [], "models": {"a1": {}}},
+  "acme-env": {"name": "AcmeEnv", "api": "https://acme-env.example", "env": ["ACME_ENV_KEY", "OTHER"], "models": {"a2": {}}},
+  "noapi": {"name": "NoApi", "env": ["NOAPI_KEY"], "models": {"n1": {}}},
+  "scalar": 7,
+  "nullish": null,
+  "zeta": {"name": "Zeta", "npm": "@ai-sdk/gateway", "models": {"z": {"attachment": true}}}
+}

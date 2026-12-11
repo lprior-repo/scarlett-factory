@@ -11,12 +11,13 @@ use rig_core::wire::Mode;
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
-type TurnList = Vec<(Speaker, Vec<String>)>;
-
 const FIXTURE: &str = include_str!("fixtures/rig_boundary_oracle.jsonl");
 const CAPTURED_KEY: &str = "test-key";
 /// The Messages body's `max_tokens` on every captured line.
 const CAPTURED_MAX_TOKENS: u64 = 64_000;
+
+/// A conversation as (speaker, the text of each part of its turn).
+type TurnList = Vec<(Speaker, Vec<String>)>;
 
 /// The conversation a captured Messages body carries: its system array, then
 /// its messages in order. Each content block is one part of its turn.

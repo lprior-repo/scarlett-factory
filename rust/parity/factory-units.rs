@@ -191,6 +191,8 @@ mod factory_manual_run_start;
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
+#[path = "factory-mastra-api-agent-subscribe.rs"]
+mod factory_mastra_api_agent_subscribe;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
 #[path = "factory-mastra-api-background-tasks.rs"]
@@ -341,8 +343,12 @@ mod factory_session_reads_project;
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
 mod factory_session_rows;
+#[path = "factory-session-thread-move.rs"]
+mod factory_session_thread_move;
 #[path = "factory-session-title.rs"]
 mod factory_session_title;
+#[path = "factory-session-title-generate.rs"]
+mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
 #[path = "factory-skill-catalog.rs"]
@@ -490,50 +496,6 @@ pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
         .extensions()
         .get::<RawTarget>()
         .map_or(request.uri(), |raw| &raw.0)
-}
-
-#[cfg(not(feature = "native-only"))]
-pub(crate) fn restore_raw_uri(request: &mut Request) {
-    if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
-        *request.uri_mut() = uri;
-    }
-}
-
-/// Node builds Hono's request from a WHATWG `URL`, which resolves dot segments (`%2e%2e`) before
-/// Hono decodes the path. `Url::set_path` runs that same path parser.
-fn whatwg_path(raw: &str) -> Option<String> {
-    let mut url = url::Url::parse("http://localhost").ok()?;
-    url.set_path(raw);
-    Some(url.path().to_owned())
-}
-
-/// Rewrites the target to Hono's routed path so axum matches the route Hono matches. A decoded
-/// path that is not a valid URI path (for example one containing a space) keeps the raw target.
-pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
-    let raw = request.uri().clone();
-    let Some(normalized) = whatwg_path(raw.path()) else {
-        return request;
-    };
-    let routed = factory_mastra_api_stored_agents::hono_routed_path(&normalized);
-    if routed == raw.path() {
-        return request;
-    }
-    let path_and_query = match raw.query() {
-        Some(query) => format!("{routed}?{query}"),
-        None => routed,
-    };
-    let Ok(path_and_query) = axum::http::uri::PathAndQuery::from_maybe_shared(path_and_query)
-    else {
-        return request;
-    };
-    let mut parts = raw.clone().into_parts();
-    parts.path_and_query = Some(path_and_query);
-    let Ok(uri) = axum::http::Uri::from_parts(parts) else {
-        return request;
-    };
-    request.extensions_mut().insert(RawTarget(raw));
-    *request.uri_mut() = uri;
-    request
 }
 
 pub(crate) use factory_intake_registry::preload as preload_boards;

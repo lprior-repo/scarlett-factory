@@ -67,7 +67,7 @@ where
         }
         Ok(ProviderReply {
             status,
-            body: reducer.finish(self.observer),
+            body: reducer.finish()?,
             raw,
         })
     }
