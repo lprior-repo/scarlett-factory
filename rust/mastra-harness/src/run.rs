@@ -23,11 +23,11 @@ use serde_json::{Value, json};
 
 use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
-use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
+use crate::provider::{Provider, ProviderResponse, is_retryable, post_with_retry};
 use crate::request::turn_body;
 use crate::stream::Recorder;
 
-pub(crate) const RESPONSES_PATH: &str = "/v1/responses";
+const RESPONSES_PATH: &str = "/v1/responses";
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
@@ -46,28 +46,6 @@ pub trait RunLifecycle {
 pub trait RunGuard {
     /// `agent_end`; `suspended` keeps the run registered until resume or abort.
     fn agent_end(&mut self, suspended: bool);
-}
-
-/// Holds a registered run until its end is reported. Dropping it while still open ends the run
-/// as a non-suspended failure, so every early exit after `begin_run` leaves no live run behind.
-struct OpenRun<G: RunGuard> {
-    guard: G,
-    open: bool,
-}
-
-impl<G: RunGuard> RunGuard for OpenRun<G> {
-    fn agent_end(&mut self, suspended: bool) {
-        self.open = false;
-        self.guard.agent_end(suspended);
-    }
-}
-
-impl<G: RunGuard> Drop for OpenRun<G> {
-    fn drop(&mut self) {
-        if self.open {
-            self.guard.agent_end(false);
-        }
-    }
 }
 
 pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
@@ -156,69 +134,43 @@ struct Adapter<'a, P: Provider, E: Env> {
 
 impl<P: Provider, E: Env> Adapter<'_, P, E> {
     fn exchange(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        self.recorder.set_request(&request.body);
-        let mut attempt = 1;
-        loop {
-            match self.provider.post_responses(&request.body) {
-                ProviderResponse::Ok { body } => {
-                    let mut reducer = StreamReducer::new();
-                    reducer.push(body.as_bytes(), self.recorder)?;
-                    let completed = reducer.finish()?;
-                    if let Some(error) = self.recorder.take_error() {
-                        return Err(error);
-                    }
-                    if self.recorder.stream_failed() {
-                        return Err(FactoryError::new("provider stream failed"));
-                    }
-                    if let Some(failed) = self.recorder.take_payload_error() {
-                        let Some(ms) = retry_delay_ms(attempt) else {
-                            self.recorder.fail_exhausted(&failed);
-                            return Err(FactoryError::new(failed.to_string()));
-                        };
-                        self.env.sleep_ms(ms);
-                        attempt += 1;
-                        continue;
-                    }
-                    return Ok(ProviderReply {
+        match post_with_retry(self.provider, self.env, &request.body) {
+            ProviderResponse::Ok { body } => {
+                let mut reducer = StreamReducer::new();
+                reducer.push(body.as_bytes(), self.recorder)?;
+                let completed = reducer.finish()?;
+                match self.recorder.take_error() {
+                    Some(error) => Err(error),
+                    None => Ok(ProviderReply {
                         status: 200,
                         body: completed,
                         raw: body,
-                    });
+                    }),
                 }
-                ProviderResponse::Transport { message } => {
-                    return Err(FactoryError::new(message));
-                }
-                ProviderResponse::Http {
+            }
+            ProviderResponse::Http {
+                url,
+                status,
+                headers,
+                body,
+            } => {
+                let parsed = match serde_json::from_str(&body) {
+                    Ok(value) => value,
+                    Err(_) => Value::String(body.clone()),
+                };
+                let raw = body.clone();
+                *self.failure.borrow_mut() = Some(HttpFailure {
                     url,
                     status,
                     headers,
                     body,
-                } => {
-                    if is_retryable(status)
-                        && let Some(ms) = retry_delay_ms(attempt)
-                    {
-                        self.env.sleep_ms(ms);
-                        attempt += 1;
-                        continue;
-                    }
-                    let parsed = match serde_json::from_str(&body) {
-                        Ok(value) => value,
-                        Err(_) => Value::String(body.clone()),
-                    };
-                    let raw = body.clone();
-                    *self.failure.borrow_mut() = Some(HttpFailure {
-                        url,
-                        status,
-                        headers,
-                        body,
-                        request: request.body.clone(),
-                    });
-                    return Ok(ProviderReply {
-                        status,
-                        body: parsed,
-                        raw,
-                    });
-                }
+                    request: request.body.clone(),
+                });
+                Ok(ProviderReply {
+                    status,
+                    body: parsed,
+                    raw,
+                })
             }
         }
     }
@@ -242,24 +194,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         prompt: &str,
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
-        self.run_turn_as(&run_id, thread, resource, prompt, || {})
-    }
-
-    /// Runs the turn under `run_id`, which the caller minted. `registered` runs once the
-    /// lifecycle has the run.
-    pub(crate) fn run_turn_as(
-        &self,
-        run_id: &str,
-        thread: &str,
-        resource: &str,
-        prompt: &str,
-        registered: impl FnOnce(),
-    ) -> Result<Turn, FactoryError> {
-        let mut guard = OpenRun {
-            guard: self.lifecycle.begin_run(thread, run_id),
-            open: true,
-        };
-        registered();
+        let mut guard = self.lifecycle.begin_run(thread, &run_id);
         let mut events = vec![json!({"type": "agent_start"})];
         let mut messages = Vec::new();
 
@@ -271,7 +206,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
         let tools = Registry::new(Vec::new())?.for_turn(None)?;
-        let recorder = Recorder::new(thread, resource, run_id, &self.env);
+        let recorder = Recorder::new(thread, resource, &run_id, &self.env);
         let adapter = Adapter {
             provider: &self.provider,
             env: &self.env,
@@ -287,8 +222,6 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             &tools,
         ));
         let failure = adapter.failure.take();
-        let stream_failed = recorder.stream_failed();
-        let open_text = recorder.take_open_text();
         let (stream_events, stream_rows) = recorder.into_parts();
         events.extend(stream_events);
         messages.extend(stream_rows);
@@ -301,10 +234,6 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     events.push(json!({"type": "agent_end", "reason": "complete"}));
                     guard.agent_end(false);
                 }
-            }
-            Err(TurnFailure::Other(_)) if stream_failed => {
-                events.push(json!({"type": "agent_end", "reason": "error"}));
-                guard.agent_end(false);
             }
             Err(TurnFailure::ApiCall { .. }) => {
                 let Some(failure) = failure else {
@@ -323,13 +252,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     "isRetryable": is_retryable(failure.status),
                     "stack": format!("AI_APICallError: {}", failure.status),
                 }}));
-                let error_id = match open_text {
-                    Some(text_id) => {
-                        events.push(json!({"type": "message_end", "id": text_id}));
-                        text_id
-                    }
-                    None => self.env.new_id(),
-                };
+                let error_id = self.env.new_id();
                 messages.push(provider_error_row(
                     &error_id,
                     thread,
@@ -341,9 +264,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 events.push(json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
             }
-            Err(TurnFailure::Other(error)) => {
-                return Err(error);
-            }
+            Err(TurnFailure::Other(error)) => return Err(error),
             Err(TurnFailure::MissingApiKey) => {
                 return Err(FactoryError::new("missing API key"));
             }

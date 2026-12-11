@@ -352,7 +352,8 @@ pub(super) struct StoredRunCard {
 // picker, ambiguity keeps that link rather than choosing the environment's first.
 // After the lookup has tried copying a legacy card, a still-missing card is new
 // (cards.js:215-219 re-reads once).
-pub(super) struct NewRunCard<'a> {
+pub(super) struct CardSeed<'a> {
+    pub(super) id: &'a str,
     pub(super) metadata: Option<&'a Value>,
     pub(super) copy_attempted: bool,
 }
@@ -363,33 +364,32 @@ pub(super) async fn run_target(
     project: &str,
     provider: &str,
     bound_link: &str,
-    card_id: &str,
-    new: NewRunCard<'_>,
+    seed: CardSeed<'_>,
 ) -> Result<RunTarget, sqlx::Error> {
     let mut card = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
-        .bind(card_id)
+        .bind(seed.id)
         .fetch_optional(&mut *conn)
         .await?;
-    if card.is_none() && needs_legacy_card(conn, LOCAL, card_id).await? {
+    if card.is_none() && needs_legacy_card(conn, LOCAL, seed.id).await? {
         // cards.js:143-164: a lookup that misses copies the legacy card, then reads again.
-        copy_legacy_card_owned(conn, window, LOCAL, card_id).await?;
+        copy_legacy_card_owned(conn, window, LOCAL, seed.id).await?;
         card = sqlx::query_as::<_, Card>(CARD)
             .bind(LOCAL)
             .bind(None::<&str>)
-            .bind(card_id)
+            .bind(seed.id)
             .fetch_optional(&mut *conn)
             .await?;
     }
     let card = match card {
         Some(card) if card.joined => card,
         Some(_) => return Ok(RunTarget::Orphan),
-        None if !new.copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {
+        None if !seed.copy_attempted && needs_legacy_card(conn, LOCAL, seed.id).await? => {
             return Ok(RunTarget::Legacy);
         }
         None => Card {
-            source_metadata: new.metadata.cloned(),
+            source_metadata: seed.metadata.cloned(),
             ..Card::default()
         },
     };

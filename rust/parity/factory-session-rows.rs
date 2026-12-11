@@ -19,6 +19,7 @@ use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 const LOCAL: &str = "local";
 const WINDOW: usize = 5;
 const IDLE: &str = "idle";
+const MAX_SESSIONS: i64 = 4_096;
 const WORK: &str = "work";
 const HOUR_MS: i64 = 3_600_000;
 
@@ -46,7 +47,8 @@ const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_reposit
     JOIN factory_project_source_control_connections c ON c.id::text = l.connection_id \
     WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 \
         AND c.integration_id = ANY($3) \
-        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1)";
+        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1) \
+    LIMIT $4";
 
 // Uppercase project ids match the project row but no scoped rows, so only stored raw-text rows need the original.
 const RAW_SCOPE_STORED: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
@@ -383,6 +385,7 @@ async fn visible_sessions(
         .bind(LOCAL)
         .bind(project_id)
         .bind(integrations)
+        .bind(MAX_SESSIONS + 1)
         .fetch_all(connection)
         .await
 }
