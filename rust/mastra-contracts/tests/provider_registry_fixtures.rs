@@ -1,7 +1,7 @@
 //! Byte-equal replay of the models.dev + Netlify registry refresh against the recorded shipped-original output
 //! (tests/fixtures/provider_registry/record-original.mjs).
 
-use mastra_contracts::provider_registry::{refresh, render, types};
+use mastra_contracts::provider_registry_port::{refresh, render, types};
 use serde_json::Value;
 use std::error::Error;
 use std::path::Path;
@@ -85,7 +85,7 @@ fn string_models_expand_to_utf16_unit_ids_like_object_entries() -> TestResult {
             "models": "\u{1F600}"
         }
     });
-    let gateway = mastra_contracts::provider_registry::models_dev::fetch_providers(&data)?;
+    let gateway = mastra_contracts::provider_registry_port::models_dev::fetch_providers(&data)?;
     let (_, config) = gateway
         .providers
         .iter()
@@ -106,7 +106,7 @@ fn empty_string_models_drop_the_provider_like_object_entries() -> TestResult {
             "models": ""
         }
     });
-    let gateway = mastra_contracts::provider_registry::models_dev::fetch_providers(&data)?;
+    let gateway = mastra_contracts::provider_registry_port::models_dev::fetch_providers(&data)?;
     assert!(gateway.providers.iter().all(|(id, _)| id != "anthropic"));
     Ok(())
 }

@@ -8,7 +8,7 @@ pub mod write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mastra_contracts::provider_registry::{Registry, merge, models_dev, netlify};
+use mastra_contracts::provider_registry_port::{Registry, merge, models_dev, netlify};
 
 use fetch::{fetch_gateway, fetch_mastra};
 use load::load_registry;

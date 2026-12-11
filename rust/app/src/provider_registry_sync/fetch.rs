@@ -7,9 +7,9 @@ use std::time::Duration;
 use mastra_contracts::gateway_catalog::{
     CatalogConfig, CatalogSource, GatewayModelsGet, catalog_source, decode_v2_catalog_response,
 };
-use mastra_contracts::provider_registry::Gateway;
-use mastra_contracts::provider_registry::TransformError;
-use mastra_contracts::provider_registry::mastra;
+use mastra_contracts::provider_registry_port::Gateway;
+use mastra_contracts::provider_registry_port::TransformError;
+use mastra_contracts::provider_registry_port::mastra;
 
 use super::MastraConfig;
 

@@ -71,6 +71,19 @@ fn canonical_json(value: &Value) -> String {
 // Deterministic structured output: a json_schema text format yields a JSON value
 // that satisfies the schema (one element per array, strings name their path).
 fn schema_value(schema: &Value, path: &str) -> Value {
+    if let Some(enumerated) = schema["enum"].as_array() {
+        if let Some(first) = enumerated.first() {
+            return first.clone();
+        }
+    }
+    if let Some(variants) = schema["anyOf"]
+        .as_array()
+        .or_else(|| schema["oneOf"].as_array())
+    {
+        if let Some(first) = variants.first() {
+            return schema_value(first, path);
+        }
+    }
     if schema["type"] == "object" {
         let mut value = serde_json::Map::new();
         if let Some(properties) = schema["properties"].as_object() {

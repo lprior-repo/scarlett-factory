@@ -19,12 +19,14 @@ path = "src/main.rs"
 native-only = []
 
 [dependencies]
+factory-turn = { path = "../factory-turn" }
 aes-gcm = "0.10.3"
 axum = "0.8"
 base64 = "0.22"
 chrono = "0.4"
 chrono-tz = "=0.10.4"
 cron = "=0.15.0"
+factory-board-engine = { path = "../factory-board-engine" }
 factory-decisions = { path = "../factory-decisions" }
 factory-github = { path = "../factory-github" }
 factory-live-sessions = { path = "../factory-live-sessions" }
@@ -32,7 +34,6 @@ factory-rig = { path = "../factory-rig" }
 factory-run-start = { path = "../factory-run-start" }
 factory-sandbox = { path = "../factory-sandbox" }
 factory-stream = { path = "../factory-stream" }
-factory-turn = { path = "../factory-turn" }
 factory-turn-pg = { path = "../factory-turn-pg" }
 flate2 = "1"
 form_urlencoded = "1"

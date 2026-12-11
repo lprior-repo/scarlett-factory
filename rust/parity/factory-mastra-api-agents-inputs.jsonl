@@ -117,3 +117,13 @@
 {"name":"tool-execute-task-update-null-id","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":null,\"status\":\"completed\"}}"}
 {"name":"tool-execute-task-update-null-content","method":"POST","path":"/api/tools/task_update/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":\"task_ship\",\"content\":null}}"}
 {"name":"tool-execute-task-complete-null-id","method":"POST","path":"/api/tools/task_complete/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{\"id\":null}}"}
+{"name":"subscribe-nonlocal-post","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"threadId\":\"t\"}"}
+{"name":"subscribe-malformed-json","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":"}
+{"name":"subscribe-missing-thread-id-unknown-agent","method":"POST","path":"/api/agents/unknown-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"subscribe-unknown-agent","method":"POST","path":"/api/agents/unknown-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"t\"}"}
+{"name":"subscribe-workflow-builder-missing-thread-id","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"subscribe-workflow-builder-empty-thread-id","method":"POST","path":"/api/agents/workflow-builder/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"\"}"}
+{"name":"subscribe-code-agent-empty-thread-id","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"\"}"}
+{"name":"subscribe-code-agent-empty-thread-id-history","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"\",\"withInitialHistory\":true}"}
+{"name":"subscribe-code-agent-owner-mismatch","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"memory-thread-a\",\"resourceId\":\"someone-else\"}"}
+{"name":"subscribe-code-agent-owner-mismatch-history","method":"POST","path":"/api/agents/code-agent/threads/subscribe","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"memory-thread-a\",\"resourceId\":\"someone-else\",\"withInitialHistory\":true}"}

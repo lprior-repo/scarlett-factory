@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool};
 
-use super::factory_board_phase_related::is_pull_request;
+use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_intake_registry::{RegistryError, ready_registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
@@ -19,6 +19,7 @@ use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 const LOCAL: &str = "local";
 const WINDOW: usize = 5;
 const IDLE: &str = "idle";
+const MAX_SESSIONS: i64 = 4_096;
 const WORK: &str = "work";
 const HOUR_MS: i64 = 3_600_000;
 
@@ -46,7 +47,8 @@ const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_reposit
     JOIN factory_project_source_control_connections c ON c.id::text = l.connection_id \
     WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 \
         AND c.integration_id = ANY($3) \
-        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1)";
+        AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1) \
+    LIMIT $4";
 
 // Uppercase project ids match the project row but no scoped rows, so only stored raw-text rows need the original.
 const RAW_SCOPE_STORED: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
@@ -312,40 +314,15 @@ pub(super) async fn activity(
     if !exists {
         return Ok(Read::ProjectNotFound);
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // Same raw-text scope as `get`: with nothing stored under the uppercase id, the original renders no activity.
-        let needs_original: bool = sqlx::query_scalar(NEEDS_ORIGINAL)
-            .bind(LOCAL)
-            .bind(project_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if needs_original {
-            return Ok(Read::Delegate);
-        }
-        let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
-            .bind(LOCAL)
-            .bind(project_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if !stored {
-            tx.commit().await?;
-            return Ok(Read::Native(serde_json::to_string(&idle_activity())?));
-        }
-    }
-    match require_seeded_work(&mut *tx, LOCAL, project_id).await {
-        Ok(()) => {}
-        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-        Err(_) => return Ok(Read::Delegate),
+    if !supported_board_scope(&mut tx, project_id).await? {
+        return Ok(Read::Delegate);
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     tx.commit().await?;
-    if cards
-        .iter()
-        .any(|card| has_null_sessions(card) || has_null_session_ref(card))
-    {
-        return Ok(null_session_read(&cards));
+    if let Some(message) = null_session_error(&cards) {
+        return Ok(Read::ServerError(message));
     }
     let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
         return Ok(Read::Delegate);
@@ -388,6 +365,7 @@ async fn visible_sessions(
         .bind(LOCAL)
         .bind(project_id)
         .bind(integrations)
+        .bind(MAX_SESSIONS + 1)
         .fetch_all(connection)
         .await
 }
@@ -406,20 +384,6 @@ struct ColdActivity<'a> {
 struct ActivityCounts {
     working: usize,
     waiting: usize,
-}
-
-// The empty activity has no session, card, or decision to index, so nothing here can fail.
-fn idle_activity<'a>() -> ColdActivity<'a> {
-    ColdActivity {
-        running_session_ids: [],
-        parked_session_ids: [],
-        card_statuses: BTreeMap::new(),
-        session_held_card_ids: [],
-        cards: ActivityCounts {
-            working: 0,
-            waiting: 0,
-        },
-    }
 }
 
 fn cold_activity<'a>(
@@ -480,18 +444,54 @@ fn has_null_sessions(card: &Value) -> bool {
     card.get("sessions") == Some(&Value::Null)
 }
 
-/// The original indexes non-pull-request cards before any others, so the first failing one in that
-/// order is the one it reports. Pull-request-only failures stay delegated: no replay covers them.
-fn null_session_read(cards: &[Value]) -> Read {
+const NULL_SESSIONS: &str = "Cannot convert undefined or null to object";
+const NULL_REF_BRANCH: &str = "Cannot read properties of null (reading 'branch')";
+const NULL_REF_STARTED_BY: &str = "Cannot read properties of null (reading 'startedBy')";
+
+/// The V8 message for the first null the original's card index reads, or `None` when no card has
+/// one. Non-pull-request cards fail first, in list order. Then each card with session refs reads
+/// its own `startedBy` facts and, unless it holds a change request, those of each related card in
+/// list order. Every card is visited, so any null is reached.
+fn null_session_error(cards: &[Value]) -> Option<&'static str> {
+    if !cards
+        .iter()
+        .any(|card| has_null_sessions(card) || has_null_session_ref(card))
+    {
+        return None;
+    }
     for card in cards.iter().filter(|card| !is_pull_request(card)) {
         if has_null_sessions(card) {
-            return Read::ServerError("Cannot convert undefined or null to object");
+            return Some(NULL_SESSIONS);
         }
         if has_null_session_ref(card) {
-            return Read::ServerError("Cannot read properties of null (reading 'branch')");
+            return Some(NULL_REF_BRANCH);
         }
     }
-    Read::Delegate
+    let relations = RelationIndex::new(cards, false);
+    for (position, card) in cards.iter().enumerate() {
+        if has_null_sessions(card) {
+            return Some(NULL_SESSIONS);
+        }
+        if session_refs(card).is_some_and(|refs| refs.is_empty()) {
+            continue;
+        }
+        if has_null_session_ref(card) {
+            return Some(NULL_REF_STARTED_BY);
+        }
+        if has_change_request(card) {
+            continue;
+        }
+        for related in relations.related_cards(&[position], usize::MAX).0 {
+            let related = &cards[related];
+            if has_null_sessions(related) {
+                return Some(NULL_SESSIONS);
+            }
+            if has_null_session_ref(related) {
+                return Some(NULL_REF_STARTED_BY);
+            }
+        }
+    }
+    None
 }
 
 impl Session {

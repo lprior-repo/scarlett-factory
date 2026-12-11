@@ -355,3 +355,47 @@ Merged `origin/main` `b2cf93ee` into `land/provider-h`: kept main's newer `facto
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `43deeec3`, Rust Anything 5.2.0, toolchain 1.97.1).
 
 Verify on the landed tree: `rust/app` fmt clean; `cargo test --manifest-path rust/app/Cargo.toml` exit 0 (367 unit tests passed, 35 ignored, `provider_registry_sync` 20/20); clippy `--all-targets -D warnings` reports exactly the two items that also fail on `origin/main` (`items_without_provider_reads` in `rust/parity/factory-intake-catalog.rs`, the 8-argument `run_target` in `rust/parity/factory-session-repository.rs`) and nothing else. `mastra-contracts` (224 lib tests), `factory-live-sessions` and `factory-boards` are fmt- and clippy-clean with green suites; `factory-turn` and `mastra-harness` are byte-identical to `origin/main` after the leftover removal (the `factory-turn` rustfmt drift in `src/lib.rs` and `src/rig_boundary.rs` is main's, reproduced there). Native HTTP smoke against the provider routes with a disposable database matched the recorded contract: `PUT /web/config/providers/openai/key` 200 `{"ok":true}`, `GET /web/config/providers` 200 JSON, missing/blank/non-string key and invalid JSON 400, `amazon-bedrock` 400 `provider_configured_by_deployment`, foreign `Host` 401, `DELETE …/key` 200, `GET …/key` 404 plain. The agents HTTP oracle was not run: its inputs are `/api/agents` rather than provider routes, and its Postgres boot inside the scratch sandbox fails (`pg_ctl: could not start server`) independently of this slice.
+## Session/patch/live-thread routes slice (land/sessions, 2026-12-10)
+
+Landed six `origin/port/*` slices onto `land/sessions` (base `bae3ba85`, a subset of `origin/main`) covering the session, patch, and live-thread route surfaces. Each slice merged as its true latest iteration:
+
+| Slice | Port tip | Merge commit |
+| --- | --- | --- |
+| `session-sandbox-native` | `c2ce0261` | `fb26df7f` |
+| `session-rows-sites-l6` (session-rows-sites → `-l6`) | `3ebe553e` | `dc51999b` |
+| `session-thread-move` | `2910ca0a` | `e18a0386` |
+| `session-run` (adapter → rebased → restacked) | `5a50b568` | `d0621946` |
+| `patch-sessions-v2` (patch-sessions → `-v2`) | `4f045281` | `fe4e40ec` |
+| `live-thread-subscription` | `59e8f1d6` | `f4fb9e7f` |
+
+Two landing-time resolutions beyond conflict handling:
+
+- **`card_facts` signature consistency** (`3665227a`). `patch-sessions-v2` carried an infallible `card_facts` rewrite (`rust/factory-backend-engine/src/card_facts.rs`, 574 lines, `&Map → Map`, `Ok(card_rule_facts(&card))`) while `l6` and `thread-move` still called the fallible `card_rule_facts(&Value::Object(..)).map_err(..)` and kept orphan `card_facts/{provider,pull_requests,provider/keys}.rs` modules. Unified `create_facts` on the infallible `card_rule_facts(&card)`, removed the orphan modules (superseded by the 574-line `card_facts.rs`, whose `mod tests` loops 1563 port cases), and caught `Cargo.lock` (regex, rig deps) to the landed source.
+- **Session-run chain: `restacked` is the true latest.** `session-run-adapter` (`a6e42b67`), `session-run-rebased` (`b9cd1612`), and `session-run-restacked` (`5a50b568`) are parallel from base `468ad557` (no ancestry either way). `restacked` is latest by date and a superset of `rebased` for the session surface: `git diff session-run-restacked session-run-rebased -- rust/factory-live-sessions/` is empty, so `rebased`'s "make `LiveSession` `thread_id`/`project_id` optional" (`b9cd1612`) is already in `restacked` and `land/sessions` (`live_session_controller.rs`'s `thread_id() -> Option<String>`). `restacked`'s 44 files carry the live-run lifecycle (`rust/app/src/live_run_lifecycle.rs`, wired via `rust/app/src/lib.rs`), `factory-live-sessions`, the `factory-turn` turn loop, `mastra-harness` (`drive_turn_with`), and session-mutation/user-session-detail parity. `adapter`'s `factory-run-start` crate landed on `origin/main` independently (after base `bae3ba85`) and is not referenced by the session-run surface, so `restacked` alone captures the slice.
+
+Verification at `3665227a` (default toolchain for crates without rig; `+1.97.1` for `rust/app`, `mastra-harness`, and `factory-turn`, which depend on rig 0.47.1):
+
+| Check | Result |
+| --- | --- |
+| `rust/app` clippy `+1.97.1 --all-targets -D warnings` | 0 warnings |
+| `rust/app` test `+1.97.1` | 344 passed (lib 12, main 332), 0 failed, 20 ignored |
+| `factory-backend-engine` clippy + test | 0 warnings, 24 passed (`card_facts_replay` loops 1563) |
+| `mastra-harness` check `+1.97.1` | 0 warnings |
+| `factory-turn` test `+1.97.1` | 158 passed, 0 failed |
+
+Gate at `3665227a`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** passed, **20/20** checks, held-out 50 fresh + 50 perturbed (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.
+## Rig core slice (land/rig-core, 2026-12-11)
+
+Measured on branch `land/rig-core` (final `8101f6c8`, the gate-fixed `f95c8300` tree with `origin/main` `83330254` merged), Rust Anything 5.2.0, toolchain 1.97.1. The branch lands the Rig adoption chain — `port/rig-native-cutover`, `port/rig-incremental-sse`, `port/rig-adoption`, `port/rig-model-dispatch`, `port/rig-native-main`, `port/rig-terminal-ua`, `port/rig-default-provider-bases` (adoption 7/7) — and then merges `origin/main`.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed 20261205).** `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` exits 0 on both the pre-merge `f95c8300` and the merged `8101f6c8` tree, appending one entry each to `rust/audit.jsonl` (the merged run reports no notes: the tests baseline is present).
+
+**`rust/factory-turn`: clippy `--all-targets -D warnings` clean; 152 tests across 27 test binaries, 0 failed.** `sandbox_runner_cancel` needs `SCARLETT_CARGO` and `SCARLETT_RUSTC` (the 1.97.1 `rustup which` paths `run-slice-03-approved-tool.sh` exports).
+
+**`rust/app`: clippy `--all-targets -D warnings` clean; `cargo test` 364 passed, 0 failed, 35 ignored** (the ignored cases require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB=yes`). **`rust/mastra-harness`: clippy clean; 1 test passed.**
+
+Merge decisions: main's newer agent-generate integration wins (`WireKind` provider roots and `configured_base`/`unsafe_gateway_override`, `step_records` turn loop, `responses_*` modules, scoped Mastra memory and memory observer, stream events, task-tool parsing, `tool-execute-list-agents-no-body` oracle line). The rig slice keeps its fetch transport in `rig_http` (20-hop redirects, undici default headers, gzip/deflate) with `factory-turn` pinned to `reqwest =0.13.5` — the same version `rig-reqwest` 0.47.1 resolves, so `gzip`/`deflate` unify — and `replay_rig_http` keeps its redirect cases. Branch-only additions retained: the provider-dispatch datasets redirect inputs and the datasets oracle's provider-request header comparison.
+
+Gate fixes on the merged tree: dropped the dead `items_without_provider_reads` from `parity/factory-intake-catalog.rs`; bundled `run_target`'s card id, metadata and `copy_attempted` into `CardSeed` (8 → 6 arguments, caller in `parity/factory-manual-run-preflight.rs` updated); named the `replay_rig_boundary` captured-turn vectors; restored main's `launch_environment.rs`, `stored_board_replay.rs` and `factory-route-registry.rs`, which the port merges had picked in their older form.
+
+Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/app` (460 diff lines) and `rust/factory-turn` (53), so this branch does not reformat main's files; every file the branch edits or adds is `rustfmt`-clean.

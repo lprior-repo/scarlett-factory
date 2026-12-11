@@ -65,9 +65,13 @@ fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     eprintln!("Native source-control settings write failed: {error}");
+    // The original answers with the database error's message, such as a non-uuid repository id.
+    let message = error
+        .as_database_error()
+        .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error":"internal_error", "message":"Internal server error"}),
+        json!({"error":"internal_error", "message": message}),
         headers,
     )
 }

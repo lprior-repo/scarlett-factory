@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mastra_contracts::provider_registry::{Registry, render, types};
+use mastra_contracts::provider_registry_port::{Registry, render, types};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
