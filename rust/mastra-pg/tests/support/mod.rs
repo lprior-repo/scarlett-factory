@@ -9,6 +9,8 @@ use std::{
 
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
+#[allow(dead_code)]
+pub mod factory_schema;
 pub mod fixtures;
 
 #[allow(dead_code)]

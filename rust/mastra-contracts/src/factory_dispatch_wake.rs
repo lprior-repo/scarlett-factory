@@ -44,6 +44,10 @@ impl DispatchLoop {
         self.started = false;
     }
 
+    pub fn begin_cycle(&mut self) {
+        self.wake_requested = false;
+    }
+
     pub fn wake(&mut self) -> WakeAction {
         if !self.started || self.stopping {
             return WakeAction::Ignored;
