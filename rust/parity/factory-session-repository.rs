@@ -328,39 +328,43 @@ pub(super) struct StoredRunCard {
     pub(super) metadata: Option<Value>,
 }
 
+pub(super) struct CardSeed<'a> {
+    pub(super) id: &'a str,
+    pub(super) metadata: Option<&'a Value>,
+    pub(super) copy_attempted: bool,
+}
+
 pub(super) async fn run_target(
     conn: &mut PgConnection,
     window: &SplitWindow,
     project: &str,
     provider: &str,
     bound_link: &str,
-    card_id: &str,
-    new_card_metadata: Option<&Value>,
-    copy_attempted: bool,
+    seed: CardSeed<'_>,
 ) -> Result<RunTarget, sqlx::Error> {
     let mut card = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
-        .bind(card_id)
+        .bind(seed.id)
         .fetch_optional(&mut *conn)
         .await?;
-    if card.is_none() && needs_legacy_card(conn, LOCAL, card_id).await? {
-        copy_legacy_card_owned(conn, window, LOCAL, card_id).await?;
+    if card.is_none() && needs_legacy_card(conn, LOCAL, seed.id).await? {
+        copy_legacy_card_owned(conn, window, LOCAL, seed.id).await?;
         card = sqlx::query_as::<_, Card>(CARD)
             .bind(LOCAL)
             .bind(None::<&str>)
-            .bind(card_id)
+            .bind(seed.id)
             .fetch_optional(&mut *conn)
             .await?;
     }
     let card = match card {
         Some(card) if card.joined => card,
         Some(_) => return Ok(RunTarget::Orphan),
-        None if !copy_attempted && needs_legacy_card(conn, LOCAL, card_id).await? => {
+        None if !seed.copy_attempted && needs_legacy_card(conn, LOCAL, seed.id).await? => {
             return Ok(RunTarget::Legacy);
         }
         None => Card {
-            source_metadata: new_card_metadata.cloned(),
+            source_metadata: seed.metadata.cloned(),
             ..Card::default()
         },
     };

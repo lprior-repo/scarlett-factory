@@ -187,51 +187,6 @@ fn empty_items(headers: &axum::http::HeaderMap, query: Option<&str>) -> Response
     })
 }
 
-async fn items_without_provider_reads(
-    storage: &ProjectReads,
-    headers: &axum::http::HeaderMap,
-    query: Option<&str>,
-) -> Option<Response> {
-    if let Some(error) = items_cursor_error(headers, query) {
-        return Some(error);
-    }
-    if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await {
-        eprintln!("Native intake items init failed: {error}");
-        return None;
-    }
-    let config = match super::factory_intake_config::get_config(
-        &storage.pool,
-        "local",
-        storage.integrations,
-        true,
-    )
-    .await
-    {
-        Ok(Some(config)) => config,
-        Ok(None) => return None,
-        Err(error) => {
-            eprintln!("Native intake items config read failed: {error}");
-            return None;
-        }
-    };
-    for integration in storage.integrations {
-        let Some(selection) = config.get(*integration) else {
-            continue;
-        };
-        match selection.get("enabled") {
-            Some(Value::Bool(false)) => continue,
-            Some(Value::Bool(true)) => {}
-            _ => return None,
-        }
-        match selection.get("sourceIds") {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(ids)) if ids.is_empty() => {}
-            _ => return None,
-        }
-    }
-    Some(empty_items(headers, query))
-}
-
 const GITHUB_SOURCES_SQL: &str = "\
 SELECT r.id::text, r.slug, r.default_branch \
 FROM source_control_installations i \

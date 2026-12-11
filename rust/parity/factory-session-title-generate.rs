@@ -1,3 +1,4 @@
+
 use super::factory_js_text::is_whitespace;
 
 const MAX_SESSION_TITLE_LENGTH: usize = 80;

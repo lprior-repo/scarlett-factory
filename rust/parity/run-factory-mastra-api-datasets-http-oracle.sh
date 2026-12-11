@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
+PG_PORT=${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to a free port}
 
 run_inner() {
-  local server='' fake='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  local server='' fake='' database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p "$PG_PORT" -U factory scarlett_rust_parity
   start_fake() {
     local deadline=$((SECONDS + 15))
     : >"$LAB/fake.provider.jsonl"
@@ -29,14 +30,14 @@ run_inner() {
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$PG_PORT PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         MASTRA_GATEWAY_API_KEY=oracle MASTRA_GATEWAY_URL=http://127.0.0.1:4131 GOOGLE_API_KEY=oracle GOOGLE_BASE_URL=http://127.0.0.1:4131/v1beta \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle DEEPSEEK_BASE_URL=http://127.0.0.1:4131/v1 DEEPSEEK_API_KEY=oracle ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         MASTRA_GATEWAY_API_KEY=oracle MASTRA_GATEWAY_URL=http://127.0.0.1:4131 GOOGLE_API_KEY=oracle GOOGLE_BASE_URL=http://127.0.0.1:4131/v1beta \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle DEEPSEEK_BASE_URL=http://127.0.0.1:4131/v1 DEEPSEEK_API_KEY=oracle ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle PORT=4127 \
@@ -94,8 +95,8 @@ jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/hea
     done <"$input"
   }
   for kind in original native; do
-    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p "$PG_PORT" -U factory --if-exists scarlett_rust_parity
+    createdb -h 127.0.0.1 -p "$PG_PORT" -U factory scarlett_rust_parity
     start_fake
     start_app "$kind"
     replay >"$LAB/$kind.jsonl"
@@ -107,7 +108,11 @@ jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/hea
     printf 'Native datasets HTTP diverged from the shipped original\n' >&2
     return 1
   fi
-  printf 'PASS native datasets/experiments: %s HTTP cases\n' "$(jq -s length "$LAB/original.jsonl")"
+  if ! diff -u <(jq -cS . "$LAB/fake.provider.original.jsonl") <(jq -cS . "$LAB/fake.provider.native.jsonl"); then
+    printf 'Native provider requests diverged from the shipped original\n' >&2
+    return 1
+  fi
+  printf 'PASS native datasets/experiments: %s HTTP cases, %s provider requests\n' "$(jq -s length "$LAB/original.jsonl")" "$(jq -s length "$LAB/fake.provider.original.jsonl")"
 }
 
 if [[ ${1:-} == --inner ]]; then
@@ -136,7 +141,7 @@ else
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
-    --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv SCARLETT_PARITY_PG_PORT "$PG_PORT" --setenv PG_PORT "$PG_PORT" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     /bin/bash "$ROOT/run-factory-mastra-api-datasets-http-oracle.sh" --inner

@@ -33,8 +33,12 @@ impl RigHttp {
     pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
         let http = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::limited(20))
+            .referer(false)
             .retry(reqwest::retry::never())
+            .gzip(true)
+            .deflate(true)
+            .default_headers(fetch_default_headers())
             .build()
             .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(Self {
@@ -111,6 +115,24 @@ impl RigHttp {
             .body(Bytes::from(body))
             .map_err(|error| FactoryError::new(error.to_string()))
     }
+}
+
+fn fetch_default_headers() -> HeaderMap {
+    [
+        ("accept", "*/*"),
+        ("accept-encoding", "gzip, deflate"),
+        ("accept-language", "*"),
+        ("connection", "keep-alive"),
+        ("sec-fetch-mode", "cors"),
+    ]
+    .into_iter()
+    .map(|(name, value)| {
+        (
+            http::HeaderName::from_static(name),
+            http::HeaderValue::from_static(value),
+        )
+    })
+    .collect()
 }
 
 pub struct RigProvider {

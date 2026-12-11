@@ -1,3 +1,4 @@
+
 use serde_json::{Map, Value, json};
 
 const TYPES_HEADER: &str = "/**
@@ -5,33 +6,18 @@ const TYPES_HEADER: &str = "/**
  * Generated from model gateway providers
  */
 
-/**
- * Provider models mapping type
- * This is derived from the JSON data and provides type-safe access
- */
 export type ProviderModelsMap = {
 ";
 
 const TYPES_FOOTER: &str = "
 };
 
-/**
- * Union type of all registered provider IDs
- */
 export type Provider = keyof ProviderModelsMap;
 
-/**
- * Provider models mapping interface
- */
 export interface ProviderModels {
   [key: string]: string[];
 }
 
-/**
- * OpenAI-compatible model ID type
- * Dynamically derived from ProviderModelsMap
- * Full provider/model paths (e.g., \"openai/gpt-4o\", \"anthropic/claude-3-5-sonnet-20241022\")
- */
 export type ModelRouterModelId =
   | {
       [P in Provider]: `${P}/${ProviderModelsMap[P][number]}`;
@@ -39,11 +25,6 @@ export type ModelRouterModelId =
   | `mastra/${ProviderModelsMap['openrouter'][number]}`
   | (string & {});
 
-/**
- * Extract the model part from a ModelRouterModelId for a specific provider
- * Dynamically derived from ProviderModelsMap
- * Example: ModelForProvider<'openai'> = 'gpt-4o' | 'gpt-4-turbo' | ...
- */
 export type ModelForProvider<P extends Provider> = ProviderModelsMap[P][number];
 ";
 
