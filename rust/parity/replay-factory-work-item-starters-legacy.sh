@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then printf 'usage: %s LAB RECORDER CANDIDATE\n' "${0##*/}" >&2; exit 2; fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Refusing: exact disposable parity DB opt-in and URL are required.\n' >&2; exit 2
 fi
@@ -17,7 +17,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3")
 root=$(mktemp -d "$lab/work-item-starters-legacy-oracle.XXXXXX")
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing: original lab contains a runtime env file.\n' >&2; exit 2; }
+  [[ ! -e $env_file || ${env_file#
 done
 mkdir -p "$root/home"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
@@ -56,7 +56,7 @@ oldest=$(psql "$DATABASE_URL" -XAqt -v ON_ERROR_STOP=1 -c "
   FROM work_items WHERE id='d5100000-0000-4000-8000-000000000002'")
 jq -e --arg oldest "$oldest" '. == {failed:1,changesRequested:1,review:{count:3,oldestOpenedAt:$oldest},undecided:1,untriaged:6,unplannedBugs:1,stale:1,sweep:{area:"Aardvark",count:1}}' "$root/oracle.json" >/dev/null
 for entry in 'd5000000-0000-4000-8000-000000000099:404' 'not-a-uuid:404' 'd5000000-0000-4000-8000-000000000007:404'; do
-  id=${entry%:*}; expected=${entry##*:}
+  id=${entry%:*}; expected=${entry#
   status=$(curl -sS --max-time 5 -o "$root/error-$id.json" -w '%{http_code}' "$url/web/factory/projects/$id/work-items/starters")
   [[ $status == "$expected" ]] || { printf 'Project %s returned HTTP %s, expected %s.\n' "$id" "$status" "$expected" >&2; exit 1; }
 done

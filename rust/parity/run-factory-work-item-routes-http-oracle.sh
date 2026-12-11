@@ -2,9 +2,10 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
+  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -35,12 +36,12 @@ run_inner() {
   }
 
   start_original
-  psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -c \
+  psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -c \
     "INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at) VALUES ('a1000000-0000-4000-8000-000000000001','local','local','work-item route oracle','org',statement_timestamp(),statement_timestamp()) ON CONFLICT (id) DO NOTHING"
   stop_original
 
   local native_wrapper="$LAB/native-only"
-  printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$BINARY" > "$native_wrapper"
+  printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$BINARY" > "$native_wrapper"
   chmod 700 "$native_wrapper"
   "$RECORDER" app record "$LAB/recording" --name work-item-mutation-refusals --http --port 4127 --no-traps \
     --inputs "$ROOT/work-item-routes-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 \
@@ -56,10 +57,10 @@ run_inner() {
   jq -e --argjson count "$(wc -l < "$ROOT/work-item-routes-inputs.jsonl")" \
     '.total == $count and .passed == .total and .fallback.names == []' "$LAB/replay.json"
   printf 'Work-item mutation route refusal oracle matched.\n'
-  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
     SCARLETT_PARITY_DISPOSABLE_DB=yes \
     "$ROOT/replay-factory-work-item-legacy-delete.sh" "$APP" "$BINARY"
-  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
     SCARLETT_PARITY_DISPOSABLE_DB=yes \
     "$ROOT/replay-factory-work-item-create.sh" "$APP" "$RECORDER" "$BINARY"
 }
@@ -73,7 +74,7 @@ else
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   RECORDER=${RECORDER:-$(command -v rust-anything)}
   [[ -x $BINARY ]] || { printf 'Native binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
-  for file in "$APP"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
+  for file in "$APP"/.env*; do [[ ! -e $file || ${file#
   for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
   if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \

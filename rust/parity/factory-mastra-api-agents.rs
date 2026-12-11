@@ -875,7 +875,7 @@ pub(super) fn malformed_json(
     )
 }
 
-fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
     let received = match payload {
         Value::Null => "null",
         Value::Bool(_) => "boolean",

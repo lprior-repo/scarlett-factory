@@ -153,7 +153,7 @@ pub fn exit_tool_of(value: &Value) -> Result<Option<ExitToolDecl>, Box<dyn Error
                 .unwrap_or_default()
                 .to_owned(),
             auto_approve: flag_of(exit, "autoApprove"),
-            auto_approve_when: present(exit, "autoApproveWhen").cloned(),
+            auto_approve_when: map.get("autoApproveWhen").cloned(),
             unknown_keys: map
                 .keys()
                 .any(|key| !matches!(key.as_str(), "id" | "autoApprove" | "autoApproveWhen")),

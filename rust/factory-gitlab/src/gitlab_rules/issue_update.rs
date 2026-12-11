@@ -100,15 +100,15 @@ fn evaluation_request(
     let mut accepted = true;
     let mut decided = false;
     let mut decisions: Vec<Value> = Vec::new();
-    if let Some(EventRule::On(handler)) = rules.select_event_rule(board, EVENT) {
-        if let Some(decision) = handler(&context).filter(|decision| !decision.is_null()) {
-            decided = true;
-            if decision.get("type").and_then(Value::as_str) == Some("reject") {
-                outcome = rejection(&decision);
-                accepted = false;
-            } else {
-                decisions.push(decision);
-            }
+    if let Some(EventRule::On(handler)) = rules.select_event_rule(board, EVENT)
+        && let Some(decision) = handler(&context).filter(|decision| !decision.is_null())
+    {
+        decided = true;
+        if decision.get("type").and_then(Value::as_str) == Some("reject") {
+            outcome = rejection(&decision);
+            accepted = false;
+        } else {
+            decisions.push(decision);
         }
     }
     let owned = rules.deployment_owns_event(board, EVENT);
