@@ -11,7 +11,6 @@ use rig_core::wire::Mode;
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
-
 const FIXTURE: &str = include_str!("fixtures/rig_boundary_oracle.jsonl");
 const CAPTURED_KEY: &str = "test-key";
 /// The Messages body's `max_tokens` on every captured line.
