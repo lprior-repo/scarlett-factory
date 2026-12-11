@@ -1,12 +1,19 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::cmp::Reverse;
 
 use super::factory_projects::is_uuid;
 
 const LOCAL: &str = "local";
 
 pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+pub(super) enum Read {
+    Denied,
+    Native(Value),
+    UseOriginal,
+}
 
 #[derive(sqlx::FromRow)]
 struct Session {
@@ -56,6 +63,190 @@ const PROJECT_SQL: &str =
 
 pub(super) const COUNT_SQL: &str =
     "SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2";
+// `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
+// Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
+const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind, \
+    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
+    FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
+    ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
+
+pub(super) async fn get<'a>(
+    pool: &PgPool,
+    session_id: &str,
+    thread_id: &str,
+    query: impl Iterator<Item = (&'a str, &'a str)>,
+    integrations: &[&str],
+) -> Result<Read, sqlx::Error> {
+    let Some(query) = parse_query(query) else {
+        return Ok(Read::UseOriginal);
+    };
+    if session_row(pool, session_id, integrations)
+        .await?
+        .is_some_and(|session| !can_view(&session))
+    {
+        return Ok(Read::Denied);
+    }
+    let resource = match thread_row(pool, session_id).await? {
+        Some(Thread {
+            resource_id: Some(resource),
+        }) => resource,
+        _ => session_id.to_owned(),
+    };
+    if resource.is_empty() {
+        return Ok(Read::UseOriginal);
+    }
+    if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
+        return Ok(Read::Denied);
+    }
+    let Some(thread) = thread_row(pool, thread_id).await? else {
+        return Ok(Read::UseOriginal);
+    };
+    if thread
+        .resource_id
+        .as_deref()
+        .is_some_and(|owner| owner != resource)
+    {
+        return Ok(Read::UseOriginal);
+    }
+
+    let (limit, offset) = match query.per_page {
+        PerPage::Count(0) => {
+            return Ok(Read::Native(page_json(Vec::new(), 0, &query, false)));
+        }
+        PerPage::Count(per_page) => match query.page.checked_mul(per_page) {
+            Some(offset) if offset <= MAX_SAFE_INTEGER => (Some(per_page as i64), offset),
+            _ => return Ok(Read::UseOriginal),
+        },
+        PerPage::All => (None, 0),
+    };
+    let mut rows = sqlx::query_as::<_, MessageRow>(PAGE_SQL)
+        .bind(thread_id)
+        .bind(&resource)
+        .bind(limit)
+        .bind(offset as i64)
+        .fetch_all(pool)
+        .await?;
+    let total = match rows.first() {
+        Some(row) => row.total as u64,
+        None if offset == 0 => 0,
+        None => {
+            sqlx::query_scalar::<_, i64>(COUNT_SQL)
+                .bind(thread_id)
+                .bind(&resource)
+                .fetch_one(pool)
+                .await? as u64
+        }
+    };
+
+    rows.sort_unstable_by_key(|row| Reverse(row.created_at_z.map(|at| at.timestamp_millis())));
+    let mut messages = Vec::with_capacity(rows.len());
+    let mut previous = None;
+    for row in &rows {
+        let Some(created) = row.created_at_z else {
+            return Ok(Read::UseOriginal);
+        };
+        let millis = created.timestamp_millis();
+        if previous == Some(millis) || !matches!(row.role.as_str(), "user" | "assistant") {
+            return Ok(Read::UseOriginal);
+        }
+        previous = Some(millis);
+        let Some(content) = canonical_content(&row.content) else {
+            return Ok(Read::UseOriginal);
+        };
+        messages.push(message_json(row, created, content));
+    }
+
+    let has_more = match query.per_page {
+        PerPage::Count(per_page) => offset + per_page < total,
+        PerPage::All => false,
+    };
+    Ok(Read::Native(page_json(messages, total, &query, has_more)))
+}
+
+fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Query> {
+    let mut page = None;
+    let mut per_page = None;
+    for (key, value) in query {
+        if let Some((base, _)) = key.split_once('[')
+            && matches!(
+                base,
+                "sessionScope" | "limit" | "orderBy" | "include" | "filter" | "page" | "perPage"
+            )
+        {
+            return None;
+        }
+        match key {
+            "page" if page.is_none() => page = Some(digits(value)?),
+            "perPage" if per_page.is_none() => {
+                per_page = Some(if value == "false" {
+                    PerPage::All
+                } else {
+                    PerPage::Count(digits(value)?)
+                });
+            }
+            "sessionScope" | "limit" | "orderBy" | "include" | "filter" | "page" | "perPage" => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    Some(Query {
+        page: page.unwrap_or(0),
+        per_page: per_page.unwrap_or(PerPage::Count(40)),
+    })
+}
+
+fn digits(value: &str) -> Option<u64> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|number| *number <= MAX_SAFE_INTEGER)
+}
+
+pub(super) async fn create_reachable(
+    pool: &PgPool,
+    session_id: Option<&str>,
+    resource_id: Option<&str>,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if let Some(session_id) = session_id {
+        if session_row(pool, session_id, integrations)
+            .await?
+            .is_some_and(|session| !can_view(&session))
+        {
+            return Ok(false);
+        }
+        let resource = match thread_row(pool, session_id).await? {
+            Some(Thread {
+                resource_id: Some(resource),
+            }) => resource,
+            _ => session_id.to_owned(),
+        };
+        if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
+            return Ok(false);
+        }
+    }
+    match resource_id {
+        Some(resource_id) => reaches_resource(pool, resource_id, integrations).await,
+        None => Ok(true),
+    }
+}
+
+pub(super) async fn create_ownership_unavailable(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if is_uuid(session_id) {
+        return Ok(false);
+    }
+    Ok(session_row(pool, session_id, integrations).await?.is_none()
+        && thread_row(pool, session_id).await?.is_none())
+}
 
 pub(super) async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>, sqlx::Error> {
     sqlx::query_as::<_, Thread>(THREAD_SQL)

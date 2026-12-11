@@ -78,11 +78,11 @@ healthy() { curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; }
 serve() {
     if [[ -n $native_binary && $native_mode == yes ]]; then
         server_log=$proof/native.log
-        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base#
+        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base##*:} "$setsid_bin" "$native_binary" \
             >> "$proof/native.log" 2>&1 &
     else
         server_log=$proof/original.log
-        PORT=${base#
+        PORT=${base##*:} "$setsid_bin" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
     fi
     server=$!
     wait_for healthy

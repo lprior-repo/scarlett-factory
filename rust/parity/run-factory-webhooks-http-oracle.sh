@@ -50,7 +50,7 @@ if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} RO
   app=${1:?usage: run-factory-webhooks-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}; binary=${2:?usage: run-factory-webhooks-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   APP=$(realpath -e -- "$app"); BINARY=$(realpath -e -- "$binary"); ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
-  for file in "$APP"/.env*; do [[ ! -e $file || ${file#
+  for file in "$APP"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
   if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \

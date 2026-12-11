@@ -19,7 +19,7 @@ wait_ready() {
         if ((probe_s > 2)); then probe_s=2; fi
         if curl -fsS --max-time "$probe_s" "$@" "$url" >/dev/null 2>&1; then return 0; fi
         { proc_stat=$(cat -- "/proc/$pid/stat"); } 2>/dev/null || return 1
-        proc_stat=${proc_stat#
+        proc_stat=${proc_stat##*) }
         [[ ${proc_stat%% *} != Z ]] || return 1
         sleep 0.2
     done

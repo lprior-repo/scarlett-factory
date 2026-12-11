@@ -13,7 +13,7 @@ while IFS=: read -r interface _; do
 done </proc/net/dev
 lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
 cd "$lab"
 root=$(mktemp -d "${TMPDIR:-/tmp}/work-item-create-replay.XXXXXX")
@@ -47,7 +47,7 @@ jq -cn --arg path "$projects/$fixture/work-items" --arg projects "$projects" '
   post("unknown-board";$path;({title:"New",board:"unknown"}|tojson)),
   post("noninitial-stage";$path;({title:"New",board:"work",stages:["execute"]}|tojson))
 ' > "$root/refusals.jsonl"
-PORT=${base#
+PORT=${base##*:} "$recorder" app record "$root/recording" --name work-item-create-refusals --http --no-traps \
     --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusal-replay.json" || {
     jq '{total,passed,fallback,groups}' "$root/refusal-replay.json"; exit 1;

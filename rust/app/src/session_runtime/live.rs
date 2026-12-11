@@ -1,12 +1,16 @@
-use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::live_sessions::PendingSuspension;
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
+use factory_live_sessions::session_conversation::ConversationLive;
+use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
+use mastra_sandbox::local_sandbox::LocalSandboxSpec;
 use serde_json::{Map, Value};
 
+use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
+use super::workspace::{LocalWorkspace, NoStartHooks};
 
 #[derive(Debug)]
 pub struct LiveSession {
@@ -18,6 +22,13 @@ pub struct LiveSession {
     active_turns: AtomicUsize,
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
+    workspace: Mutex<Option<Attached>>,
+}
+
+#[derive(Debug)]
+struct Attached {
+    workspace: LocalWorkspace,
+    repo: Option<RepoStartHooks>,
 }
 
 impl LiveSession {
@@ -38,6 +49,7 @@ impl LiveSession {
             active_turns: AtomicUsize::new(0),
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
+            workspace: Mutex::new(None),
         }
     }
 
@@ -69,6 +81,19 @@ impl LiveSession {
 
     fn pending_slot(&self) -> MutexGuard<'_, Vec<PendingSuspension>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn workspace_slot(&self) -> MutexGuard<'_, Option<Attached>> {
+        self.workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn attach_workspace(&self, spec: &LocalSandboxSpec, repo: Option<RepoPlan>) {
+        *self.workspace_slot() = Some(Attached {
+            workspace: LocalWorkspace::new(spec),
+            repo: repo.map(|plan| RepoStartHooks::new(spec.clone(), plan)),
+        });
     }
 
     pub(super) fn switch_thread(&self, thread_id: &str) {
@@ -108,14 +133,15 @@ impl LiveSession {
         }
     }
 
-    pub(super) fn seed_org(&self, org_id: Option<&str>) {
-        let state = self.read_org_state().unwrap_or_else(|never| match never {});
+    pub(super) fn seed_org(&self, org_id: Option<&str>) -> Result<(), HostError> {
+        let state = self.read_org_state()?;
         if let Some(updates) = plan_org_seed(&state, org_id) {
             self.apply_org_updates(&updates);
         }
+        Ok(())
     }
 
-    fn apply_org_updates(&self, updates: &OrgUpdates) {
+    pub(super) fn apply_org_updates(&self, updates: &OrgUpdates) {
         if let Some(org_id) = &updates.factory_org_id {
             self.state.set("factoryOrgId", Value::from(org_id.as_str()));
         }
@@ -123,6 +149,10 @@ impl LiveSession {
             self.state
                 .set("factoryOrgUnresolved", Value::from(unresolved));
         }
+    }
+
+    pub(super) fn merge_state(&self, updates: Map<String, Value>) {
+        self.state.merge(updates);
     }
 }
 
@@ -159,9 +189,9 @@ fn js_truthy(value: &Value) -> bool {
 }
 
 impl SessionOrgStore for LiveSession {
-    type Error = Infallible;
+    type Error = HostError;
 
-    fn read_org_state(&self) -> Result<OrgState, Infallible> {
+    fn read_org_state(&self) -> Result<OrgState, HostError> {
         let factory_org_id = self
             .state
             .value("factoryOrgId")
@@ -176,8 +206,35 @@ impl SessionOrgStore for LiveSession {
         })
     }
 
-    fn write_org_state(&mut self, updates: &OrgUpdates) -> Result<(), Infallible> {
+    fn write_org_state(&mut self, updates: &OrgUpdates) -> Result<(), HostError> {
         self.apply_org_updates(updates);
         Ok(())
+    }
+}
+
+impl ConversationLive for LiveSession {
+    fn set_state(&mut self, updates: serde_json::Map<String, Value>) -> Result<(), HostError> {
+        self.state.merge(updates);
+        Ok(())
+    }
+}
+
+impl StartLive for LiveSession {
+    fn has_sandbox_start(&self) -> bool {
+        self.workspace_slot().is_some()
+    }
+
+    fn start_sandbox(&self) -> Result<(), HostError> {
+        let mut slot = self.workspace_slot();
+        let attached = slot
+            .as_mut()
+            .ok_or_else(|| HostError("This session has no sandbox to start.".to_owned()))?;
+        let started = match attached.repo.as_mut() {
+            Some(hooks) => attached.workspace.start(hooks),
+            None => attached.workspace.start(&mut NoStartHooks),
+        };
+        started
+            .map(|_| ())
+            .map_err(|error| HostError(error.to_string()))
     }
 }

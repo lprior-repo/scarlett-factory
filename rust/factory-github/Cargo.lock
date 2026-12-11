@@ -580,6 +580,7 @@ dependencies = [
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
+ "mastra-contracts",
  "regex",
  "serde_json",
 ]

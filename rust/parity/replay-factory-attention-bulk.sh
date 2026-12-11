@@ -82,7 +82,7 @@ original=("$root/original/"*.json)
 native_cases=("$root/candidate/"*.json)
 (( ${#original[@]} == 16 && ${#native_cases[@]} == 16 ))
 for case in "${original[@]}"; do
-    name=${case#
+    name=${case##*/}
     diff -u <(jq -S 'del(.request.window)' "$case") \
         <(jq -S 'del(.request.window)' "$root/candidate/$name")
 done

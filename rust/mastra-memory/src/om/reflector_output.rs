@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 use regex::Regex;
 
 use super::degenerate::{
@@ -9,21 +10,16 @@ use super::degenerate::{
 use super::observation_groups::{
     ObservationGroup, parse_observation_groups, wrap_observation_group,
 };
-use super::reflector::parse_reflector_section_xml;
+use super::reflector::{find_ascii_ci, line_starts, parse_reflector_section_xml};
 use crate::js;
 
 const EXTRACTED_VALUES_SLUG: &str = "extracted-values";
+const EXTRACTED_VALUES_OPEN: &str = "<extracted-values>";
+const EXTRACTED_VALUES_CLOSE: &str = "</extracted-values>";
 const EXTRACTED_VALUES_PLACEHOLDER: &str = "Write only the extracted values JSON object here.";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-static REFLECTION_GROUP_SPLIT: LazyLock<Regex> = LazyLock::new(|| compile(r"(?m)^##\s+Group\s+"));
-static RANGE_METADATA: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(?m)^_range:\s*`[^`]*`_\s*\n?"));
 static HEADING_ID: LazyLock<Regex> = LazyLock::new(|| compile(r"`([^`]+)`"));
-static EXTRACTED_VALUES_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(?is)<extracted-values>(.*?)</extracted-values>"));
-static EXTRACTED_VALUES_STRIP: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(?is)[ \t]*<extracted-values>.*?</extracted-values>\s*"));
 
 fn compile(pattern: &str) -> Regex {
     match Regex::new(pattern) {
@@ -60,7 +56,7 @@ pub fn parse_reflector_output(
         };
     }
     let extraction_failures = extracted_values_failures(output);
-    let stripped = EXTRACTED_VALUES_STRIP.replace_all(output, "");
+    let stripped = strip_extracted_values(output);
     let sections = parse_reflector_section_xml(&stripped);
     let sanitized = sanitize_observation_lines(&strip_ephemeral_anchor_ids(&sections.observations))
         .into_owned();
@@ -79,25 +75,59 @@ pub fn parse_reflector_output(
 }
 
 fn extracted_values_failures(output: &str) -> Vec<ExtractionFailure> {
-    let mut failures = Vec::new();
-    for captures in EXTRACTED_VALUES_BLOCK.captures_iter(output) {
-        let raw = js::trim(captures.get(1).map_or("", |m| m.as_str()));
-        if raw.is_empty() || raw.starts_with(EXTRACTED_VALUES_PLACEHOLDER) {
-            continue;
-        }
-        match serde_json::from_str::<serde_json::Value>(raw) {
-            Ok(serde_json::Value::Object(_)) => {}
-            Ok(_) => failures.push(ExtractionFailure {
+    extracted_values_blocks(output)
+        .filter_map(|block| {
+            let raw = js::trim(block);
+            if raw.is_empty() || raw.starts_with(EXTRACTED_VALUES_PLACEHOLDER) {
+                return None;
+            }
+            let error = match json_parse_error(raw) {
+                Some(message) => message,
+                None if raw.starts_with('{') => return None,
+                None => format!("{EXTRACTED_VALUES_SLUG} must contain a JSON object."),
+            };
+            Some(ExtractionFailure {
                 slug: EXTRACTED_VALUES_SLUG.to_owned(),
-                error: format!("{EXTRACTED_VALUES_SLUG} must contain a JSON object."),
-            }),
-            Err(err) => failures.push(ExtractionFailure {
-                slug: EXTRACTED_VALUES_SLUG.to_owned(),
-                error: err.to_string(),
-            }),
+                error,
+            })
+        })
+        .collect()
+}
+
+fn extracted_values_blocks(output: &str) -> impl Iterator<Item = &str> {
+    let mut resume_at = 0;
+    std::iter::from_fn(move || {
+        let body =
+            find_ascii_ci(output, EXTRACTED_VALUES_OPEN, resume_at)? + EXTRACTED_VALUES_OPEN.len();
+        let close = find_ascii_ci(output, EXTRACTED_VALUES_CLOSE, body)?;
+        resume_at = close + EXTRACTED_VALUES_CLOSE.len();
+        output.get(body..close)
+    })
+}
+
+fn strip_extracted_values(output: &str) -> String {
+    let bytes = output.as_bytes();
+    let mut stripped = String::with_capacity(output.len());
+    let mut resume_at = 0;
+    while let Some(open) = find_ascii_ci(output, EXTRACTED_VALUES_OPEN, resume_at) {
+        let Some(close) = find_ascii_ci(
+            output,
+            EXTRACTED_VALUES_CLOSE,
+            open + EXTRACTED_VALUES_OPEN.len(),
+        ) else {
+            break;
+        };
+        let mut start = open;
+        while start > resume_at && matches!(bytes[start - 1], b' ' | b'\t') {
+            start -= 1;
         }
+        let after = &output[close + EXTRACTED_VALUES_CLOSE.len()..];
+        let end = output.len() - after.trim_start_matches(js::is_js_space).len();
+        stripped.push_str(&output[resume_at..start]);
+        resume_at = end;
     }
-    failures
+    stripped.push_str(&output[resume_at..]);
+    stripped
 }
 
 pub fn reconcile_observation_groups_from_reflection(
@@ -196,12 +226,9 @@ fn derive_observation_group_provenance(
 }
 
 fn parse_reflection_sections(content: &str) -> Vec<ReflectionSection> {
-    let normalized = js::trim(content);
-    if normalized.is_empty() || !REFLECTION_GROUP_SPLIT.is_match(normalized) {
-        return Vec::new();
-    }
-    REFLECTION_GROUP_SPLIT
-        .split(normalized)
+    split_at_group_headings(js::trim(content))
+        .unwrap_or_default()
+        .into_iter()
         .map(js::trim)
         .filter(|section| !section.is_empty())
         .map(|section| {
@@ -217,8 +244,56 @@ fn parse_reflection_sections(content: &str) -> Vec<ReflectionSection> {
         .collect()
 }
 
+fn split_at_group_headings(text: &str) -> Option<Vec<&str>> {
+    let mut pieces = Vec::new();
+    let mut piece_start = 0;
+    for line_start in line_starts(text) {
+        if line_start < piece_start {
+            continue;
+        }
+        if let Some(match_end) = group_heading_end(text, line_start) {
+            pieces.push(&text[piece_start..line_start]);
+            piece_start = match_end;
+        }
+    }
+    if pieces.is_empty() {
+        return None;
+    }
+    pieces.push(&text[piece_start..]);
+    Some(pieces)
+}
+
+fn group_heading_end(text: &str, at: usize) -> Option<usize> {
+    let rest = text.get(at..)?.strip_prefix("##")?;
+    let after_hashes = rest.trim_start_matches(js::is_js_space);
+    if after_hashes.len() == rest.len() {
+        return None;
+    }
+    let rest = after_hashes.strip_prefix("Group")?;
+    let after_group = rest.trim_start_matches(js::is_js_space);
+    if after_group.len() == rest.len() {
+        return None;
+    }
+    Some(text.len() - after_group.len())
+}
+
 fn strip_range_metadata(body: &str) -> String {
-    js::trim(&RANGE_METADATA.replacen(body, 1, "")).to_owned()
+    let stripped =
+        match line_starts(body).find_map(|at| range_metadata_end(body, at).map(|end| (at, end))) {
+            Some((at, end)) => format!("{}{}", &body[..at], &body[end..]),
+            None => body.to_owned(),
+        };
+    js::trim(&stripped).to_owned()
+}
+
+fn range_metadata_end(body: &str, at: usize) -> Option<usize> {
+    let rest = body.get(at..)?.strip_prefix("_range:")?;
+    let rest = rest.trim_start_matches(js::is_js_space).strip_prefix('`')?;
+    let rest = rest[rest.find('`')?..]
+        .strip_prefix('`')?
+        .strip_prefix('_')?;
+    let after = rest.trim_start_matches(js::is_js_space);
+    Some(body.len() - after.len())
 }
 
 fn canonical_group_id(heading: &str, index: usize) -> String {
@@ -319,5 +394,43 @@ mod tests {
         assert_eq!(range_endpoints("1 : 4"), Some(("1", "4")));
         assert_eq!(range_endpoints("1:2:3"), None);
         assert_eq!(range_endpoints(":4"), None);
+    }
+
+    #[test]
+    fn group_headings_split_on_js_line_terminators() {
+        assert_eq!(
+            split_at_group_headings("a\r## Group\u{a0}`O1`\u{2028}## Group\t`O2`"),
+            Some(vec!["a\r", "`O1`\u{2028}", "`O2`"])
+        );
+        assert_eq!(split_at_group_headings("\u{feff}## Group `O1`"), None);
+    }
+
+    #[test]
+    fn range_metadata_is_removed_once_with_trailing_js_space() {
+        assert_eq!(
+            strip_range_metadata("_range: `1:4`_\u{2028}\n* a\n_range: `9:9`_"),
+            "* a\n_range: `9:9`_"
+        );
+    }
+
+    #[test]
+    fn extracted_values_tags_are_ascii_case_insensitive() {
+        assert_eq!(
+            extracted_values_failures(
+                "<EXTRACTED-values>[1]</extracted-values><extracted-values>{}</extracted-values>"
+            ),
+            vec![ExtractionFailure {
+                slug: EXTRACTED_VALUES_SLUG.to_owned(),
+                error: "extracted-values must contain a JSON object.".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn strip_takes_leading_blanks_and_trailing_js_space_only() {
+        assert_eq!(
+            strip_extracted_values("a \t<Extracted-Values>x</extracted-values>\u{feff}\n\u{a0}b"),
+            "ab"
+        );
     }
 }

@@ -26,7 +26,7 @@ recorder=$(realpath -e -- "$3")
 fixture=$(realpath -e -- "$4")
 native=$(realpath -e -- "$5")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || exit 2
 done
 recording=$(mktemp -d "$output/factory-provider-check-replay.XXXXXX")
 printf 'Provider check replay: %s\n' "$recording"

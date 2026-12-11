@@ -30,7 +30,7 @@ lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file#
+  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || {
     printf 'Refusing: original lab contains a runtime env file.\n' >&2; exit 2;
   }
 done

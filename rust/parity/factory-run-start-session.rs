@@ -23,6 +23,7 @@ impl CreateSession<'_> {
             thread_id: Some(self.session.to_owned()),
             project_id: Some(self.project.to_owned()),
             initial_state: Map::new(),
+            repo: None,
         }
     }
 }

@@ -158,7 +158,7 @@ else
   [[ -f $DIOXUS_UI_DIST/index.html ]] || { echo "Dioxus index.html missing: $DIOXUS_UI_DIST/index.html" >&2; exit 2; }
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file#
+    [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
   done
   for tool in bwrap initdb pg_ctl createdb dropdb curl npm node sha256sum; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }

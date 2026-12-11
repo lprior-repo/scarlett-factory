@@ -127,7 +127,7 @@ printf 'PASS intake rule creation refusals: %s HTTP cases, zero fallback\n' "$to
 serve() {
     local log=$1
     shift
-    PORT=${base#
+    PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
     server=$!
     for ((i=0; i<200; i++)); do
         if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi

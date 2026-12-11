@@ -227,7 +227,7 @@ else
   PROBE=$(realpath -e -- "$probe")
   [[ -x $PROBE ]] || { echo "Rust binary is not executable: $PROBE" >&2; exit 2; }
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file#
+    [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
   done
   for tool in bwrap initdb pg_ctl createdb dropdb pg_dump pg_restore psql curl jq npm node; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }

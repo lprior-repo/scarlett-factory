@@ -1,6 +1,3 @@
-// Captures the original WorkItemsStorage.prepareRunStart against a real PostgreSQL store.
-// Usage (from the lab, with DATABASE_URL set): node run-start-prepare-oracle.mjs OUT.json
-// Ids and timestamps are replaced by stable placeholders so the captured vectors are deterministic.
 import { writeFileSync } from 'node:fs';
 import { PgFactoryStorage } from '@mastra/pg';
 import { WorkItemsStorage } from '@mastra/factory';
@@ -74,7 +71,6 @@ const run = async (name, input) => {
 
 await run('fresh-create', base);
 await run('replay-same-kickoff', base);
-// Ids must be UUIDs; no active binding has this id, so the original refuses before writing.
 await run('superseded-expected-binding', {
   ...base,
   kickoffKey: 'kickoff-2',

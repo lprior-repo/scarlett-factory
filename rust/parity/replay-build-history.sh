@@ -45,7 +45,7 @@ diff -u "$recording/before.tsv" "$recording/original.tsv"
 
 http=$recording/rust/app-cases/http
 for case_file in "$http"/*.toml; do
-    name=${case_file#
+    name=${case_file##*/}
     expected='{"error":"no_builds"}'
     case $name in
         *-other-organization.toml|*-unknown-project.toml|*-malformed-id.toml)

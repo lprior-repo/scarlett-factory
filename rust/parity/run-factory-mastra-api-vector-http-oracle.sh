@@ -61,7 +61,7 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner; else
   app=$(realpath -e -- "${1:?usage: run-factory-mastra-api-vector-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}"); binary=$(realpath -e -- "${2:?usage: run-factory-mastra-api-vector-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P); [[ -x $binary ]] || exit 2
-  for file in "$app"/.env*; do [[ ! -e $file || ${file#
+  for file in "$app"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || exit 2; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do command -v "$tool" >/dev/null || exit 2; done
   if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \

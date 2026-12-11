@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::js::utf16_len;
+use crate::js::{is_js_space, utf16_len};
 
 const DEFAULT_CHARS_PER_TOKEN: f64 = 6.0;
 const SHORT_TOKEN_THRESHOLD: usize = 3;
@@ -12,20 +12,6 @@ const PUNCTUATION: &[char] = &[
     '.', ',', '!', '?', ';', '(', ')', '{', '}', '[', ']', '<', '>', ':', '/', '\\', '|', '@', '#',
     '$', '%', '^', '&', '*', '+', '=', '`', '~', '_', '"', '-',
 ];
-
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
 
 fn is_punctuation(c: char) -> bool {
     PUNCTUATION.contains(&c)
@@ -114,8 +100,12 @@ static LANGUAGE_SETS: LazyLock<Vec<LanguageSet>> = LazyLock::new(|| {
     ]
 });
 
-static EMOJI_SEGMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$").ok()
+static EMOJI_SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
+    match Regex::new(r"^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$")
+    {
+        Ok(regex) => regex,
+        Err(err) => unreachable!("invalid constant emoji pattern: {err}"),
+    }
 });
 const EMOJI_CHARS_PER_TOKEN: f64 = 0.75;
 
@@ -128,8 +118,9 @@ fn language_chars_per_token(segment: &str) -> Option<f64> {
             return Some(set.chars_per_token);
         }
     }
-    let emoji = EMOJI_SEGMENT.as_ref()?;
-    emoji.is_match(segment).then_some(EMOJI_CHARS_PER_TOKEN)
+    EMOJI_SEGMENT
+        .is_match(segment)
+        .then_some(EMOJI_CHARS_PER_TOKEN)
 }
 
 fn estimate_cjk_tokens(segment: &str) -> u64 {
@@ -196,4 +187,15 @@ pub fn estimate_token_count(text: &str) -> u64 {
         total += estimate_segment_tokens(&text[start..]);
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EMOJI_SEGMENT;
+
+    #[test]
+    fn emoji_pattern_compiles() {
+        assert!(EMOJI_SEGMENT.is_match("🙂"));
+        assert!(!EMOJI_SEGMENT.is_match("a"));
+    }
 }

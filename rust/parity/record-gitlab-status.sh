@@ -44,7 +44,7 @@ grep -Fq '"private-token": direct.accessToken' "$gitlab_api" || {
   echo 'Refusing: pinned GitLab SDK no longer sends the expected private-token header spelling.' >&2; exit 2;
 }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file#
+  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || {
     echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2;
   }
 done

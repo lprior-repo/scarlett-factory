@@ -50,7 +50,7 @@ grep -Fq 'per_page: 100' "$pinned_api" && grep -Fq 'if (projects.length < 100) b
   }
 [[ -x $candidate && -x $fixture ]] || { printf 'Native binary and fixture must be executable.\n' >&2; exit 2; }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file#
+  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || {
     printf 'Refusing lab containing dotenv config: %s\n' "$env_file" >&2; exit 2;
   }
 done

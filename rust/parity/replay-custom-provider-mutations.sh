@@ -24,7 +24,7 @@ output=$(realpath -e -- "$2")
 recorder=$(realpath -e -- "$3")
 candidate=$(realpath -e -- "$4")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || {
         printf 'The original lab must not contain a runtime env file.\n' >&2
         exit 2
     }

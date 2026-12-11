@@ -23,7 +23,7 @@ done </proc/net/dev
 lab=$(realpath -e -- "$1")
 candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing a lab with runtime env files.' >&2; exit 2; }
 done
 cd "$lab"
 root=$(mktemp -d "${TMPDIR:-/tmp}/split-pending-window.XXXXXX")

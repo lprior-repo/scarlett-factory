@@ -26,7 +26,7 @@ lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing a lab with runtime env files.' >&2; exit 2; }
 done
 root=$(mktemp -d "${TMPDIR:-/tmp}/working-pull-request.XXXXXX")
 printf 'Working pull request replay artifacts: %s\n' "$root"

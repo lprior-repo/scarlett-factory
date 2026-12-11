@@ -294,7 +294,7 @@ else
   APP=$(realpath -e -- "$app")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file#
+    [[ ! -e $file || ${file##*/} == .env.example ]] || {
       echo "Refusing runtime env file: $file" >&2; exit 2;
     }
   done

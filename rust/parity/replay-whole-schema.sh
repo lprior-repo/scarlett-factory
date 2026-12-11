@@ -9,7 +9,7 @@ app=$(realpath -e -- "$app")
 parity=$(cd "$(dirname "$0")" && pwd -P)
 stage=$(cd "$parity/../.." && pwd -P)
 for file in "$app"/.env*; do
-  [[ ! -e $file || ${file#
+  [[ ! -e $file || ${file##*/} == .env.example ]] || {
     echo "Refusing runtime env file: $file" >&2
     exit 2
   }

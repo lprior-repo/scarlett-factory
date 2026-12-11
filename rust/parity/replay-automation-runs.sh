@@ -14,7 +14,7 @@ done </proc/net/dev
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file#
+  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
 root=$(mktemp -d "${TMPDIR:-/tmp}/automation-run-replay.XXXXXX")
 printf 'Automation run replay: %s\n' "$root"

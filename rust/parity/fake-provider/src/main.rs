@@ -44,28 +44,27 @@ fn canonical_json(value: &Value) -> String {
                 .map(|k| {
                     format!(
                         "{}:{}",
-                        serde_json::to_string(k).unwrap_or_default(),
+                        serde_json::to_string(k).unwrap_or_else(|_| format!("\"{k}\"")),
                         canonical_json(&map[k.as_str()])
                     )
                 })
                 .collect();
             format!("{{{}}}", items.join(","))
         }
-        other => other.to_string(),
+        other => serde_json::to_string(other).unwrap_or_else(|_| format!("{other:?}")),
     }
 }
 
 fn schema_value(schema: &Value, path: &str) -> Value {
-    if let Some(first) = schema["enum"]
-        .as_array()
-        .and_then(|enumerated| enumerated.first())
+    if let Some(enumerated) = schema["enum"].as_array()
+        && let Some(first) = enumerated.first()
     {
         return first.clone();
     }
     if let Some(first) = schema["anyOf"]
         .as_array()
         .or_else(|| schema["oneOf"].as_array())
-        .and_then(|variants| variants.first())
+        && let Some(first) = variants.first()
     {
         return schema_value(first, path);
     }
@@ -359,7 +358,11 @@ fn json_response(status: StatusCode, body: Value) -> Response {
         .status(status)
         .header("content-type", "application/json")
         .body(body.to_string().into())
-        .unwrap_or_else(|_| Response::new(body.to_string().into()))
+        .unwrap_or_else(|_| {
+            let mut response = Response::new(Value::Null.to_string().into());
+            *response.status_mut() = status;
+            response
+        })
 }
 
 fn sse_response(events: String) -> Response {
@@ -369,7 +372,11 @@ fn sse_response(events: String) -> Response {
         .header("cache-control", "no-cache")
         .header("connection", "keep-alive")
         .body(events.clone().into())
-        .unwrap_or_else(|_| Response::new(events.into()))
+        .unwrap_or_else(|_| {
+            let mut response = Response::new(events.into());
+            *response.status_mut() = StatusCode::OK;
+            response
+        })
 }
 
 fn sse_event(events: &mut String, name: &str, data: &Value) {
@@ -701,16 +708,20 @@ async fn respond(
     request_id: &str,
 ) -> Response {
     let scripted = match (&state.script, *method == axum::http::Method::POST) {
-        (Some(script), true) => match script
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .next()
-        {
-            Some(step) => Some(step),
-            None => {
+        (Some(script), true) => match script.lock() {
+            Ok(mut guard) => match guard.next() {
+                Some(step) => Some(step),
+                None => {
+                    return json_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": "fake-provider script exhausted"}),
+                    );
+                }
+            },
+            Err(_) => {
                 return json_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error": "fake-provider script exhausted"}),
+                    json!({"error": "fake-provider script lock poisoned"}),
                 );
             }
         },
@@ -792,12 +803,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().and_then(|path| {
-        let raw = std::fs::read_to_string(&path).ok()?;
-        let steps: Vec<Value> = serde_json::from_str(&raw).ok()?;
-        Some(std::sync::Arc::new(std::sync::Mutex::new(
-            steps.into_iter(),
-        )))
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            eprintln!("read FAKE_PROVIDER_SCRIPT {path}: {error}");
+            String::new()
+        });
+        let steps: Vec<Value> = serde_json::from_str(&raw).unwrap_or_else(|error| {
+            eprintln!("parse FAKE_PROVIDER_SCRIPT {path}: {error}");
+            Vec::new()
+        });
+        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
     });
     let state = ProviderState { log_path, script };
     let app = Router::new()

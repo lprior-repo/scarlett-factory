@@ -66,7 +66,7 @@ pub enum CommitOutcome {
     Conflict,
 }
 
-fn js_round(value: f64) -> i64 {
+pub(crate) fn js_round(value: f64) -> i64 {
     (value + 0.5).floor() as i64
 }
 
@@ -89,13 +89,13 @@ pub struct ReflectionInput<'a> {
 }
 
 #[derive(Clone, Debug)]
-struct LockedRow {
+pub(crate) struct LockedRow {
     id: String,
     lookup_key: String,
-    superseded_by: Option<String>,
+    pub(crate) superseded_by: Option<String>,
     active_observations: String,
     observation_token_count: i64,
-    last_observed_at_ms: Option<i64>,
+    pub(crate) last_observed_at_ms: Option<i64>,
 }
 
 const LOCKED_COLUMNS: &str = r#"id, "lookupKey", "supersededBy", "activeObservations",
@@ -113,11 +113,11 @@ fn locked_row_from(row: &PgRow) -> Result<LockedRow, sqlx::Error> {
     })
 }
 
-fn naive_ts(param: usize) -> String {
+pub(crate) fn naive_ts(param: usize) -> String {
     format!("('1970-01-01 00:00:00'::timestamp + (${param}::bigint * interval '1 millisecond'))")
 }
 
-fn zoned_ts(param: usize) -> String {
+pub(crate) fn zoned_ts(param: usize) -> String {
     format!(
         "('1970-01-01 00:00:00+00'::timestamptz + (${param}::bigint * interval '1 millisecond'))"
     )
@@ -131,7 +131,10 @@ async fn lock_lookup_key(conn: &mut PgConnection, key: &str) -> Result<(), sqlx:
     Ok(())
 }
 
-async fn lock_row(conn: &mut PgConnection, id: &str) -> Result<Option<LockedRow>, sqlx::Error> {
+pub(crate) async fn lock_row(
+    conn: &mut PgConnection,
+    id: &str,
+) -> Result<Option<LockedRow>, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT {LOCKED_COLUMNS} FROM {OM_TABLE} WHERE id = $1 FOR UPDATE"
     ))
@@ -175,7 +178,7 @@ async fn resolve_live(
     Ok(current)
 }
 
-async fn fetch_record(
+pub(crate) async fn fetch_record(
     conn: &mut PgConnection,
     id: &str,
 ) -> Result<ObservationalMemoryRecord, OmLifecycleError> {
@@ -265,7 +268,7 @@ struct ReflectionPlan {
     token_count: i64,
 }
 
-fn is_js_whitespace(c: char) -> bool {
+pub(crate) fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{000B}' | '\u{000C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'

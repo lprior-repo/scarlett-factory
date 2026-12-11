@@ -1,0 +1,222 @@
+[
+ {
+  "name": "env_and_pwd",
+  "command": "printf '%s|%s' \"$SANDBOX\" \"$PWD\"",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": true,
+   "exitCode": 0,
+   "stdout": "yes|/",
+   "stderr": "",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "printf '%s|%s' \"$SANDBOX\" \"$PWD\""
+  }
+ },
+ {
+  "name": "args_quoting",
+  "command": "printf '%s\\n' ",
+  "args": [
+   "a b",
+   "it's",
+   "plain-arg_1",
+   ""
+  ],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": true,
+   "exitCode": 0,
+   "stdout": "a b\nit's\nplain-arg_1\n\n",
+   "stderr": "",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "printf '%s\\n'  'a b' 'it'\\''s' plain-arg_1 ''"
+  }
+ },
+ {
+  "name": "nonzero_exit_stderr",
+  "command": "echo out; echo err >&2; exit 3",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": false,
+   "exitCode": 3,
+   "stdout": "out\n",
+   "stderr": "err\n",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "echo out; echo err >&2; exit 3"
+  }
+ },
+ {
+  "name": "signal_kill",
+  "command": "kill -9 $$",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": false,
+   "exitCode": 128,
+   "stdout": "",
+   "stderr": "",
+   "killed": true,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "kill -9 $$"
+  }
+ },
+ {
+  "name": "timeout_kill",
+  "command": "sleep 30",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": 200
+  },
+  "result": {
+   "success": false,
+   "exitCode": 124,
+   "stdout": "",
+   "stderr": "\nProcess timed out after 200ms",
+   "killed": true,
+   "timedOut": true,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "sleep 30"
+  }
+ },
+ {
+  "name": "cwd_option",
+  "command": "pwd",
+  "args": [],
+  "opts": {
+   "cwd": "/tmp",
+   "timeoutMs": null
+  },
+  "result": {
+   "success": true,
+   "exitCode": 0,
+   "stdout": "/tmp\n",
+   "stderr": "",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "pwd"
+  }
+ },
+ {
+  "name": "utf8_bom_and_invalid",
+  "command": "printf '\\357\\273\\277ok\\377x'",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": true,
+   "exitCode": 0,
+   "stdout": "ok�x",
+   "stderr": "",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "printf '\\357\\273\\277ok\\377x'"
+  }
+ },
+ {
+  "name": "huge_multibyte_truncation",
+  "command": "awk 'BEGIN{for(i=0;i<600000;i++) printf \"\\303\\251\"}'",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": true,
+   "exitCode": 0,
+   "stdout": {
+    "bytes": 1048576,
+    "chars": 524288,
+    "head": "éééééééééééééééé",
+    "tail": "éééééééééééééééé"
+   },
+   "stderr": "",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": true,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 151424,
+   "stderrDroppedBytes": 0,
+   "command": "awk 'BEGIN{for(i=0;i<600000;i++) printf \"\\303\\251\"}'"
+  }
+ },
+ {
+  "name": "command_not_found",
+  "command": "definitely_not_a_cmd_h2",
+  "args": [],
+  "opts": {
+   "cwd": null,
+   "timeoutMs": null
+  },
+  "result": {
+   "success": false,
+   "exitCode": 127,
+   "stdout": "",
+   "stderr": "/bin/sh: line 1: definitely_not_a_cmd_h2: command not found\n",
+   "killed": false,
+   "timedOut": false,
+   "stdoutTruncated": false,
+   "stderrTruncated": false,
+   "stdoutDroppedBytes": 0,
+   "stderrDroppedBytes": 0,
+   "command": "definitely_not_a_cmd_h2"
+  }
+ },
+ {
+  "name": "spawn_error_missing_cwd",
+  "command": "true",
+  "args": [],
+  "opts": {
+   "cwd": "/nonexistent-h2-dir",
+   "timeoutMs": null
+  },
+  "result": {
+   "threw": "Command failed with ENOENT: '{ echo 500 >/proc/self/oom_score_adj; } 2>/dev/null; true'\nThe \"cwd\" option is invalid: /nonexistent-h2-dir.\nENOENT: no such file or directory, stat '/nonexistent-h2-dir'\nspawn /bin/sh ENOENT"
+  }
+ }
+]

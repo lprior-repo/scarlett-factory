@@ -43,10 +43,13 @@ reset_fixture() {
     psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/source-control-sessions-fixtures.sql" >/dev/null
     sql -c "DELETE FROM factory_project_source_control_connections WHERE id::text NOT LIKE 'd1000000-%'" >/dev/null
 }
-jq -c --arg origin "$origin" '
-  .[] | (if has("body") then .body |= (if type == "string" then . else tojson end) else . end)
-  | .headers = (.headers // {} | with_entries(.value |= (if . == "ORIGIN" then $origin else . end)))
-' >"$root/inputs.jsonl" <<JSON
+normalize_inputs() {
+    jq -c --arg origin "$origin" '
+      .[] | (if has("body") then .body |= (if type == "string" then . else tojson end) else . end)
+      | .headers = (.headers // {} | with_entries(.value |= (if . == "ORIGIN" then $origin else . end)))
+    '
+}
+normalize_inputs >"$root/inputs-both.jsonl" <<JSON
 [
  {"name":"connections-get-ok","method":"GET","path":"/web/factory/projects/$project/source-control-connections","headers":{"accept":"application/json"}},
  {"name":"connections-get-missing-project","method":"GET","path":"/web/factory/projects/ffffffff-0000-4000-8000-000000000000/source-control-connections","headers":{"accept":"application/json"}},
@@ -73,21 +76,41 @@ jq -c --arg origin "$origin" '
  {"name":"settings-post-cross-origin-refused","method":"POST","path":"/web/source-control/projects/$repository/settings","headers":{"origin":"http://evil.example","content-type":"application/json"},"body":{"setupCommand":"echo refused"}}
 ]
 JSON
-total=$(wc -l <"$root/inputs.jsonl")
-record_dir=$root/recording
-mkdir -p "$record_dir"
-reset_fixture
-env -i "${env_common[@]}" "$recorder" app record "$record_dir" --name source-control-factory \
-    --http --no-traps --port "$port" --inputs "$root/inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 60 --normalize uuids --normalize timestamps --json -- \
-    npm --prefix "$lab" run dev >"$root/record.json"
-reset_fixture
-env -i "${env_common[@]}" "$recorder" app replay "$record_dir" --build "$wrapper" --json \
-    >"$root/replay.json" || {
-    cat -- "$root/replay.json" >&2
-    exit 1
+normalize_inputs >"$root/inputs-github.jsonl" <<JSON
+[
+ {"name":"sessions-get-gitlab-repository-github-only","method":"GET","path":"/web/source-control/projects/$gitlab_repository/sessions","headers":{"accept":"application/json"}},
+ {"name":"sessions-get-github-repository-github-only","method":"GET","path":"/web/source-control/projects/$repository/sessions","headers":{"accept":"application/json"}}
+]
+JSON
+run_pass() {
+    local name=$1 source_control=$2 inputs=$3
+    local -a env_pass=("SCARLETT_PARITY_SOURCE_CONTROL=$source_control" "GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token")
+    if [[ $source_control == github,gitlab ]]; then
+        env_pass+=("GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token")
+    fi
+    local total record_dir wrapper
+    total=$(wc -l <"$inputs")
+    record_dir=$root/recording-$name
+    wrapper=$root/run-native-only-$name
+    mkdir -p "$record_dir"
+    printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=%s\nexec %q "$@"\n' \
+        "$source_control" "$candidate" >"$wrapper"
+    chmod +x "$wrapper"
+    reset_fixture
+    env -i "${env_common[@]}" "${env_pass[@]}" "$recorder" app record "$record_dir" --name source-control-factory \
+        --http --no-traps --port "$port" --inputs "$inputs" --ready 'GET /health' \
+        --ready-timeout 60 --normalize uuids --normalize timestamps --json -- \
+        npm --prefix "$lab" run dev >"$root/record-$name.json"
+    reset_fixture
+    env -i "${env_common[@]}" "${env_pass[@]}" "$recorder" app replay "$record_dir" --build "$wrapper" --json \
+        >"$root/replay-$name.json" || {
+        cat -- "$root/replay-$name.json" >&2
+        exit 1
+    }
+    reset_fixture
+    jq -e --argjson total "$total" '.total == $total and .passed == $total and .fallback.cases == 0' \
+        "$root/replay-$name.json" >/dev/null
+    printf 'Source-control replay (%s) passed: %s/%s cases\n' "$name" "$total" "$total"
 }
-reset_fixture
-jq -e --argjson total "$total" '.total == $total and .passed == $total and .fallback.cases == 0' \
-    "$root/replay.json" >/dev/null
-printf 'Source-control replay passed: %s/%s cases\n' "$total" "$total"
+run_pass both github,gitlab "$root/inputs-both.jsonl"
+run_pass github-only github "$root/inputs-github.jsonl"

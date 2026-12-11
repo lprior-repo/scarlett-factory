@@ -1,3 +1,4 @@
+pub mod activation;
 pub mod config;
 use std::fmt::Display;
 

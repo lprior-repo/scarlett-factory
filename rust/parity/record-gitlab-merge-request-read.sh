@@ -38,7 +38,7 @@ grep -Fq 'connection.type === "oauth" && typeof connection.accessToken === "stri
 grep -Fq 'connection: {' "$gitlab_integration" && grep -Fq 'accessToken: DIRECT_CONNECTION_TOKEN' "$gitlab_integration" || { echo 'Refusing: pinned direct-connection sentinel changed.' >&2; exit 2; }
 grep -Fq 'registerApiRoute("/web/gitlab/projects/:id/prs/:number"' "$gitlab_routes" || { echo 'Refusing: pinned merge-request route changed.' >&2; exit 2; }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file#
+  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || { echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2; }
 done
 for port in 4128 43935; do
   if ss -Hln "sport = :$port" | grep -q .; then echo "Refusing: TCP port $port is already occupied." >&2; exit 2; fi

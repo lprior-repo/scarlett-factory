@@ -8,7 +8,7 @@ fi
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3"); test -x "$candidate"
 for file in "$lab"/.env*; do
-    [[ (! -e $file && ! -L $file) || ${file#
+    [[ (! -e $file && ! -L $file) || ${file##*/} == .env.example ]] || {
         echo 'Original lab has a runtime env file.' >&2; exit 2
     }
 done

@@ -10,7 +10,7 @@ while IFS=: read -r interface _; do
 done </proc/net/dev
 lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
 root=$(mktemp -d "$lab/manual-run-preflight.XXXXXX")
 printf 'Manual run preflight replay: %s\n' "$root"

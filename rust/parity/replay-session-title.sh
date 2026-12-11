@@ -28,7 +28,7 @@ recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 [[ -x $lab/node_modules/.bin/mastra ]] || { printf 'Installed original lab dependencies missing.\n' >&2; exit 2; }
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file#
+  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || {
     printf 'Refusing runtime env file in original lab.\n' >&2; exit 2;
   }
 done

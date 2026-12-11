@@ -16,7 +16,7 @@ source_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 for env_file in "$lab"/.env*; do
-    [[ ! -e $env_file || ${env_file#
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
 proof=$(mktemp -d "$lab/gitlab-subscriptions-replay.XXXXXX")
 printf 'GitLab subscriptions replay: %s\n' "$proof"

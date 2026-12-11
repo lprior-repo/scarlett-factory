@@ -57,7 +57,7 @@ grep -Fq 'registerApiRoute("/web/gitlab/projects"' "$gitlab_routes" || {
   echo 'Refusing: pinned GitLab projects route changed.' >&2; exit 2;
 }
 for env_file in "$lab"/.env*; do
-  [[ ${env_file#
+  [[ ${env_file##*/} == .env.example || ( ! -e $env_file && ! -L $env_file ) ]] || {
     echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2;
   }
 done

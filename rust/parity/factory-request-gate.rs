@@ -389,6 +389,7 @@ enum AuthMode {
 fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
+        "/web/source-control/projects/{id}/sessions" => Some(AuthMode::AuthRequired),
         "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
             Some(AuthMode::AuthRequired)
         }

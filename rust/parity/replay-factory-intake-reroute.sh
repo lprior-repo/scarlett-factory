@@ -169,7 +169,7 @@ stale=e3120000-0000-4000-8000-000000000011
 serve() {
     local log=$1
     shift
-    PORT=${base#
+    PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
     server=$!
     for ((attempt=0; attempt<200; attempt++)); do
         if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi

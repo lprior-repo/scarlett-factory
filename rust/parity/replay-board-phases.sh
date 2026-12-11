@@ -22,7 +22,7 @@ lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpat
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 recording=$(mktemp -d "${TMPDIR:-/tmp}/board-phases-oracle.XXXXXX")
 for env_file in "$lab"/.env*; do
-  [[ ! -e $env_file || ${env_file#
+  [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { echo 'Refusing: original lab contains a runtime env file.' >&2; exit 2; }
 done
 native=$recording/native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"

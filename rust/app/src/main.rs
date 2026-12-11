@@ -31,6 +31,7 @@ use axum::{
 use dev::environment;
 use factory_spa::UiDist;
 use launch_root::shutdown_signal;
+use mastra_sandbox::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
@@ -51,6 +52,21 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
+fn is_parity_database_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(ids) = rest.strip_prefix('_') else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = ids.split('_');
+    matches!((parts.next(), parts.next(), parts.next()), (Some(pid), Some(rand), None) if digits(pid) && digits(rand))
+}
+
 #[cfg(not(feature = "native-only"))]
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
@@ -67,10 +83,13 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         }
         return Ok(database_url);
     }
-    let port = database_url
+    let (port, database) = database_url
         .strip_prefix("postgres://factory:factory@127.0.0.1:")
-        .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))
+        .and_then(|value| value.split_once('/'))
         .ok_or("the Rust front door requires the isolated Scarlett parity database")?;
+    if !is_parity_database_name(database) {
+        return Err("the Rust front door requires the isolated Scarlett parity database".into());
+    }
     if port.parse::<u16>().is_err() {
         return Err("the Rust front door requires a loopback parity database port".into());
     }
@@ -256,6 +275,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(1);
         }
     };
+    let sandboxes = sandbox_factory()?;
     let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
         eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
         std::process::exit(1);
@@ -264,6 +284,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(port) => port.parse()?,
         None => 8080,
     };
+    if let Some(app_dir) = catalog_environment::app_data_dir() {
+        let settings_path = app_dir.join("settings.json");
+        let settings = match mastra_settings::load_settings(&app_dir, &settings_path) {
+            Ok(settings) => settings,
+            Err(error) => {
+                eprintln!("Error: loadSettings failed at startup: {error}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(error) = mastra_settings::load::check_boot_mode_defaults(&settings) {
+            eprintln!("Error: applyModeDefaultsToModes failed at startup: {error}");
+            std::process::exit(1);
+        }
+    }
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
     let cold_session_integrations: Option<&'static [&'static str]> =
@@ -365,7 +399,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
-    let sessions = Arc::new(dev::session_runtime::SessionRegistry::new());
     let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
@@ -445,10 +478,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
-            sessions: Arc::new(dev::session_runtime::SessionRegistry::new()),
             split_window,
             integrations,
             session_repository_registered: session_repository_registered(&source_control_config),
+            version_control_configured: source_control_config.github.is_some()
+                || source_control_config.gitlab.is_some(),
             native_features,
             mcp_configuration: mcp_configuration.clone(),
             absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
@@ -459,6 +493,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
             integrations_readiness: integration_readiness,
+            sessions: Arc::new(dev::session_runtime::SessionRegistry::new(sandboxes)),
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
                 && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
@@ -505,7 +540,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.subscribe(),
     )
     .layer(axum::Extension(route_again_wake))
-    .layer(axum::Extension(sessions))
     .layer(axum::Extension(live_runs))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
@@ -593,4 +627,18 @@ async fn drain_dispatch_worker(
             ))
         }
     }
+}
+
+fn sandbox_factory() -> Result<LocalFactorySandbox, Box<dyn Error>> {
+    let host = mastra_sandbox::local_sandbox::host_env(launch_environment::var);
+    let home = host.get("HOME").cloned().unwrap_or_default();
+    let env_root = launch_environment::var(mastra_sandbox::local_sandbox::ROOT_ENV_KEY);
+    let root = mastra_sandbox::local_sandbox::resolve_root(None, env_root.as_deref(), &home);
+    let session_root = root.clone();
+    Ok(LocalFactorySandbox::new(
+        root,
+        SandboxEnv::PerSession(Box::new(move |session_id| {
+            mastra_sandbox::local_sandbox::scarlett_session_env(&host, &session_root, session_id).1
+        })),
+    ))
 }
