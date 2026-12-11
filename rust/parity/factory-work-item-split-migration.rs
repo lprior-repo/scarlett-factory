@@ -167,7 +167,7 @@ pub(super) async fn copy_legacy_card_owned(
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
     let mut transaction = connection.begin().await?;
-    match copy_legacy_card_on(&mut transaction, window, org_id, card_id).await {
+    match copy_legacy_card_on(&mut transaction, window, org_id, None, card_id).await {
         Ok(copied) => {
             transaction.commit().await?;
             Ok(copied)
@@ -925,7 +925,7 @@ pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-use super::*;
+    use super::*;
 
     use serde_json::json;
 

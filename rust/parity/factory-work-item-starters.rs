@@ -70,7 +70,12 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
             Err(WorkItemReadError::MissingWorkItem {
                 board_id,
                 work_item_id,
-            }) => return Ok(Read::CorruptLinkage { board_id, work_item_id }),
+            }) => {
+                return Ok(Read::CorruptLinkage {
+                    board_id,
+                    work_item_id,
+                });
+            }
             Err(error) => return Err(error.into()),
         })
     };
