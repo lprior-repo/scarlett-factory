@@ -61,6 +61,7 @@ mod factory_catalog_custom_reads;
 mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
+pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -99,6 +100,8 @@ mod factory_github_pat;
 mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
+#[path = "factory-hono-query.rs"]
+mod factory_hono_query;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -191,8 +194,6 @@ mod factory_manual_run_start;
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
-#[path = "factory-mastra-api-agent-subscribe.rs"]
-mod factory_mastra_api_agent_subscribe;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
 #[path = "factory-mastra-api-background-tasks.rs"]
@@ -264,6 +265,8 @@ mod factory_model_catalog;
 mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
+#[path = "factory-model-credential-write.rs"]
+mod factory_model_credential_write;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
@@ -277,6 +280,26 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-oauth-complete.rs"]
+mod factory_oauth_complete;
+#[path = "factory-oauth-credential.rs"]
+mod factory_oauth_credential;
+#[path = "factory-oauth-device.rs"]
+mod factory_oauth_device;
+#[path = "factory-oauth-device-copilot.rs"]
+mod factory_oauth_device_copilot;
+#[path = "factory-oauth-device-openai.rs"]
+mod factory_oauth_device_openai;
+#[path = "factory-oauth-device-xai.rs"]
+mod factory_oauth_device_xai;
+#[path = "factory-oauth-random.rs"]
+mod factory_oauth_random;
+#[path = "factory-oauth-refresh.rs"]
+mod factory_oauth_refresh;
+#[path = "factory-oauth-routes.rs"]
+mod factory_oauth_routes;
+#[path = "factory-oauth-sessions.rs"]
+mod factory_oauth_sessions;
 #[path = "factory-parked-approval.rs"]
 mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
@@ -341,12 +364,8 @@ mod factory_session_reads_project;
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
 mod factory_session_rows;
-#[path = "factory-session-thread-move.rs"]
-mod factory_session_thread_move;
 #[path = "factory-session-title.rs"]
 mod factory_session_title;
-#[path = "factory-session-title-generate.rs"]
-mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
 #[path = "factory-skill-catalog.rs"]
@@ -363,8 +382,12 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 #[path = "factory-skill-yaml.rs"]
 mod factory_skill_yaml;
+#[path = "factory-source-control-connection-create.rs"]
+mod factory_source_control_connection_create;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
+#[path = "factory-source-control-sessions.rs"]
+mod factory_source_control_sessions;
 #[path = "factory-source-control-settings-write.rs"]
 mod factory_source_control_settings_write;
 #[path = "factory-source-control-settings-write-route.rs"]
@@ -380,8 +403,6 @@ mod factory_status_voice;
 mod factory_tenant_model_fallback;
 #[path = "factory-web-mastra-gateway.rs"]
 mod factory_web_mastra_gateway;
-#[path = "factory-web-not-found.rs"]
-mod factory_web_not_found;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
 #[path = "factory-web-voice.rs"]
@@ -482,6 +503,62 @@ pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
     factory_request_gate::login_redirect(request)
 }
 
+/// Hono routes on the decoded path (`hono_routed_path`). The request keeps the raw target in an
+/// extension so the original proxy and the sign-in `returnTo` still see what the client sent.
+#[derive(Clone)]
+struct RawTarget(axum::http::Uri);
+
+pub(crate) fn raw_uri(request: &Request) -> &axum::http::Uri {
+    request
+        .extensions()
+        .get::<RawTarget>()
+        .map_or(request.uri(), |raw| &raw.0)
+}
+
+#[cfg(not(feature = "native-only"))]
+pub(crate) fn restore_raw_uri(request: &mut Request) {
+    if let Some(RawTarget(uri)) = request.extensions_mut().remove::<RawTarget>() {
+        *request.uri_mut() = uri;
+    }
+}
+
+/// Node builds Hono's request from a WHATWG `URL`, which resolves dot segments (`%2e%2e`) before
+/// Hono decodes the path. `Url::set_path` runs that same path parser.
+fn whatwg_path(raw: &str) -> Option<String> {
+    let mut url = url::Url::parse("http://localhost").ok()?;
+    url.set_path(raw);
+    Some(url.path().to_owned())
+}
+
+/// Rewrites the target to Hono's routed path so axum matches the route Hono matches. A decoded
+/// path that is not a valid URI path (for example one containing a space) keeps the raw target.
+pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
+    let raw = request.uri().clone();
+    let Some(normalized) = whatwg_path(raw.path()) else {
+        return request;
+    };
+    let routed = factory_mastra_api_stored_agents::hono_routed_path(&normalized);
+    if routed == raw.path() {
+        return request;
+    }
+    let path_and_query = match raw.query() {
+        Some(query) => format!("{routed}?{query}"),
+        None => routed,
+    };
+    let Ok(path_and_query) = axum::http::uri::PathAndQuery::from_maybe_shared(path_and_query)
+    else {
+        return request;
+    };
+    let mut parts = raw.clone().into_parts();
+    parts.path_and_query = Some(path_and_query);
+    let Ok(uri) = axum::http::Uri::from_parts(parts) else {
+        return request;
+    };
+    request.extensions_mut().insert(RawTarget(raw));
+    *request.uri_mut() = uri;
+    request
+}
+
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
@@ -575,18 +652,16 @@ fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
 }
 
+/// Hono `c.req.query()` pairs for routes that must not fail on malformed escapes.
+fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
+    factory_hono_query::pairs(request.uri().query())
+}
+
 /// Express `qs` query parsing: a component whose percent-decoding fails keeps its
 /// plus-decoded raw text, so a malformed `expectedRevision` reaches the vendor's validator.
 pub(super) fn query_pairs_lenient(request: &Request) -> QueryPairs<'_> {
     query_components(request)
         .map(|(key, value)| (qs_decode(key), qs_decode(value)))
-        .collect()
-}
-
-fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
-    query_components(request)
-        .filter(|(key, _)| !key.is_empty())
-        .map(|(key, value)| (hono_query_decode(key), hono_query_decode(value)))
         .collect()
 }
 
@@ -598,14 +673,6 @@ fn query_components(request: &Request) -> impl Iterator<Item = (&str, &str)> {
         .split('&')
         .filter(|part| !part.is_empty())
         .map(|part| part.split_once('=').unwrap_or((part, "")))
-}
-
-fn hono_query_decode(raw: &str) -> Cow<'_, str> {
-    if raw.contains('+') {
-        Cow::Owned(hono_decode_component(&raw.replace('+', " ")).into_owned())
-    } else {
-        hono_decode_component(raw)
-    }
 }
 
 fn hono_decode_component(raw: &str) -> Cow<'_, str> {

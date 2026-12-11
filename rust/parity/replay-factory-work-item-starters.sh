@@ -5,6 +5,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2; exit 2; fi
 port=${SCARLETT_PARITY_PORT:-4128}
@@ -42,13 +43,7 @@ env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
-ready=no
-for ((attempt=0; attempt<100; attempt++)); do
-  if curl -fsS --max-time 2 "$url/health" >/dev/null 2>&1; then ready=yes; break; fi
-  kill -0 "$server" || { cat "$root/original.log" >&2; exit 1; }
-  sleep .2
-done
-[[ $ready == yes ]] || { cat "$root/original.log" >&2; printf 'Original did not become ready.\n' >&2; exit 1; }
+wait_ready "$url/health" "$server" || { cat "$root/original.log" >&2; printf 'Original did not become ready.\n' >&2; exit 1; }
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-starters-fixtures.sh"; work_item_starters_fixtures_sql)
 empty="$url/web/factory/projects/d5000000-0000-4000-8000-000000000004/work-items/starters"
 upper=D5000000-0000-4000-8000-000000000001
@@ -90,11 +85,7 @@ clear_upper
 setsid env PORT="$port" HOST=127.0.0.1 "$native" >"$root/native.log" 2>&1 &
 server=$!
 trap stop_server EXIT
-for ((attempt=0; attempt<100; attempt++)); do
-  if curl -fsS --max-time 2 "$url/health" >/dev/null 2>&1; then break; fi
-  kill -0 "$server" || { cat "$root/native.log" >&2; exit 1; }
-  sleep .2
-done
+wait_ready "$url/health" "$server" || { cat "$root/native.log" >&2; exit 1; }
 curl -fsS --max-time 5 "$base" >"$root/native.json"
 cmp -- "$root/oracle.json" "$root/native.json"
 # Two racing first loads of the uppercase scope must both answer and seed one board set.

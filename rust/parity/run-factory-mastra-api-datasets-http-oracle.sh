@@ -4,7 +4,8 @@ PG_PORT=${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to a free port}
 
 run_inner() {
   local server='' fake='' database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -139,7 +140,8 @@ else
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
+  mkdir -p "$LAB/tmp"
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv SCARLETT_PARITY_PG_PORT "$PG_PORT" --setenv PG_PORT "$PG_PORT" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \

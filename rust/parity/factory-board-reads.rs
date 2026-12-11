@@ -161,11 +161,12 @@ async fn custom_detail(
             json!({"error": "board_not_found"}),
         ));
     }
-    if split_requires_original() {
+    if split_requires_original() && board_key == REVIEW_BOARD_KEY {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
-    if !snapshot.prepared {
+    // Stored custom rows are served without a prepared registry; only the review key depends on it.
+    if !snapshot.prepared && board_key == REVIEW_BOARD_KEY {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
     let review_in_use = snapshot.retired_review_in_use;
@@ -414,9 +415,6 @@ pub(super) async fn review_board_in_use<'c>(
 async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, BoardCatalogError> {
     if !is_uuid(project) || !project_exists(pool, org, project).await? {
         return Ok(BoardRead::ProjectNotFound);
-    }
-    if split_requires_original() {
-        return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org, project).await?;
     if !snapshot.prepared {

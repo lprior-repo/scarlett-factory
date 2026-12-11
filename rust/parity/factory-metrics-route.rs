@@ -1,9 +1,11 @@
 //! Native read of the Factory Overview in the disposable lab.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::Utc;
+use factory_decisions::js_date::parse_js_date;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::factory_hono_query;
 use super::factory_metrics::{DAY_MS, MAX_WINDOW_DAYS, Window, utc_day_start};
 use super::factory_metrics_storage::{MetricsStorageError, load_overview_inputs};
 use super::factory_projects::is_uuid;
@@ -11,7 +13,6 @@ use super::factory_projects::is_uuid;
 pub(super) enum Overview {
     NotFound,
     Native(Value),
-    UseOriginal,
 }
 
 pub(super) async fn get(
@@ -31,28 +32,16 @@ pub(super) async fn get(
     {
         return Ok(Overview::NotFound);
     }
-    let Some(window) = resolve_window(query, Utc::now().timestamp_millis()) else {
-        return Ok(Overview::UseOriginal);
-    };
+    let window = resolve_window(query, Utc::now().timestamp_millis());
     let inputs = load_overview_inputs(pool, org_id, id).await?;
     let metrics = inputs.overview_metrics(window)?;
     Ok(Overview::Native(json!({ "metrics": metrics.to_json() })))
 }
 
-fn resolve_window(query: Option<&str>, now_ms: i64) -> Option<Window> {
-    let query = query.unwrap_or_default();
-    // Match Hono's first occurrence. Let it handle malformed URL encoding.
-    if query.as_bytes().iter().enumerate().any(|(i, byte)| {
-        *byte == b'%'
-            && !query
-                .as_bytes()
-                .get(i + 1..i + 3)
-                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-    }) {
-        return None;
-    }
+/// `parseMetricsRange` (metrics.js): an unparsable `from`/`to` is ignored, never an error.
+fn resolve_window(query: Option<&str>, now_ms: i64) -> Window {
     let (mut from, mut to) = (None, None);
-    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+    for (key, value) in factory_hono_query::pairs(query) {
         match key.as_ref() {
             "from" if from.is_none() => from = Some(value),
             "to" if to.is_none() => to = Some(value),
@@ -60,53 +49,58 @@ fn resolve_window(query: Option<&str>, now_ms: i64) -> Option<Window> {
         }
     }
     let end_of_today = utc_day_start(now_ms) + DAY_MS;
-    let end_ms = timestamp(to.as_deref(), true)?
+    let end_ms = parse_range_param(to.as_deref(), true)
         .unwrap_or(end_of_today)
         .min(end_of_today);
     let last = utc_day_start(end_ms - 1);
-    let start_ms = timestamp(from.as_deref(), false)?
+    let start_ms = parse_range_param(from.as_deref(), false)
         .filter(|&time| time < end_ms)
         .unwrap_or(last - 29 * DAY_MS)
         .max(last - (MAX_WINDOW_DAYS - 1) * DAY_MS);
-    Some(Window { start_ms, end_ms })
+    Window { start_ms, end_ms }
 }
 
-/// The original accepts Date.parse forms outside of ISO 8601. Delegate those
-/// with a zone suffix when chrono cannot prove the same interpretation.
-fn timestamp(raw: Option<&str>, inclusive_day: bool) -> Option<Option<i64>> {
-    let Some(raw) = raw else {
-        return Some(None);
-    };
-    if raw.contains('\u{fffd}') {
+/// `parseRangeParam` (metrics.js): only a date-only or zone-suffixed datetime is accepted, read
+/// with `Date.parse`; a date-only `to` covers its whole day.
+fn parse_range_param(value: Option<&str>, to_boundary: bool) -> Option<i64> {
+    let value = value.filter(|value| !value.is_empty())?;
+    let date_only = is_date_only(value);
+    if !date_only && !has_zone_suffix(value) {
         return None;
     }
-    let bytes = raw.as_bytes();
-    let date_only = bytes.len() == 10
-        && bytes.iter().enumerate().all(|(index, byte)| {
+    let time = parse_js_date(value)?;
+    Some(if to_boundary && date_only {
+        time + DAY_MS
+    } else {
+        time
+    })
+}
+
+/// `DATE_ONLY_RE`: `^\d{4}-\d{2}-\d{2}$` with ASCII digits.
+fn is_date_only(value: &str) -> bool {
+    value.len() == 10
+        && value.bytes().enumerate().all(|(index, byte)| {
             if index == 4 || index == 7 {
-                *byte == b'-'
+                byte == b'-'
             } else {
                 byte.is_ascii_digit()
             }
-        });
-    if date_only {
-        let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
-        return Some(Some(
-            date.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis()
-                + if inclusive_day { DAY_MS } else { 0 },
-        ));
+        })
+}
+
+/// `ZONED_DATETIME_RE`: `(?:[Zz]|[+-]\d{2}:?\d{2})$`, matched at the end of the string.
+fn has_zone_suffix(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if matches!(bytes.last(), Some(b'Z' | b'z')) {
+        return true;
     }
-    let zoned = raw.ends_with(['Z', 'z'])
-        || [5, 6].into_iter().any(|length| {
-            let Some(suffix) = bytes.get(bytes.len().saturating_sub(length)..) else {
-                return false;
-            };
-            matches!(suffix, [b'+' | b'-', a, b, c, d] | [b'+' | b'-', a, b, b':', c, d]
-            if [a, b, c, d].into_iter().all(u8::is_ascii_digit))
-        });
-    if !zoned {
-        return Some(None);
-    }
-    let parsed = DateTime::parse_from_rfc3339(raw).ok()?;
-    (parsed.timestamp_subsec_millis() < 1000).then(|| Some(parsed.timestamp_millis()))
+    [5, 6].into_iter().any(|length| {
+        bytes.len().checked_sub(length).is_some_and(|start| {
+            matches!(
+                &bytes[start..],
+                [b'+' | b'-', a, b, c, d] | [b'+' | b'-', a, b, b':', c, d]
+                    if [a, b, c, d].into_iter().all(u8::is_ascii_digit)
+            )
+        })
+    })
 }

@@ -4,11 +4,13 @@
 //! `@mastra/core@1.87.0-alpha.12`. A v2 client uses the GET request plan
 //! and supplies the resulting status and body after transport.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::Value;
 
 const OPENROUTER_CATALOG: &str = include_str!("gateway_openrouter.tsv");
+const OPENROUTER_RELEASE_ORDER: &str = include_str!("gateway_openrouter_release_order.txt");
 const DEFAULT_BASE: &str = "https://gateway-api.mastra.ai";
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 
@@ -23,6 +25,18 @@ pub struct GatewayModel {
 pub fn openrouter_models() -> impl Iterator<Item = GatewayModel> {
     OPENROUTER_CATALOG.lines().filter_map(|line| {
         let (name, release_date) = line.split_once('\t')?;
+        Some(GatewayModel { name, release_date })
+    })
+}
+
+/// The bundled release dates in the order the shipped registry's `modelReleaseDates` lists them.
+/// `fetchProviders` copies that map as-is (provider-registry-B9YvVrng.js:147), so its key order is part of the output.
+pub fn openrouter_release_dates() -> impl Iterator<Item = GatewayModel> {
+    let dates: HashMap<&'static str, &'static str> = openrouter_models()
+        .map(|model| (model.name, model.release_date))
+        .collect();
+    OPENROUTER_RELEASE_ORDER.lines().filter_map(move |name| {
+        let release_date = *dates.get(name)?;
         Some(GatewayModel { name, release_date })
     })
 }
@@ -145,7 +159,7 @@ fn chat_model_id(item: Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, error::Error, fs, io};
+    use std::error::Error;
 
     use serde::Deserialize;
     use serde_json::{Map, json};
@@ -216,10 +230,10 @@ mod tests {
     #[test]
     #[ignore = "requires SCARLETT_GATEWAY_CATALOG_ORACLE set to rust/parity/factory-gateway-catalog-receipts.json"]
     fn matches_installed_gateway_catalog() -> Result<(), Box<dyn Error>> {
-        let receipts_json = include_str!("../../../parity/factory-gateway-catalog-receipts.json");
+        let receipts_json = include_str!("../../parity/factory-gateway-catalog-receipts.json");
         let Receipts { differential } = serde_json::from_str(receipts_json)?;
         assert!(!differential.is_empty());
-        let pinned = include_str!("../../../parity/factory-gateway-catalog-v1.tsv");
+        let pinned = include_str!("../../parity/factory-gateway-catalog-v1.tsv");
         let expected = pinned.lines().map(|line| line.split_once('\t'));
         let actual = openrouter_models().map(|row| Some((row.name, row.release_date)));
         assert!(

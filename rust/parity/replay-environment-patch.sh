@@ -5,6 +5,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
@@ -62,12 +63,7 @@ createServer((request, response) => {
 JS
 gitlab_fixture=$!
 trap 'stop_server; kill "$gitlab_fixture" 2>/dev/null || true; wait "$gitlab_fixture" 2>/dev/null || true' EXIT
-for ((attempt=0; attempt<50; attempt++)); do
-    if curl -fsS --max-time 1 "$gitlab_url/api/v4/user" >/dev/null 2>&1; then break; fi
-    kill -0 "$gitlab_fixture" || break
-    sleep .1
-done
-curl -fsS --max-time 1 "$gitlab_url/api/v4/user" >/dev/null
+wait_ready "$gitlab_url/api/v4/user" "$gitlab_fixture" || { printf 'GitLab fixture did not become ready.\n' >&2; exit 1; }
 original_cmd=(env GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token
     GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token GITLAB_BASE_URL="$gitlab_url"
     HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev)
@@ -76,13 +72,7 @@ start_server() {
     shift
     PORT=4129 setsid "$@" >"$root/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        if curl -fsS --max-time 1 http://127.0.0.1:4129/health >/dev/null 2>&1; then return; fi
-        kill -0 "$server" || break
-        sleep .2
-    done
-    cat -- "$root/$label.log" >&2
-    return 1
+    wait_ready http://127.0.0.1:4129/health "$server" || { cat -- "$root/$label.log" >&2; return 1; }
 }
 sql() { psql "$DATABASE_URL" -XAtq -F $'\t' -v ON_ERROR_STOP=1 "$@"; }
 reset_fixture() {

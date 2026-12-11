@@ -361,6 +361,10 @@ run_case() {
     replay-provider-capability-source.sh)
       bash "$script"
       ;;
+    replay-provider-keys.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
     replay-factory-tool-run.sh)
       bash "$script" "$LAB" "$CANDIDATE"
       ;;
