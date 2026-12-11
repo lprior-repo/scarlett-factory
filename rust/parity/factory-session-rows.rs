@@ -275,7 +275,8 @@ pub(super) async fn get(
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported()) {
+    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
+    {
         return Ok(Read::Delegate);
     }
     let Some(entries) = session_entries(&sessions, &cards, &awaiting) else {

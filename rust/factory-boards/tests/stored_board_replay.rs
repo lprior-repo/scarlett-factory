@@ -176,7 +176,10 @@ fn stored_board_phase_outcomes_keep_board_scope() -> TestResult {
         let stored = stored_from_json(&case["input"])?;
         let board = compile_stored_board(&stored, None).map_err(|e| format!("{label}: {e}"))?;
         let key = board.id().to_owned();
-        assert!(boards.insert(key, board).is_none(), "{label} overlaps a board");
+        assert!(
+            boards.insert(key, board).is_none(),
+            "{label} overlaps a board"
+        );
     }
     let outcome_of = board_phase_outcomes(&boards);
     for (board, stage, expected) in [
