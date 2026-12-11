@@ -301,6 +301,14 @@ Merged `origin/main` (`b2cf93ee`) then `port/auth-oauth` (`5c4a562d`), `port/int
 
 Verify on the landed tree: `rust/app` 374 bin tests + 28 lib tests + 20 integration tests passing, 35 ignored; `factory-live-sessions` 25 tests; `factory-turn` 96 tests; `mastra-settings` 16 tests; `mastra-harness` 1 test. `rust/app` clippy `--all-targets -D warnings` reports only the pre-existing eight-argument `run_target` in `rust/parity/factory-session-repository.rs` carried from main, which this branch neither introduced nor suppresses; the dead `items_without_provider_reads` warning main carried is already fixed here. `factory-credential-writer`'s test needs the isolated `scarlett_credential_writer` database on the parity PostgreSQL at `127.0.0.1:54339`.
 
+## Origin/main ef36c2ce merge (land/workflows-misc, 2026-12-10)
+
+Merged `origin/main` `ef36c2ce` (sessions landing, PR merges, rig-core slice) into `land/workflows-misc`. The workflows/run-start slice is kept — live `SessionRegistry` manual start, split-window intake, session runtime and its replays — while main's newer shapes win where they meet: `CardSeed`'s six-argument `run_target` (manual-run-preflight adapted, `Orphan` proxies, `MissingWorkItem` retired), main's registry-output API vendored as `mastra-contracts/src/provider_registry/registry_output.rs` beside the modular provider registry, main's `Turns` alias and rig-boundary gates, and main's app, settings, and harness files. Cross-slice fixes after the merge: `factory-work-item-create-route` converts the newer board-engine `card_rule_facts` error to its string form, the `gateway_catalog` fixture `include_str!` paths move to `../../parity`, and the vendored registry-output goldens resolve at `../provider_registry_golden`. `context_notes.txt` stays tracked as main carries it.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed `20261205`, at `4a3ac213`, Rust Anything 5.2.0, toolchain 1.97.1).
+
+Verify on the merged tree: `cargo fmt --check` clean on app, factory-turn, mastra-harness, mastra-contracts, factory-board-engine, factory-live-sessions, and mastra-settings; `clippy --all-targets -- -D warnings` clean on all seven, including `rust/app` — main's `CardSeed` removed the pre-existing eight-argument failure. Tests: `rust/app` 375 bin + 28 lib + 20 integration passing (35 ignored); `factory-turn` 106; `factory-board-engine` 37; `factory-live-sessions` 28; `mastra-contracts` 268; `mastra-settings` 17; `mastra-harness` 1.
+
 ## Unit gate checks
 
 20/20 checks pass on merged main (Rust Anything 5.2.0); the config-providers slice restored the `index.cjs` wire shim and original `eligibility.ts` (`202f05b0`), so `behavior` and `held-out` run again. The `4adc15b` column keeps the 5.1.1 record for comparison; `size` and `api` are no longer 5.2.0 checks, and `held-out` is evaluated through `behavior`:
