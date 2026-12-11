@@ -123,8 +123,13 @@ impl TaskTool {
         }
     }
 
+    pub(super) fn validation_error(self, data: &Value) -> Option<Value> {
+        validation_error(self.id(), self.schema(), data)
+    }
+
     pub(super) fn answer(self, data: &Value) -> Value {
-        validation_error(self.id(), self.schema(), data).unwrap_or_else(|| self.no_memory())
+        self.validation_error(data)
+            .unwrap_or_else(|| self.no_memory())
     }
 
     fn no_memory(self) -> Value {

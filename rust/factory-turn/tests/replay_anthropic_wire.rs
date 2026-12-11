@@ -1,8 +1,11 @@
 use std::error::Error;
+use std::future::ready;
 
 use factory_turn::FactoryError;
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput, upsert};
-use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet, tool_set as build_tool_set};
+use factory_turn::turn_tools::{
+    Tool, ToolFuture, ToolHandler, ToolSet, tool_set as build_tool_set,
+};
 use factory_turn::turn_wire::{ModelConfig, build_request};
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
@@ -16,8 +19,10 @@ const CAPTURED_KEY: &str = "test-key";
 struct Unused;
 
 impl ToolHandler for Unused {
-    fn call(&self, _input: &Value) -> Result<Value, FactoryError> {
-        Err(FactoryError::new("handler not part of the wire replay"))
+    fn call(&self, _input: Value) -> ToolFuture {
+        Box::pin(ready(Err(FactoryError::new(
+            "handler not part of the wire replay",
+        ))))
     }
 }
 

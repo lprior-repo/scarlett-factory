@@ -1,4 +1,4 @@
-use std::future::ready;
+use std::sync::Arc;
 
 use rig_agent::tool::ToolSet as RigToolSet;
 use rig_core::message::ToolName;
@@ -10,8 +10,10 @@ use crate::FactoryError;
 
 pub type ToolSet = RigToolSet;
 
+pub type ToolFuture = WasmBoxedFuture<'static, Result<Value, FactoryError>>;
+
 pub trait ToolHandler: Send + Sync {
-    fn call(&self, input: &Value) -> Result<Value, FactoryError>;
+    fn call(&self, input: Value) -> ToolFuture;
 }
 
 pub struct Tool {
@@ -32,17 +34,19 @@ pub fn tool_set(tools: Vec<Tool>) -> Result<ToolSet, FactoryError> {
         }
         let name = ToolName::new(tool.name)
             .map_err(|_| FactoryError::new("tool name must not be empty"))?;
-        let handler = tool.handler;
+        let run: Arc<dyn ToolHandler> = Arc::from(tool.handler);
         set.add_dynamic_tool(DynamicTool::new(
             name,
             tool.description,
             tool.input_schema,
             move |input| {
-                let outcome = match handler.call(&input) {
-                    Ok(value) => Ok(ToolOutput::json(value)),
-                    Err(error) => Err(ToolExecutionError::new(ToolErrorKind::Other, error.0)),
-                };
-                Box::pin(ready(outcome)) as WasmBoxedFuture<'static, _>
+                let run = Arc::clone(&run);
+                Box::pin(async move {
+                    match run.call(input).await {
+                        Ok(value) => Ok(ToolOutput::json(value)),
+                        Err(error) => Err(ToolExecutionError::new(ToolErrorKind::Other, error.0)),
+                    }
+                }) as WasmBoxedFuture<'static, _>
             },
         ));
     }

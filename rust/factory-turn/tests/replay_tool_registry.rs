@@ -9,7 +9,7 @@ use factory_turn::FactoryError;
 use factory_turn::provider::{AsyncProvider, ProviderReply, WireRequest};
 use factory_turn::turn_loop::{Unrestricted, drive_turn, outcome_json};
 use factory_turn::turn_registry::Registry;
-use factory_turn::turn_tools::{Tool, ToolHandler};
+use factory_turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Map, Value, json};
 
@@ -77,18 +77,21 @@ impl Drop for Workspace {
 struct ReadFile(PathBuf);
 
 impl ToolHandler for ReadFile {
-    fn call(&self, input: &Value) -> Result<Value, FactoryError> {
-        let path = self.0.join(relative_path(input)?);
-        match fs::read_to_string(&path) {
-            Ok(content) => Ok(json!({"content": content})),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Err(FactoryError::new(format!(
-                    "ENOENT: no such file or directory, open '{}'",
-                    path.display()
-                )))
+    fn call(&self, input: Value) -> ToolFuture {
+        let root = self.0.clone();
+        Box::pin(async move {
+            let path = root.join(relative_path(&input)?);
+            match fs::read_to_string(&path) {
+                Ok(content) => Ok(json!({"content": content})),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    Err(FactoryError::new(format!(
+                        "ENOENT: no such file or directory, open '{}'",
+                        path.display()
+                    )))
+                }
+                Err(error) => Err(FactoryError::new(error.to_string())),
             }
-            Err(error) => Err(FactoryError::new(error.to_string())),
-        }
+        })
     }
 }
 
@@ -98,9 +101,13 @@ struct Unreached {
 }
 
 impl ToolHandler for Unreached {
-    fn call(&self, _input: &Value) -> Result<Value, FactoryError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Err(FactoryError::new(self.message))
+    fn call(&self, _input: Value) -> ToolFuture {
+        let calls = Arc::clone(&self.calls);
+        let message = self.message;
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(FactoryError::new(message))
+        })
     }
 }
 

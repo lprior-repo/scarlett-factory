@@ -133,7 +133,7 @@ fn not_found(message: String, request: &Request) -> Response {
         request.headers(),
     )
 }
-fn route_gate_failure(request: &Request) -> Option<Response> {
+pub(super) fn route_gate_failure(request: &Request) -> Option<Response> {
     if !factory_request_gate::local_request(request) {
         return Some(native_json(
             StatusCode::UNAUTHORIZED,
@@ -147,7 +147,7 @@ fn route_gate_failure(request: &Request) -> Option<Response> {
     None
 }
 
-fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+pub(super) fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     let received = match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -163,11 +163,11 @@ fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     }))
 }
 
-fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+pub(super) fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     value.and_then(|_| string_schema_issue(field, value))
 }
 
-fn json_type_name(value: Option<&Value>) -> &'static str {
+pub(super) fn json_type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -861,7 +861,11 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
     })
 }
 
-fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+pub(super) fn malformed_json(
+    bytes: &[u8],
+    error: &serde_json::Error,
+    headers: &HeaderMap,
+) -> Response {
     let text = String::from_utf8_lossy(bytes);
     let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
     native_json(
@@ -871,7 +875,7 @@ fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) 
     )
 }
 
-fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
     let received = match payload {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
@@ -1213,68 +1217,6 @@ pub(super) async fn get_agent_plan(
         return not_found("Plan capability not found".to_owned(), &request);
     }
     original::proxy(State(original), request).await
-}
-
-pub(super) async fn get_agent_speakers(
-    State(original): State<Original>,
-    Path(agent_id): Path<String>,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let registry = registry();
-    if registry
-        .get("agents")
-        .and_then(|agents| agents.get(&agent_id))
-        .is_none()
-    {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
-    }
-    if registry
-        .get("voiceConfigured")
-        .and_then(|voices| voices.get(&agent_id))
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        return original::proxy(State(original), request).await;
-    }
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
-        request.headers(),
-    )
-}
-
-pub(super) async fn get_agent_listener(
-    State(original): State<Original>,
-    Path(agent_id): Path<String>,
-    request: Request,
-) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
-    }
-    let registry = registry();
-    if registry
-        .get("agents")
-        .and_then(|agents| agents.get(&agent_id))
-        .is_none()
-    {
-        return not_found("Agent not found".to_owned(), &request);
-    }
-    if registry
-        .get("voiceConfigured")
-        .and_then(|voices| voices.get(&agent_id))
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        return original::proxy(State(original), request).await;
-    }
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
-        request.headers(),
-    )
 }
 
 #[cfg(test)]

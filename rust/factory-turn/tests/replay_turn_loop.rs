@@ -1,11 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+use std::future::ready;
 
 use factory_turn::FactoryError;
 use factory_turn::provider::{Provider, ProviderReply, WireRequest};
 use factory_turn::turn_loop::{outcome_json, run_turn};
 use factory_turn::turn_registry::{Registry, TurnTools};
-use factory_turn::turn_tools::{Tool, ToolHandler};
+use factory_turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -65,24 +66,24 @@ fn scripted_reply(step: &Value) -> ProviderReply {
 struct Echo;
 
 impl ToolHandler for Echo {
-    fn call(&self, input: &Value) -> Result<Value, FactoryError> {
-        Ok(json!({"echoed": input["text"]}))
+    fn call(&self, input: Value) -> ToolFuture {
+        Box::pin(ready(Ok(json!({"echoed": input["text"]}))))
     }
 }
 
 struct Boom;
 
 impl ToolHandler for Boom {
-    fn call(&self, _input: &Value) -> Result<Value, FactoryError> {
-        Err(FactoryError::new("kaboom"))
+    fn call(&self, _input: Value) -> ToolFuture {
+        Box::pin(ready(Err(FactoryError::new("kaboom"))))
     }
 }
 
 struct Empty;
 
 impl ToolHandler for Empty {
-    fn call(&self, _input: &Value) -> Result<Value, FactoryError> {
-        Ok(json!({}))
+    fn call(&self, _input: Value) -> ToolFuture {
+        Box::pin(ready(Ok(json!({}))))
     }
 }
 

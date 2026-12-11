@@ -1,4 +1,3 @@
-use crate::env::Env;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -25,22 +24,6 @@ pub fn is_retryable(status: u16) -> bool {
     matches!(status, 408 | 409 | 429) || status >= 500
 }
 
-pub fn post_with_retry<P: Provider, E: Env>(
-    provider: &P,
-    env: &E,
-    body: &Value,
-) -> ProviderResponse {
-    let mut attempt = 0;
-    loop {
-        let response = provider.post_responses(body);
-        attempt += 1;
-        match &response {
-            ProviderResponse::Http { status, .. }
-                if is_retryable(*status) && attempt < MAX_ATTEMPTS =>
-            {
-                env.sleep_ms(BASE_DELAY_MS << (attempt - 1));
-            }
-            _ => return response,
-        }
-    }
+pub fn retry_delay_ms(attempt: u32) -> Option<u64> {
+    (attempt < MAX_ATTEMPTS).then(|| BASE_DELAY_MS << (attempt - 1))
 }

@@ -90,7 +90,7 @@ else
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do
-    [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
+    [[ ! -e $file || ${file#
   done
   for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
@@ -104,6 +104,7 @@ else
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/probe-bin"
   cmp -s "$APP/node_modules/@mastra/core/dist/provider-registry.json" "$ROOT/factory-mastra-provider-registry.json" \
     || { printf 'Lab provider registry differs from the vendored registry: %s\n' "$APP" >&2; exit 2; }
+  node "$ROOT/generate-mastra-listing.mjs" --lab "$APP" --check || { printf 'Listing snapshot drifted from the lab app\n' >&2; exit 2; }
   for name in python python3 node pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo which; do
     real=$(type -P "$name") || continue
     ln -s "$real" "$LAB/probe-bin/$name"

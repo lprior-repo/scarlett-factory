@@ -192,6 +192,8 @@ mod factory_mastra_api_agent_controller;
 mod factory_mastra_api_agent_generate;
 #[path = "factory-mastra-api-agent-subscribe.rs"]
 mod factory_mastra_api_agent_subscribe;
+#[path = "factory-mastra-api-agent-voice.rs"]
+mod factory_mastra_api_agent_voice;
 #[path = "factory-mastra-api-agents.rs"]
 mod factory_mastra_api_agents;
 #[path = "factory-mastra-api-background-tasks.rs"]
@@ -244,11 +246,15 @@ mod factory_mastra_task_ids;
 #[path = "factory-mastra-task-list.rs"]
 #[allow(dead_code)]
 mod factory_mastra_task_list;
+#[path = "factory-mastra-task-state.rs"]
+mod factory_mastra_task_state;
 #[path = "factory-mastra-task-store.rs"]
 #[allow(dead_code)]
 mod factory_mastra_task_store;
 #[path = "factory-mastra-task-tools.rs"]
 mod factory_mastra_task_tools;
+#[path = "factory-mastra-task-turn.rs"]
+mod factory_mastra_task_turn;
 #[path = "factory-mastra-tool-input.rs"]
 mod factory_mastra_tool_input;
 #[path = "factory-metrics.rs"]

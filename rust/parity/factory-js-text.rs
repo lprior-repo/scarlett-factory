@@ -475,6 +475,35 @@ fn write_js_string(units: &[u16], out: &mut String) {
     out.push('"');
 }
 
+fn ties_to_even(abs: f64, shortest: &str, exponent: i64) -> Option<(String, i64)> {
+    let k = shortest.len();
+    let exact = format!("{abs:.1100e}");
+    let (mantissa, exact_exponent) = exact.split_once('e')?;
+    if exact_exponent.parse::<i64>().ok()? != exponent {
+        return None;
+    }
+    let exact_digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let (lower, rest) = exact_digits.split_at(k);
+    let tied = rest
+        .strip_prefix('5')
+        .is_some_and(|zeros| zeros.bytes().all(|b| b == b'0'));
+    if !tied {
+        return None;
+    }
+    let scale = exponent - k as i64 + 1;
+    let lower: u64 = lower.parse().ok()?;
+    let chosen = [lower, lower + 1]
+        .into_iter()
+        .filter(|candidate| format!("{candidate}e{scale}").parse::<f64>() == Ok(abs))
+        .min_by_key(|candidate| candidate % 2)?;
+    let digits = chosen.to_string();
+    if digits.len() > k {
+        Some(("1".to_owned(), exponent + 1))
+    } else {
+        Some((digits.trim_end_matches('0').to_owned(), exponent))
+    }
+}
+
 pub(super) fn js_number_string(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
@@ -490,12 +519,14 @@ pub(super) fn js_number_string(value: f64) -> String {
     let (mantissa, exponent) = scientific
         .split_once('e')
         .expect("`{:e}` always prints an exponent");
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let k = digits.len() as i64;
-    let n = exponent
+    let shortest: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let exponent = exponent
         .parse::<i64>()
-        .expect("`{:e}` exponent is an integer")
-        + 1;
+        .expect("`{:e}` exponent is an integer");
+    let (digits, exponent) =
+        ties_to_even(value.abs(), &shortest, exponent).unwrap_or((shortest, exponent));
+    let k = digits.len() as i64;
+    let n = exponent + 1;
     let body = if (k..=21).contains(&n) {
         format!("{digits}{}", "0".repeat((n - k) as usize))
     } else if (1..=21).contains(&n) {
@@ -1020,6 +1051,10 @@ mod tests {
         assert_eq!(js_number_string(0.000001), "0.000001");
         assert_eq!(js_number_string(123.456), "123.456");
         assert_eq!(js_number_string(f64::NEG_INFINITY), "-Infinity");
+        assert_eq!(
+            js_number_string(-(258_526_298_039_682_f64 + 0.125)),
+            "-258526298039682.12"
+        );
     }
 
     #[test]
