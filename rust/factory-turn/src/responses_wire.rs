@@ -4,6 +4,16 @@ use crate::FactoryError;
 use crate::turn_messages::Part;
 use crate::turn_wire::{ModelStep, StopReason};
 
+pub fn output_text(response: &Value) -> Option<&str> {
+    response["output"].as_array()?.iter().find_map(|item| {
+        item["content"].as_array()?.iter().find_map(|part| {
+            (part["type"] == "output_text")
+                .then(|| part["text"].as_str())
+                .flatten()
+        })
+    })
+}
+
 pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
     let items = body["output"]
         .as_array()
