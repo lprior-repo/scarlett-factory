@@ -1,5 +1,3 @@
-//! models.dev registry transform: `ModelsDevGateway.fetchProviders` in `@mastra/core`.
-//! Pure over the parsed `https://models.dev/api.json` body; the HTTP fetch lives in the shell.
 
 use serde_json::{Map, Value};
 
@@ -23,7 +21,6 @@ const PROVIDERS_WITH_INSTALLED_PACKAGES: [&str; 13] = [
     "xai",
 ];
 
-/// Keys `in PROVIDER_OVERRIDES` reports true for through `Object.prototype`.
 const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
     "__defineGetter__",
     "__defineSetter__",
@@ -43,7 +40,6 @@ const GATEWAY_ID: &str = "models.dev";
 const NPM_OPENAI_COMPATIBLE: &str = "@ai-sdk/openai-compatible";
 const NPM_GATEWAY: &str = "@ai-sdk/gateway";
 
-/// `PROVIDER_OVERRIDES`: only the fields the transform reads.
 struct ProviderOverride {
     url: Option<&'static str>,
     api_key_env_var: Option<&'static [&'static str]>,
@@ -81,7 +77,6 @@ fn provider_override(provider_id: &str) -> Option<ProviderOverride> {
     })
 }
 
-/// The per-gateway maps `fetchProviders` fills; the shell wraps them in a `GatewayFetch`.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ModelsDevCatalog {
     pub providers: Map<String, Value>,
@@ -93,7 +88,6 @@ pub struct ModelsDevCatalog {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelsDevError {
-    /// `Object.entries(null)` throws in the original, failing the whole fetch.
     NullBody,
 }
 
@@ -107,9 +101,6 @@ impl std::fmt::Display for ModelsDevError {
 
 impl std::error::Error for ModelsDevError {}
 
-/// `Object.entries` over a JSON value. Objects and arrays yield members; a string yields one
-/// non-object entry per UTF-16 code unit; other primitives yield nothing. Non-object entries
-/// carry `None`, since property reads on them are `undefined` in the original.
 fn js_entries(value: &Value) -> Vec<(String, Option<&Value>)> {
     match value {
         Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), Some(v))).collect(),
@@ -125,12 +116,10 @@ fn js_entries(value: &Value) -> Vec<(String, Option<&Value>)> {
     }
 }
 
-/// `info?.key` for a value that may be absent or not an object.
 fn field<'a>(info: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     info.and_then(Value::as_object).and_then(|map| map.get(key))
 }
 
-/// Transform a parsed models.dev body into the registry maps.
 pub fn models_dev_catalog(data: &Value) -> Result<ModelsDevCatalog, ModelsDevError> {
     if data.is_null() {
         return Err(ModelsDevError::NullBody);
@@ -185,7 +174,6 @@ pub fn models_dev_catalog(data: &Value) -> Result<ModelsDevCatalog, ModelsDevErr
     Ok(catalog)
 }
 
-/// Builds one provider's config and records its capability lists into `catalog`.
 fn provider_config(
     provider_id: &str,
     info: &Map<String, Value>,
@@ -307,7 +295,6 @@ fn string_array(ids: Vec<String>) -> Value {
     Value::Array(ids.into_iter().map(Value::String).collect())
 }
 
-/// `PROVIDER_OVERRIDES[id]?.apiKeyEnvVar || selectApiKeyEnvVar({ envVars, providerId })`.
 fn api_key_env_var(
     provider_id: &str,
     info: &Map<String, Value>,
@@ -337,7 +324,6 @@ fn api_key_env_var(
     })
 }
 
-/// `providerInfo.name || capitalize(providerId)`.
 fn name_for(provider_id: &str, info: &Map<String, Value>) -> Value {
     match info.get("name") {
         Some(name) if is_truthy(name) => name.clone(),
@@ -352,8 +338,6 @@ fn name_for(provider_id: &str, info: &Map<String, Value>) -> Value {
     }
 }
 
-/// `PROVIDER_OVERRIDES[id]?.npm || (info.npm && not compat/gateway ? info.npm : undefined)`.
-/// A falsy `info.npm` passes through unchanged, as the original's `&&` yields it.
 fn npm_for(info: &Map<String, Value>, override_for: Option<&ProviderOverride>) -> Option<Value> {
     if let Some(npm) = override_for.and_then(|o| o.npm) {
         return Some(Value::String(npm.to_owned()));
@@ -368,14 +352,12 @@ fn npm_for(info: &Map<String, Value>, override_for: Option<&ProviderOverride>) -
     }
 }
 
-/// `parseReasoningOptions`: a non-array yields nothing, invalid entries are dropped.
 fn parse_reasoning_options(raw: Option<&Value>) -> Vec<Value> {
     raw.and_then(Value::as_array)
         .map(|items| items.iter().filter_map(reasoning_option).collect())
         .unwrap_or_default()
 }
 
-/// `toReasoningOption`: validates one entry and returns its canonical form.
 fn reasoning_option(raw: &Value) -> Option<Value> {
     let object = raw.as_object()?;
     let kind = object.get("type")?.as_str()?;

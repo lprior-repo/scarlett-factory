@@ -1,7 +1,3 @@
-//! Production `CatalogPorts` for the server-global (local) catalog. Reasoning controls come from
-//! the installed package's dist files via `ReasoningCatalog`. Credentials, the gateway key, the
-//! controller's model listing, the gateway listing and custom provider records live in stores
-//! the caller owns, so they are supplied in a `CatalogSnapshot` at construction.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,13 +9,10 @@ use crate::model_catalog::{
 };
 use crate::model_reasoning::ReasoningCatalog;
 
-/// Values read from the caller's stores. Failed reads stay `Err` so the catalog reports them
-/// exactly where the port's contract says it does.
 #[derive(Debug, Clone)]
 pub struct CatalogSnapshot {
     pub available_models: Result<Vec<ModelEntry>, CatalogError>,
     pub gateway_models: Result<Vec<GatewayModel>, CatalogError>,
-    /// Keyed by the stored (auth) provider id.
     pub stored_credentials: HashMap<String, StoredCredential>,
     pub gateway_api_key: Option<String>,
     pub custom_providers: Result<Vec<CustomProviderRecord>, CatalogError>,
@@ -32,7 +25,6 @@ pub struct LocalCatalog {
 }
 
 impl LocalCatalog {
-    /// Reads the package registry under `dist_dir` and pairs it with the caller's snapshot.
     pub fn new(dist_dir: &Path, snapshot: CatalogSnapshot) -> Result<Self, CatalogError> {
         Ok(Self {
             reasoning: ReasoningCatalog::load(dist_dir)?,

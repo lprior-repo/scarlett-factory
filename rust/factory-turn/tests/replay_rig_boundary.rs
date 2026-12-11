@@ -16,7 +16,6 @@ const CAPTURED_KEY: &str = "test-key";
 /// The Messages body's `max_tokens` on every captured line.
 const CAPTURED_MAX_TOKENS: u64 = 64_000;
 
-/// A conversation as (speaker, the text of each part of its turn).
 type TurnList = Vec<(Speaker, Vec<String>)>;
 
 /// The conversation a captured Messages body carries: its system array, then
