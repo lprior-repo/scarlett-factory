@@ -94,7 +94,8 @@ struct SplitCard {
     created_by: Option<String>,
     created_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
-    hash: String,
+    /// `None` for a card filed now: cards.js:26-36 clears the migration provenance.
+    hash: Option<String>,
     source: Option<SourceRow>,
 }
 
@@ -319,7 +320,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let metadata = row.get("metadata").cloned().unwrap_or(Value::Null);
     let source = source_row(row.get("external_source"), &metadata)?;
     let (provider_metadata, board_metadata) =
-        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()))?;
+        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()));
     Some(SplitCard {
         id,
         org_id,
@@ -344,7 +345,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
         created_by: optional_text(row, "created_by"),
         created_at: timestamp_field(row, "created_at"),
         updated_at: timestamp_field(row, "updated_at"),
-        hash,
+        hash: Some(hash),
         source: source.map(|mut source| {
             source.metadata = provider_metadata;
             source
@@ -552,25 +553,61 @@ fn provider_author(provider: &str, metadata: &Value) -> Option<String> {
     }
 }
 
-fn split_metadata(
-    metadata: &Value,
-    provider: Option<&str>,
-) -> Option<(Option<Value>, Option<Value>)> {
-    if metadata.is_null() {
-        return Some((None, None));
+/// `splitCardMetadata(metadata, providerKeys)` (metadata-keys.js:58-70) for any JSON value. Falsy
+/// values (null, false, 0, "") split to nothing. Truthy values enumerate like `Object.entries`:
+/// an object's keys, an array's indices, a string's characters; true and numbers have none.
+fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, Option<Value>) {
+    if is_js_falsy(metadata) {
+        return (None, None);
     }
-    let object = metadata.as_object()?;
     let mut provider_values = Map::new();
     let mut board_values = Map::new();
-    for (key, value) in object {
-        if is_provider_key(provider, key) {
-            provider_values.insert(key.clone(), value.clone());
-        } else {
-            board_values.insert(key.clone(), value.clone());
+    let mut place = |key: String, value: Value| {
+        // JS assigns `board[key] = value`; a `__proto__` key sets a prototype and never an own key.
+        if key == "__proto__" {
+            return;
         }
+        if is_provider_key(provider, &key) {
+            provider_values.insert(key, value);
+        } else {
+            board_values.insert(key, value);
+        }
+    };
+    match metadata {
+        Value::Object(object) => {
+            for (key, value) in object {
+                place(key.clone(), value.clone());
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                place(index.to_string(), item.clone());
+            }
+        }
+        Value::String(text) => {
+            // Object.entries(string) yields UTF-16 code units. A lone surrogate reaches the database
+            // as U+FFFD, the replacement the original's UTF-8 write produces (replay-split-metadata-astral.sh).
+            for (index, unit) in text.encode_utf16().enumerate() {
+                let character =
+                    char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
+                place(index.to_string(), Value::String(character.to_string()));
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
     let source = (!provider_values.is_empty()).then_some(Value::Object(provider_values));
-    Some((source, Some(Value::Object(board_values))))
+    (source, Some(Value::Object(board_values)))
+}
+
+/// JS `!value` for a JSON value.
+fn is_js_falsy(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(flag) => !flag,
+        Value::Number(number) => matches!(number.as_f64(), Some(n) if n == 0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(_) | Value::Object(_) => false,
+    }
 }
 
 /// Provider metadata ownership mirrors metadata-keys.js:14-70 and each adapter's provider keys.
@@ -702,6 +739,25 @@ fn string_value(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// cards.js:233-253 files a new card through `splitCardRows` (cards.js:26-36): the same split as
+/// a legacy copy, without migration provenance, in the caller's transaction.
+pub(super) async fn insert_split_card(
+    connection: &mut PgConnection,
+    row: &Value,
+    work_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(mut card) = split_legacy_work_item(row, work_id) else {
+        return Ok(false);
+    };
+    card.hash = None;
+    insert_work_item(connection, &card).await?;
+    if let Some(source) = &card.source {
+        insert_source(connection, &card, source).await?;
+    }
+    insert_board_item(connection, &card).await?;
+    Ok(true)
+}
+
 /// `writeCard(..., false)` uses a lock row and inserts every split row atomically
 /// (split-migration.js:174-193); conflict rows are skipped by copyLegacyRows (263-291).
 async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
@@ -805,7 +861,7 @@ async fn insert_board_item(
           plans_preapproved_at, revision, created_by, created_at, updated_at, \
           migrated_from_updated_at, migrated_from_hash, changed_at) \
          VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $18, $19, date_trunc('milliseconds', clock_timestamp()))",
+                 $17, $18, $19, $20, date_trunc('milliseconds', clock_timestamp()))",
     )
     .bind(&card.id)
     .bind(&card.org_id)
@@ -825,7 +881,8 @@ async fn insert_board_item(
     .bind(card.created_by.as_deref())
     .bind(card.created_at)
     .bind(card.updated_at)
-    .bind(&card.hash)
+    .bind(card.hash.as_ref().and(card.updated_at))
+    .bind(card.hash.as_deref())
     .execute(&mut *connection)
     .await?;
     Ok(())
@@ -910,7 +967,7 @@ fn timestamp_field(row: &Value, key: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc).trunc_subsecs(3))
 }
 
-fn unique_violation(error: &sqlx::Error) -> bool {
+pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
         .and_then(|database| database.code())
@@ -920,9 +977,75 @@ fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+use super::*;
+
     use serde_json::json;
 
     use super::source_row;
+
+    /// Expected halves come from the shipped `splitCardMetadata` (metadata-keys.js:58-70) run under
+    /// node: `(provider, board)`, with `None` for JS `null`.
+    #[test]
+    fn split_metadata_matches_js_for_every_json_type() {
+        let github = Some("github");
+        type Case<'a> = (Value, Option<&'a str>, Option<Value>, Option<Value>);
+        let cases: Vec<Case<'_>> = vec![
+            (json!(null), github, None, None),
+            (json!(false), github, None, None),
+            (json!(0), github, None, None),
+            (json!(0.0), github, None, None),
+            (json!(""), github, None, None),
+            (json!(true), github, None, Some(json!({}))),
+            (json!(5), github, None, Some(json!({}))),
+            (json!(-1.5), github, None, Some(json!({}))),
+            (json!("ab"), github, None, Some(json!({"0": "a", "1": "b"}))),
+            (json!("ab"), None, None, Some(json!({"0": "a", "1": "b"}))),
+            (
+                json!("\u{1F600}\u{e9}"),
+                github,
+                None,
+                Some(json!({"0": "\u{FFFD}", "1": "\u{FFFD}", "2": "\u{e9}"})),
+            ),
+            (json!([]), github, None, Some(json!({}))),
+            (
+                json!(["x", null, {"a": 1}]),
+                github,
+                None,
+                Some(json!({"0": "x", "1": null, "2": {"a": 1}})),
+            ),
+            (
+                json!({"labels": ["bug"], "author": "me", "board": "todo", "state": "open"}),
+                github,
+                Some(json!({"labels": ["bug"], "author": "me", "state": "open"})),
+                Some(json!({"board": "todo"})),
+            ),
+            (
+                json!({"board": "x", "n": 1}),
+                github,
+                None,
+                Some(json!({"board": "x", "n": 1})),
+            ),
+            (
+                json!({"labels": ["bug"], "board": "x"}),
+                None,
+                None,
+                Some(json!({"labels": ["bug"], "board": "x"})),
+            ),
+            (
+                json!({"__proto__": {"a": 1}, "x": 1, "author": "me"}),
+                github,
+                Some(json!({"author": "me"})),
+                Some(json!({"x": 1})),
+            ),
+        ];
+        for (metadata, provider, want_provider, want_board) in cases {
+            assert_eq!(
+                split_metadata(&metadata, provider),
+                (want_provider, want_board),
+                "metadata {metadata} provider {provider:?}"
+            );
+        }
+    }
 
     #[test]
     fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {

@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use futures_util::future::{BoxFuture, FutureExt, Shared, try_join};
+use futures_util::future::{BoxFuture, Either, FutureExt, Shared, select};
 
 use crate::StartError;
 
@@ -130,15 +130,39 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
     }
 
     /// `primeTenantCredentials` (`tenant-credentials.js:59`): both exclusive
-    /// scopes, concurrently. The first hydrate error fails the prime, which
-    /// fails the dispatch; nothing is caught.
-    pub async fn prime(&self, org_id: &str, user_id: &str) -> Result<(), StartError> {
-        try_join(
-            self.ensure_fresh(org_id, user_id, CredentialScope::User),
-            self.ensure_fresh(org_id, user_id, CredentialScope::Factory),
-        )
-        .await
-        .map(|_| ())
+    /// scopes, concurrently, as `Promise.all`. The first settled `ensureFresh`
+    /// decides the prime: a rejection returns at once, and the sibling keeps
+    /// running on `spawn`, since the dist leaves it running. A success waits for
+    /// the sibling and returns its error if it fails.
+    pub async fn prime(
+        self: &Arc<Self>,
+        org_id: &str,
+        user_id: &str,
+        spawn: impl FnOnce(BoxFuture<'static, ()>),
+    ) -> Result<(), StartError> {
+        let user = self.ensure_detached(org_id, user_id, CredentialScope::User);
+        let factory = self.ensure_detached(org_id, user_id, CredentialScope::Factory);
+        let (settled, sibling) = match select(user, factory).await {
+            Either::Left(pair) | Either::Right(pair) => pair,
+        };
+        match settled {
+            Err(error) => {
+                spawn(sibling.map(|_| ()).boxed());
+                Err(error)
+            }
+            Ok(()) => sibling.await,
+        }
+    }
+
+    fn ensure_detached(
+        self: &Arc<Self>,
+        org_id: &str,
+        user_id: &str,
+        scope: CredentialScope,
+    ) -> BoxFuture<'static, Result<(), StartError>> {
+        let cache = Arc::clone(self);
+        let (org_id, user_id) = (org_id.to_owned(), user_id.to_owned());
+        async move { cache.ensure_fresh(&org_id, &user_id, scope).await }.boxed()
     }
 
     /// `TenantCredentialStore.ensureFresh` (`tenant-credentials.js:34`).
@@ -160,7 +184,7 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
                     let id = state.next_hydration;
                     state.next_hydration += 1;
                     let hydration = self.hydrate(
-                        Arc::clone(&snapshot),
+                        Arc::downgrade(&snapshot),
                         id,
                         org_id.to_owned(),
                         user_id.to_owned(),
@@ -179,7 +203,7 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
     /// `this.#hydrating` clears this hydrate's slot on every settlement.
     fn hydrate(
         &self,
-        snapshot: SharedSnapshot,
+        snapshot: Weak<Mutex<Snapshot>>,
         id: u64,
         org_id: String,
         user_id: String,
@@ -189,6 +213,11 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         let clock = Arc::clone(&self.clock);
         async move {
             let listed = lister.list_credentials(&org_id, &user_id).await;
+            // Weak, so the stored hydration never owns its own snapshot: a
+            // store dropped mid-hydrate is freed once its callers are gone.
+            let Some(snapshot) = snapshot.upgrade() else {
+                return listed.map(|_| ());
+            };
             let mut state = lock(&snapshot);
             let result = listed.map(|rows| {
                 state.records = rows
@@ -345,7 +374,7 @@ mod tests {
     }
 
     struct Harness {
-        cache: TenantCredentialCache<FakeLister, TestClock>,
+        cache: Arc<TenantCredentialCache<FakeLister, TestClock>>,
         calls: Arc<AtomicUsize>,
         fail_next: Arc<AtomicBool>,
         now: Arc<AtomicU64>,
@@ -361,7 +390,10 @@ mod tests {
             fail_next: Arc::clone(&fail_next),
         };
         Harness {
-            cache: TenantCredentialCache::new(lister, TestClock(Arc::clone(&now))),
+            cache: Arc::new(TenantCredentialCache::new(
+                lister,
+                TestClock(Arc::clone(&now)),
+            )),
             calls,
             fail_next,
             now,
@@ -387,11 +419,24 @@ mod tests {
         h.calls.load(Ordering::SeqCst)
     }
 
+    /// `prime` with the detached sibling driven to completion, so tests see the
+    /// state the dist reaches once both `ensureFresh` calls settle.
+    fn prime_all(h: &Harness, org_id: &str, user_id: &str) -> Result<(), StartError> {
+        let mut sibling = None;
+        let result = futures_executor::block_on(h.cache.prime(org_id, user_id, |f| {
+            sibling = Some(f);
+        }));
+        if let Some(sibling) = sibling {
+            futures_executor::block_on(sibling);
+        }
+        result
+    }
+
     #[test]
     fn prime_hydrates_each_scope_from_its_storage_rows_and_serves_within_ttl()
     -> Result<(), StartError> {
         let h = harness(mixed_rows());
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
+        prime_all(&h, ORG, "u1")?;
         assert_eq!(calls(&h), 2);
         assert!(
             h.cache
@@ -415,7 +460,7 @@ mod tests {
         );
 
         h.now.fetch_add(SNAPSHOT_TTL_MS - 1, Ordering::SeqCst);
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
+        prime_all(&h, ORG, "u1")?;
         assert_eq!(
             calls(&h),
             2,
@@ -423,7 +468,7 @@ mod tests {
         );
 
         h.now.fetch_add(1, Ordering::SeqCst);
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
+        prime_all(&h, ORG, "u1")?;
         assert_eq!(
             calls(&h),
             4,
@@ -473,11 +518,48 @@ mod tests {
     }
 
     #[test]
-    fn prime_error_fails_the_prime() {
+    fn prime_error_fails_fast_and_hands_the_sibling_to_the_spawner() {
         let h = harness(mixed_rows());
         h.fail_next.store(true, Ordering::SeqCst);
-        let result = futures_executor::block_on(h.cache.prime(ORG, "u1"));
+        let mut spawned = Vec::new();
+        let result = futures_executor::block_on(h.cache.prime(ORG, "u1", |f| spawned.push(f)));
         assert!(result.is_err());
+        assert_eq!(spawned.len(), 1);
+        for sibling in spawned {
+            futures_executor::block_on(sibling);
+        }
+        assert_eq!(calls(&h), 2);
+    }
+
+    #[test]
+    fn failed_scope_does_not_stop_the_other_scope_hydrating() {
+        let h = harness(mixed_rows());
+        h.fail_next.store(true, Ordering::SeqCst);
+        let result = prime_all(&h, ORG, "u1");
+        assert!(result.is_err());
+        assert_eq!(
+            calls(&h),
+            2,
+            "both scopes hydrate though the user scope fails"
+        );
+        assert!(
+            h.cache
+                .get(ORG, "u1", CredentialScope::Factory, "openai")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn dropped_store_with_an_in_flight_hydrate_is_freed() {
+        let h = harness(mixed_rows());
+        let weak = Arc::downgrade(&h.cache.store(ORG, "u1", CredentialScope::User));
+        let pending = h
+            .cache
+            .ensure_fresh(ORG, "u1", CredentialScope::User)
+            .now_or_never();
+        assert!(pending.is_none(), "the hydrate is still in flight");
+        h.cache.invalidate(ORG, Some("u1"));
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
@@ -514,14 +596,14 @@ mod tests {
     #[test]
     fn user_invalidation_drops_only_that_users_stores() -> Result<(), StartError> {
         let h = harness(mixed_rows());
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
-        futures_executor::block_on(h.cache.prime(ORG, "u2"))?;
+        prime_all(&h, ORG, "u1")?;
+        prime_all(&h, ORG, "u2")?;
         assert_eq!(calls(&h), 4);
 
         h.cache.invalidate(ORG, Some("u1"));
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
+        prime_all(&h, ORG, "u1")?;
         assert_eq!(calls(&h), 6);
-        futures_executor::block_on(h.cache.prime(ORG, "u2"))?;
+        prime_all(&h, ORG, "u2")?;
         assert_eq!(calls(&h), 6, "the other user's snapshot is still fresh");
         Ok(())
     }
@@ -529,15 +611,15 @@ mod tests {
     #[test]
     fn org_invalidation_drops_every_store_under_the_org() -> Result<(), StartError> {
         let h = harness(mixed_rows());
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
-        futures_executor::block_on(h.cache.prime(ORG, "u2"))?;
-        futures_executor::block_on(h.cache.prime("other", "u1"))?;
+        prime_all(&h, ORG, "u1")?;
+        prime_all(&h, ORG, "u2")?;
+        prime_all(&h, "other", "u1")?;
         assert_eq!(calls(&h), 6);
 
         h.cache.invalidate(ORG, None);
-        futures_executor::block_on(h.cache.prime(ORG, "u1"))?;
+        prime_all(&h, ORG, "u1")?;
         assert_eq!(calls(&h), 8);
-        futures_executor::block_on(h.cache.prime("other", "u1"))?;
+        prime_all(&h, "other", "u1")?;
         assert_eq!(calls(&h), 8, "another organization's snapshot is untouched");
         Ok(())
     }

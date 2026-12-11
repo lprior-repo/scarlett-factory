@@ -173,15 +173,15 @@ pub(super) async fn list_by_ids(
     many(rows)
 }
 
-pub(super) async fn list(
-    pool: &PgPool,
+pub(super) async fn list<'c>(
+    executor: impl sqlx::PgExecutor<'c>,
     org_id: &str,
     factory_project_id: &str,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query_as::<_, Row>(&format!("{SELECT} {LIST}"))
         .bind(org_id)
         .bind(factory_project_id)
-        .fetch_all(pool)
+        .fetch_all(executor)
         .await?;
     many(rows)
 }

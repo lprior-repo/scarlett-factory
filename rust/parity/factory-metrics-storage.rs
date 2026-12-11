@@ -380,22 +380,46 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
       AND b.created_by IN ('factory', 'factory:new-project') \
       AND b.updated_by IN ('factory', 'factory:new-project') \
       AND v.seeded_boards::jsonb ? 'work' \
-      AND v.applied_migrations::jsonb ?& ARRAY[ \
+      AND (NOT $3::boolean OR v.applied_migrations::jsonb ?& ARRAY[ \
           'self-review-switch-v1', 'auto-run-switch-v1', \
           'work-phase-runners-v1', 'work-phase-outcomes-v1' \
-      ] \
+      ]) \
       AND NOT EXISTS (SELECT 1 FROM factory_boards o \
           WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work') \
     ORDER BY p.position";
 
+/// The guard of every Work-board read that needs the board migrations applied.
 pub(super) async fn require_seeded_work<'c>(
     executor: impl Executor<'c, Database = Postgres>,
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
+    work_phases_ready(executor, org_id, project_id, true).await
+}
+
+/// The guard of the activity read, which needs only the stored Work board's completed phase.
+/// A project whose first card has non-array `stages` never finishes its board migrations: the
+/// migration transaction throws reading that card (`occupiedPhasesOf`, project-boards.js:72-84),
+/// and the seed's catch leaves the marker unset (project-boards.js:318-322). The stored Work
+/// board still answers, and no board migration moves its terminal phase (work-migrations.js).
+pub(super) async fn require_stored_work<'c>(
+    executor: impl Executor<'c, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+) -> Result<(), MetricsStorageError> {
+    work_phases_ready(executor, org_id, project_id, false).await
+}
+
+async fn work_phases_ready<'c>(
+    executor: impl Executor<'c, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+    migrated: bool,
+) -> Result<(), MetricsStorageError> {
     let mut phases = sqlx::query_as::<_, (String, String)>(READY_WORK_PHASES_SQL)
         .bind(org_id)
         .bind(project_id)
+        .bind(migrated)
         .fetch_all(executor)
         .await?;
     if phases

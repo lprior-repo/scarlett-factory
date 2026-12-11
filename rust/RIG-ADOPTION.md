@@ -71,13 +71,13 @@ Replay: `tests/replay_rig_boundary.rs` rebuilds all 19 captured requests in `tes
 ## Embeddings
 
 - Rig: `embeddings/` (`embed.rs`, `embedding.rs`, builder) and per-provider `Embeddings` wires (OpenAI, Cohere, Gemini, Ollama, VoyageAI).
-- Scarlett: no production embedder is configured (PgVector only). Nothing in `factory-turn` embeds.
+- Scarlett supplies `PgVector` but no explicit `embedder`; the shipped SDK selects its local fastembed default. Nothing in `factory-turn` embeds.
 - Status: **Not adopted.** No dependency is added without a caller. `embed/memory` is out of scope.
 
 ## Transcription
 
 - Rig: `transcription.rs` (`TranscriptionRequest`, builder) and the OpenAI-shaped `Transcriptions` wire (`providers/openai/wire/modality.rs`), plus Gemini.
-- Coverage: the OpenAI-compatible transcriber covers most of the voice registry. Mistral and Deepgram have no rig transcription wire. These are explicit gaps and must be documented, not hand-rolled.
+- Coverage: use the OpenAI-compatible transcription wire where the provider contract matches. Rig also ships a native Mistral transcription model. Deepgram and Alibaba require distinct provider protocols; do not treat them as OpenAI-compatible.
 - Status: **Not adopted here.** Voice is out of scope for this map.
 
 ## Planned change set
