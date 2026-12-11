@@ -3,12 +3,14 @@
 //! definition's compiled board, each refusal message, and each code-behaviour conflict list is
 //! compared to the original's output.
 
+use std::collections::HashMap;
 use std::error::Error;
 
 use factory_boards::decl::{
     BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, Handler, PhaseDecl, RunnerDecl,
     SourceClosedDecl, ToolRuleDecl,
 };
+use factory_boards::semantics::board_phase_outcomes;
 use factory_boards::{
     Board, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
     merge_code_behaviour,
@@ -157,6 +159,40 @@ fn stored_successes_compile_to_the_original_board() -> TestResult {
         if &actual != expected {
             return Err(format!("{label}: compiled board differs\n{actual}\n{expected}").into());
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn stored_board_phase_outcomes_keep_board_scope() -> TestResult {
+    let fixture = fixture()?;
+    let cases = fixture["successes"].as_array().ok_or("no successes")?;
+    let mut boards = HashMap::new();
+    for label in ["implicit_next_all_others", "working_auto_start_role"] {
+        let case = cases
+            .iter()
+            .find(|case| case["label"].as_str() == Some(label))
+            .ok_or_else(|| format!("missing fixture {label}"))?;
+        let stored = stored_from_json(&case["input"])?;
+        let board = compile_stored_board(&stored, None).map_err(|e| format!("{label}: {e}"))?;
+        let key = board.id().to_owned();
+        assert!(boards.insert(key, board).is_none(), "{label} overlaps a board");
+    }
+    let outcome_of = board_phase_outcomes(&boards);
+    for (board, stage, expected) in [
+        ("work", "intake", "queued"),
+        ("t2", "intake", "pipeline"),
+        ("t2", "q", "queued"),
+        ("t2", "w", "pipeline"),
+        ("t2", "x", "completed"),
+        ("work", "x", "pipeline"),
+        ("work", "done", "completed"),
+    ] {
+        assert_eq!(
+            outcome_of(&json!({"board": board}), stage),
+            expected,
+            "{board}:{stage}"
+        );
     }
     Ok(())
 }
