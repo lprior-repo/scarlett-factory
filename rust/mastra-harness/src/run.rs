@@ -1,43 +1,39 @@
 //! One agent turn: user signal, provider call with retries, stream reduction, and run end.
 //!
-//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the model's wire,
-//! the provider adapter that streams each reply into the recorder, and the run's events.
+//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the Responses
+//! wire, the provider adapter that streams each reply into the recorder, and the run's events.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use factory_turn::FactoryError;
-use factory_turn::anthropic_stream::AnthropicStreamReducer;
 use factory_turn::provider::{ProviderReply, WireRequest};
 use factory_turn::reply_source::ReplySource;
 use factory_turn::responses_stream::StreamReducer;
 use factory_turn::responses_wire::parse_responses_step;
-use factory_turn::step_observer::StepObserver;
 use factory_turn::turn_loop::{
-    Authorization, ParkedCall, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_seeded,
+    Authorization, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_with,
 };
-use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
+use factory_turn::turn_messages::{Message, Part, Role};
 use factory_turn::turn_registry::Registry;
 use factory_turn::turn_tools::ToolSet;
-use factory_turn::turn_wire::{ModelStep, TurnWire, parse_step as parse_anthropic_step};
+use factory_turn::turn_wire::{ModelStep, TurnWire};
 use futures_executor::block_on;
 use serde_json::{Value, json};
 
 use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
-use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
-use crate::request::{Model, Wire, turn_body};
-use crate::resume::DECLINED_OUTPUT;
+use crate::provider::{Provider, ProviderResponse, is_retryable, post_with_retry};
+use crate::request::turn_body;
 use crate::stream::Recorder;
-use crate::suspend_tools::suspend_tools;
+
+const RESPONSES_PATH: &str = "/v1/responses";
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
 pub struct Turn {
     pub events: Vec<Value>,
     pub messages: Vec<Value>,
-    /// The call the turn parked at, awaiting an approve or decline; `None` when it ended.
-    pub parked: Option<ParkedCall>,
 }
 
 /// Live-run bookkeeping the host owns (`LiveRunRegistry` in `factory-live-sessions`).
@@ -52,34 +48,10 @@ pub trait RunGuard {
     fn agent_end(&mut self, suspended: bool);
 }
 
-/// Holds a registered run until its end is reported. Dropping it while still open ends the run
-/// as a non-suspended failure, so every early exit after `begin_run` leaves no live run behind.
-struct OpenRun<G: RunGuard> {
-    guard: G,
-    open: bool,
-}
-
-impl<G: RunGuard> RunGuard for OpenRun<G> {
-    fn agent_end(&mut self, suspended: bool) {
-        self.open = false;
-        self.guard.agent_end(suspended);
-    }
-}
-
-impl<G: RunGuard> Drop for OpenRun<G> {
-    fn drop(&mut self) {
-        if self.open {
-            self.guard.agent_end(false);
-        }
-    }
-}
-
 pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub provider: P,
     pub env: E,
     pub lifecycle: L,
-    /// The model every turn calls.
-    pub model: Model,
 }
 
 /// The request and response of a failed provider call, kept for the stored error.
@@ -100,11 +72,10 @@ impl ToolAuthorizer for ParkAll {
     }
 }
 
-/// The model's wire for one harness turn. The request carries the prompt and the transcript the
-/// turn has so far.
+/// The Responses wire of one harness turn. A turn parks at its first tool call, so the
+/// model is called once per turn and the request carries only the prompt.
 struct HarnessWire<'p> {
     prompt: &'p str,
-    model: Model,
 }
 
 impl TurnWire for HarnessWire<'_> {
@@ -112,23 +83,19 @@ impl TurnWire for HarnessWire<'_> {
 
     fn request(
         &self,
-        transcript: &Vec<Message>,
+        _transcript: &Vec<Message>,
         _tools: &ToolSet,
     ) -> Result<WireRequest, FactoryError> {
-        let body = turn_body(&self.model, self.prompt, transcript)
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let body = turn_body(self.prompt).map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(WireRequest {
-            path: self.model.wire.path().to_owned(),
+            path: RESPONSES_PATH.to_owned(),
             headers: BTreeMap::new(),
             body,
         })
     }
 
     fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError> {
-        match self.model.wire {
-            Wire::Responses => parse_responses_step(reply),
-            Wire::Anthropic => parse_anthropic_step(reply),
-        }
+        parse_responses_step(reply)
     }
 
     fn record_step(
@@ -156,112 +123,54 @@ impl TurnWire for HarnessWire<'_> {
     }
 }
 
-/// Accumulates one SSE body into its reply, in the wire's stream format.
-enum Reducer {
-    Responses(StreamReducer),
-    Anthropic(AnthropicStreamReducer),
-}
-
-impl Reducer {
-    fn new(wire: Wire) -> Self {
-        match wire {
-            Wire::Responses => Self::Responses(StreamReducer::new()),
-            Wire::Anthropic => Self::Anthropic(AnthropicStreamReducer::new()),
-        }
-    }
-
-    fn push(&mut self, chunk: &[u8], observer: &impl StepObserver) -> Result<(), FactoryError> {
-        match self {
-            Self::Responses(reducer) => reducer.push_observed(chunk, observer),
-            Self::Anthropic(reducer) => reducer.push(chunk, observer),
-        }
-    }
-
-    fn finish(self, observer: &impl StepObserver) -> Value {
-        match self {
-            Self::Responses(reducer) => reducer.finish().unwrap_or_else(|_| {
-                observer.event(&json!({"type": "stream.ended"}));
-                json!({"output": []})
-            }),
-            Self::Anthropic(reducer) => reducer.finish(observer),
-        }
-    }
-}
-
 /// Serves each model request from the blocking provider and streams its body into the
 /// recorder. A non-2xx reply is stored in `failure` and returned with its parsed body.
 struct Adapter<'a, P: Provider, E: Env> {
     provider: &'a P,
     env: &'a E,
     recorder: &'a Recorder<'a, E>,
-    model: Model,
     failure: RefCell<Option<HttpFailure>>,
 }
 
 impl<P: Provider, E: Env> Adapter<'_, P, E> {
     fn exchange(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        self.recorder.set_request(&request.body);
-        let mut attempt = 1;
-        loop {
-            match self.provider.post(self.model.wire, &request.body) {
-                ProviderResponse::Ok { body } => {
-                    let mut reducer = Reducer::new(self.model.wire);
-                    reducer.push(body.as_bytes(), self.recorder)?;
-                    let completed = reducer.finish(self.recorder);
-                    if let Some(error) = self.recorder.take_error() {
-                        return Err(error);
-                    }
-                    if self.recorder.stream_failed() {
-                        return Err(FactoryError::new("provider stream failed"));
-                    }
-                    if let Some(failed) = self.recorder.take_payload_error() {
-                        let Some(ms) = retry_delay_ms(attempt) else {
-                            self.recorder.fail_exhausted(&failed);
-                            return Err(FactoryError::new(failed.to_string()));
-                        };
-                        self.env.sleep_ms(ms);
-                        attempt += 1;
-                        continue;
-                    }
-                    return Ok(ProviderReply {
+        match post_with_retry(self.provider, self.env, &request.body) {
+            ProviderResponse::Ok { body } => {
+                let mut reducer = StreamReducer::new();
+                reducer.push(body.as_bytes(), self.recorder)?;
+                let completed = reducer.finish()?;
+                match self.recorder.take_error() {
+                    Some(error) => Err(error),
+                    None => Ok(ProviderReply {
                         status: 200,
                         body: completed,
-                        raw: body.clone(),
-                    });
+                        raw: body,
+                    }),
                 }
-                ProviderResponse::Transport { message } => {
-                    return Err(FactoryError::new(message));
-                }
-                ProviderResponse::Http {
+            }
+            ProviderResponse::Http {
+                url,
+                status,
+                headers,
+                body,
+            } => {
+                let parsed = match serde_json::from_str(&body) {
+                    Ok(value) => value,
+                    Err(_) => Value::String(body.clone()),
+                };
+                let raw = body.clone();
+                *self.failure.borrow_mut() = Some(HttpFailure {
                     url,
                     status,
                     headers,
                     body,
-                } => {
-                    if is_retryable(status)
-                        && let Some(ms) = retry_delay_ms(attempt)
-                    {
-                        self.env.sleep_ms(ms);
-                        attempt += 1;
-                        continue;
-                    }
-                    let parsed = match serde_json::from_str(&body) {
-                        Ok(value) => value,
-                        Err(_) => Value::String(body.clone()),
-                    };
-                    *self.failure.borrow_mut() = Some(HttpFailure {
-                        url,
-                        status,
-                        headers,
-                        body: body.clone(),
-                        request: request.body.clone(),
-                    });
-                    return Ok(ProviderReply {
-                        status,
-                        raw: body,
-                        body: parsed,
-                    });
-                }
+                    request: request.body.clone(),
+                });
+                Ok(ProviderReply {
+                    status,
+                    body: parsed,
+                    raw,
+                })
             }
         }
     }
@@ -285,24 +194,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         prompt: &str,
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
-        self.run_turn_as(&run_id, thread, resource, prompt, || {})
-    }
-
-    /// Runs the turn under `run_id`, which the caller minted. `registered` runs once the
-    /// lifecycle has the run.
-    pub(crate) fn run_turn_as(
-        &self,
-        run_id: &str,
-        thread: &str,
-        resource: &str,
-        prompt: &str,
-        registered: impl FnOnce(),
-    ) -> Result<Turn, FactoryError> {
-        let mut guard = OpenRun {
-            guard: self.lifecycle.begin_run(thread, run_id),
-            open: true,
-        };
-        registered();
+        let mut guard = self.lifecycle.begin_run(thread, &run_id);
         let mut events = vec![json!({"type": "agent_start"})];
         let mut messages = Vec::new();
 
@@ -313,86 +205,23 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         events.push(json!({"type": "message_end", "id": user_id}));
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
-        self.drive(
-            &mut guard,
-            (run_id, thread, resource),
-            prompt,
-            Vec::new(),
-            Turn {
-                events,
-                messages,
-                parked: None,
-            },
-        )
-    }
-
-    /// Answers a parked call with a decline and runs the continuation: the model is called with
-    /// the parked step and its refusal, and its reply is the turn's answer.
-    pub fn decline_parked(
-        &self,
-        run_id: &str,
-        thread: &str,
-        resource: &str,
-        prompt: &str,
-        parked: &ParkedCall,
-    ) -> Result<Turn, FactoryError> {
-        let mut guard = OpenRun {
-            guard: self.lifecycle.begin_run(thread, run_id),
-            open: true,
-        };
-        let seed = declined_transcript(parked);
-        self.drive(
-            &mut guard,
-            (run_id, thread, resource),
-            prompt,
-            seed,
-            Turn {
-                events: Vec::new(),
-                messages: Vec::new(),
-                parked: None,
-            },
-        )
-    }
-
-    /// Runs the turn loop from `seed` and turns its outcome into events and rows.
-    fn drive(
-        &self,
-        guard: &mut OpenRun<L::Guard>,
-        (run_id, thread, resource): (&str, &str, &str),
-        prompt: &str,
-        seed: Vec<Message>,
-        turn: Turn,
-    ) -> Result<Turn, FactoryError> {
-        let Turn {
-            mut events,
-            mut messages,
-            ..
-        } = turn;
-        let tools = Registry::new(suspend_tools()?)?.for_turn(None)?;
-        let recorder = Recorder::new(self.model.clone(), thread, resource, run_id, &self.env);
+        let tools = Registry::new(Vec::new())?.for_turn(None)?;
+        let recorder = Recorder::new(thread, resource, &run_id, &self.env);
         let adapter = Adapter {
             provider: &self.provider,
             env: &self.env,
             recorder: &recorder,
-            model: self.model.clone(),
             failure: RefCell::new(None),
         };
-        let mut parked = None;
-        let outcome = block_on(drive_turn_seeded(
+        let outcome = block_on(drive_turn_with(
             &adapter,
             &ParkAll,
             &Unrestricted,
-            &HarnessWire {
-                prompt,
-                model: self.model.clone(),
-            },
+            &HarnessWire { prompt },
             prompt,
             &tools,
-            seed,
         ));
         let failure = adapter.failure.take();
-        let stream_failed = recorder.stream_failed();
-        let open_text = recorder.take_open_text();
         let (stream_events, stream_rows) = recorder.into_parts();
         events.extend(stream_events);
         messages.extend(stream_rows);
@@ -405,11 +234,6 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     events.push(json!({"type": "agent_end", "reason": "complete"}));
                     guard.agent_end(false);
                 }
-                parked = output.parked;
-            }
-            Err(TurnFailure::Other(_)) if stream_failed => {
-                events.push(json!({"type": "agent_end", "reason": "error"}));
-                guard.agent_end(false);
             }
             Err(TurnFailure::ApiCall { .. }) => {
                 let Some(failure) = failure else {
@@ -428,15 +252,8 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     "isRetryable": is_retryable(failure.status),
                     "stack": format!("AI_APICallError: {}", failure.status),
                 }}));
-                let error_id = match open_text {
-                    Some(text_id) => {
-                        events.push(json!({"type": "message_end", "id": text_id}));
-                        text_id
-                    }
-                    None => self.env.new_id(),
-                };
+                let error_id = self.env.new_id();
                 messages.push(provider_error_row(
-                    &self.model,
                     &error_id,
                     thread,
                     resource,
@@ -447,41 +264,11 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 events.push(json!({"type": "agent_end", "reason": "error"}));
                 guard.agent_end(false);
             }
-            Err(TurnFailure::Other(error)) => {
-                return Err(error);
-            }
+            Err(TurnFailure::Other(error)) => return Err(error),
             Err(TurnFailure::MissingApiKey) => {
                 return Err(FactoryError::new("missing API key"));
             }
         }
-        Ok(Turn {
-            events,
-            messages,
-            parked,
-        })
+        Ok(Turn { events, messages })
     }
-}
-
-/// The transcript a parked turn leaves once its call is declined: the parked step, then the
-/// refusal as its result.
-fn declined_transcript(parked: &ParkedCall) -> Vec<Message> {
-    vec![
-        Message {
-            role: Role::Assistant,
-            parts: vec![Part::ToolCall {
-                id: parked.id.clone(),
-                name: parked.name.clone(),
-                input: parked.input.clone(),
-            }],
-        },
-        Message {
-            role: Role::Tool,
-            parts: vec![Part::ToolResult {
-                id: parked.id.clone(),
-                name: parked.name.clone(),
-                input: parked.input.clone(),
-                output: ToolOutput::Denied(DECLINED_OUTPUT.to_owned()),
-            }],
-        },
-    ]
 }
