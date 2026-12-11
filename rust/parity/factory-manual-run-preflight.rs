@@ -307,27 +307,13 @@ async fn check_run(
     let metadata = start.input.get("metadata");
     let draft_is_external = externally_authored(external_source, metadata);
     let mut target = run_target(
-        &mut conn,
-        window,
-        project,
-        &provider,
-        &link,
-        start.card,
-        metadata,
-        false,
+        &mut conn, window, project, &provider, &link, start.card, metadata, false,
     )
     .await?;
     if matches!(target, RunTarget::Legacy) {
         copy_legacy_card_on(&mut conn, window, LOCAL, start.card).await?;
         target = run_target(
-            &mut conn,
-            window,
-            project,
-            &provider,
-            &link,
-            start.card,
-            metadata,
-            true,
+            &mut conn, window, project, &provider, &link, start.card, metadata, true,
         )
         .await?;
     }
