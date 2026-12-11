@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::future::ready;
 
 use factory_turn::FactoryError;
 use factory_turn::dyn_tools::{DynToolSources, PluginTool, WebSearch, assemble};
 use factory_turn::turn_registry::Registry;
-use factory_turn::turn_tools::{Tool, ToolHandler};
+use factory_turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use serde_json::{Value, json};
 
 const RESPONSES: &str = include_str!("../../parity/dyn-tools-responses.jsonl");
@@ -13,8 +14,8 @@ const ANTHROPIC: &str = include_str!("../../parity/dyn-tools-anthropic.jsonl");
 struct Stub;
 
 impl ToolHandler for Stub {
-    fn call(&self, _input: &Value) -> Result<Value, FactoryError> {
-        Ok(Value::Null)
+    fn call(&self, _input: Value) -> ToolFuture {
+        Box::pin(ready(Ok(Value::Null)))
     }
 }
 

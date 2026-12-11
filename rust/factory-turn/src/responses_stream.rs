@@ -162,7 +162,7 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
         let failed = b"event: error\ndata: {\"type\":\"error\",\"message\":\"boom\"}\n\n";
         let observer = Recorder(RefCell::new(Vec::new()));
         let mut reducer = StreamReducer::new();
-        reducer.push(failed, &observer)?;
+        reducer.push_observed(failed, &observer)?;
         assert_eq!(observer.0.into_inner(), vec!["error".to_owned()]);
         Ok(())
     }
