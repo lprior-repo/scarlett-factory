@@ -416,7 +416,7 @@ Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/ap
 
 ## Studio SPA and dynamic tools slice merge with main (land/studio-dyntools, 2026-12-11)
 
-Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`, then `origin/main` `ebccccfd` (fleet-landing comment removal) on top at `1efba08f`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
+Merged `origin/main` `ef36c2ce` (the sessions landing, PR merges and `land/rig-core`) into `land/studio-dyntools` at `6375822c`, then `origin/main` `ebccccfd` (fleet-landing comment removal) at `1efba08f`, then `origin/main` `ac4fb835` (repository-wide Rust comment strip) at `e64b96a8`. The slice keeps its unique surface — Studio assets/SPA server, `factory-turn` `anthropic_stream`/`dyn_tools`/`turn_model`, tool-approval routes, source-control sessions, `mastra-pg` `thread_session_store` and the app session runtime — on top of main's newer integrations; shared files take main. Toolchain 1.97.1.
 
 Cross-slice resolutions beyond the 19 textual conflicts:
 
@@ -424,7 +424,7 @@ Cross-slice resolutions beyond the 19 textual conflicts:
 - **`factory-live-sessions::live_runs` keeps the slice's admission registry.** Main's rewrite dropped `reserve`/`blocking_run_on`/`mark_suspended`/`BlockingRun`/`Reservation`; the app's `send_message` admission needs them, so the slice's superset (which still carries every main method) is restored. Main's `live_session_controller.rs` and `live_runs` callers compile unchanged against it.
 - **Module and dependency unions**: `rust/app/src/lib.rs` keeps `live_run_lifecycle` (main) and `session_runtime` (slice); `rust/app/Cargo.toml` keeps both `mastra-harness` (main) and `mastra-contracts` (slice); `factory-turn` and `mastra-agent` keep main's module additions next to the slice's.
 - **Oracles, locks, session files**: main's newer `run-factory-session-{reads,datasets}-http-oracle.sh` port hygiene, `factory-session-rows.rs`, `factory-work-item-split-migration.rs`, `factory-session-repository.rs` and the live session controllers. `rust/app/src/session_runtime/send_message.rs` drops the harness `Turn.parked` field main removed and reads the parked state from main's live registry.
-- **Comment removal (`ebccccfd`)**: `rig_http` takes main's comment-free file (the slice's unused `base_url` accessors go with it), and the restored `live_runs` superset keeps main's comment-free style.
+- **Comment removal (`ebccccfd`, `ac4fb835`)**: `rig_http` takes main's comment-free file (the slice's unused `base_url` accessors go with it), the restored `live_runs` superset keeps main's comment-free style, and every Rust file the slice adds is stripped of comments too, so the branch matches main's zero-comment convention. Two adaptations followed from the strip: the separating comment in `parity/factory-board-reads.rs` had been suppressing clippy's `collapsible_if`, so the nested review-board read is now a let chain; and `review-approval-rs` keeps its five `// SAFETY:` notes, which the unit gate's unsafe check requires.
 
 Verification on the merged tree:
 
@@ -436,4 +436,4 @@ Verification on the merged tree:
 | `rust/factory-turn` tests | 172 passed, 0 failed (`dyn_tools`, `replay_rig_boundary`, `agent_run_driver`); `sandbox_runner_cancel` needs `SCARLETT_CARGO`/`SCARLETT_RUSTC` from `rustup which` |
 | `rust/mastra-harness` tests | 1 passed (`recorded_sessions_replay_exactly`) |
 | `mastra-pg` / `mastra-sessions` / `mastra-memory` / `mastra-agent` / `factory-live-sessions` tests | all green with the disposable PostgreSQL environment (`factory-live-sessions` 29) |
-| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry at `1efba08f` appended to `rust/audit.jsonl` |
+| unit gate | PASS, 20/20 checks, 289/289 recorded cases, 50 fresh + 50 perturbed held-out (seed `20261205`), `notes: []`; entry at `8e56a9f0` appended to `rust/audit.jsonl` |
