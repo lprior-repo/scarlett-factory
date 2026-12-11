@@ -1,0 +1,1855 @@
+{
+  "sanitize_return_to": [
+    {
+      "input": "",
+      "expected": "/"
+    },
+    {
+      "input": "/foo",
+      "expected": "/foo"
+    },
+    {
+      "input": "/foo?x=1",
+      "expected": "/foo?x=1"
+    },
+    {
+      "input": "/a/b#c",
+      "expected": "/a/b#c"
+    },
+    {
+      "input": "//evil.com",
+      "expected": "/"
+    },
+    {
+      "input": "/\\evil",
+      "expected": "/"
+    },
+    {
+      "input": "https://x.com",
+      "expected": "/"
+    },
+    {
+      "input": "foo",
+      "expected": "/"
+    },
+    {
+      "input": "/ ",
+      "expected": "/ "
+    },
+    {
+      "input": "  /foo",
+      "expected": "/"
+    }
+  ],
+  "get_bearer_token": [
+    {
+      "input": null,
+      "expected": ""
+    },
+    {
+      "input": "",
+      "expected": ""
+    },
+    {
+      "input": "Bearer abc",
+      "expected": "abc"
+    },
+    {
+      "input": "bearer\ttok 2",
+      "expected": "tok 2"
+    },
+    {
+      "input": "Bearer   spaced",
+      "expected": "spaced"
+    },
+    {
+      "input": "Basic abc",
+      "expected": ""
+    },
+    {
+      "input": "Bearer ",
+      "expected": ""
+    },
+    {
+      "input": "BeARer XYZ",
+      "expected": "XYZ"
+    },
+    {
+      "input": "Bearer\n",
+      "expected": ""
+    },
+    {
+      "input": "Bearer abc\n",
+      "expected": ""
+    },
+    {
+      "input": "Bearer abc\n\n",
+      "expected": ""
+    },
+    {
+      "input": "Bearer abc\ndef",
+      "expected": ""
+    },
+    {
+      "input": "Bearer\nabc",
+      "expected": "abc"
+    },
+    {
+      "input": "BearerX",
+      "expected": ""
+    },
+    {
+      "input": "X Bearer y",
+      "expected": ""
+    }
+  ],
+  "factory_user_org_id": [
+    {
+      "user": {
+        "id": "u1"
+      },
+      "expected": "user:u1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1"
+      },
+      "expected": "user:w1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1",
+        "organizationId": "o1"
+      },
+      "expected": "o1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": "o1"
+      },
+      "expected": "o1"
+    },
+    {
+      "user": {
+        "id": ""
+      },
+      "expected": null
+    },
+    {
+      "user": {
+        "workosId": "w1"
+      },
+      "expected": "user:w1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": ""
+      },
+      "expected": null
+    },
+    {
+      "user": {},
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": ""
+      },
+      "expected": ""
+    }
+  ],
+  "factory_auth_tenant": [
+    {
+      "user": {
+        "id": "u1"
+      },
+      "expected": {
+        "orgId": null,
+        "userId": "u1"
+      }
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1"
+      },
+      "expected": {
+        "orgId": null,
+        "userId": "w1"
+      }
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1",
+        "organizationId": "o1"
+      },
+      "expected": {
+        "orgId": "o1",
+        "userId": "w1"
+      }
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": "o1"
+      },
+      "expected": {
+        "orgId": "o1",
+        "userId": "u1"
+      }
+    },
+    {
+      "user": {
+        "id": ""
+      },
+      "expected": null
+    },
+    {
+      "user": {
+        "workosId": "w1"
+      },
+      "expected": {
+        "orgId": null,
+        "userId": "w1"
+      }
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": ""
+      },
+      "expected": null
+    },
+    {
+      "user": {},
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": ""
+      },
+      "expected": {
+        "orgId": "",
+        "userId": "u1"
+      }
+    }
+  ],
+  "factory_auth_user_id": [
+    {
+      "user": {
+        "id": "u1"
+      },
+      "expected": "u1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1"
+      },
+      "expected": "w1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1",
+        "organizationId": "o1"
+      },
+      "expected": "w1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": "o1"
+      },
+      "expected": "u1"
+    },
+    {
+      "user": {
+        "id": ""
+      },
+      "expected": ""
+    },
+    {
+      "user": {
+        "workosId": "w1"
+      },
+      "expected": "w1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": ""
+      },
+      "expected": ""
+    },
+    {
+      "user": {},
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": ""
+      },
+      "expected": "u1"
+    }
+  ],
+  "factory_auth_org_id": [
+    {
+      "user": {
+        "id": "u1"
+      },
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1"
+      },
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": "w1",
+        "organizationId": "o1"
+      },
+      "expected": "o1"
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": "o1"
+      },
+      "expected": "o1"
+    },
+    {
+      "user": {
+        "id": ""
+      },
+      "expected": null
+    },
+    {
+      "user": {
+        "workosId": "w1"
+      },
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "workosId": ""
+      },
+      "expected": null
+    },
+    {
+      "user": {},
+      "expected": null
+    },
+    {
+      "user": {
+        "id": "u1",
+        "organizationId": ""
+      },
+      "expected": ""
+    }
+  ],
+  "bearer_token_org_claim": [
+    {
+      "token": null,
+      "expected": null
+    },
+    {
+      "token": "",
+      "expected": null
+    },
+    {
+      "token": "h.e30.s",
+      "expected": null
+    },
+    {
+      "token": "h.eyJvcmdfaWQiOiJvMSJ9.s",
+      "expected": "o1"
+    },
+    {
+      "token": "h.eyJvcmdfaWQiOiIifQ.s",
+      "expected": null
+    },
+    {
+      "token": "h.eyJvcmdfaWQiOjQyfQ.s",
+      "expected": null
+    },
+    {
+      "token": "h.s",
+      "expected": null
+    },
+    {
+      "token": "h..s",
+      "expected": null
+    },
+    {
+      "token": "nojwt",
+      "expected": null
+    }
+  ],
+  "local_factory_user": {
+    "id": "local",
+    "organizationId": "local",
+    "name": "Local user"
+  },
+  "is_local_request": [
+    {
+      "url": "http://localhost:3000/x",
+      "origin": null,
+      "expected": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "origin": "http://127.0.0.1:4000",
+      "expected": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "origin": "http://localhost:3000",
+      "expected": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "origin": "http://example.com",
+      "expected": false
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "origin": "",
+      "expected": false
+    },
+    {
+      "url": "http://example.com/x",
+      "origin": null,
+      "expected": false
+    },
+    {
+      "url": "http://127.0.0.1:3000/x",
+      "origin": null,
+      "expected": true
+    },
+    {
+      "url": "http://127.0.0.255:3000/x",
+      "origin": null,
+      "expected": true
+    },
+    {
+      "url": "http://127.0.10.2.3.4",
+      "origin": null,
+      "expected": false
+    },
+    {
+      "url": "http://128.0.0.1",
+      "origin": null,
+      "expected": false
+    },
+    {
+      "url": "http://[::1]:3000/x",
+      "origin": null,
+      "expected": true
+    },
+    {
+      "url": "http://LOCALHOST:3000/x",
+      "origin": null,
+      "expected": true
+    },
+    {
+      "url": "http://foo.localhost/x",
+      "origin": null,
+      "expected": true
+    },
+    {
+      "url": "http://foo.localhost/x",
+      "origin": "https://bar.localhost",
+      "expected": true
+    },
+    {
+      "url": "http://foo.localhost/x",
+      "origin": "https://bar.localhost.evil",
+      "expected": false
+    },
+    {
+      "origin": null,
+      "expected": false
+    }
+  ],
+  "local_auth": {
+    "name": "local",
+    "authenticate_token_local": {
+      "id": "local",
+      "name": "Local user",
+      "organizationId": "local",
+      "organizationMembershipIds": [
+        "local"
+      ]
+    },
+    "authenticate_token_remote": null,
+    "authenticate_token_origin_remote": null,
+    "authorize_user_local": true,
+    "authorize_user_other": false,
+    "ensure_organization_local": "local",
+    "ensure_organization_other": null,
+    "is_admin_local": true,
+    "is_admin_wrong_org": false,
+    "is_admin_wrong_user": false
+  },
+  "platform_auth_host": {
+    "platform_auth_provider": "mastra-studio",
+    "custom_domain_unsupported_error": "custom_domain_unsupported"
+  },
+  "is_platform_auth_supported_host": [
+    {
+      "hostname": "localhost",
+      "expected": true
+    },
+    {
+      "hostname": "LOCALHOST",
+      "expected": true
+    },
+    {
+      "hostname": "foo.localhost",
+      "expected": true
+    },
+    {
+      "hostname": "127.0.0.1",
+      "expected": true
+    },
+    {
+      "hostname": "[::1]",
+      "expected": true
+    },
+    {
+      "hostname": "mastra.cloud",
+      "expected": true
+    },
+    {
+      "hostname": "app.mastra.cloud",
+      "expected": true
+    },
+    {
+      "hostname": "mastra.ai",
+      "expected": true
+    },
+    {
+      "hostname": "x.mastra.ai",
+      "expected": true
+    },
+    {
+      "hostname": "evil.com",
+      "expected": false
+    },
+    {
+      "hostname": "mastra.cloud.evil.com",
+      "expected": false
+    },
+    {
+      "hostname": "notmastra.cloud",
+      "expected": false
+    },
+    {
+      "hostname": "example.com.localhost",
+      "expected": true
+    }
+  ],
+  "web_oauth_providers": {
+    "anthropic": {
+      "flow": "paste-code",
+      "subscription": "Claude Pro/Max"
+    },
+    "openai": {
+      "flow": "device-code",
+      "subscription": "ChatGPT Plus/Pro"
+    },
+    "github-copilot": {
+      "flow": "device-code",
+      "subscription": "GitHub Copilot"
+    },
+    "xai": {
+      "flow": "device-code",
+      "subscription": "SuperGrok/X Premium+"
+    }
+  },
+  "credential_label": [
+    {
+      "provider": "anthropic",
+      "credentialType": "oauth",
+      "expected": "Claude Pro/Max"
+    },
+    {
+      "provider": "openai",
+      "credentialType": "oauth",
+      "expected": "ChatGPT Plus/Pro"
+    },
+    {
+      "provider": "github-copilot",
+      "credentialType": "oauth",
+      "expected": "GitHub Copilot"
+    },
+    {
+      "provider": "xai",
+      "credentialType": "oauth",
+      "expected": "SuperGrok/X Premium+"
+    },
+    {
+      "provider": "anthropic",
+      "credentialType": "api_key",
+      "expected": "Anthropic API key"
+    },
+    {
+      "provider": "openai",
+      "credentialType": "api_key",
+      "expected": "OpenAI API key"
+    },
+    {
+      "provider": "mastra",
+      "credentialType": "api_key",
+      "expected": "Mastra Gateway API key"
+    },
+    {
+      "provider": "openai-codex",
+      "credentialType": "api_key",
+      "expected": "OpenAI API key"
+    },
+    {
+      "provider": "xai",
+      "credentialType": "api_key",
+      "expected": "xAI API key"
+    },
+    {
+      "provider": "kimi-code-plan-cn",
+      "credentialType": "api_key",
+      "expected": "Kimi API key"
+    },
+    {
+      "provider": "foo-bar-baz",
+      "credentialType": "api_key",
+      "expected": "Foo Bar Baz API key"
+    },
+    {
+      "provider": "unknown",
+      "credentialType": "oauth",
+      "expected": null
+    },
+    {
+      "provider": "anthropic",
+      "credentialType": "other",
+      "expected": "Claude Pro/Max"
+    }
+  ],
+  "get_auth_provider_id": [
+    {
+      "provider": "mastra",
+      "expected": "mastra-gateway"
+    },
+    {
+      "provider": "openai",
+      "expected": "openai-codex"
+    },
+    {
+      "provider": "kimi-code-plan-cn",
+      "expected": "kimi-for-coding"
+    },
+    {
+      "provider": "anthropic",
+      "expected": "anthropic"
+    },
+    {
+      "provider": "github-copilot",
+      "expected": "github-copilot"
+    }
+  ],
+  "stored_scope_for": [
+    {
+      "runScope": "factory",
+      "expected": "org"
+    },
+    {
+      "runScope": "user",
+      "expected": "user"
+    },
+    {
+      "runScope": "other",
+      "expected": "user"
+    },
+    {
+      "runScope": "",
+      "expected": "user"
+    }
+  ],
+  "run_scope_for": [
+    {
+      "storedScope": "org",
+      "expected": "factory"
+    },
+    {
+      "storedScope": "user",
+      "expected": "user"
+    },
+    {
+      "storedScope": "other",
+      "expected": "user"
+    },
+    {
+      "storedScope": "",
+      "expected": "user"
+    }
+  ],
+  "tenant_org_id": [
+    {
+      "tenant": {
+        "orgId": "o1",
+        "userId": "u1"
+      },
+      "expected": "o1"
+    },
+    {
+      "tenant": {
+        "userId": "u1"
+      },
+      "expected": "user:u1"
+    },
+    {
+      "tenant": {
+        "orgId": "",
+        "userId": "u1"
+      },
+      "expected": ""
+    },
+    {
+      "tenant": {
+        "userId": ""
+      },
+      "expected": "user:"
+    }
+  ],
+  "gate_decision": [
+    {
+      "path": "/auth/me",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/auth/login",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/web/github/webhook",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/web/gitlab/webhook",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/web/github/webhook",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/api/agent-controllers/ctrl-1/channels/slack/webhook",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/api/agent-controllers//channels/slack/webhook",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/api/agent-controllers/ctrl-1/channels/slack/webhook/extra",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/connect/slack",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/connect/slack/step/2",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/connect/slack",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/login",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "redirect",
+        "location": "/signin"
+      }
+    },
+    {
+      "path": "/login",
+      "method": "GET",
+      "headers": {},
+      "query": {
+        "next": "/x"
+      },
+      "expected": {
+        "kind": "redirect",
+        "location": "/signin?next=%2Fx"
+      }
+    },
+    {
+      "path": "/signin",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/assets/app.js",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/manifest.webmanifest",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/mastra.svg",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/pwa-192.png",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/pwa-512.png",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/apple-touch-icon.png",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/favicon-session-working.svg",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "next"
+      }
+    },
+    {
+      "path": "/favicon-session-working.svg",
+      "method": "POST",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/api/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json"
+      },
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/api/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "text/html,application/xhtml+xml"
+      },
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/web/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "text/html"
+      },
+      "query": {},
+      "expected": {
+        "kind": "redirect",
+        "location": "/signin?returnTo=%2Fweb%2Ffactory%2Fprojects"
+      }
+    },
+    {
+      "path": "/web/factory/projects",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/other",
+      "method": "GET",
+      "headers": {
+        "accept": "text/html;q=0.9"
+      },
+      "query": {},
+      "expected": {
+        "kind": "redirect",
+        "location": "/signin?returnTo=%2Fother"
+      }
+    },
+    {
+      "path": "/",
+      "method": "GET",
+      "headers": {},
+      "query": {},
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      }
+    },
+    {
+      "path": "/web/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "text/html"
+      },
+      "query": {
+        "x": "1"
+      },
+      "expected": {
+        "kind": "redirect",
+        "location": "/signin?returnTo=%2Fweb%2Fprojects%3Fx%3D1"
+      }
+    }
+  ],
+  "gate_authenticated": [
+    {
+      "path": "/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json"
+      },
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "u1",
+        "email": "u1@example.com",
+        "name": "User One",
+        "avatarUrl": "https://a.example/v",
+        "organizationId": "o1",
+        "organizationMembershipIds": []
+      },
+      "stashedInteractive": null,
+      "requestContext": {
+        "user": {
+          "id": "u1",
+          "email": "u1@example.com",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v",
+          "organizationId": "o1",
+          "organizationMembershipIds": []
+        },
+        "mastra__messageAuthor": {
+          "id": "u1",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v"
+        },
+        "factoryInteractive": true
+      }
+    },
+    {
+      "path": "/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer h.eyJvcmdfaWQiOiJvMiJ9.s"
+      },
+      "expected": {
+        "kind": "json",
+        "status": 403,
+        "body": {
+          "error": "organization_forbidden"
+        }
+      },
+      "stashed": null,
+      "stashedInteractive": null,
+      "requestContext": {}
+    },
+    {
+      "path": "/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer h.eyJvcmdfaWQiOiJvMyJ9.s",
+        "x-mastra-organization-id": "o3"
+      },
+      "expected": {
+        "kind": "json",
+        "status": 403,
+        "body": {
+          "error": "organization_forbidden"
+        }
+      },
+      "stashed": null,
+      "stashedInteractive": null,
+      "requestContext": {}
+    },
+    {
+      "path": "/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer h.eyJvcmdfaWQiOiJvMSJ9.s",
+        "x-mastra-organization-id": "o1"
+      },
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "u1",
+        "email": "u1@example.com",
+        "name": "User One",
+        "avatarUrl": "https://a.example/v",
+        "organizationId": "o1",
+        "organizationMembershipIds": []
+      },
+      "stashedInteractive": null,
+      "requestContext": {
+        "user": {
+          "id": "u1",
+          "email": "u1@example.com",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v",
+          "organizationId": "o1",
+          "organizationMembershipIds": []
+        },
+        "mastra__messageAuthor": {
+          "id": "u1",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v"
+        },
+        "factoryInteractive": true
+      }
+    },
+    {
+      "path": "/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json",
+        "x-mastra-organization-id": "o2"
+      },
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "u1",
+        "email": "u1@example.com",
+        "name": "User One",
+        "avatarUrl": "https://a.example/v",
+        "organizationId": "o1",
+        "organizationMembershipIds": []
+      },
+      "stashedInteractive": null,
+      "requestContext": {
+        "user": {
+          "id": "u1",
+          "email": "u1@example.com",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v",
+          "organizationId": "o1",
+          "organizationMembershipIds": []
+        },
+        "mastra__messageAuthor": {
+          "id": "u1",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v"
+        },
+        "factoryInteractive": true
+      }
+    },
+    {
+      "path": "/factory/projects",
+      "method": "GET",
+      "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer junk"
+      },
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "u1",
+        "email": "u1@example.com",
+        "name": "User One",
+        "avatarUrl": "https://a.example/v",
+        "organizationId": "o1",
+        "organizationMembershipIds": []
+      },
+      "stashedInteractive": null,
+      "requestContext": {
+        "user": {
+          "id": "u1",
+          "email": "u1@example.com",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v",
+          "organizationId": "o1",
+          "organizationMembershipIds": []
+        },
+        "mastra__messageAuthor": {
+          "id": "u1",
+          "name": "User One",
+          "avatarUrl": "https://a.example/v"
+        },
+        "factoryInteractive": true
+      }
+    }
+  ],
+  "to_factory_auth_user": [
+    {
+      "label": "session-shape",
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "su1",
+        "email": "su1@example.com",
+        "name": "Session User",
+        "avatarUrl": " https://a.example/s ",
+        "organizationId": "so1"
+      }
+    },
+    {
+      "label": "flat-memberships",
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "fu1",
+        "workosId": "fw1",
+        "organizationId": "fo1",
+        "organizationMembershipIds": [
+          "fm1",
+          "fm2",
+          "fm3"
+        ]
+      }
+    },
+    {
+      "label": "throwing",
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "stashed": null
+    },
+    {
+      "label": "null-user",
+      "expected": {
+        "kind": "json",
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "stashed": null
+    },
+    {
+      "label": "empty-workos",
+      "expected": {
+        "kind": "next"
+      },
+      "stashed": {
+        "id": "",
+        "workosId": "ew1",
+        "organizationMembershipIds": []
+      }
+    }
+  ],
+  "get_factory_auth_user": [
+    {
+      "expected": {
+        "id": "stashed1"
+      }
+    },
+    {
+      "expected": null
+    }
+  ],
+  "get_factory_auth_user_from_context": [
+    {
+      "expected": {
+        "id": "ctx1",
+        "workosId": "cw1",
+        "organizationMembershipIds": []
+      }
+    },
+    {
+      "expected": null
+    },
+    {
+      "expected": null
+    }
+  ],
+  "ensure_factory_auth_user": {
+    "stashed": {
+      "id": "u1",
+      "email": "u1@example.com",
+      "name": "User One",
+      "avatarUrl": "https://a.example/v",
+      "organizationId": "o1",
+      "organizationMembershipIds": []
+    },
+    "stashed_context": {
+      "id": "u1",
+      "email": "u1@example.com",
+      "name": "User One",
+      "avatarUrl": "https://a.example/v",
+      "organizationId": "o1",
+      "organizationMembershipIds": []
+    },
+    "stashed_existing": {
+      "id": "pre-stashed"
+    },
+    "no_provider": {
+      "id": "pre-stashed"
+    },
+    "forbidden": {
+      "name": "HTTPException",
+      "message": "organization_forbidden",
+      "status": 403
+    }
+  },
+  "auth_route_table_local": [
+    {
+      "path": "/auth/me",
+      "method": "GET",
+      "requiresAuth": false
+    }
+  ],
+  "handle_auth_me_local_request": {
+    "kind": "json",
+    "status": 200,
+    "body": {
+      "authenticated": true,
+      "telemetryEnabled": false,
+      "user": {
+        "userId": "local",
+        "name": "Local user",
+        "organizationId": "local"
+      },
+      "provider": "local"
+    }
+  },
+  "handle_auth_me_remote_request": {
+    "kind": "json",
+    "status": 200,
+    "body": {
+      "authenticated": false,
+      "user": null,
+      "provider": "local"
+    }
+  },
+  "auth_disabled_me": {
+    "table": [
+      {
+        "path": "/auth/me",
+        "method": "GET",
+        "requiresAuth": false
+      }
+    ],
+    "response": {
+      "kind": "json",
+      "status": 404,
+      "body": {
+        "authEnabled": false,
+        "authenticated": false
+      }
+    }
+  },
+  "auth_route_table_sso": [
+    {
+      "path": "/auth/login",
+      "method": "GET",
+      "requiresAuth": false
+    },
+    {
+      "path": "/auth/callback",
+      "method": "GET",
+      "requiresAuth": false
+    },
+    {
+      "path": "/auth/logout",
+      "method": "GET",
+      "requiresAuth": false
+    },
+    {
+      "path": "/auth/me",
+      "method": "GET",
+      "requiresAuth": false
+    }
+  ],
+  "callback_state_roundtrip": [
+    {
+      "returnTo": "/foo?x=1",
+      "state": "11111111-2222-3333-4444-555555555555|%2Ffoo%3Fx%3D1",
+      "expected": {
+        "kind": "redirect",
+        "location": "/foo?x=1"
+      }
+    },
+    {
+      "returnTo": "/a b",
+      "state": "11111111-2222-3333-4444-555555555555|%2Fa%20b",
+      "expected": {
+        "kind": "redirect",
+        "location": "/a b"
+      }
+    },
+    {
+      "returnTo": "/ünïcode/é",
+      "state": "11111111-2222-3333-4444-555555555555|%2F%C3%BCn%C3%AFcode%2F%C3%A9",
+      "expected": {
+        "kind": "redirect",
+        "location": "/ünïcode/é"
+      }
+    },
+    {
+      "returnTo": "/",
+      "state": "11111111-2222-3333-4444-555555555555|%2F",
+      "expected": {
+        "kind": "redirect",
+        "location": "/"
+      }
+    },
+    {
+      "returnTo": "//evil",
+      "state": "11111111-2222-3333-4444-555555555555|%2F%2Fevil",
+      "expected": {
+        "kind": "redirect",
+        "location": "/"
+      }
+    },
+    {
+      "returnTo": "/dashboard",
+      "state": "11111111-2222-3333-4444-555555555555|%2Fdashboard",
+      "expected": {
+        "kind": "redirect",
+        "location": "/dashboard"
+      }
+    }
+  ],
+  "callback_bad_state": {
+    "kind": "redirect",
+    "location": "/"
+  },
+  "callback_idp_error": {
+    "kind": "redirect",
+    "location": "/signin?error=access_denied&error_description=user+said+no&returnTo=%2Fok"
+  },
+  "callback_no_code": {
+    "kind": "redirect",
+    "location": "/auth/login"
+  },
+  "callback_cookie_wins": {
+    "response": {
+      "kind": "redirect",
+      "location": "/fromcookie"
+    },
+    "headers": {
+      "Set-Cookie": "mastra_factory_return_to=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+    }
+  },
+  "callback_cookie_wins_appended": [
+    [
+      "Set-Cookie",
+      "mastra_factory_return_to=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+    ]
+  ],
+  "callback_result_cookies": {
+    "response": {
+      "kind": "redirect",
+      "location": "/ok"
+    },
+    "headers": {
+      "Set-Cookie": "c2=2"
+    }
+  },
+  "callback_provider_throws": {
+    "kind": "redirect",
+    "location": "/auth/login"
+  },
+  "callback_legacy_clear": {
+    "response": {
+      "kind": "redirect",
+      "location": "/ok"
+    },
+    "headers": {
+      "Set-Cookie": "legacy=; Max-Age=0"
+    }
+  },
+  "login_handler": [
+    {
+      "label": "same-site",
+      "crossSite": false,
+      "is_cross_site_auth": false,
+      "response": {
+        "kind": "redirect",
+        "location": "https://idp.example/login?state=9593b8f3-8c7a-468f-8368-a85970006eec%7C%252Ftarget%253Fa%253D1"
+      },
+      "headers": {
+        "Set-Cookie": "mastra_factory_return_to=%2Ftarget%3Fa%3D1; Path=/; Max-Age=600; HttpOnly; SameSite=Lax"
+      },
+      "login_calls": [
+        {
+          "redirectUri": "",
+          "state": "9593b8f3-8c7a-468f-8368-a85970006eec|%2Ftarget%3Fa%3D1"
+        }
+      ]
+    },
+    {
+      "label": "cross-site",
+      "crossSite": true,
+      "is_cross_site_auth": true,
+      "response": {
+        "kind": "redirect",
+        "location": "https://idp.example/login?state=e45cfa7d-6c4c-4ee8-b013-7b587acd76b9%7C%252Ftarget%253Fa%253D1"
+      },
+      "headers": {
+        "Set-Cookie": "mastra_factory_return_to=%2Ftarget%3Fa%3D1; Path=/; Max-Age=600; HttpOnly; SameSite=None; Secure"
+      },
+      "login_calls": [
+        {
+          "redirectUri": "",
+          "state": "e45cfa7d-6c4c-4ee8-b013-7b587acd76b9|%2Ftarget%3Fa%3D1"
+        }
+      ]
+    }
+  ],
+  "login_handler_default_return": {
+    "response": {
+      "kind": "redirect",
+      "location": "https://idp.example/login?state=38338ecf-32aa-429f-af57-16e238e401ed%7C%252F"
+    },
+    "headers": {
+      "Set-Cookie": "login-cookies=38338ecf-32aa-429f-af57-16e238e401ed%7C%252F"
+    },
+    "login_calls": [
+      {
+        "redirectUri": "",
+        "state": "e45cfa7d-6c4c-4ee8-b013-7b587acd76b9|%2Ftarget%3Fa%3D1"
+      },
+      {
+        "redirectUri": "",
+        "state": "38338ecf-32aa-429f-af57-16e238e401ed|%2F"
+      }
+    ]
+  },
+  "login_custom_domain": {
+    "response": {
+      "kind": "redirect",
+      "location": "/signin?error=custom_domain_unsupported&returnTo=%2Ftarget"
+    },
+    "headers": {},
+    "login_calls": [
+      {
+        "redirectUri": "",
+        "state": "e45cfa7d-6c4c-4ee8-b013-7b587acd76b9|%2Ftarget%3Fa%3D1"
+      },
+      {
+        "redirectUri": "",
+        "state": "38338ecf-32aa-429f-af57-16e238e401ed|%2F"
+      }
+    ]
+  },
+  "auth_me_custom_domain": {
+    "kind": "json",
+    "status": 200,
+    "body": {
+      "authenticated": false,
+      "user": null,
+      "provider": "mastra-studio",
+      "customDomainUnsupported": true
+    }
+  },
+  "auth_me_sign_up_disabled": {
+    "kind": "json",
+    "status": 200,
+    "body": {
+      "authenticated": false,
+      "user": null,
+      "provider": "sso-mock",
+      "signUpDisabled": true
+    }
+  },
+  "logout_handler": {
+    "response": {
+      "kind": "redirect",
+      "location": "https://idp.example/logout"
+    },
+    "headers": {
+      "Set-Cookie": "sess=; Max-Age=0"
+    }
+  },
+  "logout_handler_no_url": {
+    "response": {
+      "kind": "redirect",
+      "location": "/"
+    },
+    "headers": {
+      "Set-Cookie": "sess=; Max-Age=0"
+    }
+  },
+  "provider_capabilities": [
+    {
+      "label": "local",
+      "sso": false,
+      "session": false,
+      "user": false,
+      "credentials": false,
+      "organizations": true,
+      "auth_http": false
+    },
+    {
+      "label": "mock",
+      "sso": false,
+      "session": false,
+      "user": false,
+      "credentials": false,
+      "organizations": true,
+      "auth_http": false
+    },
+    {
+      "label": "session-shape",
+      "sso": false,
+      "session": false,
+      "user": false,
+      "credentials": false,
+      "organizations": false,
+      "auth_http": false
+    },
+    {
+      "label": "flat-memberships",
+      "sso": false,
+      "session": false,
+      "user": false,
+      "credentials": false,
+      "organizations": false,
+      "auth_http": false
+    },
+    {
+      "label": "sso",
+      "sso": true,
+      "session": false,
+      "user": false,
+      "credentials": false,
+      "organizations": false,
+      "auth_http": false
+    },
+    {
+      "label": "studio",
+      "sso": true,
+      "session": false,
+      "user": false,
+      "credentials": false,
+      "organizations": false,
+      "auth_http": false
+    }
+  ],
+  "mock_provider_user": {
+    "id": "u1",
+    "email": "u1@example.com",
+    "name": "User One",
+    "avatarUrl": "https://a.example/v",
+    "organizationId": "o1",
+    "organizationMembershipIds": [
+      "o1",
+      "o2"
+    ]
+  },
+  "is_factory_telemetry_enabled": [
+    {
+      "providerName": "mastra-studio",
+      "disabled": null,
+      "expected": true
+    },
+    {
+      "providerName": "mastra-studio",
+      "disabled": "1",
+      "expected": false
+    },
+    {
+      "providerName": "mastra-studio",
+      "disabled": " true ",
+      "expected": false
+    },
+    {
+      "providerName": "mastra-studio",
+      "disabled": "YES",
+      "expected": false
+    },
+    {
+      "providerName": "mastra-studio",
+      "disabled": "no",
+      "expected": true
+    },
+    {
+      "providerName": "local",
+      "disabled": null,
+      "expected": false
+    }
+  ],
+  "organization_admin": [
+    {
+      "label": "match",
+      "orgId": "o1",
+      "expected": true
+    },
+    {
+      "label": "wrong-org",
+      "orgId": "o2",
+      "expected": false
+    },
+    {
+      "label": "no-user",
+      "orgId": "o1",
+      "expected": false
+    },
+    {
+      "label": "throwing-admin",
+      "orgId": "o1",
+      "expected": false
+    },
+    {
+      "label": "no-ensure-org",
+      "orgId": "o1",
+      "expected": false
+    }
+  ],
+  "callback_session_branch": {
+    "response": {
+      "kind": "redirect",
+      "location": "/ok"
+    },
+    "headers": {
+      "Set-Cookie": "session=abc; Path=/",
+      "X-Session": "sess1"
+    },
+    "create_session_calls": [
+      {
+        "userId": "sp1",
+        "tokens": {
+          "accessToken": "at1",
+          "refreshToken": "rt1",
+          "expiresAt": 123,
+          "organizationId": "spo1"
+        }
+      }
+    ]
+  },
+  "logout_multi_cookie": {
+    "response": {
+      "kind": "redirect",
+      "location": "https://idp.example/logout"
+    },
+    "headers": {
+      "Set-Cookie": "legacy-copy=; Path=/"
+    }
+  },
+  "logout_multi_cookie_appended": [
+    [
+      "Set-Cookie",
+      "session-a=; Path=/"
+    ],
+    [
+      "Set-Cookie",
+      "session-b=; Path=/"
+    ],
+    [
+      "Set-Cookie",
+      "legacy-copy=; Path=/"
+    ]
+  ],
+  "auth_route_table_http_only": [
+    {
+      "path": "/auth/api/*",
+      "method": "ALL",
+      "requiresAuth": false
+    },
+    {
+      "path": "/auth/login",
+      "method": "GET",
+      "requiresAuth": false
+    },
+    {
+      "path": "/auth/logout",
+      "method": "GET",
+      "requiresAuth": false
+    },
+    {
+      "path": "/auth/me",
+      "method": "GET",
+      "requiresAuth": false
+    }
+  ],
+  "http_login": {
+    "kind": "redirect",
+    "location": "/signin?returnTo=%2Ftarget"
+  },
+  "http_logout": {
+    "response": {
+      "kind": "redirect",
+      "location": "/"
+    },
+    "headers": {
+      "Set-Cookie": "http-session=1; Path=/"
+    }
+  },
+  "auth_me_invalid_public_url": {
+    "thrown": "TypeError",
+    "message": "Invalid URL"
+  },
+  "session_shape_no_session": {
+    "expected": {
+      "kind": "json",
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    "stashed": null
+  }
+}

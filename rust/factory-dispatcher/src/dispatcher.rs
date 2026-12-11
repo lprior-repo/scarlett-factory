@@ -1,24 +1,44 @@
 use mastra_contracts::factory_dispatch_cycle::Slot;
-use mastra_contracts::factory_dispatch_policy::SlotsInUse;
+use mastra_contracts::factory_dispatch_policy::DispatchLimits;
 pub use mastra_contracts::factory_dispatch_policy::LEASE_MS;
+use mastra_contracts::factory_dispatch_policy::SlotsInUse;
 use mastra_contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
-use mastra_pg::factory_dispatch_cycle::{CycleClaims, CycleLease, claim_cycle, cycle_delay_ms};
+use mastra_pg::factory_dispatch_cycle::{
+    CycleClaims, CycleLease, claim_cycle_with_limits, cycle_delay_ms,
+};
 use sqlx::PgPool;
+
+use crate::slots::{RunSlots, SlotsLedger};
 
 #[derive(Debug)]
 pub struct Dispatcher {
     owner: String,
     pool: PgPool,
-    slots: SlotsInUse,
+    limits: DispatchLimits,
+    ledger: SlotsLedger,
     loop_state: DispatchLoop,
 }
 
 impl Dispatcher {
     pub fn new(owner: impl Into<String>, pool: PgPool) -> Self {
+        Self::with_limits(owner, pool, DispatchLimits::DEFAULT)
+    }
+
+    pub fn with_limits(owner: impl Into<String>, pool: PgPool, limits: DispatchLimits) -> Self {
+        Self::with_ledger(owner, pool, limits, SlotsLedger::new())
+    }
+
+    pub fn with_ledger(
+        owner: impl Into<String>,
+        pool: PgPool,
+        limits: DispatchLimits,
+        ledger: SlotsLedger,
+    ) -> Self {
         Self {
             owner: owner.into(),
             pool,
-            slots: SlotsInUse::default(),
+            limits,
+            ledger,
             loop_state: DispatchLoop::default(),
         }
     }
@@ -31,8 +51,20 @@ impl Dispatcher {
         &self.pool
     }
 
+    pub fn limits(&self) -> DispatchLimits {
+        self.limits
+    }
+
+    pub fn ledger(&self) -> &SlotsLedger {
+        &self.ledger
+    }
+
     pub fn slots(&self) -> SlotsInUse {
-        self.slots
+        self.ledger.snapshot()
+    }
+
+    pub fn run_slots(&self) -> RunSlots {
+        RunSlots::new(&self.ledger, self.limits)
     }
 
     pub fn start(&mut self) {
@@ -52,13 +84,19 @@ impl Dispatcher {
     }
 
     pub async fn run_cycle(&mut self, now_ms: i64) -> Result<CycleClaims, sqlx::Error> {
-        let claims = claim_cycle(&self.pool, self.cycle_lease(now_ms), self.slots).await?;
-        self.slots = claims.slots;
+        let claims = claim_cycle_with_limits(
+            &self.pool,
+            self.cycle_lease(now_ms),
+            self.ledger.snapshot(),
+            self.limits,
+        )
+        .await?;
+        self.ledger.adopt(claims.slots);
         Ok(claims)
     }
 
-    pub fn release(&mut self, slot: Slot) {
-        self.slots.release(slot);
+    pub fn release(&self, slot: Slot) {
+        self.ledger.release(slot);
     }
 
     pub async fn next_delay_ms(

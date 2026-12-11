@@ -28,6 +28,7 @@ chrono-tz = "=0.10.4"
 cron = "=0.15.0"
 factory-board-engine = { path = "../factory-board-engine" }
 factory-decisions = { path = "../factory-decisions" }
+factory-dispatcher = { path = "../factory-dispatcher" }
 factory-feed = { path = "../factory-feed" }
 factory-github = { path = "../factory-github" }
 factory-live-sessions = { path = "../factory-live-sessions" }
@@ -37,6 +38,7 @@ factory-sandbox = { path = "../factory-sandbox" }
 factory-stream = { path = "../factory-stream" }
 factory-turn-pg = { path = "../factory-turn-pg" }
 mastra-agent = { path = "../mastra-agent" }
+mastra-auth = { path = "../mastra-auth" }
 mastra-harness = { path = "../mastra-harness" }
 mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }

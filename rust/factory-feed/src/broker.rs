@@ -18,7 +18,7 @@ impl fmt::Display for BrokerError {
 
 impl std::error::Error for BrokerError {}
 
-pub trait Broker {
+pub trait Broker: Send + Sync {
     fn publish(&self, topic: &str, event: Event) -> Result<(), BrokerError>;
     fn subscribe(&self, topic: &str) -> Result<Subscription, BrokerError>;
 }

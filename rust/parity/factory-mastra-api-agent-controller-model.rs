@@ -214,6 +214,11 @@ mod tests {
                 )
                 .expect("synthetic key"),
             ),
+            run_slots: factory_dispatcher::slots::SlotsLedger::new(),
+            dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
+                Some(8.0),
+                Some(2.0),
+            ),
         }
     }
 
