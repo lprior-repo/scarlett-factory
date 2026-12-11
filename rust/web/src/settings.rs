@@ -175,7 +175,7 @@ impl Theme {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct Session {
+pub(super) struct Session {
     #[serde(default)]
     authenticated: bool,
     provider: Option<String>,
@@ -184,7 +184,7 @@ struct Session {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct User {
+pub(super) struct User {
     name: Option<String>,
     email: Option<String>,
     user_id: Option<String>,
@@ -192,13 +192,13 @@ struct User {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum AccountState {
+pub(super) enum AccountState {
     AuthDisabled,
     SignedOut,
     SignedIn(Session),
 }
 
-async fn load_account() -> Result<AccountState, ApiError> {
+pub(super) async fn load_account() -> Result<AccountState, ApiError> {
     match api::get::<Session>(AUTH_ME).await {
         Ok(session) if session.authenticated => Ok(AccountState::SignedIn(session)),
         Ok(_) => Ok(AccountState::SignedOut),

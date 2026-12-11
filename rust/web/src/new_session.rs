@@ -63,3 +63,29 @@ pub(crate) fn CardNewSession(
     };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
+
+#[component]
+pub(crate) fn WorkspaceNewSession(
+    project_id: String,
+    workspace_id: String,
+    draft_session_id: String,
+) -> Element {
+    let created = use_resource({
+        let workspace_id = workspace_id.clone();
+        let draft_session_id = draft_session_id.clone();
+        move || {
+            let workspace_id = workspace_id.clone();
+            let draft_session_id = draft_session_id.clone();
+            async move { api::create_session(&draft_session_id, &workspace_id).await }
+        }
+    });
+
+    let child = match &*created.read_unchecked() {
+        None => rsx! { p { role: "status", "Starting session…" } },
+        Some(Ok(_)) => rsx! {
+            Redirect { to: Route::WorkspaceSession { project_id: project_id.clone(), workspace_id: workspace_id.clone(), thread_id: draft_session_id } }
+        },
+        Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}

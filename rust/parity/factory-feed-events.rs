@@ -9,10 +9,14 @@ use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use futures_util::{StreamExt, stream};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgExecutor;
 use tokio::sync::broadcast;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
+
+use factory_feed::event::Event;
+use factory_feed::feed::frame_for;
+use factory_feed::topic::{FEED_MOVE_EVENT, FEED_TOUCHED_EVENT};
 
 use super::factory_projects::is_uuid;
 use super::{ProjectReads, native_json};
@@ -20,15 +24,15 @@ use super::{ProjectReads, native_json};
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const BUFFER: usize = 32;
 const PING: &[u8] = b": ping\n\n";
-const TOUCH: &[u8] = b"event: feed\ndata: {}\n\n";
+const FEED_FRAME: &str = "event: feed\ndata: {}\n\n";
 
 #[derive(Default)]
 pub(crate) struct Feed {
-    topics: Mutex<HashMap<String, broadcast::Sender<()>>>,
+    topics: Mutex<HashMap<String, broadcast::Sender<Event>>>,
 }
 
 impl Feed {
-    fn topics(&self) -> MutexGuard<'_, HashMap<String, broadcast::Sender<()>>> {
+    fn topics(&self) -> MutexGuard<'_, HashMap<String, broadcast::Sender<Event>>> {
         self.topics.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -46,8 +50,31 @@ impl Feed {
     }
 
     pub(super) fn touch(&self, project: &str) {
+        self.publish(
+            project,
+            Event {
+                event_type: FEED_TOUCHED_EVENT.to_owned(),
+                run_id: Some(project.to_owned()),
+                data: Some(json!({})),
+            },
+        );
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn announce_move(&self, project: &str, move_answer: Value) {
+        self.publish(
+            project,
+            Event {
+                event_type: FEED_MOVE_EVENT.to_owned(),
+                run_id: Some(project.to_owned()),
+                data: Some(move_answer),
+            },
+        );
+    }
+
+    fn publish(&self, project: &str, event: Event) {
         if let Some(topic) = self.topics().get(project) {
-            let _ = topic.send(());
+            let _ = topic.send(event);
         }
     }
 }
@@ -74,7 +101,7 @@ pub(super) async fn bump_board_version<'e>(
 struct Subscription {
     feed: Arc<Feed>,
     project: String,
-    receiver: Option<broadcast::Receiver<()>>,
+    receiver: Option<broadcast::Receiver<Event>>,
 }
 
 impl Drop for Subscription {
@@ -95,13 +122,14 @@ fn sse(subscription: Subscription) -> Response {
     timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let following = stream::unfold((subscription, timer), |(mut sub, mut timer)| async move {
         let frame = tokio::select! {
-            _ = timer.tick() => PING,
-            touch = sub.receiver.as_mut()?.recv() => match touch {
-                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => TOUCH,
+            _ = timer.tick() => PING.to_vec(),
+            event = sub.receiver.as_mut()?.recv() => match event {
+                Ok(event) => frame_for(&event).into_bytes(),
+                Err(broadcast::error::RecvError::Lagged(_)) => FEED_FRAME.as_bytes().to_vec(),
                 Err(broadcast::error::RecvError::Closed) => return None,
             },
         };
-        Some((Ok::<_, Infallible>(Bytes::from_static(frame)), (sub, timer)))
+        Some((Ok::<_, Infallible>(Bytes::from(frame)), (sub, timer)))
     });
     let initial = stream::once(async { Ok::<_, Infallible>(Bytes::from_static(PING)) });
     let mut response = Response::new(Body::from_stream(initial.chain(following)));
@@ -155,6 +183,41 @@ pub(super) async fn handle(
                 json!({"error":"Internal Server Error"}),
                 headers,
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn announce_move_publishes_move_event() {
+        let feed = Arc::new(Feed::default());
+        let mut subscription = Arc::clone(&feed).subscribe("test-project".to_owned());
+        if let Some(receiver) = subscription.receiver.as_mut() {
+            feed.announce_move("test-project", json!({"status": "accepted"}));
+            let event = receiver.recv().await;
+            assert!(event.is_ok(), "expected a move event");
+            if let Ok(event) = event {
+                assert_eq!(event.event_type, FEED_MOVE_EVENT);
+                assert_eq!(event.data, Some(json!({"status": "accepted"})));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn touch_publishes_feed_event() {
+        let feed = Arc::new(Feed::default());
+        let mut subscription = Arc::clone(&feed).subscribe("test-project".to_owned());
+        if let Some(receiver) = subscription.receiver.as_mut() {
+            feed.touch("test-project");
+            let event = receiver.recv().await;
+            assert!(event.is_ok(), "expected a feed event");
+            if let Ok(event) = event {
+                assert_eq!(event.event_type, FEED_TOUCHED_EVENT);
+                assert_eq!(frame_for(&event), FEED_FRAME);
+            }
         }
     }
 }

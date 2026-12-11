@@ -647,6 +647,7 @@ dependencies = [
  "cron",
  "factory-board-engine",
  "factory-decisions",
+ "factory-feed",
  "factory-github",
  "factory-live-sessions",
  "factory-rig",

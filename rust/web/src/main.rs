@@ -1,3 +1,5 @@
+#![allow(non_snake_case)]
+
 mod api;
 mod attention;
 mod board;
@@ -22,12 +24,15 @@ mod overview;
 mod rule_decisions;
 mod sessions;
 mod settings;
+mod ui;
 
 use dioxus::prelude::*;
 
+use std::str::FromStr;
+
 use api::{BoardCatalog, Project};
 use board::BoardScreen;
-use new_session::{CardNewSession, NewSession, UserNewSession};
+use new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
@@ -193,6 +198,11 @@ enum Route {
     FirstFactoryConnections {},
     #[route("/settings/:section")]
     GlobalSettings { section: String },
+    #[route("/signin?:returnTo")]
+    Signin {
+        #[allow(non_snake_case)]
+        returnTo: Option<String>,
+    },
     #[route("/threads/:thread_id")]
     ChannelThread { thread_id: String },
     #[route("/factories/:project_id/new")]
@@ -206,6 +216,12 @@ enum Route {
     CardNewSession {
         project_id: String,
         work_item_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/workspaces/:workspace_id/new/:draft_session_id")]
+    WorkspaceNewSession {
+        project_id: String,
+        workspace_id: String,
         draft_session_id: String,
     },
     #[route("/factories/:project_id/review")]
@@ -264,8 +280,72 @@ fn Home() -> Element {
 
 #[component]
 fn GlobalSettings(section: String) -> Element {
-    let _ = section;
-    rsx! { Redirect { to: Route::Home {} } }
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) if list.is_empty() => rsx! {
+            Redirect { to: Route::Onboarding {} }
+        },
+        Some(Ok(list)) if list.len() == 1 => rsx! {
+            Redirect { to: Route::Settings {
+                project_id: list[0].id.clone(),
+                section: section.clone(),
+            } }
+        },
+        Some(Ok(list)) => rsx! {
+            main { class: "factory-picker", "data-testid": "factory-picker",
+                h1 { "Choose a factory" }
+                ul { class: "factory-picker-list",
+                    for project in list.iter() {
+                        li { key: "{project.id}", "data-project-id": "{project.id}",
+                            Link {
+                                to: Route::Settings {
+                                    project_id: project.id.clone(),
+                                    section: section.clone(),
+                                },
+                                class: "factory-picker-item",
+                                "{project.name}"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+fn return_to_route(raw: Option<&str>) -> Option<Route> {
+    let raw = raw?;
+    if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
+        Route::from_str(raw)
+            .ok()
+            .filter(|route| !matches!(route, Route::NotFound { .. }))
+    } else {
+        None
+    }
+}
+
+#[component]
+fn Signin(#[allow(non_snake_case)] returnTo: Option<String>) -> Element {
+    let account = use_resource(settings::load_account);
+    match &*account.read() {
+        Some(Ok(settings::AccountState::SignedIn(_))) => rsx! {
+            Redirect { to: return_to_route(returnTo.as_deref()).unwrap_or(Route::Home {}) }
+        },
+        Some(Ok(settings::AccountState::AuthDisabled)) => rsx! {
+            Redirect { to: Route::Home {} }
+        },
+        Some(Ok(settings::AccountState::SignedOut)) => rsx! {
+            main { class: "signin", "data-testid": "signin",
+                h1 { "Sign in to Scarlett" }
+                p { "Use your GitHub account to sign in." }
+                a { href: "/auth/github/connect", rel: "noreferrer", "Sign in with GitHub" }
+            }
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading…" } },
+    }
 }
 
 #[component]
@@ -281,32 +361,52 @@ fn Redirect(to: Route) -> Element {
 
 #[component]
 fn Onboarding() -> Element {
+    let mut step = use_signal(|| 0_u8);
+    let mut name = use_signal(String::new);
     let mut state = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let navigator = use_navigator();
     rsx! {
         main { class: "center", "data-testid": "onboarding",
             h1 { "Create a factory" }
-            form {
-                onsubmit: move |event: FormEvent| {
-                    event.prevent_default();
-                    async move {
-                        if busy() { return; }
-                        let Some(name) = form_text(&event, "name").filter(|name| !name.trim().is_empty()) else { return; };
-                        busy.set(true);
-                        let result = api::create_project(name.trim()).await;
-                        state.set(result.as_ref().err().map(ToString::to_string));
-                        busy.set(false);
-                        if let Ok(project) = result
-                            && let Some(external) = navigator.replace(Route::FactoryHome { project_id: project.id })
-                        {
-                            tracing::warn!(?external, "Expected local route");
-                        }
+            p { class: "muted", "Step {step() + 1} of 2" }
+            if step() == 0 {
+                form {
+                    onsubmit: move |event: FormEvent| {
+                        event.prevent_default();
+                        let Some(value) = form_text(&event, "name").map(|value| value.trim().to_owned()) else { return; };
+                        if value.is_empty() { return; }
+                        name.set(value);
+                        step.set(1);
+                    },
+                    label { r#for: "factory-name", "Factory name" }
+                    input { id: "factory-name", name: "name", required: true, maxlength: 120 }
+                    button { r#type: "submit", "Continue" }
+                }
+            } else {
+                div { class: "onboarding-confirm", "data-testid": "onboarding-confirm",
+                    p { "Factory name: {name()}" }
+                    form {
+                        onsubmit: move |event: FormEvent| {
+                            event.prevent_default();
+                            async move {
+                                if busy() { return; }
+                                busy.set(true);
+                                let project_name = name();
+                                let result = api::create_project(&project_name).await;
+                                state.set(result.as_ref().err().map(ToString::to_string));
+                                busy.set(false);
+                                if let Ok(project) = result
+                                    && let Some(external) = navigator.replace(Route::FactoryHome { project_id: project.id })
+                                {
+                                    tracing::warn!(?external, "Expected local route");
+                                }
+                            }
+                        },
+                        button { r#type: "submit", disabled: busy(), "Create factory" }
+                        button { r#type: "button", onclick: move |_| step.set(0), "Back" }
                     }
-                },
-                label { r#for: "factory-name", "Factory name" }
-                input { id: "factory-name", name: "name", required: true, maxlength: 120 }
-                button { r#type: "submit", disabled: busy(), "Create factory" }
+                }
             }
             if let Some(message) = state() {
                 ErrorNotice { message }
@@ -327,7 +427,15 @@ fn FactoryIndex(project_id: String) -> Element {
     match &*shell.read() {
         Some(Ok((_, catalog))) => match catalog.boards.first() {
             Some(board) => rsx! { Redirect { to: board_route(&project_id, &board.id, None) } },
-            None => rsx! { main { class: "center", h1 { "No boards installed." } } },
+            None => rsx! {
+                main { class: "center",
+                    ui::EmptyState {
+                        title: "No boards installed.".to_string(),
+                        description: None,
+                        child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
+                    }
+                }
+            },
         },
         _ => rsx! {},
     }
@@ -764,8 +872,14 @@ fn form_text(event: &FormEvent, name: &str) -> Option<String> {
 
 #[component]
 fn NotFound(segments: Vec<String>) -> Element {
-    let _ = segments;
-    rsx! { Redirect { to: Route::Home {} } }
+    let path = segments.join("/");
+    rsx! {
+        ui::ErrorPage {
+            title: "Page not found".to_string(),
+            message: format!("/{path} does not match any Scarlett page."),
+            child: Some(rsx! { Link { to: Route::Home {}, "Back to Scarlett" } }),
+        }
+    }
 }
 
 #[component]
@@ -869,5 +983,35 @@ mod tests {
             route("/factories/f1/boards/ops/config")
         );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
+
+    #[test]
+    fn signin_and_workspace_new_session_routes_parse() {
+        assert!(matches!(route("/signin"), Route::Signin { returnTo: None }));
+        assert!(matches!(
+            route("/signin?returnTo=/factories/f1"),
+            Route::Signin { returnTo: Some(return_to) } if return_to == "/factories/f1"
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws1/new/draft1"),
+            Route::WorkspaceNewSession { project_id, workspace_id, draft_session_id }
+                if project_id == "f1" && workspace_id == "ws1" && draft_session_id == "draft1"
+        ));
+    }
+
+    #[test]
+    fn return_to_route_only_accepts_safe_internal_paths() {
+        use super::return_to_route;
+        assert!(matches!(
+            return_to_route(Some("/factories/f1")),
+            Some(Route::FactoryHome { .. })
+        ));
+        assert_eq!(return_to_route(Some("/")), Some(Route::Home {}));
+        assert_eq!(return_to_route(None), None);
+        assert_eq!(return_to_route(Some("")), None);
+        assert_eq!(return_to_route(Some("https://evil.example")), None);
+        assert_eq!(return_to_route(Some("//evil.example")), None);
+        assert_eq!(return_to_route(Some("/\\evil.example")), None);
+        assert_eq!(return_to_route(Some("/nowhere/at/all")), None);
     }
 }
