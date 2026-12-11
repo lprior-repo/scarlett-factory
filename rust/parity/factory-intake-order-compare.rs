@@ -105,8 +105,9 @@ pub struct ArrivalBoard {
     pub build: Option<String>,
     #[serde(default)]
     pub pull_request_review: Option<String>,
-    #[serde(default)]
-    pub working_roles: std::collections::BTreeSet<String>,
+    /// The phase `boardPhaseOutcomes` calls completed; `None` when the board has no terminal phase.
+    #[serde(skip)]
+    pub completed_phase: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]

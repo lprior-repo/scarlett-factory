@@ -65,7 +65,6 @@ pub mod provider_model_id;
 pub mod provider_registry;
 pub mod rag_prompt_format;
 pub mod reasoning_identity;
-pub mod registry_refresh;
 pub mod sandbox_value_limits;
 pub mod schema_anthropic_union;
 pub mod schema_gemini_enum;

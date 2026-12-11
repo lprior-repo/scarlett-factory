@@ -749,16 +749,3 @@ fn decode_uri_component(raw: &str) -> Cow<'_, str> {
         Err(_) => Cow::Borrowed(raw),
     }
 }
-#[path = "factory-mastra-api-agent-voice.rs"]
-mod factory_mastra_api_agent_voice;
-#[path = "factory-mastra-task-state.rs"]
-mod factory_mastra_task_state;
-#[path = "factory-mastra-task-turn.rs"]
-mod factory_mastra_task_turn;
-#[path = "factory-web-not-found.rs"]
-mod factory_web_not_found;
-        .filter(|(key, _)| !key.is_empty())
-        .map(|(key, value)| (hono_query_decode(key), hono_query_decode(value)))
-fn hono_query_decode(raw: &str) -> Cow<'_, str> {
-        Cow::Owned(hono_decode_component(&raw.replace('+', " ")).into_owned())
-        hono_decode_component(raw)
