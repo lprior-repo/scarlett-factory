@@ -4,11 +4,42 @@
 
 Load the `mastra` skill BEFORE any Mastra work. Never rely on cached knowledge — APIs change between versions.
 
+## Two implementations
+
+- **Node Factory — production today.** `src/mastra/index.ts` wires the shipped Factory; `deploy/systemd/scarlett.service` runs `npm run dev`. `vendor/*.tgz` are packed from the `factory-local-single-user` fork branch; do not hand-edit installed packages.
+- **Rust port — `rust/`, the migration target.** No root workspace: every crate is its own package, so drive cargo with `--manifest-path rust/<crate>/Cargo.toml`. The toolchain is pinned by `rust-toolchain.toml` (1.97.1). `rust/app` (binary `dev`) is a loopback parity candidate, not a deployment: it refuses to start without `SCARLETT_PARITY_DISPOSABLE_DB=yes` and a disposable database, comparison mode spawns the Node original, and native-only mode answers `501 native_route_unavailable` for anything unported.
+
+## Ledgers
+
+- `rust/MAP.md` — port evidence ledger: what each crate covers and what is explicitly not ported. Update it when a slice lands. It records evidence, not current code; when it and a gate report disagree, the report wins.
+- `rust/MASTRA-INVENTORY.md` — capability inventory and slice acceptance oracles (slices 1–17).
+- `rust/parity/README.md` — record/replay and cutover procedure.
+- `rust/parity/rust-anything-gate-status.md` — last measured Rust Anything gate evidence.
+- `rust/web/PARITY-GAPS.md`, `rust/parity/web-route-native-gaps.md`, `rust/parity/ui-native-only-gaps.md` — route and browser gaps.
+
 ## Rules
 
-- Register all agents, tools, workflows, and scorers in `src/mastra/index.ts`
-- Use the `dev` and `build` scripts from `package.json` instead of running `mastra dev` / `mastra build` directly
+- Register all agents, tools, workflows, and scorers in `src/mastra/index.ts`.
+- Use the `dev` and `build` scripts from `package.json` instead of running `mastra dev` / `mastra build` directly.
 - Do not add code comments.
+- A registered route is not a port. Any `original::proxy` / `Original::Disabled` branch left on a request path is a gap; record it, never claim the surface as native.
+- Every port needs a replay against captured original output (fixture in that crate's `tests/fixtures/`), or a written reason capture is impossible. Capture drivers stay throwaway in `/tmp` unless a committed driver already exists.
+- The migration target is Node-free Rust. Do not add JavaScript, TypeScript, or Python sources; `bash rust/parity/check-source-languages.sh` is the policy check, and its current offenders (vendored C headers, root capture scripts) are not precedent. Never edit `node_modules/`, `vendor/*.tgz`, or vendored crates (`rust/mastra-settings/vendor/`) to make a gate pass.
+- Front-door routes live in `rust/parity/factory-router.rs` and `rust/parity/factory-board-routes.rs`; add recorded cases with them.
+- Gate a touched crate with `cargo test --locked --manifest-path …`, `cargo clippy --locked --all-targets --manifest-path … -- -D warnings`, and `cargo fmt --manifest-path … --check`.
+- Front-door changes also run their `rust/parity/run-*.sh` replay. `rust/parity/run-all-replays.sh` needs the disposable lab and is the join gate, not the inner loop.
+- Cutover requires `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass with no waivers. Do not add waivers to make them pass.
+
+## Cutover definition of done
+
+The release build runs with no Node, npm, or vendored JavaScript available, and:
+
+- boots and restarts against a copy of existing Factory data;
+- completes one intake-to-completion lifecycle with a real provider and sandbox;
+- serves live browser updates and both Velvet worker service loops;
+- has native deployment entry points, health/readiness, and graceful shutdown.
+
+Still open on that path: runtime composition (dispatcher loop, run lifecycle, live turn and stream, feed broker backend, sandbox lifecycle, Postgres adapters), auth and provider/credential routes, the remaining integration route families and proxy branches, the unbuilt browser pages, and the evidence runs above.
 
 ## Resources
 
