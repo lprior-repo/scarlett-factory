@@ -4,7 +4,6 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 
 use super::{
     Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
@@ -108,20 +107,6 @@ pub(super) async fn handle(
         ("/web/intake/sources", "GET") if plain_loopback_request(&request) => {
             if fake_intake_provider_enabled() {
                 original::proxy(State(original_state), request).await
-            } else if matches!(storage.integrations, ["github"])
-                && github_only_query(request.uri().query())
-            {
-                match github_sources(&storage.pool).await {
-                    Ok(sources) => native_json(
-                        StatusCode::OK,
-                        json!({"sources":sources, "failures":[]}),
-                        request.headers(),
-                    ),
-                    Err(error) => {
-                        eprintln!("Native intake sources read failed: {error}");
-                        original::proxy(State(original_state), request).await
-                    }
-                }
             } else {
                 native_json(
                     StatusCode::OK,
@@ -185,36 +170,6 @@ fn empty_items(headers: &axum::http::HeaderMap, query: Option<&str>) -> Response
             headers,
         )
     })
-}
-
-const GITHUB_SOURCES_SQL: &str = "\
-SELECT r.id::text, r.slug, r.default_branch \
-FROM source_control_installations i \
-JOIN source_control_repositories r ON r.installation_id = i.id::text \
-WHERE i.integration_id = 'github' AND i.org_id = $1 \
-ORDER BY i.ctid, r.ctid";
-
-async fn github_sources(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
-    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(GITHUB_SOURCES_SQL)
-        .bind("local")
-        .fetch_all(pool)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, slug, default_branch)| {
-            json!({
-                "integrationId":"github",
-                "id":id,
-                "name":slug,
-                "type":"repository",
-                "metadata":{"defaultBranch":default_branch}
-            })
-        })
-        .collect())
-}
-
-fn github_only_query(query: Option<&str>) -> bool {
-    matches!(query, None | Some("integrationId=github"))
 }
 
 fn query_pairs_from_query(query: &str) -> Option<Option<String>> {
