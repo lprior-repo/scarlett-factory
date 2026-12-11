@@ -70,7 +70,7 @@ mkdir "$root/recording"
 cd "$lab"
 "$recorder" app record "$root/recording" --name factory-skill-write-refusals --http --no-traps \
     --inputs "$source_dir/factory-skill-write-refusal-inputs.jsonl" \
-    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusal-replay.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusal-replay.json"
     exit 1
@@ -207,14 +207,9 @@ SQL
     cmp "$root/$mode.before-rollback" "$root/$mode.after-rollback"
 
     request "$mode" malformed-yaml POST '' "$malformed_yaml"
-    if [[ $mode == original ]]; then
-        [[ $(<"$root/$mode.malformed-yaml.status") == 400 ]]
-        jq -e '(.error == "invalid_skill") and (.message | startswith("Invalid frontmatter:"))' \
-            "$root/$mode.malformed-yaml.body" >/dev/null
-    else
-        [[ $(<"$root/$mode.malformed-yaml.status") == 501 ]]
-        jq -e '. == {"error":"native_route_unavailable"}' "$root/$mode.malformed-yaml.body" >/dev/null
-    fi
+    [[ $(<"$root/$mode.malformed-yaml.status") == 400 ]]
+    jq -e '(.error == "invalid_skill") and (.message | startswith("Invalid frontmatter:"))' \
+        "$root/$mode.malformed-yaml.body" >/dev/null
     snapshot > "$root/$mode.after-yaml"
     cmp "$root/$mode.before-rollback" "$root/$mode.after-yaml"
 
@@ -254,6 +249,7 @@ for mode in original native; do
         for n in 1 2 3 4 5; do cat "$root/$mode.$group-$n.normalized"; done | jq -sS 'sort_by(.skill.name // .error // "")' > "$root/$mode.$group.responses"
     done
 done
+cmp "$root/original.malformed-yaml.body" "$root/native.malformed-yaml.body"
 cmp "$root/original.race-create.responses" "$root/native.race-create.responses"
 cmp "$root/original.serial-save.responses" "$root/native.serial-save.responses"
 cmp "$root/original.original-hash" "$root/native.original-hash"
