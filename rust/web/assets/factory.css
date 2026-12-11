@@ -302,3 +302,16 @@ button:disabled { opacity: .55; }
 .provider-dialog footer { justify-content: end; }
 .provider-diagnostic { overflow-wrap: anywhere; }
 .provider-diagnostic pre { white-space: pre-wrap; }
+
+.empty-state { display: grid; gap: .5rem; justify-items: start; }
+.empty-state-title { margin: 0; font-size: 1.1rem; font-weight: 650; }
+.empty-state-description { margin: 0; }
+.error-page { max-width: 44rem; margin-inline: auto; display: grid; gap: .65rem; }
+.error-page h1 { margin: 0; }
+.session-page-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; }
+.session-page-nav { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.session-sharing { position: relative; display: inline-grid; gap: .25rem; }
+.session-sharing-panel { display: grid; gap: .35rem; }
+.session-sharing-url { inline-size: min(28rem, 100%); }
+.onboarding-confirm { display: grid; gap: .65rem; }
+.onboarding-confirm button { justify-self: start; }

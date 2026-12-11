@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::{
     ErrorNotice, Route,
     api::{self, ApiError},
+    ui,
 };
 
 const PROJECTS: &str = "/web/factory/projects";
@@ -776,10 +777,19 @@ pub(super) fn SessionPage(
         Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
         Some(Ok(current)) => transcript_body(current, on_older),
     };
+    let share_url = match workspace_id.as_deref() {
+        Some(workspace_id) => {
+            format!("/factories/{project_id}/workspaces/{workspace_id}/threads/{thread_id}")
+        }
+        None => format!("/factories/{project_id}/user/threads/{thread_id}"),
+    };
     rsx! {
         main { class: "session-page",
-            nav {
-                Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Back to factory" }
+            header { class: "session-page-header",
+                nav { class: "session-page-nav",
+                    Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Back to factory" }
+                    ui::SessionSharingPopover { share_url }
+                }
             }
             h1 { "Session transcript" }
             p { class: "muted", "Read-only transcript" }

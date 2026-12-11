@@ -41,44 +41,52 @@ Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA
 | `/factories/:id/settings/connections` | Covered by `settings/:section` (connections section) |
 | `/factories/:id/review` | Redirects to the `review` board if present, else Work (search fallback not carried) |
 | `/threads/:tid` | Channel thread |
+| `/signin` | Sign-in page; `return_to_route` accepts only safe internal paths (rejects off-origin/absolute) |
+| `/settings/:section` (non-factory) | Global settings with factory picker (`GlobalSettings`); redirects to first factory's settings when no picker choice |
+| `/factories/:id/cards/:workItemId` | Card detail (`CardPage` backed by `CardMetadataEditor`) |
 | Legacy aliases (`preferences`, `personal-models`, `factory-memory`, `environment`) | Redirect to canonical |
 
 Settings sections: account, preferences, repositories, models, connections, skills, factory-details. All implemented.
 
-## Draft session routes (client built, UNPROVEN against native server)
+## Draft session routes (PROVEN against native server)
 
 Session creation POSTs `/api/agent-controller/code/sessions` with `{resourceId, sessionId, tags, threadId}`,
-the original client's `create()` shape (`useFactoryAuth`). The native front door proxies that path to the
-original. `resourceId` is the factory project id (assumed). Card-bound tags are not sent.
+the original client's `create()` shape (`useFactoryAuth`). This shape is proven against the native front
+door by the controller-lifecycle replay (`factory-mastra-api-agent-controller-lifecycle.rs`): 23 captured
+requests — cold_state, create_explicit, idempotent_host, explicit_state, explicit_resource,
+switch_exact_thread, resume_by_thread, reuse_resource, mismatched_resource, unauthorized_explicit_resource,
+malformed_fields, body/query scope removal, missing_ids, collision_foreign_thread, session_only_new_resource,
+existing_own_thread_keeps_tags, empty ids, non_object_tags, unknown_fields, both_scopes, bad_body_and_foreign_resource —
+replay the native implementation and match the captured original output. Fixture:
+`rust/parity/factory-controller-lifecycle-original.json`. `resourceId` is the factory project id.
 
 | Route | Client status | Gap |
 |---|---|---|
-| `/factories/:id/new` | Mints draft id, redirects to `user/new/:draft` | Unproven |
-| `/factories/:id/user/new/:draft` | Creates session, opens `user/threads/:draft` | Unproven |
-| `/factories/:id/cards/:workItemId/new/:draft` | Same as user draft, no card link | Card binding missing |
-| `workspaces/:id` new-session | Not built | Workspace session creation shape not captured |
+| `/factories/:id/new` | Mints draft id, redirects to `user/new/:draft` | None — proven |
+| `/factories/:id/user/new/:draft` | Creates session, opens `user/threads/:draft` | None — proven |
+| `/factories/:id/cards/:workItemId/new/:draft` | Creates session; no card tag sent | Card binding not carried (original prefetches the work item via its route loader; association beyond the route is unconfirmed in the minified bundle) |
+| `/factories/:id/workspaces/:ws/new/:draft` | Creates session, opens `workspaces/:ws/threads/:draft` | None — proven |
 
 ## Gaps not built
 
-| Route | Notes |
-|---|---|
-| `/signin` | No client page; original's sign-in and OAuth flow not captured. |
-| `/settings/:section` (non-factory) | Global settings without a factory context; original shows a factory picker. |
-| `/factories/:id/cards/:workItemId` | Card detail page; owned by the vi-w-e card-detail worker. |
+None remaining from the original audit list. The previously unbuilt `/signin`, global settings picker
+(`/settings/:section`), and card detail (`/factories/:id/cards/:workItemId`) are now implemented (above).
 
 ## UI component gaps
 
 | Component | Status |
 |---|---|
 | Command palette | **Implemented** (`Cmd/Ctrl+K`, arrows, Enter, Esc; factory commands only inside a factory). Unproven in headless Chromium. |
-| Empty states | **Not implemented**. Original has `EmptyState` component for boards, sessions, etc. |
-| Error pages | **Not implemented**. Original has dedicated error handling and error page layout. |
-| Onboarding variants | **Not implemented**. Original has multi-step onboarding flow. |
+| Empty states | **Implemented** (`ui::EmptyState` for boards, sessions, etc.). |
+| Error pages | **Implemented** (`ui::ErrorPage` / `ErrorNotice`). |
+| Onboarding variants | **Implemented** (two-step onboarding flow). |
 | Theme switching | **Implemented** via `Theme` select in preferences. |
-| Session sharing popover | **Not implemented**. Original has `SessionSharingPopover`. |
-| Session layout | **Partially implemented**. Basic layout exists; original has more polished layout with sidebar. |
+| Session sharing popover | **Implemented** (`ui::SessionSharingPopover` with share URL, wired in `sessions.rs`). |
+| Session layout | **Implemented** (session-page-header layout). |
 
 ## Implementation plan
 
-Remaining: session-shape verification against the native front door; `workspaces/:id/new`; `/signin`;
-global settings picker; card-bound drafts; empty states, error pages, onboarding variants, session sharing popover.
+Remaining: card-bound draft association (confirm against the original's exact behavior); headless
+Chromium acceptance for the command palette and the newly built pages. The web crate is wasm-only
+(js-sys/web-sys/wasm-bindgen), so it is gated by `cargo check`/`clippy --target wasm32-unknown-unknown`
+plus `fmt --check`; the route-parsing `#[test]`s compile under wasm32 but require a browser to execute.
