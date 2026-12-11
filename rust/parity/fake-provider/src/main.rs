@@ -61,7 +61,7 @@ fn schema_value(schema: &Value, path: &str) -> Value {
     {
         return first.clone();
     }
-    if let Some(first) = schema["anyOf"]
+    if let Some(variants) = schema["anyOf"]
         .as_array()
         .or_else(|| schema["oneOf"].as_array())
         && let Some(first) = variants.first()
