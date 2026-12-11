@@ -210,14 +210,13 @@ fn resource_session_response(
 
 async fn addressed_create(
     storage: &ProjectReads,
-    original: &Original,
     session_id: Option<&str>,
     resource_id: Option<&str>,
     thread_id: Option<&str>,
 ) -> Option<(StatusCode, Value)> {
     let integrations = storage
         .cold_session_integrations
-        .or_else(|| matches!(original, Original::Disabled).then_some(storage.integrations))?;
+        .or(Some(storage.integrations))?;
     match factory_session_reads::create_reachable(
         &storage.pool,
         session_id.or(resource_id),
@@ -513,7 +512,6 @@ pub(super) async fn handle(
             "permissions",
             kind,
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
         && matches!(*kind, "category" | "tool")
     {
         let query = request.uri().query().map(str::to_owned);
@@ -566,9 +564,6 @@ pub(super) async fn handle(
             })
         });
     if let Some(controller) = create_controller {
-        if !matches!(&original_state, Original::Disabled) {
-            return original::proxy(State(original_state), request).await;
-        }
         let (parts, body) = request.into_parts();
         let parsed = to_bytes(body, BODY_LIMIT)
             .await
@@ -639,12 +634,8 @@ pub(super) async fn handle(
     if !no_session_route {
         return original::proxy(State(original_state), request).await;
     }
-    if !matches!(&original_state, Original::Disabled) {
-        return original::proxy(State(original_state), request).await;
-    }
     if request.method() == Method::GET
         && let ["", "api", "agent-controller", _, "sessions", _, "mode"] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return mode::method_not_found();
     }
@@ -658,7 +649,6 @@ pub(super) async fn handle(
             session,
             leaf,
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         if *leaf == "stream" {
             return stream::handle(&registry, &storage, controller, session, request).await;
@@ -724,7 +714,6 @@ pub(super) async fn handle(
             "sessions",
             session,
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return om_read::handle_overview(
             original_state,
@@ -747,7 +736,6 @@ pub(super) async fn handle(
             action,
         ] = segments.as_slice()
         && matches!(*action, "steer" | "follow-up")
-        && matches!(&original_state, Original::Disabled)
     {
         let (parts, body) = request.into_parts();
         let raw_body = to_bytes(body, steer::BODY_LIMIT)
@@ -786,7 +774,6 @@ pub(super) async fn handle(
             session,
             "abort",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return abort::handle(
             &registry,
@@ -808,7 +795,6 @@ pub(super) async fn handle(
             session,
             "threads",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         let raw_body = to_bytes(body, BODY_LIMIT).await.ok();
         return thread_create::handle(
@@ -832,7 +818,6 @@ pub(super) async fn handle(
             "threads",
             thread,
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return thread_delete::handle(
             &registry,
@@ -856,7 +841,6 @@ pub(super) async fn handle(
             thread,
             "owner",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return thread_owner::handle(
             &registry,
@@ -888,7 +872,6 @@ pub(super) async fn handle(
             "threads",
             thread,
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return thread_rename::handle(
             &storage,
@@ -912,7 +895,6 @@ pub(super) async fn handle(
             "threads",
             "clone",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return thread_clone::handle(
             &storage,
@@ -935,7 +917,6 @@ pub(super) async fn handle(
             session,
             "resource",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return resource_write::set_resource(
             &storage,
@@ -960,7 +941,6 @@ pub(super) async fn handle(
             session,
             "model",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return model::select(
             &registry,
@@ -983,7 +963,6 @@ pub(super) async fn handle(
             route,
         ] = segments.as_slice()
         && matches!(*route, "tool-approval" | "tool-suspension")
-        && matches!(&original_state, Original::Disabled)
     {
         return approval::handle(
             &registry,
@@ -1032,7 +1011,6 @@ pub(super) async fn handle(
             session,
             "messages",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
         && let Some(runtime) = parts.extensions.get::<Arc<turn::TurnRuntime>>().cloned()
         && runtime.enabled()
     {
@@ -1057,7 +1035,6 @@ pub(super) async fn handle(
             session,
             "mode",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return if parts.method == Method::POST {
             mode::switch(
@@ -1083,7 +1060,6 @@ pub(super) async fn handle(
             session,
             "state",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return state_write::handle(
             &storage,
@@ -1099,7 +1075,6 @@ pub(super) async fn handle(
         parts.method,
         Method::POST | Method::PUT | Method::DELETE | Method::PATCH
     ) && let ["", "api", "agent-controller", _, "sessions", _, "active"] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return active_run::handle_write(&parts.headers).await;
     }
@@ -1113,7 +1088,6 @@ pub(super) async fn handle(
             session,
             "thread",
         ] = segments.as_slice()
-        && matches!(&original_state, Original::Disabled)
     {
         return thread_switch::handle(
             &registry,
@@ -1161,14 +1135,8 @@ pub(super) async fn handle(
             return native_json(StatusCode::OK, response, &parts.headers);
         }
         let thread_id = addressed("threadId");
-        if let Some((status, response)) = addressed_create(
-            &storage,
-            &original_state,
-            session_id,
-            resource_id,
-            thread_id,
-        )
-        .await
+        if let Some((status, response)) =
+            addressed_create(&storage, session_id, resource_id, thread_id).await
         {
             return native_json(status, response, &parts.headers);
         }
