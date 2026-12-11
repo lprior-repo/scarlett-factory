@@ -1154,7 +1154,6 @@ pub fn router(
         )
         .route(
             "/web/config/providers",
-            any(factory_model_catalog::provider_inventory),
             any(factory_provider_listing::providers),
         )
         .route(

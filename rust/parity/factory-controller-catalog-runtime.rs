@@ -336,6 +336,8 @@ fn source_model(model: GatewayModel) -> SourceModel {
         provider: model.provider,
         model_name: Some(model.model_name),
         release_date: model.release_date,
+        has_api_key: model.has_api_key,
+        api_key_env_var: model.api_key_env_var,
     }
 }
 

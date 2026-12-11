@@ -88,20 +88,6 @@ impl CustomProviders {
         Ok((credentials, providers))
     }
 
-    pub(super) async fn credential_writes_ready(&self) -> bool {
-        match self
-            .credential_readiness
-            .ensure_ready_soft(&self.pool, &self.key)
-            .await
-        {
-            Ok(ready) => ready,
-            Err(error) => {
-                tracing::warn!(%error, "model credential readiness failed");
-                false
-            }
-        }
-    }
-
     pub(super) async fn credentials_ready(&self) -> bool {
         match self
             .credential_readiness

@@ -249,7 +249,7 @@ pub(super) async fn models(
     native_json(StatusCode::OK, body, headers)
 }
 
-fn provider_access_value(access: projection::AccessLevel) -> runtime::ProviderAccessValue {
+pub(super) fn provider_access_value(access: projection::AccessLevel) -> runtime::ProviderAccessValue {
     match access {
         projection::AccessLevel::Level(projection::AccessName::Apikey) => {
             runtime::ProviderAccessValue::Method(runtime::ProviderAccessMethod::ApiKey)

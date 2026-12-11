@@ -7,7 +7,7 @@ use super::factory_metrics_storage::SplitWindow;
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
-    WHERE w.org_id = $1 AND w.id::text = $2";
+    WHERE w.org_id = $1 AND w.id::text = $2 AND ($3::text IS NULL OR w.factory_project_id = $3)";
 const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.factory_project_id::text = $2 AND w.id::text = ANY($3)";
 const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
@@ -100,6 +100,7 @@ pub(super) async fn copy_legacy_card_on(
     connection: &mut PgConnection,
     window: &SplitWindow,
     org_id: &str,
+    project: Option<&str>,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
     let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
@@ -111,6 +112,7 @@ pub(super) async fn copy_legacy_card_on(
     let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
         .bind(org_id)
         .bind(card_id)
+        .bind(project)
         .fetch_optional(&mut *connection)
         .await?
     else {
@@ -123,6 +125,7 @@ pub(super) async fn copy_legacy_card(
     pool: &PgPool,
     window: &SplitWindow,
     org_id: &str,
+    project: Option<&str>,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
     let mut connection = pool.acquire().await?;
@@ -135,6 +138,7 @@ pub(super) async fn copy_legacy_card(
     let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
         .bind(org_id)
         .bind(card_id)
+        .bind(project)
         .fetch_optional(&mut *connection)
         .await?
     else {
@@ -154,7 +158,7 @@ pub(super) async fn copy_legacy_card_owned(
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
     let mut transaction = connection.begin().await?;
-    match copy_legacy_card_on(&mut transaction, window, org_id, card_id).await {
+    match copy_legacy_card_on(&mut transaction, window, org_id, None, card_id).await {
         Ok(copied) => {
             transaction.commit().await?;
             Ok(copied)

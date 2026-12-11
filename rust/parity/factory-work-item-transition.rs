@@ -120,7 +120,7 @@ pub(super) async fn handle(
         );
     };
     if !split_requires_original()
-        && let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await
+        && let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, Some(&project), &card).await
     {
         return internal(failure, headers);
     }
