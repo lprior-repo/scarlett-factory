@@ -203,6 +203,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mastra-contracts",
+ "regex",
  "ryu-js",
  "serde",
  "serde_json",
@@ -631,6 +632,7 @@ dependencies = [
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "serde_json",
 ]
 
