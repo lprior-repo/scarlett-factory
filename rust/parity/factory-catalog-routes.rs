@@ -88,7 +88,6 @@ impl CustomProviders {
         Ok((credentials, providers))
     }
 
-    pub(super) async fn credentials_ready(&self) -> bool {
     pub(super) async fn credential_writes_ready(&self) -> bool {
         match self
             .credential_readiness

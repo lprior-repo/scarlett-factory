@@ -1,5 +1,4 @@
 use mastra_contracts::provider_registry_port::{refresh, render, types};
-use mastra_contracts::provider_registry::{refresh, render, types};
 use serde_json::Value;
 use std::error::Error;
 use std::path::Path;

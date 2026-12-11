@@ -31,6 +31,8 @@ pub struct RouteTarget {
     #[serde(default)]
     pub phase_key: Option<String>,
     #[serde(default)]
+    pub move_to_board_key: Option<String>,
+    #[serde(default)]
     pub join_closed_issue: bool,
 }
 

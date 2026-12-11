@@ -8,7 +8,6 @@ use super::factory_metrics_storage::SplitWindow;
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.id::text = $2";
-    WHERE w.org_id = $1 AND w.id::text = $2 AND ($3::text IS NULL OR w.factory_project_id = $3)";
 const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.factory_project_id::text = $2 AND w.id::text = ANY($3)";
 const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \

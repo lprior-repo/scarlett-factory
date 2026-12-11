@@ -1,4 +1,3 @@
-use axum::extract::Request;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -124,6 +123,9 @@ async fn preflight(
             json!({"error":"code_board","message":WORK_DELETE_MESSAGE}),
         ));
     }
+    if board_key == "review" {
+        return Ok(Preflight::Delegate);
+    }
     let expected = match parse_expected_revision(expected_revision) {
         Ok(revision) => revision,
         Err(message) => {
@@ -177,7 +179,6 @@ async fn preflight(
             }),
         ));
     }
-    Ok(Preflight::Ready(expected))
     if native {
         return Ok(Preflight::Ready(expected));
     }

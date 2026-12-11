@@ -92,8 +92,6 @@ mod tests {
     use super::{PARKED, TurnRunner, send_message};
     use crate::session_runtime::{SessionRegistry, SessionSpec};
     use factory_live_sessions::live_runs::LiveRunRegistry;
-    use super::{TurnRunner, send_message};
-    use crate::session_runtime::{SessionRegistry, SessionSpec};
 
     const RECORDED: &str =
         include_str!("../../../parity/harness-recorder/fixtures/harness-session.json");
@@ -160,7 +158,6 @@ mod tests {
             events: recorded_events("tool-then-text"),
         };
         send_message(&session, &runs, &runner, "Read the file.")
-        send_message(&session, &runner, "Read the file.")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let pending = factory_live_sessions::live_sessions::LiveSession::pending_suspensions(
@@ -183,7 +180,6 @@ mod tests {
             events,
         };
         send_message(&session, &runs, &runner, "Read the file.")
-        send_message(&session, &runner, "Read the file.")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(
@@ -217,7 +213,6 @@ mod tests {
             events: Vec::new(),
         };
         send_message(&session, &runs, &runner, "hi")
-        send_message(&session, &runner, "hi")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let threads = runner
