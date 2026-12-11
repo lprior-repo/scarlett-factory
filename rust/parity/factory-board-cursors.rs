@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::factory_filter_options::{self, FilterOptionsError};
 use super::factory_http_snapshot::{self, Snapshot};
+use super::factory_js_fault::JsFault;
 use super::factory_work_item_wire::CardWireError;
 
 const MAX_PROJECTS: usize = 100;
@@ -85,6 +86,7 @@ pub(super) struct Board {
     pub(super) cards: Vec<Arc<Card>>,
     taken_at: Instant,
     id: String,
+    shows_review: bool,
     full: OnceLock<Arc<Snapshot>>,
     filter_options: OnceLock<Result<Arc<Snapshot>, FilterOptionsError>>,
     check: OnceLock<String>,
@@ -101,6 +103,7 @@ impl Board {
         Self {
             version,
             cursor,
+            shows_review: cards.iter().any(|card| card.wire["board"] == "review"),
             cards,
             taken_at: previous.map_or_else(Instant::now, |board| board.taken_at),
             id,
@@ -110,24 +113,32 @@ impl Board {
         }
     }
 
+    /// Whether a card sits on the Review board a project keeps. Such cards move without a write,
+    /// so the board is listed whole, without a cursor (base.js:1445, base.js:1502).
+    pub(super) fn shows_review(&self) -> bool {
+        self.shows_review
+    }
+
     pub(super) fn full(&self) -> Arc<Snapshot> {
         Arc::clone(self.full.get_or_init(|| {
             Arc::new(factory_http_snapshot::board(
                 self.cards.iter().map(|card| &card.wire),
                 &self.id,
-                Some(self.cursor),
+                (!self.shows_review).then_some(self.cursor),
             ))
         }))
     }
 
-    pub(super) fn filter_options(&self) -> Option<Arc<Snapshot>> {
-        self.filter_options
-            .get_or_init(|| {
-                factory_filter_options::snapshot(self.cards.iter().map(|card| &card.wire))
-            })
-            .as_ref()
-            .ok()
-            .map(Arc::clone)
+    /// `Err` is a JavaScript fault the original throws (a 500); `Ok(None)` delegates a shape the
+    /// native read does not model.
+    pub(super) fn filter_options(&self) -> Result<Option<Arc<Snapshot>>, JsFault> {
+        match self.filter_options.get_or_init(|| {
+            factory_filter_options::snapshot(self.cards.iter().map(|card| &card.wire))
+        }) {
+            Ok(snapshot) => Ok(Some(Arc::clone(snapshot))),
+            Err(FilterOptionsError::Js(fault)) => Err(fault.clone()),
+            Err(_) => Ok(None),
+        }
     }
 
     pub(super) fn check(&self) -> &str {

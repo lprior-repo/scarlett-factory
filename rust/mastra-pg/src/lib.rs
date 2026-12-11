@@ -21,6 +21,8 @@ pub mod memory_message_write;
 pub mod memory_messages;
 pub mod memory_thread_list;
 pub mod memory_threads;
+pub mod om_lifecycle;
+pub mod om_record;
 pub mod source_control_session_audit;
 pub mod workflow_append;
 pub mod workflow_delete;
@@ -45,6 +47,7 @@ pub mod workflow_state_writes;
 pub mod workflow_step_merge;
 pub mod workflow_step_reads;
 pub mod workflow_summary_list;
+pub mod thread_session_store;
 pub mod workflow_write_fence;
 
 /// PostgreSQL representation of a stored workflow run.

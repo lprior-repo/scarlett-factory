@@ -1,10 +1,10 @@
-//! Provider transport boundary and the retry policy for the Responses API.
+//! Provider transport boundary and the retry policy for model requests.
 
-use crate::env::Env;
+use crate::request::Wire;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Outcome of one POST to `/v1/responses`.
+/// Outcome of one model request POST.
 pub enum ProviderResponse {
     /// 2xx: the SSE body to parse.
     Ok { body: String },
@@ -15,12 +15,16 @@ pub enum ProviderResponse {
         headers: BTreeMap<String, String>,
         body: String,
     },
+    /// No response arrived: a connection or transport failure.
+    Transport { message: String },
 }
 
 pub trait Provider {
-    fn post_responses(&self, body: &Value) -> ProviderResponse;
+    /// POSTs one model request of `wire` with `body`.
+    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse;
 }
 
+/// Total attempts per model request, including the first.
 pub const MAX_ATTEMPTS: u32 = 3;
 const BASE_DELAY_MS: u64 = 2000;
 
@@ -29,24 +33,8 @@ pub fn is_retryable(status: u16) -> bool {
     matches!(status, 408 | 409 | 429) || status >= 500
 }
 
-/// Posts with bounded retries; returns the final response.
-/// Sleeps `2000 << attempt` ms between attempts, never after the last one.
-pub fn post_with_retry<P: Provider, E: Env>(
-    provider: &P,
-    env: &E,
-    body: &Value,
-) -> ProviderResponse {
-    let mut attempt = 0;
-    loop {
-        let response = provider.post_responses(body);
-        attempt += 1;
-        match &response {
-            ProviderResponse::Http { status, .. }
-                if is_retryable(*status) && attempt < MAX_ATTEMPTS =>
-            {
-                env.sleep_ms(BASE_DELAY_MS << (attempt - 1));
-            }
-            _ => return response,
-        }
-    }
+/// Milliseconds to wait after failed attempt `attempt` (1-based), or `None` when no attempts
+/// remain.
+pub fn retry_delay_ms(attempt: u32) -> Option<u64> {
+    (attempt < MAX_ATTEMPTS).then(|| BASE_DELAY_MS << (attempt - 1))
 }

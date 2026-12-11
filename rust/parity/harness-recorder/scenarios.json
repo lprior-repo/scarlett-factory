@@ -1,5 +1,90 @@
 [
- {"name":"text-turn","prompt":"Say hi exactly.","script":[{"kind":"text","text":"Hi there."}]},
- {"name":"tool-then-text","prompt":"Read the file.","script":[{"kind":"tool","name":"ask_user","arguments":{"question":"Which one?"}},{"kind":"text","text":"Done."}]},
- {"name":"provider-error","prompt":"Fail please.","script":[{"kind":"error","status":500,"body":{"error":"boom"}},{"kind":"error","status":500,"body":{"error":"boom"}},{"kind":"error","status":500,"body":{"error":"boom"}}]}
+ {
+  "name": "park-submit-plan",
+  "prompt": "Plan it.",
+  "script": [
+   {
+    "kind": "tool",
+    "name": "submit_plan",
+    "arguments": {
+     "path": "plans/a.md",
+     "plan": "Do the thing"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Done."
+   }
+  ],
+  "resume": [
+   {
+    "action": "approve"
+   },
+   {
+    "action": "answer",
+    "resumeData": {
+     "action": "approved"
+    }
+   }
+  ]
+ },
+ {
+  "name": "park-ask-user",
+  "prompt": "Ask me.",
+  "resume": [
+   {
+    "action": "approve"
+   },
+   {
+    "action": "answer",
+    "resumeData": "Blue"
+   }
+  ],
+  "script": [
+   {
+    "kind": "tool",
+    "name": "ask_user",
+    "arguments": {
+     "question": "Pick a colour",
+     "options": [
+      {
+       "label": "Red"
+      },
+      {
+       "label": "Blue",
+       "recommended": true
+      }
+     ],
+     "selectionMode": "single_select"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Thanks."
+   }
+  ]
+ },
+ {
+  "name": "park-submit-plan-decline",
+  "prompt": "Plan it.",
+  "script": [
+   {
+    "kind": "tool",
+    "name": "submit_plan",
+    "arguments": {
+     "path": "plans/a.md",
+     "plan": "Do the thing"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Done."
+   }
+  ],
+  "resume": [
+   {
+    "action": "decline"
+   }
+  ]
+ }
 ]

@@ -17,30 +17,33 @@ const CAPTURED_KEY: &str = "test-key";
 /// The Messages body's `max_tokens` on every captured line.
 const CAPTURED_MAX_TOKENS: u64 = 64_000;
 
+/// A conversation as (speaker, the text of each part of its turn).
+type TurnList = Vec<(Speaker, Vec<String>)>;
+
 /// The conversation a captured Messages body carries: its system array, then
-/// its messages in order.
-fn messages_turns(body: &Value) -> Result<Vec<(Speaker, String)>, Box<dyn Error>> {
+/// its messages in order. Each content block is one part of its turn.
+fn messages_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     let mut turns = Vec::new();
     for part in body["system"].as_array().ok_or("system is not an array")? {
-        turns.push((Speaker::System, text_of(part["text"].as_str())?));
+        turns.push((Speaker::System, vec![text_of(part["text"].as_str())?]));
     }
     for message in body["messages"]
         .as_array()
         .ok_or("messages is not an array")?
     {
         let speaker = speaker_of(message["role"].as_str())?;
-        turns.push((speaker, joined_text(&message["content"])?));
+        turns.push((speaker, parts_of(&message["content"])?));
     }
     Ok(turns)
 }
 
 /// The conversation a captured Responses body carries. System and assistant
 /// items hold a plain string; user items hold `input_text` parts.
-fn responses_turns(body: &Value) -> Result<Vec<(Speaker, String)>, Box<dyn Error>> {
+fn responses_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     let mut turns = Vec::new();
     for item in body["input"].as_array().ok_or("input is not an array")? {
         let speaker = speaker_of(item["role"].as_str())?;
-        turns.push((speaker, joined_text(&item["content"])?));
+        turns.push((speaker, parts_of(&item["content"])?));
     }
     Ok(turns)
 }
@@ -54,19 +57,18 @@ fn speaker_of(role: Option<&str>) -> Result<Speaker, Box<dyn Error>> {
     }
 }
 
-/// A string content as is, or the text parts of a content array joined.
-fn joined_text(content: &Value) -> Result<String, Box<dyn Error>> {
+/// A string content is one part; a content array holds one part per block.
+fn parts_of(content: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     if let Some(text) = content.as_str() {
-        return Ok(text.to_owned());
+        return Ok(vec![text.to_owned()]);
     }
     let parts = content
         .as_array()
         .ok_or("content is neither a string nor an array")?;
-    let mut text = String::new();
-    for part in parts {
-        text.push_str(&text_of(part["text"].as_str())?);
-    }
-    Ok(text)
+    parts
+        .iter()
+        .map(|part| text_of(part["text"].as_str()))
+        .collect()
 }
 
 fn text_of(text: Option<&str>) -> Result<String, Box<dyn Error>> {
@@ -90,11 +92,16 @@ fn replay_line(line: &str) -> TestResult {
         "/v1/responses" => responses_turns(expected)?,
         other => return Err(format!("unexpected path {other}").into()),
     };
+    let part_refs: Vec<Vec<&str>> = owned
+        .iter()
+        .map(|(_, parts)| parts.iter().map(String::as_str).collect())
+        .collect();
     let turns: Vec<Turn<'_>> = owned
         .iter()
-        .map(|(speaker, text)| Turn {
+        .zip(&part_refs)
+        .map(|((speaker, _), parts)| Turn {
             speaker: *speaker,
-            text,
+            parts,
         })
         .collect();
     let exchange = Exchange {
@@ -132,9 +139,10 @@ fn every_captured_request_is_reproduced() -> TestResult {
 fn marker_text_in_model_id_is_left_alone() -> TestResult {
     let marker = "\u{E000}0\u{E000}";
     let model = format!("{marker}-model");
+    let blank = ["   "];
     let turns = [Turn {
         speaker: Speaker::User,
-        text: "   ",
+        parts: &blank,
     }];
     let exchange = Exchange {
         model: &model,
@@ -165,15 +173,15 @@ fn blank_prompt_after_history_is_sent_exact() -> TestResult {
     let turns = [
         Turn {
             speaker: Speaker::User,
-            text: "hi",
+            parts: &["hi"],
         },
         Turn {
             speaker: Speaker::Assistant,
-            text: "yo",
+            parts: &["yo"],
         },
         Turn {
             speaker: Speaker::User,
-            text: "  \n",
+            parts: &["  \n"],
         },
     ];
     let exchange = Exchange {
@@ -218,7 +226,7 @@ fn blank_prompt_after_history_is_sent_exact() -> TestResult {
 fn blank_only_prompt_is_sent_exact() -> TestResult {
     let turns = [Turn {
         speaker: Speaker::User,
-        text: " \t",
+        parts: &[" \t"],
     }];
     let exchange = Exchange {
         model: "claude-sonnet-4-5",
@@ -248,15 +256,15 @@ fn system_between_users_merges_on_mid_conversation_model() -> TestResult {
     let turns = [
         Turn {
             speaker: Speaker::User,
-            text: "first",
+            parts: &["first"],
         },
         Turn {
             speaker: Speaker::System,
-            text: "Be brief",
+            parts: &["Be brief"],
         },
         Turn {
             speaker: Speaker::User,
-            text: "second",
+            parts: &["second"],
         },
     ];
     let exchange = Exchange {
@@ -290,19 +298,19 @@ fn blank_user_turn_before_history_is_sent_exact() -> TestResult {
     let turns = [
         Turn {
             speaker: Speaker::System,
-            text: "Be brief",
+            parts: &["Be brief"],
         },
         Turn {
             speaker: Speaker::User,
-            text: " \t",
+            parts: &[" \t"],
         },
         Turn {
             speaker: Speaker::Assistant,
-            text: "ok",
+            parts: &["ok"],
         },
         Turn {
             speaker: Speaker::User,
-            text: "go",
+            parts: &["go"],
         },
     ];
     let exchange = Exchange {
@@ -324,6 +332,52 @@ fn blank_user_turn_before_history_is_sent_exact() -> TestResult {
                 {"role": "user", "content": [{"type": "text", "text": "go"}]},
             ],
         })
+    );
+    Ok(())
+}
+
+/// Adjacent user turns are separate turns: the Responses input keeps one user
+/// item per turn, while the Messages converter joins them into one message.
+#[test]
+fn adjacent_user_turns_stay_apart_on_responses() -> TestResult {
+    let turns = [
+        Turn {
+            speaker: Speaker::User,
+            parts: &["first"],
+        },
+        Turn {
+            speaker: Speaker::User,
+            parts: &["second"],
+        },
+    ];
+    let exchange = Exchange {
+        model: "gpt-4o-mini",
+        max_tokens: Some(64),
+        turns: &turns,
+    };
+
+    let responses = responses_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        responses.body,
+        serde_json::json!({
+            "model": "gpt-4o-mini",
+            "max_output_tokens": 64,
+            "input": [
+                {"content": [{"type": "input_text", "text": "first"}], "role": "user"},
+                {"content": [{"type": "input_text", "text": "second"}], "role": "user"},
+            ],
+        })
+    );
+
+    let anthropic = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        anthropic.body["messages"],
+        serde_json::json!([
+            {"role": "user", "content": [
+                {"type": "text", "text": "first"},
+                {"type": "text", "text": "second"},
+            ]},
+        ])
     );
     Ok(())
 }

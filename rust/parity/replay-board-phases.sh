@@ -7,7 +7,7 @@ fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then echo "usage: $0 LAB RUST_ANYTHING FRONT_DOOR" >&2; exit 2; fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   echo 'Refusing: exact disposable parity DB opt-in and URL are required.' >&2; exit 2
 fi
@@ -42,7 +42,7 @@ env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt=0; attempt<600; attempt++)); do
   if curl -fsS --max-time 2 http://127.0.0.1:4128/health >/dev/null 2>&1; then break; fi
   kill -0 "$server" || { cat "$recording/original.log" >&2; exit 1; }
   sleep .2
@@ -285,5 +285,8 @@ trap - EXIT
 cat "$source_dir/board-phases-inputs.jsonl" "$recording/dynamic-inputs.jsonl" >"$recording/all-inputs.jsonl"
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$recording" --name board-phases --http --no-traps --inputs "$recording/all-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || { cat "$recording/replay.json"; exit 1; }
-[[ $(jq -e '.passed == 116 and .total == 116 and .fallback.names == []' "$recording/replay.json") == true ]]
-printf 'PASS: 116 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
+expected=$(wc -l < "$recording/all-inputs.jsonl")
+recorded=$(find -L "$recording/rust/app-cases" -name '*.toml' | wc -l)
+[[ $expected -gt 0 && $recorded == "$expected" ]] || { echo "recorded $recorded case files, expected $expected inputs" >&2; exit 1; }
+[[ $(jq -e --argjson n "$expected" '.passed == $n and .total == $n and .fallback.names == []' "$recording/replay.json") == true ]]
+printf 'PASS: %s exact board phase recordings, zero fallback with Node off PATH. %s\n' "$expected" "$recording"

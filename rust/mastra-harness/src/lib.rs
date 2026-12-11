@@ -4,14 +4,19 @@
 //! function call parked for approval, and a provider error after retries.
 
 pub mod env;
+pub mod kickoff;
 pub mod messages;
 pub mod provider;
 pub mod request;
+pub mod resume;
+pub mod rig;
 pub mod run;
+mod suspend_tools;
 
 mod stream;
 pub mod usage;
 
 pub use env::{Env, SystemEnv};
+pub use kickoff::StartedTurn;
 pub use provider::{Provider, ProviderResponse};
 pub use run::{RunGuard, RunLifecycle, Runtime, Turn};

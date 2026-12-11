@@ -18,7 +18,7 @@ if (($# != 3)); then
     exit 2
 fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The split pending window replay requires the disposable parity database.\n' >&2
     exit 2
@@ -50,8 +50,8 @@ sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 # Each server starts from the same template database, so the second run never sees the first run's copies.
 reset_database() {
     psql "${DATABASE_URL%/*}/postgres" -Xq -v ON_ERROR_STOP=1 \
-        -c "DROP DATABASE IF EXISTS scarlett_rust_parity WITH (FORCE)" \
-        -c "CREATE DATABASE scarlett_rust_parity TEMPLATE scarlett_rust_parity_template"
+        -c "DROP DATABASE IF EXISTS ${SCARLETT_PARITY_DB:-scarlett_rust_parity} WITH (FORCE)" \
+        -c "CREATE DATABASE ${SCARLETT_PARITY_DB:-scarlett_rust_parity} TEMPLATE scarlett_rust_parity_template"
 }
 
 # Before boot: split rows only, no marker. Card 201 has a work row. Card 203 is a board row with

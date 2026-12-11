@@ -8,7 +8,7 @@ BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$
 BEGIN
-  IF current_database() <> 'scarlett_rust_parity'
+  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}'
      OR NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000012')
      OR NOT EXISTS (SELECT 1 FROM factory_project_repositories WHERE id = 'e1000000-0000-4000-8000-000000000014') THEN
     RAISE EXCEPTION 'load project-storage-fixtures.sql and session-rows-fixtures.sql first';
@@ -118,8 +118,10 @@ WHERE d.idempotency_key LIKE 'parity-session-activity-%'
 
 UPDATE factory_deferred_decisions SET lease_expires_at = '2099-01-01T00:00:00Z'
 WHERE id = '76400000-0000-4000-8000-000000000007';
+-- Session 2 stays unready: the original activity reader does not gate on readiness, so card 2 must still be waiting.
 UPDATE source_control_sessions SET resources_migrated_at = created_at, visibility_checked_at = created_at
-WHERE id BETWEEN '76300000-0000-4000-8000-000000000001' AND '76300000-0000-4000-8000-000000000013';
+WHERE id BETWEEN '76300000-0000-4000-8000-000000000001' AND '76300000-0000-4000-8000-000000000013'
+  AND id <> '76300000-0000-4000-8000-000000000002';
 COMMIT;
 SQL
 }

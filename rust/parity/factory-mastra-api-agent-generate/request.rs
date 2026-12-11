@@ -1,11 +1,12 @@
 //! Request input parsing: turns, activeTools, and provider request bodies.
 use super::STABLE_UUID;
-use super::provider::Provider;
+use super::provider::WireEndpoint;
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
     Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
 };
+use factory_turn::turn_wire::WireKind;
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -13,18 +14,62 @@ use std::borrow::Cow;
 /// The media type an image part is sent as; the request carries none.
 const IMAGE_MIME: &str = "image/jpeg";
 
-/// Mastra filters the agent's tools by `activeTools`; a request with no
-/// overlapping names sends no tools upstream and runs the tool-less path.
-/// An absent list, or a list with a non-string entry, keeps the proxied path.
-pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
-    let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
-        return false;
+/// The agent tools an `activeTools` request sends upstream, in the original's
+/// Responses shape, or `None` when the request needs the proxied path.
+///
+/// Mastra keeps the agent's tools whose id is in `activeTools`; an absent list
+/// keeps all of them. A kept tool is sent only when its schema is the empty
+/// object the native path can build (no properties, no required fields).
+pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Vec<Value>> {
+    let active: Option<Vec<&str>> = match input.get("activeTools") {
+        None => None,
+        Some(active) => Some(
+            active
+                .as_array()?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()?,
+        ),
     };
-    let agent_tools = agent.get("tools").and_then(Value::as_object);
-    active.iter().all(|name| {
-        name.as_str()
-            .is_some_and(|name| !agent_tools.is_some_and(|tools| tools.contains_key(name)))
-    })
+    let mut definitions = Vec::new();
+    let tools = agent.get("tools").and_then(Value::as_object);
+    for tool in tools.into_iter().flat_map(|tools| tools.values()) {
+        let id = tool.get("id")?.as_str()?;
+        if active.as_ref().is_some_and(|names| !names.contains(&id)) {
+            continue;
+        }
+        definitions.push(empty_tool_definition(tool)?);
+    }
+    Some(definitions)
+}
+
+/// The Responses definition of an agent tool whose input schema has no
+/// properties and no required fields, or `None` for any other schema.
+fn empty_tool_definition(tool: &Value) -> Option<Value> {
+    let schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
+    let schema = schema.get("json")?;
+    let empty_object = schema.get("type").and_then(Value::as_str) == Some("object")
+        && schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.is_empty())
+        && schema.get("required").is_none();
+    if !empty_object {
+        return None;
+    }
+    Some(json!({
+        "type": "function",
+        "name": tool.get("id")?.as_str()?,
+        "description": tool.get("description")?.as_str()?,
+        "parameters": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {},
+            "required": [],
+            "type": "object",
+        },
+        "strict": false,
+    }))
 }
 
 pub(super) fn integer_content_error(message: &Value) -> Option<String> {
@@ -38,7 +83,7 @@ pub(super) fn integer_content_error(message: &Value) -> Option<String> {
 #[derive(Clone)]
 pub(super) enum Part<'a> {
     Text(Cow<'a, str>),
-    /// The raw image value; the provider receives only a placeholder for it.
+    /// The raw image value; a user turn sends the provider a placeholder for it, other turns send it nothing.
     Image(&'a str),
 }
 
@@ -50,11 +95,14 @@ impl Part<'_> {
         }
     }
 
-    /// The text the provider receives for this part.
-    fn upstream(&self) -> Cow<'_, str> {
+    /// The text the provider receives for this part; only a user turn's image reaches it, as a placeholder.
+    fn upstream(&self, role: &str) -> Option<Cow<'_, str>> {
         match self {
-            Part::Text(text) => Cow::Borrowed(text.as_ref()),
-            Part::Image(_) => Cow::Owned(format!("[Attachment unavailable: {IMAGE_MIME}]")),
+            Part::Text(text) => Some(Cow::Borrowed(text.as_ref())),
+            Part::Image(_) if role == "user" => Some(Cow::Owned(format!(
+                "[Attachment unavailable: {IMAGE_MIME}]"
+            ))),
+            Part::Image(_) => None,
         }
     }
 }
@@ -90,7 +138,7 @@ pub(super) enum Turns<'a> {
     Invalid,
     Failed(String),
     EmptyMessages,
-    Proxy,
+    Unsupported,
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
@@ -137,8 +185,14 @@ fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Tu
     }
 }
 
-/// User parts stay separate. The text of a system, assistant or tool array
-/// concatenates into one part, since those messages carry a single text.
+const SYSTEM_IMAGE_ERROR: &str = "Invalid system message format. System messages must include 'role' and 'content' properties. The content should be a string.";
+
+/// The data URL an image part is stored and reported under.
+fn image_url(image: &str) -> String {
+    format!("data:{IMAGE_MIME};base64,{image}")
+}
+
+/// User parts stay separate. A system, assistant or tool array keeps its images in place and merges adjacent texts.
 fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
     let mut native = Vec::with_capacity(parts.len());
     for part in parts {
@@ -152,50 +206,79 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
             },
             Some("image") => match part["image"].as_str() {
                 Some(image) => native.push(Part::Image(image)),
-                None => return Err(Turns::Proxy),
+                None => return Err(Turns::Unsupported),
             },
-            _ => return Err(Turns::Proxy),
+            _ => return Err(Turns::Unsupported),
         }
     }
     if role == "user" {
         return Ok(native);
     }
-    if native.iter().any(|part| matches!(part, Part::Image(_))) {
-        return Err(Turns::Proxy);
+    if role == "system" && native.iter().any(|part| matches!(part, Part::Image(_))) {
+        return Err(Turns::Failed(SYSTEM_IMAGE_ERROR.to_owned()));
     }
-    if native.is_empty() {
-        return Ok(native);
+    let mut merged: Vec<Part<'a>> = Vec::with_capacity(native.len());
+    for part in native {
+        if let (Some(Part::Text(prev)), Part::Text(text)) = (merged.last_mut(), &part) {
+            prev.to_mut().push_str(text);
+            continue;
+        }
+        merged.push(part);
     }
-    let joined: String = native.iter().filter_map(Part::text).collect();
-    Ok(vec![Part::Text(Cow::Owned(joined))])
+    Ok(merged)
 }
 
-/// The provider body for one model call. The instructions lead as a system turn, as the original sends them.
+/// The system texts the original keeps, in order: an empty text adds nothing and a text equal to an earlier one is dropped.
+pub(super) fn system_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut kept: Vec<&'a str> = Vec::new();
+    for text in texts {
+        if !text.is_empty() && !kept.contains(&text) {
+            kept.push(text);
+        }
+    }
+    kept
+}
+
+/// The provider body for one model call. The instructions lead as system turns, as the original sends them.
 pub(super) fn provider_request(
-    provider: Provider,
+    provider: WireKind,
     model_id: &str,
-    instructions: &str,
+    instructions: &[&str],
     turns: &[Turn<'_>],
     streaming: bool,
+    tools: &[Value],
 ) -> Result<WireRequest, FactoryError> {
-    let upstream: Vec<(Speaker, Cow<'_, str>)> = turns
+    let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
         .iter()
-        .flat_map(|turn| {
-            let who = speaker(turn.role);
-            turn.parts.iter().map(move |part| (who, part.upstream()))
+        .filter_map(|turn| {
+            let parts: Vec<Cow<'_, str>> = turn
+                .parts
+                .iter()
+                .filter_map(|part| part.upstream(turn.role))
+                .collect();
+            let only_dropped_images =
+                parts.is_empty() && turn.parts.iter().any(|part| matches!(part, Part::Image(_)));
+            (!only_dropped_images).then(|| (speaker(turn.role), parts))
         })
         .collect();
-    let mut rig_turns = Vec::with_capacity(upstream.len() + 1);
-    if !instructions.is_empty() {
-        rig_turns.push(RigTurn {
-            speaker: Speaker::System,
-            text: instructions,
-        });
-    }
-    rig_turns.extend(upstream.iter().map(|(who, text)| RigTurn {
-        speaker: *who,
-        text: text.as_ref(),
+    let texts: Vec<Vec<&str>> = upstream
+        .iter()
+        .map(|(_, parts)| parts.iter().map(Cow::as_ref).collect())
+        .collect();
+    let mut rig_turns = Vec::with_capacity(instructions.len() + texts.len());
+    rig_turns.extend(instructions.iter().map(|text| RigTurn {
+        speaker: Speaker::System,
+        parts: std::slice::from_ref(text),
     }));
+    rig_turns.extend(
+        upstream
+            .iter()
+            .zip(&texts)
+            .map(|((who, _), parts)| RigTurn {
+                speaker: *who,
+                parts: parts.as_slice(),
+            }),
+    );
     let mode = if streaming {
         Mode::Streaming
     } else {
@@ -203,16 +286,23 @@ pub(super) fn provider_request(
     };
     let api_key = provider.api_key();
     match provider {
-        Provider::OpenAi => responses_body(
-            &api_key,
-            &Exchange {
-                model: model_id,
-                max_tokens: None,
-                turns: &rig_turns,
-            },
-            mode,
-        ),
-        Provider::Anthropic => {
+        WireKind::OpenAi => {
+            let mut wire = responses_body(
+                &api_key,
+                &Exchange {
+                    model: model_id,
+                    max_tokens: None,
+                    turns: &rig_turns,
+                },
+                mode,
+            )?;
+            if !tools.is_empty() {
+                wire.body["tools"] = Value::Array(tools.to_vec());
+                wire.body["tool_choice"] = json!("auto");
+            }
+            Ok(wire)
+        }
+        WireKind::Anthropic => {
             let max_tokens =
                 super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
                     .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
@@ -250,7 +340,7 @@ pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
                 json!({"type":"text","text":&**text,"createdAt":created_at})
             }
             Part::Image(image) => {
-                let url = format!("data:{IMAGE_MIME};base64,{image}");
+                let url = image_url(image);
                 attachments.push(json!({"contentType":IMAGE_MIME,"url":url}));
                 json!({"createdAt":created_at,"data":url,"mimeType":IMAGE_MIME,"type":"file"})
             }
@@ -279,8 +369,17 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
             let content: Vec<Value> = turn
                 .parts
                 .iter()
-                .filter_map(Part::text)
-                .map(|text| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":created_at}}}))
+                .map(|part| match part {
+                    Part::Text(text) => {
+                        json!({"type":"text","text":&**text,"providerOptions":{"mastra":{"createdAt":created_at}}})
+                    }
+                    Part::Image(image) => json!({
+                        "type":"file",
+                        "mediaType":IMAGE_MIME,
+                        "data":image_url(image),
+                        "providerOptions":{"mastra":{"createdAt":created_at}}
+                    }),
+                })
                 .collect();
             json!({"role":turn.role,"content":content})
         })

@@ -10,7 +10,7 @@ if (($# != 3)); then
     echo "usage: $0 <installed-original-lab> <rust-anything> <native-candidate>" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     echo 'refusing non-disposable parity database' >&2; exit 1
 fi
@@ -84,7 +84,7 @@ start_server() {
     PORT=4133 RUST_ANYTHING_FALLBACK_JOURNAL="$root/$label.journal" \
         setsid bash -c "$command" >"$root/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
+    for ((attempt=0; attempt<600; attempt++)); do
         if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$server" || break
         sleep 0.2

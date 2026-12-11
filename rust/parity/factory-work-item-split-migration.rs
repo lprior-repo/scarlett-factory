@@ -1,9 +1,9 @@
 //! Lazy, atomic copy of one legacy work-item card into the split tables.
 
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 
@@ -152,6 +152,32 @@ pub(super) async fn copy_legacy_card(
     copy_legacy_row(pool, window, &row).await
 }
 
+/// Copies the legacy card on a connection the caller already holds, in its own transaction:
+/// a unique race is the original's benign no-op. It never acquires from the pool, so a
+/// request holding a connection can copy without a nested acquire.
+pub(super) async fn copy_legacy_card_owned(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = connection.begin().await?;
+    match copy_legacy_card_on(&mut transaction, window, org_id, card_id).await {
+        Ok(copied) => {
+            transaction.commit().await?;
+            Ok(copied)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
 pub(super) async fn copy_legacy_row(
     pool: &PgPool,
@@ -237,7 +263,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let metadata = row.get("metadata").cloned().unwrap_or(Value::Null);
     let source = source_row(row.get("external_source"), &metadata)?;
     let (provider_metadata, board_metadata) =
-        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()))?;
+        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()));
     Some(SplitCard {
         id,
         org_id,
@@ -270,6 +296,91 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     })
 }
 
+/// `toWorkItem(row)` for a legacy row read in dry-run (base.js:175-230) over the split fallback
+/// (cards.js:26-36, split-migration.js:63-124). The fallback's work item has no parent, revision 1,
+/// and its only source carries the row's timestamps and revision 1. Card fields are raw row values.
+pub(super) fn legacy_read_wire(row: &Value) -> Option<Value> {
+    let id = text(row, "id")?;
+    let card = split_legacy_work_item(row, id)?;
+    let created_at = card.created_at.map(iso_millis);
+    let updated_at = card.updated_at.map(iso_millis);
+    let primary = card.source.as_ref();
+    let sources: Vec<Value> = primary
+        .map(|source| {
+            json!({
+                "id": id,
+                "workItemId": id,
+                "provider": source.provider,
+                "integrationId": source.integration_id,
+                "sourceType": source.source_type,
+                "workspaceId": source.workspace_id,
+                "externalId": source.external_id,
+                "sourceKey": source.source_key,
+                "key": source.key,
+                "url": source.url,
+                "state": source.state,
+                "labels": source.labels,
+                "author": source.author,
+                "metadata": source.metadata,
+                "revision": 1,
+                "syncedAt": null,
+                "createdAt": created_at,
+                "updatedAt": updated_at,
+            })
+        })
+        .into_iter()
+        .collect();
+    Some(json!({
+        "workItem": {
+            "sources": sources,
+            "id": id,
+            "orgId": card.org_id,
+            "factoryProjectId": card.project,
+            "provider": primary.map_or("factory", |source| source.provider.as_str()),
+            "externalId": primary.map_or(id, |source| source.external_id.as_str()),
+            "key": primary.and_then(|source| source.key.as_deref()),
+            "url": primary.and_then(|source| source.url.as_deref()),
+            "title": card.title,
+            "state": primary.and_then(|source| source.state.as_deref()),
+            "labels": primary.map_or_else(|| json!([]), |source| source.labels.clone()),
+            "author": primary.and_then(|source| source.author.as_deref()),
+            "parentWorkItemId": null,
+            "metadata": primary.and_then(|source| source.metadata.clone()),
+            "revision": 1,
+            "syncedAt": null,
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+        },
+        "workItemId": id,
+        "parentBoardItemId": json_field(row, "parent_work_item_id"),
+        "id": id,
+        "orgId": card.org_id,
+        "factoryProjectId": card.project,
+        "board": json_field(row, "board"),
+        "externalSource": json_field(row, "external_source"),
+        "parentWorkItemId": json_field(row, "parent_work_item_id"),
+        "title": json_field(row, "title"),
+        "description": json_field(row, "description"),
+        "stages": json_field(row, "stages"),
+        "stageHistory": json_field(row, "stage_history"),
+        "sessions": json_field(row, "sessions"),
+        "metadata": card.metadata,
+        "triageType": json_field(row, "triage_type"),
+        "autonomyArmedAt": card.autonomy_armed_at.map(iso_millis),
+        "acceptedAt": card.accepted_at.map(iso_millis),
+        "revision": json_field(row, "revision"),
+        "createdBy": json_field(row, "created_by"),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "changedAt": json_field(row, "changed_at"),
+    }))
+}
+
+/// Millisecond ISO-8601 UTC, as JSON.stringify writes a JS Date (pg timestamps arrive as Date).
+fn iso_millis(time: DateTime<Utc>) -> Value {
+    Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
 /// Adapter selection and provider facts mirror providers/index.js:11-31, base.js:13-45,
 /// github.js:3-30, gitlab.js:4-34, jira.js:4-14, linear.js:4-22, slack.js:3-12,
 /// and incidentio.js:3-20.
@@ -288,9 +399,16 @@ fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceR
         .unwrap_or_default();
     let url = optional_text(source, "url");
     let provider = integration_id.clone();
-    let key = provider_key(&provider, &source_type, url.as_deref(), metadata);
-    let state = provider_state(&provider, metadata);
-    let author = provider_author(&provider, metadata);
+    // workItemProviderAdapter (providers/index.js:27-30) picks the Slack adapter for every
+    // slack-thread source, whatever its integration; `provider` stays the integration id.
+    let adapter = if source_type == "slack-thread" {
+        "slack"
+    } else {
+        provider.as_str()
+    };
+    let key = provider_key(adapter, &source_type, url.as_deref(), metadata);
+    let state = provider_state(adapter, metadata);
+    let author = provider_author(adapter, metadata);
     let provider_external_id = format!("{source_type}:{workspace_prefix}{raw_external_id}");
     let source_key = format!("{integration_id}:{source_type}:{workspace_prefix}{raw_external_id}");
     Some(Some(SourceRow {
@@ -378,25 +496,57 @@ fn provider_author(provider: &str, metadata: &Value) -> Option<String> {
     }
 }
 
-fn split_metadata(
-    metadata: &Value,
-    provider: Option<&str>,
-) -> Option<(Option<Value>, Option<Value>)> {
-    if metadata.is_null() {
-        return Some((None, None));
+/// `splitCardMetadata(metadata, providerKeys)` (metadata-keys.js:58-70) for any JSON value. Falsy
+/// values (null, false, 0, "") split to nothing. Truthy values enumerate like `Object.entries`:
+/// an object's keys, an array's indices, a string's characters; true and numbers have none.
+fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, Option<Value>) {
+    if is_js_falsy(metadata) {
+        return (None, None);
     }
-    let object = metadata.as_object()?;
     let mut provider_values = Map::new();
     let mut board_values = Map::new();
-    for (key, value) in object {
-        if is_provider_key(provider, key) {
-            provider_values.insert(key.clone(), value.clone());
-        } else {
-            board_values.insert(key.clone(), value.clone());
+    let mut place = |key: String, value: Value| {
+        // JS assigns `board[key] = value`; a `__proto__` key sets a prototype and never an own key.
+        if key == "__proto__" {
+            return;
         }
+        if is_provider_key(provider, &key) {
+            provider_values.insert(key, value);
+        } else {
+            board_values.insert(key, value);
+        }
+    };
+    match metadata {
+        Value::Object(object) => {
+            for (key, value) in object {
+                place(key.clone(), value.clone());
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                place(index.to_string(), item.clone());
+            }
+        }
+        Value::String(text) => {
+            for (index, character) in text.chars().enumerate() {
+                place(index.to_string(), Value::String(character.to_string()));
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
     let source = (!provider_values.is_empty()).then_some(Value::Object(provider_values));
-    Some((source, Some(Value::Object(board_values))))
+    (source, Some(Value::Object(board_values)))
+}
+
+/// JS `!value` for a JSON value.
+fn is_js_falsy(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(flag) => !flag,
+        Value::Number(number) => matches!(number.as_f64(), Some(n) if n == 0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(_) | Value::Object(_) => false,
+    }
 }
 
 /// Provider metadata ownership mirrors metadata-keys.js:14-70 and each adapter's provider keys.
@@ -689,7 +839,7 @@ fn legacy_hash(row: &Value) -> Option<String> {
                 | "updated_at"
         ) {
             timestamp_field(row, field)
-                .map(|time| Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true)))
+                .map(iso_millis)
                 .unwrap_or(Value::Null)
         } else {
             row.get(*field).cloned().unwrap_or(Value::Null)
@@ -762,4 +912,85 @@ pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
         .and_then(|database| database.code())
         .as_deref()
         == Some("23505")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
+        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
+        // adapter, which returns null key and state (providers/slack.js:7-12).
+        let source = json!({
+            "integrationId": "slack-conn-1",
+            "type": "slack-thread",
+            "externalId": "1712345.0001"
+        });
+        let metadata = json!({"identifier": "ENG-42", "state": "open"});
+        let row = source_row(Some(&source), &metadata)
+            .flatten()
+            .expect("slack-thread source is a row");
+        assert_eq!(row.provider, "slack-conn-1");
+        assert_eq!(row.key, None);
+        assert_eq!(row.state, None);
+    }
+
+    /// Expected halves come from the shipped `splitCardMetadata` (metadata-keys.js:58-70) run under
+    /// node: `(provider, board)`, with `None` for JS `null`.
+    #[test]
+    fn split_metadata_matches_js_for_every_json_type() {
+        let github = Some("github");
+        type Case<'a> = (Value, Option<&'a str>, Option<Value>, Option<Value>);
+        let cases: Vec<Case<'_>> = vec![
+            (json!(null), github, None, None),
+            (json!(false), github, None, None),
+            (json!(0), github, None, None),
+            (json!(0.0), github, None, None),
+            (json!(""), github, None, None),
+            (json!(true), github, None, Some(json!({}))),
+            (json!(5), github, None, Some(json!({}))),
+            (json!(-1.5), github, None, Some(json!({}))),
+            (json!("ab"), github, None, Some(json!({"0": "a", "1": "b"}))),
+            (json!("ab"), None, None, Some(json!({"0": "a", "1": "b"}))),
+            (json!([]), github, None, Some(json!({}))),
+            (
+                json!(["x", null, {"a": 1}]),
+                github,
+                None,
+                Some(json!({"0": "x", "1": null, "2": {"a": 1}})),
+            ),
+            (
+                json!({"labels": ["bug"], "author": "me", "board": "todo", "state": "open"}),
+                github,
+                Some(json!({"labels": ["bug"], "author": "me", "state": "open"})),
+                Some(json!({"board": "todo"})),
+            ),
+            (
+                json!({"board": "x", "n": 1}),
+                github,
+                None,
+                Some(json!({"board": "x", "n": 1})),
+            ),
+            (
+                json!({"labels": ["bug"], "board": "x"}),
+                None,
+                None,
+                Some(json!({"labels": ["bug"], "board": "x"})),
+            ),
+            (
+                json!({"__proto__": {"a": 1}, "x": 1, "author": "me"}),
+                github,
+                Some(json!({"author": "me"})),
+                Some(json!({"x": 1})),
+            ),
+        ];
+        for (metadata, provider, want_provider, want_board) in cases {
+            assert_eq!(
+                split_metadata(&metadata, provider),
+                (want_provider, want_board),
+                "metadata {metadata} provider {provider:?}"
+            );
+        }
+    }
 }
