@@ -62,8 +62,6 @@ mod factory_catalog_routes;
 #[path = "factory-controller-catalog-runtime.rs"]
 mod factory_controller_catalog_runtime;
 pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
-#[path = "factory-credential-writer.rs"]
-mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
@@ -118,8 +116,6 @@ mod factory_intake_bootstrap;
 mod factory_intake_catalog;
 #[path = "factory-intake-config.rs"]
 mod factory_intake_config;
-#[path = "factory-intake-reads.rs"]
-mod factory_intake_reads;
 #[path = "factory-intake-dry-run.rs"]
 mod factory_intake_dry_run;
 #[path = "factory-intake-dry-sample.rs"]
@@ -140,6 +136,8 @@ mod factory_intake_order_input;
 mod factory_intake_order_routes;
 #[path = "factory-intake-order-store.rs"]
 mod factory_intake_order_store;
+#[path = "factory-intake-reads.rs"]
+mod factory_intake_reads;
 #[path = "factory-intake-registry.rs"]
 mod factory_intake_registry;
 #[path = "factory-intake-reroute-store.rs"]
@@ -182,10 +180,16 @@ mod factory_integration_settings_store;
 mod factory_js_fault;
 #[path = "factory-js-text.rs"]
 mod factory_js_text;
+#[path = "factory-legacy-commit.rs"]
+mod factory_legacy_commit;
+#[path = "factory-legacy-reroute-store.rs"]
+mod factory_legacy_reroute_store;
 #[path = "factory-legacy-work-items.rs"]
 mod factory_legacy_work_items;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
+#[path = "factory-manual-run-start.rs"]
+mod factory_manual_run_start;
 #[path = "factory-mastra-api-agent-controller.rs"]
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
@@ -226,12 +230,29 @@ mod factory_mastra_api_stored_extra;
 mod factory_mastra_api_stored_resources;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
+#[path = "factory-mastra-api-workflow-resume.rs"]
+mod factory_mastra_api_workflow_resume;
+#[path = "factory-mastra-api-workflow-stream.rs"]
+mod factory_mastra_api_workflow_stream;
 #[path = "factory-mastra-api-workflows.rs"]
 mod factory_mastra_api_workflows;
 #[path = "factory-mastra-api-workspaces.rs"]
 mod factory_mastra_api_workspaces;
 #[path = "factory-mastra-model-dispatch.rs"]
 mod factory_mastra_model_dispatch;
+#[path = "factory-mastra-task-ids.rs"]
+#[allow(dead_code)]
+mod factory_mastra_task_ids;
+#[path = "factory-mastra-task-list.rs"]
+#[allow(dead_code)]
+mod factory_mastra_task_list;
+#[path = "factory-mastra-task-store.rs"]
+#[allow(dead_code)]
+mod factory_mastra_task_store;
+#[path = "factory-mastra-task-tools.rs"]
+mod factory_mastra_task_tools;
+#[path = "factory-mastra-tool-input.rs"]
+mod factory_mastra_tool_input;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]
@@ -250,10 +271,6 @@ mod factory_model_credential_write;
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
 mod factory_model_preferences;
-#[path = "factory-web-provider-key.rs"]
-mod factory_web_provider_key;
-#[path = "factory-web-mastra-gateway.rs"]
-mod factory_web_mastra_gateway;
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
 #[path = "factory-model-reasoning.rs"]
@@ -289,6 +306,10 @@ mod factory_parked_approval;
 mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]
 pub(crate) mod factory_pg_collection;
+#[path = "factory-platform-connect.rs"]
+mod factory_platform_connect;
+#[path = "factory-platform-jira-status.rs"]
+mod factory_platform_jira_status;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -299,16 +320,9 @@ mod factory_project_patch;
 mod factory_project_source_control_routes;
 #[path = "factory-projects.rs"]
 mod factory_projects;
-#[path = "factory-platform-connect.rs"]
-mod factory_platform_connect;
-#[path = "factory-platform-jira-status.rs"]
-mod factory_platform_jira_status;
+#[cfg(test)]
 #[path = "factory-provider-config.rs"]
 mod factory_provider_config;
-#[path = "factory-provider-key.rs"]
-mod factory_provider_key;
-#[path = "factory-provider-listing.rs"]
-mod factory_provider_listing;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-request-auth.rs"]
@@ -384,13 +398,19 @@ mod factory_stage_message;
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
 mod factory_status_voice;
-#[path = "factory-web-voice.rs"]
-mod factory_web_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
+#[path = "factory-web-mastra-gateway.rs"]
+mod factory_web_mastra_gateway;
+#[path = "factory-web-provider-key.rs"]
+mod factory_web_provider_key;
+#[path = "factory-web-voice.rs"]
+mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
+#[path = "factory-work-item-card-update.rs"]
+mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]
@@ -645,13 +665,6 @@ pub(super) fn query_pairs_lenient(request: &Request) -> QueryPairs<'_> {
         .collect()
 }
 
-fn hono_query_pairs(request: &Request) -> QueryPairs<'_> {
-    query_components(request)
-        .filter(|(key, _)| !key.is_empty())
-        .map(|(key, value)| (hono_query_decode(key), hono_query_decode(value)))
-        .collect()
-}
-
 fn query_components(request: &Request) -> impl Iterator<Item = (&str, &str)> {
     request
         .uri()
@@ -660,14 +673,6 @@ fn query_components(request: &Request) -> impl Iterator<Item = (&str, &str)> {
         .split('&')
         .filter(|part| !part.is_empty())
         .map(|part| part.split_once('=').unwrap_or((part, "")))
-}
-
-fn hono_query_decode(raw: &str) -> Cow<'_, str> {
-    if raw.contains('+') {
-        Cow::Owned(hono_decode_component(&raw.replace('+', " ")).into_owned())
-    } else {
-        hono_decode_component(raw)
-    }
 }
 
 fn hono_decode_component(raw: &str) -> Cow<'_, str> {

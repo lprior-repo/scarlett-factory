@@ -115,11 +115,6 @@ async fn preflight(
             json!({"error":"code_board","message":WORK_DELETE_MESSAGE}),
         ));
     }
-    // The original stores the retired Review board as a code board (boards/board-writes.js);
-    // deletion of that board definition is handled there, not by the stored-boards path.
-    if board_key == "review" {
-        return Ok(Preflight::Delegate);
-    }
     let expected = match parse_expected_revision(expected_revision) {
         Ok(revision) => revision,
         Err(message) => {

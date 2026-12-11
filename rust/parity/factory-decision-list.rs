@@ -16,7 +16,7 @@ use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, 
 use super::factory_intake_registry::{RegistryError, registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, SplitWindow, require_seeded_work};
 use super::factory_projects::is_uuid;
-use super::factory_work_item_split_migration::copy_legacy_cards_owned;
+use super::factory_work_item_split_migration::copy_legacy_card;
 
 pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
     COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at";
@@ -204,7 +204,9 @@ pub(super) async fn read(
         (Vec::new(), Vec::new())
     } else {
         let card_ids: Vec<&str> = card_ids.into_iter().collect();
-        copy_legacy_cards_owned(pool, window, org, project, &card_ids).await?;
+        for card_id in &card_ids {
+            copy_legacy_card(pool, window, org, card_id).await?;
+        }
         let evaluations: Vec<&str> = evaluations.into_iter().collect();
         match card_rows(pool, org, project, &card_ids, &evaluations).await? {
             CardRows::Found(cards, siblings) => (cards, siblings),

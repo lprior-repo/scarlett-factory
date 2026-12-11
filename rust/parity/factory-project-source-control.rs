@@ -12,8 +12,8 @@ use super::super::factory_projects::is_uuid;
 use super::super::factory_session_mutations::retire_session;
 use super::super::{ProjectReads, native_json};
 use super::input::{
-    RepositoryLinkInput, RepositoryUpdateInput,
-    parse_repository_link_input, parse_repository_update_input,
+    RepositoryLinkInput, RepositoryUpdateInput, parse_repository_link_input,
+    parse_repository_update_input,
 };
 
 const LOCAL: &str = "local";
@@ -597,9 +597,7 @@ pub(super) async fn delete_repository(
 mod tests {
     use serde_json::Value;
 
-    use super::super::input::{
-        parse_repository_link_input, parse_repository_update_input,
-    };
+    use super::super::input::{parse_repository_link_input, parse_repository_update_input};
     use super::*;
 
     const PIN: &str = include_str!("web-project-source-control-original.json");

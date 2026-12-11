@@ -10,8 +10,6 @@ use super::factory_metrics_storage::SplitWindow;
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.id::text = $2";
-const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
-    WHERE w.org_id = $1 AND w.factory_project_id::text = $2 AND w.id::text = ANY($3)";
 const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
     OR EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = $1)";
 const SOURCE_CONFLICT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
@@ -94,7 +92,8 @@ struct SplitCard {
     created_by: Option<String>,
     created_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
-    hash: String,
+    /// `None` for a card filed now: cards.js:26-36 clears the migration provenance.
+    hash: Option<String>,
     source: Option<SourceRow>,
 }
 
@@ -177,61 +176,6 @@ pub(super) async fn copy_legacy_card_owned(
             Err(failure)
         }
     }
-}
-
-/// Copies the project's legacy cards named by `ids` in one transaction, mirroring `#copyLegacy`
-/// (cards.js:146-158): rows scoped to the org and project, split ids skipped by
-/// `copy_legacy_row_on`, and a unique race discards the batch as the original's swallowed error.
-pub(super) async fn copy_legacy_cards_owned(
-    pool: &PgPool,
-    window: &SplitWindow,
-    org_id: &str,
-    project: &str,
-    ids: &[&str],
-) -> Result<(), sqlx::Error> {
-    if !window.pending() || ids.is_empty() {
-        return Ok(());
-    }
-    let mut transaction = pool.begin().await?;
-    match copy_legacy_project_cards_on(&mut transaction, window, org_id, project, ids).await {
-        Ok(()) => {
-            transaction.commit().await?;
-            Ok(())
-        }
-        Err(failure) if unique_violation(&failure) => {
-            transaction.rollback().await?;
-            Ok(())
-        }
-        Err(failure) => {
-            transaction.rollback().await?;
-            Err(failure)
-        }
-    }
-}
-
-async fn copy_legacy_project_cards_on(
-    connection: &mut PgConnection,
-    window: &SplitWindow,
-    org_id: &str,
-    project: &str,
-    ids: &[&str],
-) -> Result<(), sqlx::Error> {
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !exists {
-        return Ok(());
-    }
-    let rows: Vec<Value> = sqlx::query_scalar(LEGACY_PROJECT_CARDS_SQL)
-        .bind(org_id)
-        .bind(project)
-        .bind(ids)
-        .fetch_all(&mut *connection)
-        .await?;
-    for row in &rows {
-        copy_legacy_row_on(connection, window, row).await?;
-    }
-    Ok(())
 }
 
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
@@ -344,7 +288,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
         created_by: optional_text(row, "created_by"),
         created_at: timestamp_field(row, "created_at"),
         updated_at: timestamp_field(row, "updated_at"),
-        hash,
+        hash: Some(hash),
         source: source.map(|mut source| {
             source.metadata = provider_metadata;
             source
@@ -584,7 +528,11 @@ fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, O
             }
         }
         Value::String(text) => {
-            for (index, character) in text.chars().enumerate() {
+            // Object.entries(string) yields UTF-16 code units. A lone surrogate reaches the database
+            // as U+FFFD, the replacement the original's UTF-8 write produces (replay-split-metadata-astral.sh).
+            for (index, unit) in text.encode_utf16().enumerate() {
+                let character =
+                    char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
                 place(index.to_string(), Value::String(character.to_string()));
             }
         }
@@ -734,6 +682,25 @@ fn string_value(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// cards.js:233-253 files a new card through `splitCardRows` (cards.js:26-36): the same split as
+/// a legacy copy, without migration provenance, in the caller's transaction.
+pub(super) async fn insert_split_card(
+    connection: &mut PgConnection,
+    row: &Value,
+    work_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(mut card) = split_legacy_work_item(row, work_id) else {
+        return Ok(false);
+    };
+    card.hash = None;
+    insert_work_item(connection, &card).await?;
+    if let Some(source) = &card.source {
+        insert_source(connection, &card, source).await?;
+    }
+    insert_board_item(connection, &card).await?;
+    Ok(true)
+}
+
 /// `writeCard(..., false)` uses a lock row and inserts every split row atomically
 /// (split-migration.js:174-193); conflict rows are skipped by copyLegacyRows (263-291).
 async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
@@ -837,7 +804,7 @@ async fn insert_board_item(
           plans_preapproved_at, revision, created_by, created_at, updated_at, \
           migrated_from_updated_at, migrated_from_hash, changed_at) \
          VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $18, $19, date_trunc('milliseconds', clock_timestamp()))",
+                 $17, $18, $19, $20, date_trunc('milliseconds', clock_timestamp()))",
     )
     .bind(&card.id)
     .bind(&card.org_id)
@@ -857,7 +824,8 @@ async fn insert_board_item(
     .bind(card.created_by.as_deref())
     .bind(card.created_at)
     .bind(card.updated_at)
-    .bind(&card.hash)
+    .bind(card.hash.as_ref().and(card.updated_at))
+    .bind(card.hash.as_deref())
     .execute(&mut *connection)
     .await?;
     Ok(())
@@ -942,7 +910,7 @@ fn timestamp_field(row: &Value, key: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc).trunc_subsecs(3))
 }
 
-fn unique_violation(error: &sqlx::Error) -> bool {
+pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
         .and_then(|database| database.code())
@@ -954,23 +922,9 @@ fn unique_violation(error: &sqlx::Error) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
-        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
-        // adapter, which returns null key and state (providers/slack.js:7-12).
-        let source = json!({
-            "integrationId": "slack-conn-1",
-            "type": "slack-thread",
-            "externalId": "1712345.0001"
-        });
-        let metadata = json!({"identifier": "ENG-42", "state": "open"});
-        let row = source_row(Some(&source), &metadata)
-            .flatten()
-            .expect("slack-thread source is a row");
-        assert_eq!(row.provider, "slack-conn-1");
-        assert_eq!(row.key, None);
-        assert_eq!(row.state, None);
-    }
+    use serde_json::json;
+
+    use super::source_row;
 
     /// Expected halves come from the shipped `splitCardMetadata` (metadata-keys.js:58-70) run under
     /// node: `(provider, board)`, with `None` for JS `null`.
@@ -989,6 +943,12 @@ mod tests {
             (json!(-1.5), github, None, Some(json!({}))),
             (json!("ab"), github, None, Some(json!({"0": "a", "1": "b"}))),
             (json!("ab"), None, None, Some(json!({"0": "a", "1": "b"}))),
+            (
+                json!("\u{1F600}\u{e9}"),
+                github,
+                None,
+                Some(json!({"0": "\u{FFFD}", "1": "\u{FFFD}", "2": "\u{e9}"})),
+            ),
             (json!([]), github, None, Some(json!({}))),
             (
                 json!(["x", null, {"a": 1}]),
@@ -1028,5 +988,23 @@ mod tests {
                 "metadata {metadata} provider {provider:?}"
             );
         }
+    }
+
+    #[test]
+    fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
+        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
+        // adapter, which returns null key and state (providers/slack.js:7-12).
+        let source = json!({
+            "integrationId": "slack-conn-1",
+            "type": "slack-thread",
+            "externalId": "1712345.0001"
+        });
+        let metadata = json!({"identifier": "ENG-42", "state": "open"});
+        let row = source_row(Some(&source), &metadata)
+            .flatten()
+            .expect("slack-thread source is a row");
+        assert_eq!(row.provider, "slack-conn-1");
+        assert_eq!(row.key, None);
+        assert_eq!(row.state, None);
     }
 }

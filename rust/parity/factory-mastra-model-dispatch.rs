@@ -8,7 +8,6 @@ use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agent_generate::{output_text, post_responses};
 use super::factory_mastra_api_agents::models_dev_provider;
-use factory_turn::rig_boundary::anthropic_max_output_tokens;
 
 type DispatchError = (StatusCode, String);
 
@@ -336,6 +335,16 @@ pub(super) fn missing_models_dev_api_key(
     (!any_set).then(|| missing_api_key(&names, model))
 }
 
+/// Mastra's `Could not find config` failure for a provider absent from the models.dev registry.
+pub(super) fn unknown_provider_error(provider: &str, model: &str) -> Option<(StatusCode, String)> {
+    models_dev_provider(provider).is_none().then(|| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Could not find config for provider {provider} with model id {model}"),
+        )
+    })
+}
+
 /// Mastra's `ModelsDevGateway.buildUrl`: `<PROVIDER>_BASE_URL` overrides the registry url.
 fn models_dev_base_url(provider: &str) -> Option<String> {
     let env_name = format!(
@@ -422,7 +431,7 @@ async fn anthropic_messages(
 }
 
 /// Concatenates the `text` content blocks of a Messages API response.
-pub(super) fn anthropic_text(response: &Value) -> Option<String> {
+fn anthropic_text(response: &Value) -> Option<String> {
     let blocks = response.get("content")?.as_array()?;
     let text: Vec<&str> = blocks
         .iter()

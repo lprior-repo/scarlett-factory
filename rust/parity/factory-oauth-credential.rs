@@ -108,20 +108,6 @@ async fn stored_sign_in(
     }))
 }
 
-/// Whether the caller has a stored OAuth sign-in for `provider_id`; an expired one is refreshed
-/// first, and a failed refresh still counts as stored.
-pub(super) async fn refresh_stored_sign_in(
-    pool: &PgPool,
-    key: &SecretKey,
-    org_id: &str,
-    user_id: &str,
-    provider_id: &str,
-) -> Result<bool, CredentialError> {
-    Ok(stored_sign_in(pool, key, org_id, user_id, provider_id)
-        .await?
-        .is_some())
-}
-
 #[allow(dead_code)] // Consumed by the model-call token path on ProviderModelsH's branch.
 /// The caller's current access token for `provider_id`, refreshed and persisted when expired;
 /// `None` when no OAuth sign-in is stored or it cannot be refreshed.

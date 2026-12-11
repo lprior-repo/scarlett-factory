@@ -102,20 +102,19 @@ pub(super) async fn provider_inventory(
     };
     let key = &storage.sandbox_env_key;
     let server_gateway_key = crate::catalog_environment::server_gateway_key();
-    let mastra_entry =
-        match super::factory_web_provider_key::mastra_gateway_entry(
-            &storage.pool,
-            key,
-            server_gateway_key,
-        )
-        .await
-        {
-            Ok(entry) => entry,
-            Err(message) => {
-                eprintln!("Native Mastra gateway entry failed: {message}");
-                return super::factory_web_provider_key::failed(request.headers(), message);
-            }
-        };
+    let mastra_entry = match super::factory_web_provider_key::mastra_gateway_entry(
+        &storage.pool,
+        key,
+        server_gateway_key,
+    )
+    .await
+    {
+        Ok(entry) => entry,
+        Err(message) => {
+            eprintln!("Native Mastra gateway entry failed: {message}");
+            return super::factory_web_provider_key::failed(request.headers(), message);
+        }
+    };
     let providers = inventory(&storage.pool, key, collation, mastra_entry).await;
     let local = super::factory_request_gate::local_request(&request);
     let body = if local {

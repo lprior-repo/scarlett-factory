@@ -737,13 +737,7 @@ async fn intake_rules_or_original(
     use factory_intake_rules::IntakeRouteList;
 
     if request.method() == Method::POST {
-        return factory_intake_route_edit::create(
-            State(original),
-            Extension(storage),
-            path,
-            request,
-        )
-        .await;
+        return factory_intake_route_edit::create(Extension(storage), path, request).await;
     }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
@@ -900,6 +894,26 @@ pub fn router(
             any(factory_mastra_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/generate/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext",
+            any(factory_mastra_api_agent_generate::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/streamVNext",
+            any(factory_mastra_api_agent_generate::gone_stream_vnext),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
+            "/api/agents/{agent_id}/stream/vnext/ui",
+            any(factory_mastra_api_agent_generate::refused_stream_ui),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )
@@ -907,6 +921,14 @@ pub fn router(
         .route(
             "/auth/me",
             any(factory_mastra_api_auth::deployer_current_user),
+        )
+        .route(
+            "/auth/github/connect",
+            any(factory_mastra_api_auth::github_connect),
+        )
+        .route(
+            "/auth/github/callback",
+            any(factory_mastra_api_auth::github_callback),
         )
         .route(
             "/api/background-tasks/stream",
@@ -1100,11 +1122,7 @@ pub fn router(
         )
         .route(
             "/web/config/providers",
-            any(factory_provider_listing::providers),
-        )
-        .route(
-            "/web/config/providers/{provider}/key",
-            any(factory_provider_key::handle),
+            any(factory_model_catalog::provider_inventory),
         )
         .route(
             "/web/config/providers/mastra/connect",

@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
+use super::factory_board_reads::split_requires_original;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{compile, identifier};
 use super::factory_intake_registry::registry_snapshot;
@@ -21,7 +22,7 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_split_migration::copy_legacy_card;
-use super::factory_work_item_transition_store::{Move, Outcome, commit, replay};
+use super::factory_work_item_transition_store::{Allowance, Move, Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -68,7 +69,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !matches!(original, Original::Disabled) {
+    if !matches!(original, Original::Disabled) && !split_requires_original() {
         return original::proxy(State(original), request).await;
     }
     if !storage.native_features {
@@ -124,8 +125,11 @@ pub(super) async fn handle(
         );
     };
     // board-work-items.js:318 ensures WorkItemsStorage before asking the board engine to move.
-    // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603).
-    if let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await {
+    // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603); dry-run
+    // evaluates the legacy row in place instead (factory-work-item-transition-store.rs commit_legacy).
+    if !split_requires_original()
+        && let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await
+    {
         return internal(failure, headers);
     }
     let identity = format!("human:{LOCAL}:{}", input.request_id);
@@ -186,8 +190,11 @@ pub(super) async fn handle(
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let is_terminal = |stage: &str| phase_kind(stage) == Some("terminal");
     // The installed Work board allows explicit intake-to-terminal moves (work.js:24-32).
-    if !is_resting(input.stage) && !(input.board == "work" && is_terminal(input.stage)) {
-        // Working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+    // Unknown stages reach the commit, whose revision check reports a stale card before the stage is judged (transition-service.js:194-214).
+    // Known working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+    if phase_kind(input.stage).is_some_and(|kind| kind != "resting")
+        && !(input.board == "work" && is_terminal(input.stage))
+    {
         return unavailable();
     }
     let request = Move {
@@ -204,13 +211,38 @@ pub(super) async fn handle(
         cause: input.cause,
     };
     match commit(pool, &request, |from| {
-        is_resting(from) && allowed(&board.definition, from, input.stage)
+        phase_kind(from).map(|_| {
+            if !is_resting(from) {
+                Allowance::Outside
+            } else if allowed(&board.definition, from, input.stage) {
+                Allowance::Allowed
+            } else {
+                Allowance::Refused(refusal(&board.definition, from, input.stage))
+            }
+        })
     })
     .await
     {
         // Outside this local-card subset, preserve the shipped engine's provider/rule path and rejections (board-work-items.js:335-363; transition-service.js:294-330).
         Ok(Outcome::OutsideContract) => fallback(parts, bytes).await,
         Ok(Outcome::Replay(result)) => respond(result, headers),
+        Ok(Outcome::Rejected {
+            result,
+            from,
+            title,
+        }) => {
+            audit(
+                pool,
+                &project,
+                &input,
+                Some(&from),
+                Some(&title),
+                &result,
+                headers,
+            )
+            .await;
+            respond(result, headers)
+        }
         Ok(Outcome::Evaluated {
             result,
             from,
@@ -232,7 +264,16 @@ pub(super) async fn handle(
             if changed || queued {
                 feed.touch(&project);
             }
-            audit(pool, &project, &input, &from, &title, &result, headers).await;
+            audit(
+                pool,
+                &project,
+                &input,
+                from.as_deref(),
+                title.as_deref(),
+                &result,
+                headers,
+            )
+            .await;
             respond(result, headers)
         }
         Err(failure) => internal(failure, headers),
@@ -253,12 +294,39 @@ fn allowed(board: &Value, from: &str, to: &str) -> bool {
     })
 }
 
+/// The shipped refusal for a move the board's declared next phases do not allow (transition-service.js:319-323).
+fn refusal(board: &Value, from: &str, to: &str) -> String {
+    let mut declared: Vec<&str> = Vec::new();
+    let phase = board["phases"]
+        .as_array()
+        .and_then(|phases| phases.iter().find(|p| p["key"] == from));
+    for next in phase
+        .and_then(|phase| phase["nextPhases"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !declared.contains(&next) {
+            declared.push(next);
+        }
+    }
+    let stages = if declared.is_empty() {
+        format!("No next stage is declared from {from}.")
+    } else {
+        format!("Next stages declared from {from}: {}.", declared.join(", "))
+    };
+    format!(
+        "The {} board does not allow moving from {from} to {to}. {stages}",
+        board["name"].as_str().unwrap_or_default()
+    )
+}
+
 async fn audit(
     pool: &PgPool,
     project: &str,
     input: &Input<'_>,
-    from: &str,
-    title: &str,
+    from: Option<&str>,
+    title: Option<&str>,
     result: &Value,
     headers: &HeaderMap,
 ) {
@@ -266,11 +334,14 @@ async fn audit(
         return;
     };
     let accepted = result["status"] == "accepted";
-    if accepted && result["stage"] == from && !input.reenter {
+    if accepted && from.is_some_and(|from| result["stage"] == from) && !input.reenter {
         return;
     }
     let mut metadata = json!({"transitionId":transition, "ingressType":"human", "cause":input.cause,
-        "configVersion":"factory-self-hosted-v1", "from":from, "to":input.stage});
+        "configVersion":"factory-self-hosted-v1", "to":input.stage});
+    if let Some(from) = from {
+        metadata["from"] = json!(from);
+    }
     if input.reenter {
         metadata["reenter"] = json!(true);
     }
@@ -282,12 +353,16 @@ async fn audit(
         metadata["reason"] = result["reason"].clone();
         "factory.work_item.transition_rejected"
     };
+    let mut target = json!({"type":"work_item", "id":result["itemId"]});
+    if let Some(title) = title {
+        target["name"] = json!(title);
+    }
     let event = Event {
         org: LOCAL,
         actor: LOCAL,
         project,
         action,
-        targets: json!([{"type":"work_item", "id":result["itemId"], "name":title}]),
+        targets: json!([target]),
         metadata,
     };
     if let Err(failure) =

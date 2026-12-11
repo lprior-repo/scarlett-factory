@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 use super::factory_board_cursors::{Board, CLOCK_SKEW_MS, Cache, Card};
 use super::factory_card_activity_read;
 use super::factory_card_search::CardSearch;
-use super::factory_filter_options::{self, FilterOptionsError};
+use super::factory_filter_options;
 use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_intake_registry::{RegistryError, registry_snapshot, review_board_in_use};
 use super::factory_js_fault::{JsFault, keys_len};
@@ -25,7 +25,7 @@ use super::factory_metrics_storage::{
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
 use super::factory_work_item_wire::{
-    CardWireError, joined_card_wire, stored_on_review, to_wire_work_item,
+    CardWireError, checked_card, joined_card_wire, stored_on_review, to_wire_work_item,
 };
 
 const MAX_FILTER_VALUES: usize = 100;
@@ -535,22 +535,16 @@ async fn read(
         return Ok(unstarted(&cards, query, *limit)?);
     }
     if let Filter::Sessions(wanted) = filter {
-        return Ok(
-            match factory_session_cards::select(&cards, wanted.as_ref())? {
-                Some(cards) => part(cards, None, false),
-                None => WorkItemRead::Delegate,
-            },
-        );
+        let picked = factory_session_cards::select(&cards, wanted.as_ref())?;
+        return Ok(part(picked, None, false));
     }
     if let Filter::Activity(since) = filter {
         return Ok(read_activity(&cards, since, activity_work_done)?);
     }
     if matches!(filter, Filter::Options) {
-        return match factory_filter_options::snapshot(&cards) {
-            Ok(snapshot) => Ok(WorkItemRead::Snapshot(snapshot)),
-            Err(FilterOptionsError::Js(fault)) => Err(fault.into()),
-            Err(_) => Ok(WorkItemRead::Delegate),
-        };
+        return Ok(WorkItemRead::Snapshot(factory_filter_options::snapshot(
+            &cards,
+        )?));
     }
     Ok(part(
         &cards,
@@ -723,7 +717,9 @@ fn wire_row(row: &PgRow, review_in_use: bool) -> Result<Value, WorkItemReadError
     let work = row.try_get("work")?;
     let aggregate: Value = row.try_get("sources")?;
     let sources = aggregate.as_array().ok_or(WorkItemReadError::Sources)?;
-    Ok(joined_card_wire(&board, &work, sources, review_in_use)?)
+    let wire = joined_card_wire(&board, &work, sources, review_in_use)?;
+    checked_card(&wire)?;
+    Ok(wire)
 }
 
 fn read_cached(
@@ -764,9 +760,7 @@ fn read_cached(
     match filter {
         Filter::Whole => Ok(WorkItemRead::Snapshot(board.full())),
         Filter::Activity(since) => read_activity(cards, since, true),
-        Filter::Options => Ok(board
-            .filter_options()?
-            .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot)),
+        Filter::Options => Ok(WorkItemRead::Snapshot(board.filter_options()?)),
         Filter::Ids(ids) => Ok(part(
             board
                 .cards
@@ -781,12 +775,11 @@ fn read_cached(
             None,
             false,
         )),
-        Filter::Sessions(wanted) => Ok(
-            match factory_session_cards::select(cards, wanted.as_ref())? {
-                Some(cards) => part(cards, None, false),
-                None => WorkItemRead::Delegate,
-            },
-        ),
+        Filter::Sessions(wanted) => Ok(part(
+            factory_session_cards::select(cards, wanted.as_ref())?,
+            None,
+            false,
+        )),
         Filter::Unstarted { query, limit } => unstarted(cards, query, limit),
     }
 }

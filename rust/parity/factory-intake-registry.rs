@@ -335,6 +335,35 @@ pub(super) async fn ready_registry_snapshot(
     let split = Split::status(connection).await?;
     snapshot(connection, scope, split, true).await.map(Some)
 }
+/// Whether cards stored on `review` stay there (base.js `reviewBoardInUse`), read on the caller's connection so a
+/// transaction sees its own locks. Does not seed or migrate; callers hold a prepared project.
+pub(super) async fn review_placements_kept(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, RegistryError> {
+    let scope = Scope { org, project };
+    let split = Split::status(connection).await?;
+    Ok(snapshot(connection, scope, split, true)
+        .await?
+        .keeps_review_placements())
+}
+
+/// Whether a project's stored Review placements stay on Review, read without preparing its
+/// registry: an unprepared project has no board of its own under the key yet.
+pub(super) async fn keeps_review_placements(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, RegistryError> {
+    if let Some(snapshot) = ready_registry_snapshot(connection, org, project).await? {
+        return Ok(snapshot.keeps_review_placements());
+    }
+    let split = Split::status(connection).await?;
+    Ok(split
+        .review_in_use(connection, Scope { org, project })
+        .await?)
+}
 
 async fn snapshot(
     connection: &mut PgConnection,

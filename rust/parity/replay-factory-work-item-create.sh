@@ -5,7 +5,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2; exit 2; fi
-if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
     printf 'Refusing a database not explicitly marked disposable.\n' >&2; exit 2
 fi
 while IFS=: read -r interface _; do
@@ -152,12 +152,64 @@ inspect() {
             else . end)' "$root/$mode.$part.json" > "$root/$mode.$part.normalized"
     done
 }
+
+loose() {
+    jq -S 'walk(if type == "object" then del(.createdAt,.updatedAt,.changedAt,.enteredAt,.occurredAt,.syncedAt) else . end)' "$1" |
+        perl -pe 's{([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})}{"<uuid-".($m{$1} //= ++$n).">"}ge'
+}
+snapshot_mismatch() {
+    local project=$1
+    sql <<SQL
+SELECT jsonb_build_object(
+    'cards',(SELECT jsonb_agg(to_jsonb(b) - ARRAY['created_at','updated_at','changed_at','stage_history']) FROM factory_board_items b
+        WHERE b.org_id='local' AND b.factory_project_id='$project'),
+    'works',(SELECT jsonb_agg(to_jsonb(w) - ARRAY['created_at','updated_at']) FROM factory_work_items w
+        WHERE w.org_id='local' AND w.factory_project_id='$project'),
+    'sources',(SELECT jsonb_agg(to_jsonb(s) - ARRAY['created_at','updated_at','synced_at']) FROM factory_work_item_sources s
+        WHERE s.org_id='local' AND s.factory_project_id='$project'),
+    'audit',(SELECT jsonb_agg(to_jsonb(a) - ARRAY['id','occurred_at'] ORDER BY a.action, a.context::jsonb->>'userAgent') FROM audit_events a
+        WHERE a.org_id='local' AND a.factory_project_id='$project' AND a.action LIKE 'factory.work_item.%')
+);
+SQL
+}
+mismatch() {
+    local mode=$1 kind=$2 project url seed seed_work update
+    case $kind in
+        integration) update="integration_id='gitlab'" ;;
+        type) update="source_type='pull-request'" ;;
+        workspace) update="workspace_id='ws-fixture'" ;;
+        external-id) update="external_id='issue:github:410:issue:99'" ;;
+    esac
+    post "$mode" "$kind-project" "$projects" 201 "{\"name\":\"Source mismatch $kind\"}"
+    project=$(jq -er '.project.id' "$root/$mode.$kind-project.json")
+    url="$projects/$project/work-items"
+    post "$mode" "$kind-seed" "$url" 200 '{"title":"Seed","board":"work","stages":["intake"],"metadata":{"githubRepositoryId":410,"githubIssueNumber":52},"externalSource":{"integrationId":"github","type":"issue","externalId":"github:410:issue:52","url":"https://github.com/omp-fixture/repo/issues/52"}}'
+    seed=$(jq -er '.workItem.id' "$root/$mode.$kind-seed.json")
+    seed_work=$(jq -er '.workItem.workItemId' "$root/$mode.$kind-seed.json")
+    sql -c "UPDATE factory_work_item_sources SET $update WHERE org_id='local' AND factory_project_id='$project' AND work_item_id='$seed_work'"
+    post "$mode" "$kind-reuse" "$url" 200 '{"title":"Reused title","description":"reused","board":"work","metadata":{"githubRepositoryId":410,"githubIssueNumber":52,"labels":["bug"]},"externalSource":{"integrationId":"github","type":"issue","externalId":"github:410:issue:52","url":"https://github.com/omp-fixture/repo/issues/52"}}'
+    jq -e --arg seed "$seed" '.workItem.id == $seed' "$root/$mode.$kind-reuse.json" >/dev/null
+    snapshot_mismatch "$project" > "$root/$mode.$kind.storage.json"
+    loose "$root/$mode.$kind-reuse.json" > "$root/$mode.$kind-reuse.normalized"
+    loose "$root/$mode.$kind.storage.json" > "$root/$mode.$kind.storage.normalized"
+}
+mismatches() {
+    local mode=$1 kind
+    for kind in integration type workspace external-id; do mismatch "$mode" "$kind"; done
+}
+
 start original env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 inspect original
+mismatches original
 stop
 start native "$native"
 inspect native
+mismatches native
 stop
 for part in first second storage; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
+for kind in integration type workspace external-id; do
+    diff -u "$root/original.$kind-reuse.normalized" "$root/native.$kind-reuse.normalized"
+    diff -u "$root/original.$kind.storage.normalized" "$root/native.$kind.storage.normalized"
+done
 [[ ! -s $root/native.journal ]]
 printf 'HTTP refusal, split-card, parent relation, entry receipt, audit, and immediate-read comparisons matched. Evidence: %s\n' "$root"

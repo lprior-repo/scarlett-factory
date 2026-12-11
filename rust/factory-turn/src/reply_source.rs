@@ -59,16 +59,16 @@ where
             });
         }
         let mut reducer = StreamReducer::new();
-        let mut raw = Vec::new();
+        let mut raw = String::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
-            raw.extend_from_slice(&chunk);
+            raw.push_str(&String::from_utf8_lossy(&chunk));
             reducer.push(&chunk, self.observer)?;
         }
         Ok(ProviderReply {
             status,
-            body: reducer.finish(self.observer),
-            raw: String::from_utf8_lossy(&raw).into_owned(),
+            body: reducer.finish()?,
+            raw,
         })
     }
 }

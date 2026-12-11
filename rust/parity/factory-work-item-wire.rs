@@ -69,6 +69,25 @@ pub(super) fn card_wire(
     work: &Value,
     sources: &[Value],
 ) -> Result<Value, CardWireError> {
+    wire_card(board, work, sources, false)
+}
+
+/// The wire body of a card the project still keeps on the retired Review board. The shipped
+/// wire spreads the joined row unchanged, so the board stays `review` (card-wire.js, legacy-review.js).
+pub(super) fn retained_review_card_wire(
+    board: &Value,
+    work: &Value,
+    sources: &[Value],
+) -> Result<Value, CardWireError> {
+    wire_card(board, work, sources, true)
+}
+
+fn wire_card(
+    board: &Value,
+    work: &Value,
+    sources: &[Value],
+    retained_review: bool,
+) -> Result<Value, CardWireError> {
     let board = object(board, "board")?;
     if work.is_null() {
         return Err(CardWireError::MissingWorkItem);
@@ -81,8 +100,9 @@ pub(super) fn card_wire(
     let primary_type = primary
         .and_then(|source| source.get("source_type"))
         .and_then(Value::as_str);
-    if board_kind == Some("review")
-        || (board_kind.is_none() && primary_type == Some("pull-request"))
+    if !retained_review
+        && (board_kind == Some("review")
+            || (board_kind.is_none() && primary_type == Some("pull-request")))
     {
         return Err(CardWireError::LegacyReviewPlacement);
     }
@@ -237,6 +257,30 @@ pub(super) fn card_wire(
     card.insert("changedAt".into(), timestamp(board, "changed_at")?);
 
     Ok(Value::Object(card))
+}
+
+/// The shape every reader of a wire card relies on, checked once where the card is produced:
+/// `card_wire` always emits these keys, so a failure here is an unreproducible row, not a request
+/// shape the readers should model.
+pub(super) fn checked_card(card: &Value) -> Result<(), CardWireError> {
+    let card = object(card, "card")?;
+    column(card, "id")?
+        .as_str()
+        .ok_or(CardWireError::Shape("id"))?;
+    text_or_null(card, "parentWorkItemId")?;
+    column(card, "sessions")?;
+    match column(card, "externalSource")? {
+        Value::Null | Value::Object(_) => {}
+        _ => return Err(CardWireError::Shape("externalSource")),
+    }
+    let work_item = object(column(card, "workItem")?, "workItem")?;
+    let sources = column(work_item, "sources")?
+        .as_array()
+        .ok_or(CardWireError::Shape("sources"))?;
+    for source in sources {
+        object(source, "sources")?;
+    }
+    Ok(())
 }
 
 /// Whether a stored row sits on the retired Review board: only such rows ask whether the project
