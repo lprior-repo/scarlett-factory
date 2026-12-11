@@ -636,7 +636,10 @@ fn gitlab_event_supported(event: &ParsedGitLabWebhook) -> bool {
 /// `rules.js` (`eventName` returns undefined) and `webhook-dispatch.js`, so Node
 /// answers `{ok:true}` with no side effects and the native side need not proxy.
 fn gitlab_event_reaches_ingress(event: &ParsedGitLabWebhook) -> bool {
-    let attributes = event.payload.get("object_attributes").and_then(Value::as_object);
+    let attributes = event
+        .payload
+        .get("object_attributes")
+        .and_then(Value::as_object);
     match event.event.as_str() {
         "Issue Hook" | "Merge Request Hook" => true,
         "Note Hook" => attributes

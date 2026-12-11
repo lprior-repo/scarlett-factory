@@ -423,7 +423,10 @@ fn platform_error_response(error: &PlatformError, headers: &HeaderMap) -> Respon
 /// (`connectToolExclusion` `"source_control"`, `routes.js:100-104`), and whose catalog entry, when there is
 /// one, carries no MCP capability (an MCP entry would replace the checked-in provider). A listing with no
 /// connections qualifies. `None` where the listing has no plain `connections` array.
-fn listed_connections_drop_all_tools(listed: &Value, catalog: &HashMap<&str, &Map<String, Value>>) -> Option<bool> {
+fn listed_connections_drop_all_tools(
+    listed: &Value,
+    catalog: &HashMap<&str, &Map<String, Value>>,
+) -> Option<bool> {
     for connection in listed.get("connections")?.as_array()? {
         let integration_id = connection.get("integrationId")?.as_str()?;
         if !matches!(integration_id, "github" | "gitlab") {

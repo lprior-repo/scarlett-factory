@@ -114,6 +114,11 @@ pub struct SourceModel {
     pub model_name: Option<String>,
     #[serde(rename = "releaseDate")]
     pub release_date: Option<String>,
+    /// Typed-only facts for the provider list; not part of the model projection JSON.
+    #[serde(skip)]
+    pub has_api_key: bool,
+    #[serde(skip)]
+    pub api_key_env_var: Option<String>,
 }
 
 /// JSON-compatible fields of the existing `ProjectionInput` without requiring app internals.
@@ -361,6 +366,8 @@ fn source_model(model: GatewayModel) -> SourceModel {
         provider: model.provider,
         model_name: Some(model.model_name),
         release_date: model.release_date,
+        has_api_key: model.has_api_key,
+        api_key_env_var: model.api_key_env_var,
     }
 }
 
