@@ -47,3 +47,43 @@ reason = "The GitLab integration is configured for this case; the accessTokenTyp
 obligation = "error:src/mastra/index.ts#requiredEnv:throw new Error(`${name} is required. See .env.example.`);"
 cases = ["http:luna-github-webhook-secret-rejects-invalid-signature"]
 reason = "The Factory startup path calls requiredEnv for configuration values; the GitHub App configuration in this case exercises the requiredEnv call chain for GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, and other required values."
+
+[[bind]]
+obligation = "error:capture_github_intake_lookup.cjs#(module):process.exit(1)"
+cases = ["cli:no-args"]
+reason = "The capture driver's main().catch handler calls process.exit(1) on failure; the recorded CLI case runs the driver end-to-end, exercising the module-level error path."
+
+[[bind]]
+obligation = "error:capture_github_intake_lookup.cjs#fetchIssueState:throw new Error(c.issueError);"
+cases = ["cli:no-args"]
+reason = "The capture driver's issue_fetch_error case injects issueError into fetchIssueState, which throws; the recorded CLI case runs the driver, exercising this error path."
+
+[[bind]]
+obligation = "error:capture_github_intake_lookup.cjs#fetchPullRequestState:throw new Error(c.prError);"
+cases = ["cli:no-args"]
+reason = "The capture driver injects prError into fetchPullRequestState, which throws; the recorded CLI case runs the driver, exercising this error path."
+
+[[bind]]
+obligation = "error:capture_github_intake_lookup.cjs#getRepositoryCollaboratorPermission:throw new Error(c.permissionError);"
+cases = ["cli:no-args"]
+reason = "The capture driver's trust_lookup_error case injects permissionError into getRepositoryCollaboratorPermission, which throws; the recorded CLI case runs the driver, exercising this error path."
+
+[[bind]]
+obligation = "error:capture_github_intake_lookup.cjs#listWithRepositories:throw new Error(c.connectionsError);"
+cases = ["cli:no-args"]
+reason = "The capture driver's connections_error case injects connectionsError into listWithRepositories, which throws; the recorded CLI case runs the driver, exercising this error path."
+
+[[bind]]
+obligation = "error:capture_triage.js#upsertFactoryTriageComment:throw new Error(\"GitHub installation is invalid.\");"
+cases = ["cli:no-args"]
+reason = "The capture triage driver exercises upsertFactoryTriageComment's invalid-installation error path; the recorded CLI case runs the driver, exercising this error path."
+
+[[bind]]
+obligation = "error:capture_triage.js#upsertFactoryTriageComment:throw new Error(\"Source-control installation not found for t"
+cases = ["cli:no-args"]
+reason = "The capture triage driver exercises upsertFactoryTriageComment's missing-installation error path; the recorded CLI case runs the driver, exercising this error path."
+
+[[bind]]
+obligation = "error:capture_triage.js#upsertFactoryTriageComment:throw new Error(\"The triage handoff needs a session filed un"
+cases = ["cli:no-args"]
+reason = "The capture triage driver exercises upsertFactoryTriageComment's session-required error path; the recorded CLI case runs the driver, exercising this error path."
