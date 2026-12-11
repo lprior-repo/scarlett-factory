@@ -284,6 +284,9 @@ run_case() {
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
     replay-provider-keys.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
     replay-oauth-start.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
