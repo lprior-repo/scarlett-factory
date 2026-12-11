@@ -3,7 +3,7 @@ use crate::factory_dispatch_leases::{
     claim_pending_starts, next_claimable_at_ms,
 };
 use mastra_contracts::factory_dispatch_cycle::{Cycle, STAGES, Slot};
-use mastra_contracts::factory_dispatch_policy::{SlotsInUse, next_cycle_delay_ms};
+use mastra_contracts::factory_dispatch_policy::{DispatchLimits, SlotsInUse, next_cycle_delay_ms};
 use sqlx::PgPool;
 
 #[derive(Clone, Copy, Debug)]
@@ -32,7 +32,16 @@ pub async fn claim_cycle(
     lease: CycleLease<'_>,
     in_use: SlotsInUse,
 ) -> Result<CycleClaims, sqlx::Error> {
-    let mut cycle = Cycle::new(in_use);
+    claim_cycle_with_limits(pool, lease, in_use, DispatchLimits::DEFAULT).await
+}
+
+pub async fn claim_cycle_with_limits(
+    pool: &PgPool,
+    lease: CycleLease<'_>,
+    in_use: SlotsInUse,
+    limits: DispatchLimits,
+) -> Result<CycleClaims, sqlx::Error> {
+    let mut cycle = Cycle::with_limits(in_use, limits);
     let mut claims = CycleClaims::default();
     for stage in STAGES {
         let Some(request) = cycle.request(stage) else {

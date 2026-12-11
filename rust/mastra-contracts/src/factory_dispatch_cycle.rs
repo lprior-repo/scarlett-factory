@@ -1,6 +1,5 @@
 use crate::factory_dispatch_policy::{
-    BATCH_SIZE, BOOKKEEPING_MAX_IN_FLIGHT, DEFAULT_MAX_IN_FLIGHT, DecisionLane,
-    MAX_INTERACTIVE_IN_FLIGHT, SlotsInUse,
+    BATCH_SIZE, BOOKKEEPING_MAX_IN_FLIGHT, DecisionLane, DispatchLimits, SlotsInUse,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,15 +44,29 @@ pub enum Slot {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cycle {
     in_use: SlotsInUse,
+    limits: DispatchLimits,
 }
 
-fn interactive_reserve(in_use: SlotsInUse) -> usize {
-    MAX_INTERACTIVE_IN_FLIGHT.saturating_sub(in_use.interactive)
+fn interactive_reserve(in_use: SlotsInUse, limits: DispatchLimits) -> usize {
+    limits
+        .max_interactive_in_flight
+        .saturating_sub(in_use.interactive)
 }
 
 impl Cycle {
     pub fn new(in_use: SlotsInUse) -> Self {
-        Self { in_use }
+        Self {
+            in_use,
+            limits: DispatchLimits::DEFAULT,
+        }
+    }
+
+    pub fn with_limits(in_use: SlotsInUse, limits: DispatchLimits) -> Self {
+        Self { in_use, limits }
+    }
+
+    pub fn limits(&self) -> DispatchLimits {
+        self.limits
     }
 
     pub fn slots(&self) -> SlotsInUse {
@@ -61,10 +74,10 @@ impl Cycle {
     }
 
     pub fn request(&self, stage: Stage) -> Option<Request> {
-        let run_free = DEFAULT_MAX_IN_FLIGHT.saturating_sub(self.in_use.run);
+        let run_free = self.limits.max_in_flight.saturating_sub(self.in_use.run);
         let capacity = match stage {
             Stage::PendingStarts | Stage::Automated => run_free,
-            Stage::Interactive => interactive_reserve(self.in_use) + run_free,
+            Stage::Interactive => interactive_reserve(self.in_use, self.limits) + run_free,
             Stage::Bookkeeping => BOOKKEEPING_MAX_IN_FLIGHT.saturating_sub(self.in_use.bookkeeping),
         };
         (capacity > 0).then(|| Request {
@@ -75,7 +88,7 @@ impl Cycle {
 
     pub fn record(&mut self, request: Request, claimed: usize) -> Vec<Slot> {
         let reserve = match request.stage {
-            Stage::Interactive => interactive_reserve(self.in_use),
+            Stage::Interactive => interactive_reserve(self.in_use, self.limits),
             _ => 0,
         };
         (0..claimed)
@@ -194,7 +207,7 @@ mod tests {
     #[test]
     fn saturated_run_lane_blocks_starts_and_automated_claims() {
         let cycle = Cycle::new(SlotsInUse {
-            run: DEFAULT_MAX_IN_FLIGHT,
+            run: DispatchLimits::DEFAULT.max_in_flight,
             interactive: 0,
             bookkeeping: 0,
         });
@@ -209,5 +222,47 @@ mod tests {
         claim(&mut cycle, Stage::Bookkeeping, BOOKKEEPING_MAX_IN_FLIGHT);
         assert_eq!(limit(&cycle, Stage::Bookkeeping), None);
         assert!(cycle.busy());
+    }
+
+    #[test]
+    fn configured_limits_shrink_every_run_lane() {
+        let limits = DispatchLimits {
+            max_in_flight: 8,
+            max_interactive_in_flight: 2,
+        };
+        let cycle = Cycle::with_limits(SlotsInUse::default(), limits);
+        assert_eq!(limit(&cycle, Stage::PendingStarts), Some(8));
+        assert_eq!(limit(&cycle, Stage::Interactive), Some(BATCH_SIZE));
+        assert_eq!(limit(&cycle, Stage::Automated), Some(8));
+        assert_eq!(cycle.limits(), limits);
+    }
+
+    #[test]
+    fn configured_limits_saturate_the_run_lane() {
+        let limits = DispatchLimits {
+            max_in_flight: 3,
+            max_interactive_in_flight: 1,
+        };
+        let mut cycle = Cycle::with_limits(SlotsInUse::default(), limits);
+        assert_eq!(
+            claim(&mut cycle, Stage::Interactive, 2),
+            vec![Slot::Interactive, Slot::Run]
+        );
+        assert_eq!(limit(&cycle, Stage::Automated), Some(2));
+        claim(&mut cycle, Stage::Automated, 2);
+        assert_eq!(limit(&cycle, Stage::PendingStarts), None);
+        assert_eq!(limit(&cycle, Stage::Automated), None);
+        assert_eq!(limit(&cycle, Stage::Interactive), None);
+    }
+
+    #[test]
+    fn zero_interactive_limit_keeps_claims_in_the_run_lane() {
+        let limits = DispatchLimits {
+            max_in_flight: 4,
+            max_interactive_in_flight: 0,
+        };
+        let mut cycle = Cycle::with_limits(SlotsInUse::default(), limits);
+        assert_eq!(claim(&mut cycle, Stage::Interactive, 2), vec![Slot::Run; 2]);
+        assert_eq!(cycle.slots().interactive, 0);
     }
 }

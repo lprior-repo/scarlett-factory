@@ -237,7 +237,10 @@ async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestRe
     let claims_b = claims_b?;
 
     let total = claims_a.decisions.len() + claims_b.decisions.len();
-    assert_eq!(total, 1, "exactly one worker may claim the single ready decision");
+    assert_eq!(
+        total, 1,
+        "exactly one worker may claim the single ready decision"
+    );
     let winner = if claims_a.decisions.len() == 1 {
         "owner-a"
     } else {
@@ -323,11 +326,16 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
     let reclaimed = second.run_cycle(T0 + LEASE).await?;
     assert_eq!(claimed_ids(&reclaimed), vec![id.clone()]);
     assert_eq!(reclaimed.decisions[0].row.attempts, 2);
-    assert_eq!(reclaimed.decisions[0].row.lease_owner.as_deref(), Some("owner-b"));
+    assert_eq!(
+        reclaimed.decisions[0].row.lease_owner.as_deref(),
+        Some("owner-b")
+    );
 
-    let fenced =
-        complete_deferred_decision(&pool, identity(&id, "owner-a"), T0 + LEASE).await?;
-    assert!(fenced.is_none(), "the dead owner must not settle a reclaimed lease");
+    let fenced = complete_deferred_decision(&pool, identity(&id, "owner-a"), T0 + LEASE).await?;
+    assert!(
+        fenced.is_none(),
+        "the dead owner must not settle a reclaimed lease"
+    );
 
     drop_schema(pool, &schema).await
 }

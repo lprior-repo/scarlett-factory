@@ -16,6 +16,44 @@ pub fn max_in_flight(requested: Option<f64>) -> usize {
     }
 }
 
+pub fn max_interactive_in_flight(requested: Option<f64>) -> usize {
+    match requested {
+        Some(value) if value.is_finite() && value >= 0.0 => value.floor() as usize,
+        _ => MAX_INTERACTIVE_IN_FLIGHT,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DispatchLimits {
+    pub max_in_flight: usize,
+    pub max_interactive_in_flight: usize,
+}
+
+impl Default for DispatchLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl DispatchLimits {
+    pub const DEFAULT: Self = Self {
+        max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+        max_interactive_in_flight: MAX_INTERACTIVE_IN_FLIGHT,
+    };
+
+    pub fn new(
+        requested_max_in_flight: Option<f64>,
+        requested_max_interactive_in_flight: Option<f64>,
+    ) -> Self {
+        Self {
+            max_in_flight: max_in_flight(requested_max_in_flight),
+            max_interactive_in_flight: max_interactive_in_flight(
+                requested_max_interactive_in_flight,
+            ),
+        }
+    }
+}
+
 pub fn is_run_bearing(decision_type: &str) -> bool {
     matches!(
         decision_type,
@@ -83,9 +121,11 @@ pub struct ClaimPlan {
     pub bookkeeping: Option<usize>,
 }
 
-pub fn plan_claims(in_use: SlotsInUse, max_in_flight: usize) -> ClaimPlan {
-    let run_free = max_in_flight.saturating_sub(in_use.run);
-    let reserve = MAX_INTERACTIVE_IN_FLIGHT.saturating_sub(in_use.interactive);
+pub fn plan_claims_with_limits(in_use: SlotsInUse, limits: DispatchLimits) -> ClaimPlan {
+    let run_free = limits.max_in_flight.saturating_sub(in_use.run);
+    let reserve = limits
+        .max_interactive_in_flight
+        .saturating_sub(in_use.interactive);
     let bookkeeping_free = BOOKKEEPING_MAX_IN_FLIGHT.saturating_sub(in_use.bookkeeping);
     let limit = |capacity: usize| (capacity > 0).then(|| capacity.min(BATCH_SIZE));
     ClaimPlan {
@@ -95,6 +135,16 @@ pub fn plan_claims(in_use: SlotsInUse, max_in_flight: usize) -> ClaimPlan {
         automated: limit(run_free),
         bookkeeping: limit(bookkeeping_free),
     }
+}
+
+pub fn plan_claims(in_use: SlotsInUse, max_in_flight: usize) -> ClaimPlan {
+    plan_claims_with_limits(
+        in_use,
+        DispatchLimits {
+            max_in_flight,
+            ..DispatchLimits::DEFAULT
+        },
+    )
 }
 
 pub fn interactive_claim_lane(index: usize, plan: &ClaimPlan) -> DecisionLane {

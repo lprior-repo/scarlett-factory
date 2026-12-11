@@ -277,11 +277,32 @@ dependencies = [
 name = "factory-dispatcher"
 version = "0.1.0"
 dependencies = [
+ "factory-feed",
+ "factory-run-start",
+ "futures-util",
  "mastra-contracts",
  "mastra-pg",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",
+]
+
+[[package]]
+name = "factory-feed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "factory-run-start"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "mastra-contracts",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]
@@ -727,6 +748,7 @@ dependencies = [
 name = "mastra-memory"
 version = "0.1.0"
 dependencies = [
+ "mastra-contracts",
  "regex",
  "serde_json",
 ]
@@ -743,12 +765,20 @@ dependencies = [
  "log",
  "mastra-contracts",
  "mastra-memory",
+ "mastra-sessions",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

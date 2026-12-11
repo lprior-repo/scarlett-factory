@@ -515,11 +515,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let dispatch_enabled = native_only
         && native_features
         && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");
+    let dispatch_ledger = factory_dispatcher::slots::SlotsLedger::new();
+    let dispatch_limits =
+        mastra_contracts::factory_dispatch_policy::DispatchLimits::new(Some(8.0), Some(2.0));
     let stage_messages = dispatch_enabled.then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
         let worker_shutdown = worker_shutdown.clone();
         tokio::spawn(async move {
             units::run_stage_messages(&pool, &feed, &wake, worker_shutdown).await
+        })
+    });
+    let dispatcher = dispatch_enabled.then(|| {
+        let (pool, ledger) = (pool.clone(), dispatch_ledger.clone());
+        let worker_shutdown = worker_shutdown.clone();
+        tokio::spawn(async move {
+            units::run_dispatch_worker(pool, ledger, dispatch_limits, worker_shutdown).await
         })
     });
     let route_again = dispatch_enabled.then(|| {
@@ -586,6 +596,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .build()?,
             local_factory_settings: launch_environment::var("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
+            run_slots: dispatch_ledger,
+            dispatch_limits,
         },
         feed,
         stage_wake,
@@ -624,10 +636,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
     };
     stop.send_replace(true);
-    let (stage_result, intake_result, custom_provider_result) = tokio::join!(
+    let (stage_result, intake_result, custom_provider_result, dispatch_result) = tokio::join!(
         drain_dispatch_worker("stage-message", stage_messages),
         drain_dispatch_worker("route-again", route_again),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
+        drain_dispatch_worker("dispatch", dispatcher),
     );
     if let Some(backfill) = backfill {
         drop(backfill.await);
@@ -640,6 +653,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     stage_result?;
     intake_result?;
     custom_provider_result??;
+    dispatch_result?;
     Ok(())
 }
 

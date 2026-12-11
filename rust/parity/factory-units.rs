@@ -82,6 +82,8 @@ mod factory_decision_query;
 mod factory_decision_retry;
 #[path = "factory-disabled-integrations.rs"]
 mod factory_disabled_integrations;
+#[path = "factory-dispatch-runtime.rs"]
+mod factory_dispatch_runtime;
 #[path = "factory-environment.rs"]
 mod factory_environment;
 #[path = "factory-environment-patch-input.rs"]
@@ -493,6 +495,8 @@ use std::sync::Arc;
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use factory_dispatcher::slots::SlotsLedger;
+use mastra_contracts::factory_dispatch_policy::DispatchLimits;
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -579,6 +583,7 @@ pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum
     request
 }
 
+pub(crate) use factory_dispatch_runtime::run as run_dispatch_worker;
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
@@ -610,6 +615,8 @@ pub struct ProjectReads {
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
+    pub run_slots: SlotsLedger,
+    pub dispatch_limits: DispatchLimits,
 }
 
 #[derive(serde::Deserialize)]

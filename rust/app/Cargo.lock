@@ -647,6 +647,8 @@ dependencies = [
  "cron",
  "factory-board-engine",
  "factory-decisions",
+ "factory-dispatcher",
+ "factory-feed",
  "factory-github",
  "factory-live-sessions",
  "factory-rig",
@@ -665,6 +667,7 @@ dependencies = [
  "icu_locale",
  "indexmap",
  "mastra-agent",
+ "mastra-auth",
  "mastra-contracts",
  "mastra-harness",
  "mastra-memory",
@@ -856,6 +859,21 @@ dependencies = [
  "chrono",
  "mastra-contracts",
  "serde_json",
+]
+
+[[package]]
+name = "factory-dispatcher"
+version = "0.1.0"
+dependencies = [
+ "factory-feed",
+ "factory-run-start",
+ "futures-util",
+ "mastra-contracts",
+ "mastra-pg",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]
@@ -1889,6 +1907,16 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mastra-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

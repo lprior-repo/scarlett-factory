@@ -6,13 +6,18 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+factory-feed = { path = "../factory-feed" }
+factory-run-start = { path = "../factory-run-start" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 mastra-contracts = { path = "../mastra-contracts" }
 mastra-pg = { path = "../mastra-pg" }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json", "macros"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time", "sync"] }
 
 [dev-dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time", "sync"] }
 
 [lints.rust]
 unsafe_code = "forbid"

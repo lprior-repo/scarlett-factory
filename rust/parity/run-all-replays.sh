@@ -283,8 +283,7 @@ run_case() {
     replay-session-active-run.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
-    replay-provider-keys.sh)
-    replay-oauth-start.sh)
+    replay-provider-keys.sh|replay-oauth-start.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;

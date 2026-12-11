@@ -11,6 +11,7 @@ use axum::{
     Router,
     routing::{any, get, post},
 };
+use factory_dispatcher::slots::RunSlots;
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use serde_json::json;
 use sqlx::PgPool;
@@ -696,9 +697,16 @@ async fn run_queue_or_original(
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
+    let run_slots = RunSlots::new(&storage.run_slots, storage.dispatch_limits);
     let slots = factory_run_queue::Slots {
-        automated: factory_run_queue::SlotUsage { in_use: 0, cap: 8 },
-        interactive: factory_run_queue::SlotUsage { in_use: 0, cap: 2 },
+        automated: factory_run_queue::SlotUsage {
+            in_use: run_slots.in_use,
+            cap: run_slots.cap,
+        },
+        interactive: factory_run_queue::SlotUsage {
+            in_use: run_slots.interactive.in_use,
+            cap: run_slots.interactive.cap,
+        },
     };
     match factory_run_queue::read(&storage.pool, "local", &id, Some(slots)).await {
         Ok(factory_run_queue::Read::Found(body)) => {
