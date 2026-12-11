@@ -29,6 +29,7 @@
 {"name":"tool-execute-list-agents-null-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
 {"name":"tool-execute-list-agents-false-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":false}"}
 {"name":"tool-execute-list-agents-zero-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":0}"}
+{"name":"tool-execute-list-agents-no-body","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"}}
 {"name":"tool-execute-list-tools","method":"POST","path":"/api/tools/list-available-tools/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
 {"name":"tool-execute-list-tools-missing-data","method":"POST","path":"/api/tools/list-available-tools/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"tool-execute-list-tools-null-data","method":"POST","path":"/api/tools/list-available-tools/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}

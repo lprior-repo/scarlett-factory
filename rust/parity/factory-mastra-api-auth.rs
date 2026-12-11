@@ -270,6 +270,43 @@ pub(super) async fn deployer_current_user(request: Request) -> Response {
     )
 }
 
+pub(super) async fn github_connect(request: Request) -> Response {
+    if request
+        .headers()
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        == Some("cross-site")
+    {
+        return native_json(
+            StatusCode::FORBIDDEN,
+            json!({"error": "forbidden", "reason": "cross_site_request"}),
+            request.headers(),
+        );
+    }
+    if !super::factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    github_redirect(request)
+}
+
+pub(super) async fn github_callback(request: Request) -> Response {
+    github_redirect(request)
+}
+
+fn github_redirect(request: Request) -> Response {
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::FOUND;
+    if let Ok(location) = "/?github=connected".parse() {
+        response.headers_mut().insert("location", location);
+    }
+    super::add_cors(request.headers(), response.headers_mut());
+    response
+}
+
 /// Scarlett's Mastra configuration registers no channel providers.
 pub(super) async fn platforms(request: Request) -> Response {
     if !local_mutation_request(&request) {

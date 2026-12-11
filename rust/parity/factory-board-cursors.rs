@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use chrono::DateTime;
 use serde_json::Value;
 
-use super::factory_filter_options::{self, FilterOptionsError};
+use super::factory_filter_options;
 use super::factory_http_snapshot::{self, Snapshot};
-use super::factory_work_item_wire::CardWireError;
+use super::factory_js_fault::JsFault;
+use super::factory_work_item_wire::{CardWireError, checked_card};
 
 const MAX_PROJECTS: usize = 100;
 const REFRESH_SHARDS: usize = 64;
@@ -85,8 +86,9 @@ pub(super) struct Board {
     pub(super) cards: Vec<Arc<Card>>,
     taken_at: Instant,
     id: String,
+    shows_review: bool,
     full: OnceLock<Arc<Snapshot>>,
-    filter_options: OnceLock<Result<Arc<Snapshot>, FilterOptionsError>>,
+    filter_options: OnceLock<Result<Arc<Snapshot>, JsFault>>,
     check: OnceLock<String>,
 }
 
@@ -101,6 +103,7 @@ impl Board {
         Self {
             version,
             cursor,
+            shows_review: cards.iter().any(|card| card.wire["board"] == "review"),
             cards,
             taken_at: previous.map_or_else(Instant::now, |board| board.taken_at),
             id,
@@ -110,24 +113,29 @@ impl Board {
         }
     }
 
+    /// Whether a card sits on the Review board a project keeps. Such cards move without a write,
+    /// so the board is listed whole, without a cursor (base.js:1445, base.js:1502).
+    pub(super) fn shows_review(&self) -> bool {
+        self.shows_review
+    }
+
     pub(super) fn full(&self) -> Arc<Snapshot> {
         Arc::clone(self.full.get_or_init(|| {
             Arc::new(factory_http_snapshot::board(
                 self.cards.iter().map(|card| &card.wire),
                 &self.id,
-                Some(self.cursor),
+                (!self.shows_review).then_some(self.cursor),
             ))
         }))
     }
 
-    pub(super) fn filter_options(&self) -> Option<Arc<Snapshot>> {
+    /// `Err` is a JavaScript fault the original throws (a 500).
+    pub(super) fn filter_options(&self) -> Result<Arc<Snapshot>, JsFault> {
         self.filter_options
             .get_or_init(|| {
                 factory_filter_options::snapshot(self.cards.iter().map(|card| &card.wire))
             })
-            .as_ref()
-            .ok()
-            .map(Arc::clone)
+            .clone()
     }
 
     pub(super) fn check(&self) -> &str {
@@ -184,6 +192,7 @@ pub(super) struct Card {
 
 impl Card {
     pub(super) fn new(wire: Value) -> Result<Self, CardWireError> {
+        checked_card(&wire)?;
         Ok(Self {
             changed_at: stamp(&wire, "changedAt")?,
             created_at: stamp(&wire, "createdAt")?.ok_or(CardWireError::Shape("createdAt"))?,

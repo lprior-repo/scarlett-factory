@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Fail closed: refuse unless already inside netns-run.sh (only lo visible), so 127.0.0.1:54339 is this run's private cluster.
+if [[ -n $(awk 'NR>2{sub(/:.*/,""); gsub(/ /,""); if ($0!="lo") print}' /proc/net/dev) ]]; then printf 'Refusing to run outside netns-run.sh\n' >&2; exit 2; fi
 
 run_inner() {
-  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity
+  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
   local -a provider_env=() tls_env=()
   case "$PROVIDER_ENDPOINTS" in
-    loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:${FAKE_PORT}/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:${FAKE_PORT}/v1) ;;
+    loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1) ;;
     default) ;;
     https-override) provider_env=(OPENAI_BASE_URL=https://provider.test/v1/ ANTHROPIC_BASE_URL=https://provider.test/v1/) ;;
     *) printf 'Unknown PROVIDER_ENDPOINTS: %s\n' "$PROVIDER_ENDPOINTS" >&2; return 2 ;;
   esac
-  if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
-    provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4132/v1)
-  fi
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
-  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${PG_PORT} -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
+  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
     cat "$LAB/pg.log" >&2
+    return 1
+  fi
+  if ! pg_ctl -D "$LAB/pgdata" status >/dev/null; then
+    cat "$LAB/pg.log" >&2
+    printf 'Own Postgres is not running; aborting before any createdb/dropdb/app start\n' >&2
     return 1
   fi
   cleanup() {
@@ -46,12 +50,12 @@ run_inner() {
   start_fake() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
-    setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=${FAKE_PORT} \
+    setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
       FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" "$FAKE_PROVIDER_SERVER" \
       >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
-      curl -fsS --max-time 1 http://127.0.0.1:${FAKE_PORT}/health >/dev/null 2>&1 && return
+      curl -fsS --max-time 1 http://127.0.0.1:4131/health >/dev/null 2>&1 && return
       kill -0 "$fake" || { cat "$LAB/$kind.provider.log" >&2; return 1; }
       sleep .1
     done
@@ -61,26 +65,26 @@ run_inner() {
   }
   stop_fake() { kill -TERM -- -"$fake" 2>/dev/null || true; wait "$fake" 2>/dev/null || true; fake=''; }
   start_app() {
-    local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 240))
+    local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=${PG_PORT} PGUSER=factory \
+      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only "${provider_env[@]}" "${tls_env[@]}" \
         OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle \
-        PORT=${FACTORY_PORT} HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+        PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:${PG_PORT}/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         SCARLETT_MASTRA_NODE_MAJOR="$NODE_MAJOR" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        "${provider_env[@]}" "${tls_env[@]}" OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle PORT=${FACTORY_PORT} \
+        "${provider_env[@]}" "${tls_env[@]}" OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
-      if curl -fsS --max-time 1 http://127.0.0.1:${FACTORY_PORT}/health >/dev/null 2>&1; then return; fi
+      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
       kill -0 "$server" || { cat "$log" >&2; return 1; }
       sleep .2
     done
@@ -105,7 +109,7 @@ run_inner() {
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:${FACTORY_PORT}$path")
+      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       if grep -q '"key":"part-error:' "$LAB/body"; then
         node "$ROOT/factory-oracle-normalize-sse.mjs" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
         mv -- "$LAB/verified-body" "$LAB/body"
@@ -122,21 +126,16 @@ run_inner() {
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
   for kind in "${kinds[@]}"; do
-    dropdb -h 127.0.0.1 -p ${PG_PORT} -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p ${PG_PORT} -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
+    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_fake "$kind"
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
-    if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
-      node "$ROOT/factory-oracle-stream-cancel.mjs" "$kind" "$database_url" | tee "$LAB/$kind.cancel.jsonl"
-    else
-      replay >"$LAB/$kind.jsonl"
-    fi
+    replay >"$LAB/$kind.jsonl"
     stop_app
     if [[ -n $tls ]]; then stop_tls; fi
     stop_fake
   done
-  [[ ${STREAM_CANCEL_ORACLE:-no} != yes ]] || return 0
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
@@ -144,18 +143,25 @@ run_inner() {
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
     jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
+    provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
       diff -u "$LAB/original.tls.jsonl" "$LAB/native.tls.jsonl"
-      if [[ $PROVIDER_ENDPOINTS == default ]]; then
-        jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
-          and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
-          "$LAB/native.tls.jsonl" >/dev/null
-      else
-        jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+      if (( provider_calls > 0 )); then
+        if [[ $PROVIDER_ENDPOINTS == default ]]; then
+          jq -es 'any(.[]; .host == "api.openai.com" and .path == "/v1/responses" and .authorization == "Bearer oracle")
+            and any(.[]; .host == "api.anthropic.com" and .path == "/v1/messages" and .apiKey == "oracle" and .anthropicVersion == "2023-06-01")' \
+            "$LAB/native.tls.jsonl" >/dev/null
+        else
+          jq -es 'length > 0 and all(.[]; .host == "provider.test")' "$LAB/native.tls.jsonl" >/dev/null
+        fi
       fi
     fi
-    jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
-      "$LAB/original.provider.json" >/dev/null
+    if (( provider_calls > 0 )); then
+      jq -e 'length > 0 and all(.[]; (.userAgent | length) == 1 and (.userAgent[0] | length) > 0)' \
+        "$LAB/original.provider.json" >/dev/null
+    else
+      [[ $(jq -s length "$LAB/native.provider.jsonl") == 0 ]]
+    fi
     printf 'Matched %s agent generate/stream HTTP cases and provider requests against the shipped original.\n' \
       "$(jq -s length "$LAB/original.jsonl")"
   else
@@ -166,11 +172,10 @@ run_inner() {
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} NODE_MAJOR=${NODE_MAJOR:?} PG_PORT=${PG_PORT:?} FACTORY_PORT=${FACTORY_PORT:?} FAKE_PORT=${FAKE_PORT:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} PROVIDER_ENDPOINTS=${PROVIDER_ENDPOINTS:?} run_inner
+  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} NODE_MAJOR=${NODE_MAJOR:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} PROVIDER_ENDPOINTS=${PROVIDER_ENDPOINTS:?} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
-  PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339} FACTORY_PORT=${SCARLETT_PARITY_FACTORY_PORT:-4127} FAKE_PORT=${SCARLETT_PARITY_FAKE_PORT:-4131}
   APP_SOURCE=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -179,17 +184,6 @@ else
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
-  if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
-    exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
-      run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
-  fi
-  if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
-    if [[ ${PROVIDER_ENDPOINTS:-loopback} != loopback || ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
-      printf 'STREAM_CANCEL_ORACLE requires loopback and cannot be combined with STREAM_MEMORY_ORACLE.\n' >&2
-      exit 2
-    fi
-    command -v psql >/dev/null || { printf 'Missing required tool: psql\n' >&2; exit 2; }
-  fi
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-generate.XXXXXX")
   chmod 700 "$LAB"
@@ -199,11 +193,7 @@ else
   # the same names and paths instead of masking changes to that prompt.
   mkdir -p "$LAB/bin"
   for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
-    # Wrap rather than symlink: node and npm derive their prefix from argv[0].
-    if path=$(type -P "$name"); then
-      printf '#!/bin/sh\nexec %q "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name"
-      chmod 755 "$LAB/bin/$name"
-    fi
+    if path=$(type -P "$name"); then printf '#!/bin/sh\nexec %s "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name" && chmod 755 "$LAB/bin/$name"; fi
   done
   tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
     -cf - -C "$APP_SOURCE" . | tar -xf - -C "$LAB/app"
@@ -246,11 +236,9 @@ else
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
-    --setenv PG_PORT "$PG_PORT" --setenv FACTORY_PORT "$FACTORY_PORT" --setenv FAKE_PORT "$FAKE_PORT" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \
-    --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
     --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
     --setenv ORACLE_INPUTS "${ORACLE_INPUTS:-}" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?

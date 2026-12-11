@@ -1,0 +1,79 @@
+{
+  "phase": "input",
+  "messageList": {
+    "messages": [],
+    "systemMessages": [
+      {
+        "role": "system",
+        "content": "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that."
+      }
+    ],
+    "taggedSystemMessages": {},
+    "memoryInfo": null,
+    "stateManager": {
+      "memoryMessages": {},
+      "newUserMessages": {},
+      "newResponseMessages": {},
+      "userContextMessages": {},
+      "memoryMessagesPersisted": {},
+      "newUserMessagesPersisted": {},
+      "newResponseMessagesPersisted": {},
+      "userContextMessagesPersisted": {}
+    },
+    "assetDownloads": {},
+    "unavailableAttachmentUpdates": {},
+    "_agentNetworkAppend": false,
+    "filterIncompleteToolCalls": true,
+    "responseMessageSplits": {},
+    "isRecording": false,
+    "spanRecordings": {},
+    "recordedEvents": [],
+    "all": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV7": {},
+      "aiV4": {}
+    },
+    "remembered": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV4": {}
+    },
+    "rememberedPersisted": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV4": {}
+    },
+    "input": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV4": {}
+    },
+    "inputPersisted": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV4": {}
+    },
+    "response": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV4": {}
+    },
+    "responsePersisted": {
+      "aiV5": {},
+      "aiV6": {},
+      "aiV4": {}
+    },
+    "seenAsStored": {},
+    "livePlacement": {},
+    "liveArrivals": 0
+  },
+  "systemMessages": [
+    {
+      "role": "system",
+      "content": "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that."
+    }
+  ],
+  "state": {},
+  "messages": []
+}

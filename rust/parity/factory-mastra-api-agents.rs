@@ -21,11 +21,9 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
-use super::factory_js_text::{JsValue, js_units, json_string_literal, json_value};
 use super::factory_mastra_task_tools;
-use super::factory_mastra_tool_input::js_type_name;
 use super::factory_request_gate;
-use super::{Original, native_json, native_raw_json, original};
+use super::{Original, native_json, original};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -163,7 +161,7 @@ fn not_found(message: String, request: &Request) -> Response {
         request.headers(),
     )
 }
-pub(super) fn route_gate_failure(request: &Request) -> Option<Response> {
+fn route_gate_failure(request: &Request) -> Option<Response> {
     if !factory_request_gate::local_request(request) {
         return Some(native_json(
             StatusCode::UNAUTHORIZED,
@@ -177,7 +175,7 @@ pub(super) fn route_gate_failure(request: &Request) -> Option<Response> {
     None
 }
 
-pub(super) fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     let received = match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -193,11 +191,11 @@ pub(super) fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<
     }))
 }
 
-pub(super) fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     value.and_then(|_| string_schema_issue(field, value))
 }
 
-pub(super) fn json_type_name(value: Option<&Value>) -> &'static str {
+fn json_type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -309,8 +307,8 @@ fn validate_messages(body: &serde_json::Map<String, Value>) -> Vec<Value> {
     }
 }
 
-pub(super) fn validate_memory(memory: Option<&Value>) -> Vec<Value> {
-    let Some(memory_value) = memory else {
+fn validate_memory(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let Some(memory_value) = body.get("memory") else {
         return Vec::new();
     };
     let Some(memory) = memory_value.as_object() else {
@@ -595,7 +593,7 @@ fn validate_agent_body_value(payload: &Value, legacy: bool) -> Vec<Value> {
     [
         validate_messages(body),
         execution_type_issues(body, &[("context", "array", Value::is_array)]),
-        validate_memory(body.get("memory")),
+        validate_memory(body),
         execution_type_issues(
             body,
             &[
@@ -901,7 +899,7 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
 
 /// Original `c.req.json()` failure: the V8 SyntaxError text for the body, as the stored
 /// routes report it.
-pub(super) fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
     let text = String::from_utf8_lossy(bytes);
     let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
     native_json(
@@ -912,24 +910,24 @@ pub(super) fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &
 }
 
 /// Zod's root-object failure for a JSON body that parsed to a non-object value.
-pub(super) fn root_not_object(received: &str, headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
-        headers,
-    )
-}
-
-/// zod's `received` name for a serde-parsed body value.
-pub(super) fn value_received(payload: &Value) -> &'static str {
-    match payload {
+fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
+    let received = match payload {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
         Value::Number(_) => "number",
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
-    }
+    };
+    root_not_expected(received, headers)
+}
+
+fn root_not_expected(received: &str, headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
+        headers,
+    )
 }
 
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
@@ -969,7 +967,7 @@ pub(super) async fn enhance_instructions(
         }
     };
     let Some(object) = payload.as_object() else {
-        return root_not_object(value_received(&payload), request.headers());
+        return root_not_object(&payload, request.headers());
     };
     let issues = ["instructions", "comment"]
         .into_iter()
@@ -1020,7 +1018,7 @@ pub(super) async fn execute_tool(
         Err(response) => return response,
     };
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(&tool_id) {
-        return native_raw_json(StatusCode::OK, task_tool.answer(&data), request.headers());
+        return native_json(StatusCode::OK, task_tool.answer(&data), request.headers());
     }
     if tool_id == "list-available-agents" {
         return native_json(
@@ -1034,7 +1032,7 @@ pub(super) async fn execute_tool(
 
 /// Reads a tool call's JSON body and returns its `data` argument, with the request rebuilt for a
 /// later proxy. `Err` carries the native response for a body the original rejects.
-async fn read_tool_call(request: Request) -> Result<(JsValue, Request), Response> {
+async fn read_tool_call(request: Request) -> Result<(Value, Request), Response> {
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 1_048_576).await {
         Ok(bytes) => bytes,
@@ -1053,37 +1051,29 @@ async fn read_tool_call(request: Request) -> Result<(JsValue, Request), Response
     ))
 }
 
-/// The `data` argument of a tool call, as V8 parsed it, with the original's parse and validation
-/// errors.
-fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<JsValue, Response> {
+/// The `data` argument of a tool call, with the original's parse and validation errors.
+fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
     if bytes.is_empty() {
-        return Err(data_required(headers));
+        return Err(root_not_expected("undefined", headers));
     }
-    let payload = json_value(bytes).map_err(|units| {
-        native_raw_json(
+    let payload =
+        serde_json::from_slice::<Value>(bytes).map_err(|error| malformed_json(bytes, &error, headers))?;
+    let mut object = match payload {
+        Value::Object(object) => object,
+        other => return Err(root_not_object(&other, headers)),
+    };
+    let data = object.remove("data").ok_or_else(|| {
+        native_json(
             StatusCode::BAD_REQUEST,
-            format!(
-                r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
-                json_string_literal(&units)
-            ),
+            json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
             headers,
         )
     })?;
-    let root = js_type_name(&payload);
-    let JsValue::Object(mut fields) = payload else {
-        return Err(root_not_object(&root, headers));
-    };
-    let data = fields
-        .shift_remove(&js_units("data"))
-        .ok_or_else(|| data_required(headers))?;
-    let falsy = match &data {
-        JsValue::Null => true,
-        JsValue::Bool(value) => !value,
-        JsValue::String(units) => units.is_empty(),
-        JsValue::Number(value) => *value == 0.0,
-        JsValue::Array(_) | JsValue::Object(_) => false,
-    };
-    if falsy {
+    if data.is_null()
+        || data.as_bool() == Some(false)
+        || data.as_str() == Some("")
+        || data.as_f64() == Some(0.0)
+    {
         return Err(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "Argument \"data\" is required"}),
@@ -1091,14 +1081,6 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<JsValue, Response> {
         ));
     }
     Ok(data)
-}
-
-fn data_required(headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error": "Invalid request body", "issues": [{"field": "data", "message": "data is required"}]}),
-        headers,
-    )
 }
 
 /// The generated listing for a registry-listing tool. A tool the snapshot lacks means the
@@ -1281,7 +1263,6 @@ pub(super) async fn get_agent_plan(
     original::proxy(State(original), request).await
 }
 
-#[allow(dead_code)]
 pub(super) async fn get_agent_speakers(
     State(original): State<Original>,
     Path(agent_id): Path<String>,
@@ -1314,7 +1295,6 @@ pub(super) async fn get_agent_speakers(
     )
 }
 
-#[allow(dead_code)]
 pub(super) async fn get_agent_listener(
     State(original): State<Original>,
     Path(agent_id): Path<String>,

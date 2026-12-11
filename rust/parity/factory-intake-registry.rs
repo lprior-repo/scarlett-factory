@@ -328,6 +328,22 @@ pub(super) async fn review_placements_kept(
         .keeps_review_placements())
 }
 
+/// Whether a project's stored Review placements stay on Review, read without preparing its
+/// registry: an unprepared project has no board of its own under the key yet.
+pub(super) async fn keeps_review_placements(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, RegistryError> {
+    if let Some(snapshot) = ready_registry_snapshot(connection, org, project).await? {
+        return Ok(snapshot.keeps_review_placements());
+    }
+    let split = Split::status(connection).await?;
+    Ok(split
+        .review_in_use(connection, Scope { org, project })
+        .await?)
+}
+
 async fn snapshot(
     connection: &mut PgConnection,
     scope: Scope<'_>,
@@ -350,6 +366,26 @@ async fn snapshot(
         stored: boards,
         prepared,
     })
+}
+
+/// Whether cards stored on `review` stay there (`reviewBoardInUse`, base.js:825-835): the project
+/// stores a board of its own under the key (`ownReviewBoard`, project-boards.js:24-42), or the
+/// retired Review board still holds an open card (`readReviewBoardInUse`, legacy-review.js:21-54).
+pub(super) async fn review_board_in_use(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, RegistryError> {
+    let scope = Scope { org, project };
+    if load_boards(connection, scope, Some(REVIEW))
+        .await?
+        .iter()
+        .any(|board| !board.untouched_review())
+    {
+        return Ok(true);
+    }
+    let split = Split::status(connection).await?;
+    Ok(split.review_in_use(connection, scope).await?)
 }
 
 /// Reads Work without seeding or migrating; the caller has checked the project is ready.

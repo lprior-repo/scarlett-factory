@@ -1,30 +1,28 @@
-use std::pin::Pin;
-
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt, stream};
+use futures_util::{StreamExt, stream};
 use http::{HeaderMap, Request};
 use rig_core::http_client::{Error as HttpError, HttpClientExt};
 use rig_reqwest::ReqwestClient;
 use rig_reqwest::reqwest;
 
 use crate::FactoryError;
-use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
-
-/// A streamed body: rig's transport chunks, with transport errors as [`FactoryError`].
-pub type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes, FactoryError>> + Send + 'static>>;
-
-/// A whole reply: status, headers and the undecoded body bytes.
-pub struct RawReply {
-    pub status: u16,
-    pub headers: HeaderMap,
-    pub body: Bytes,
-}
+pub use crate::provider::BodyStream;
+use crate::provider::{
+    AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
+};
 
 /// A streamed reply. The body is not read; the caller polls it.
 pub struct StreamReply {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: BodyStream,
+}
+
+/// A whole reply: status, headers and the undecoded body bytes.
+pub struct RawReply {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: Bytes,
 }
 
 /// The async Rig transport. Owns no runtime, so it is safe to use and drop inside async code.
@@ -162,6 +160,16 @@ impl AsyncProvider for RigHttp {
             status: reply.status,
             body: parse_json(&reply.body)?,
             raw: String::from_utf8_lossy(&reply.body).into_owned(),
+        })
+    }
+}
+
+impl StreamingProvider for RigHttp {
+    async fn send_stream(&self, request: &WireRequest) -> Result<StreamedReply, FactoryError> {
+        let reply = RigHttp::send_stream(self, request).await?;
+        Ok(StreamedReply {
+            status: reply.status,
+            body: reply.body,
         })
     }
 }

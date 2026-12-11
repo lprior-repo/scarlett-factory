@@ -18,7 +18,8 @@ DELETE FROM factory_work_item_subscriptions WHERE work_item_id IN (
 DELETE FROM work_items WHERE id IN (
   'd5000000-0000-4000-8000-000000000021', 'd5000000-0000-4000-8000-000000000022',
   'd5000000-0000-4000-8000-000000000031', 'd5000000-0000-4000-8000-000000000041',
-  'd5000000-0000-4000-8000-000000000051');
+  'd5000000-0000-4000-8000-000000000051', 'd5000000-0000-4000-8000-000000000061',
+  'd5000000-0000-4000-8000-000000000071');
 INSERT INTO work_items (
   id, org_id, factory_project_id, board, external_source, source_key, parent_work_item_id,
   title, description, stages, stage_history, sessions, metadata, triage_type,
@@ -39,7 +40,15 @@ INSERT INTO work_items (
    NULL, 1, 'local', '2026-01-13T00:00:00Z', '2026-01-13T00:00:00Z'),
   ('d5000000-0000-4000-8000-000000000051', 'local', 'a1000000-0000-4000-8000-000000000009',
    'work', NULL, NULL, NULL, 'Legacy card without project', 'before', '["intake"]', '[]', '{}', '{}',
-   NULL, 1, 'local', '2026-01-14T00:00:00Z', '2026-01-14T00:00:00Z');
+   NULL, 1, 'local', '2026-01-14T00:00:00Z', '2026-01-14T00:00:00Z'),
+  ('d5000000-0000-4000-8000-000000000061', 'local', 'a1000000-0000-4000-8000-000000000001',
+   NULL, '{"type":"pull-request","integrationId":"custom-tracker","externalId":"custom:parity:pull-request:17","url":"https://example.invalid/pr/17"}',
+   NULL, NULL, 'Legacy custom open PR', NULL, '["review"]', '[]', '{}', '{"number":17,"state":"open"}',
+   NULL, 1, 'local', '2026-01-15T00:00:00Z', '2026-01-15T00:00:00Z'),
+  ('d5000000-0000-4000-8000-000000000071', 'local', 'a1000000-0000-4000-8000-000000000001',
+   NULL, '{"type":"pull-request","integrationId":"custom-tracker","externalId":"custom:parity:pull-request:17","url":"https://example.invalid/pr/17"}',
+   NULL, NULL, 'Legacy custom closed PR', NULL, '["review"]', '[]', '{}', '{"number":17,"state":"closed"}',
+   NULL, 1, 'local', '2026-01-16T00:00:00Z', '2026-01-16T00:00:00Z');
 COMMIT;
 SQL
 }

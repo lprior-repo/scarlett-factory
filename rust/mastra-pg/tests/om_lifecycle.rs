@@ -28,10 +28,13 @@ use mastra_pg::{
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
-/// Lab marker the shared `support::pool` also requires; scratch databases are created under the
-/// admin database of the same server.
-const LAB_MARKER_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
-const ADMIN_URL: &str = "postgres://factory:factory@127.0.0.1:54339/postgres";
+/// Builds a URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
+fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
+    let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
+    Ok(format!("postgres://factory@127.0.0.1:{port}/{database}"))
+}
+
+/// The recorded `mastra_observational_memory` schema from `generate.mjs`.
 const SCHEMA: &str = include_str!("fixtures/om_lifecycle/schema.sql");
 const REPLAY: &str = include_str!("fixtures/om_lifecycle/replay.json");
 
@@ -62,8 +65,10 @@ where
     F: FnOnce(PgPool) -> Fut,
     Fut: Future<Output = Result<(), Box<dyn Error>>>,
 {
+    let marker = lab_url("scarlett_pg_workflow_test")?;
+    let admin_url = lab_url("postgres")?;
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(LAB_MARKER_URL)
+        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(marker.as_str())
     {
         return Err(
             io::Error::other("om lifecycle tests require the disposable PostgreSQL lab").into(),
@@ -77,7 +82,7 @@ where
         std::process::id(),
         NEXT_DATABASE.fetch_add(1, Ordering::Relaxed)
     );
-    let mut admin = PgConnection::connect(ADMIN_URL).await?;
+    let mut admin = PgConnection::connect(&admin_url).await?;
     sqlx::query(&format!("CREATE DATABASE \"{name}\""))
         .execute(&mut admin)
         .await?;
@@ -86,7 +91,7 @@ where
         .await?;
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect_with(PgConnectOptions::from_str(ADMIN_URL)?.database(&name))
+        .connect_with(PgConnectOptions::from_str(&admin_url)?.database(&name))
         .await?;
     let outcome: Result<(), Box<dyn Error>> = async {
         sqlx::raw_sql(SCHEMA).execute(&pool).await?;
