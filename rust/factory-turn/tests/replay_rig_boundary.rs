@@ -11,17 +11,17 @@ use rig_core::wire::Mode;
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
-/// One captured turn: who spoke and its content parts.
-type CapturedTurn = (Speaker, Vec<String>);
-
 const FIXTURE: &str = include_str!("fixtures/rig_boundary_oracle.jsonl");
 const CAPTURED_KEY: &str = "test-key";
 /// The Messages body's `max_tokens` on every captured line.
 const CAPTURED_MAX_TOKENS: u64 = 64_000;
 
+/// A conversation as (speaker, the text of each part of its turn).
+type TurnList = Vec<(Speaker, Vec<String>)>;
+
 /// The conversation a captured Messages body carries: its system array, then
 /// its messages in order. Each content block is one part of its turn.
-fn messages_turns(body: &Value) -> Result<Vec<CapturedTurn>, Box<dyn Error>> {
+fn messages_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     let mut turns = Vec::new();
     for part in body["system"].as_array().ok_or("system is not an array")? {
         turns.push((Speaker::System, vec![text_of(part["text"].as_str())?]));
@@ -38,7 +38,7 @@ fn messages_turns(body: &Value) -> Result<Vec<CapturedTurn>, Box<dyn Error>> {
 
 /// The conversation a captured Responses body carries. System and assistant
 /// items hold a plain string; user items hold `input_text` parts.
-fn responses_turns(body: &Value) -> Result<Vec<CapturedTurn>, Box<dyn Error>> {
+fn responses_turns(body: &Value) -> Result<TurnList, Box<dyn Error>> {
     let mut turns = Vec::new();
     for item in body["input"].as_array().ok_or("input is not an array")? {
         let speaker = speaker_of(item["role"].as_str())?;

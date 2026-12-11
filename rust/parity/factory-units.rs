@@ -191,6 +191,8 @@ mod factory_manual_run_start;
 mod factory_mastra_api_agent_controller;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
+#[path = "factory-mastra-api-agent-subscribe.rs"]
+mod factory_mastra_api_agent_subscribe;
 #[path = "factory-mastra-api-agent-voice.rs"]
 mod factory_mastra_api_agent_voice;
 #[path = "factory-mastra-api-agents.rs"]
@@ -345,8 +347,12 @@ mod factory_session_reads_project;
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
 mod factory_session_rows;
+#[path = "factory-session-thread-move.rs"]
+mod factory_session_thread_move;
 #[path = "factory-session-title.rs"]
 mod factory_session_title;
+#[path = "factory-session-title-generate.rs"]
+mod factory_session_title_generate;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
 #[path = "factory-skill-catalog.rs"]

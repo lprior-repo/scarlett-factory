@@ -27,10 +27,10 @@ impl LiveSession for FakeSession {
     fn is_running(&self) -> bool {
         false
     }
-    fn thread_id(&self) -> Option<&str> {
+    fn thread_id(&self) -> Option<String> {
         None
     }
-    fn project_id(&self) -> Option<&str> {
+    fn project_id(&self) -> Option<String> {
         None
     }
     fn pending_suspensions(&self) -> Vec<PendingSuspension> {
