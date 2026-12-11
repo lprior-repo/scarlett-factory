@@ -4,7 +4,7 @@ automation_run_fixtures_sql() {
 -- Run only in the explicitly disposable loopback database after schema migration.
 BEGIN;
 DO $$ BEGIN
-  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}' OR
+  IF current_database() <> 'scarlett_rust_parity' OR
      to_regclass('factory_projects') IS NULL OR to_regclass('factory_work_items') IS NULL
      OR to_regclass('factory_board_items') IS NULL OR to_regclass('factory_deferred_decisions') IS NULL
      OR to_regclass('factory_rule_ingress') IS NULL OR to_regclass('audit_events') IS NULL THEN

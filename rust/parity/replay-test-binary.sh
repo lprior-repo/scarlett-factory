@@ -7,6 +7,7 @@ if [[ ${1:-} == --inner ]]; then
   printf '%s\n' "$out" >&2
   bin=$(grep -E '^\s*Executable .*src/main\.rs \(([^)]+)\)' <<< "$out" | sed -E 's/^\s*Executable .*src\/main\.rs \(//; s/\)\s*$//')
   [[ -n $bin && -x $bin ]]
+  mkdir -p /tmp/scarlett-dev-bin
   cp "$bin" /tmp/scarlett-dev-bin/dev-test-replay
   exit
 fi

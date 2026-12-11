@@ -8,7 +8,7 @@ BEGIN;
 
 DO $$
 BEGIN
-  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}'
+  IF current_database() <> 'scarlett_rust_parity'
      OR to_regclass('factory_projects') IS NULL
      OR to_regclass('source_control_installations') IS NULL
      OR to_regclass('source_control_repositories') IS NULL

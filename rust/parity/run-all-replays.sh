@@ -60,9 +60,9 @@ free_port() {
   done
   return 1
 }
-export SCARLETT_PARITY_PG_PORT=${SCARLETT_PARITY_PG_PORT:-$(free_port)}
-export SCARLETT_PARITY_HTTP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
-export SCARLETT_PARITY_WARMUP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
+export SCARLETT_PARITY_PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+export SCARLETT_PARITY_HTTP_PORT=${SCARLETT_PARITY_HTTP_PORT:-44313}
+export SCARLETT_PARITY_WARMUP_PORT=${SCARLETT_PARITY_WARMUP_PORT:-44314}
 [[ -n $SCARLETT_PARITY_PG_PORT && -n $SCARLETT_PARITY_HTTP_PORT && -n $SCARLETT_PARITY_WARMUP_PORT ]] || { printf 'No free loopback ports for this run.\n' >&2; exit 2; }
 : > "$summary"
 PG_PORT=$SCARLETT_PARITY_PG_PORT
@@ -236,10 +236,10 @@ run_case() {
       fi
       return 1
       ;;
-    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh|replay-factory-webhook-ingress.sh)
+    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-intake-route-again-live-rules.sh|replay-factory-work-item-delete.sh|replay-factory-webhook-ingress.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
-    replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
+    replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh|replay-automation-runs-legacy.sh)
       # Legacy (dry-run) mode refuses a database that already holds split cards, so this replay
       # builds its own schema in an empty database instead of using the split-mode template.
       dropdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory --if-exists --force ${SCARLETT_PARITY_DB:-scarlett_rust_parity} >/dev/null &&
@@ -271,6 +271,10 @@ run_case() {
     replay-factory-legacy-reroute.sh)
       mkdir -p "$RUN_ROOT/output/$key"
       bash "$script" "$LAB" "$RUN_ROOT/output/$key"
+      ;;
+    replay-agent-skills-method.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
       ;;
     replay-custom-provider-mutations.sh)
       mkdir -p "$RUN_ROOT/output/$key"

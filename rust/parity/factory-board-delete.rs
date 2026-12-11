@@ -123,9 +123,6 @@ async fn preflight(
             json!({"error":"code_board","message":WORK_DELETE_MESSAGE}),
         ));
     }
-    if board_key == "review" {
-        return Ok(Preflight::Delegate);
-    }
     let expected = match parse_expected_revision(expected_revision) {
         Ok(revision) => revision,
         Err(message) => {

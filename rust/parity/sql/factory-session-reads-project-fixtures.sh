@@ -4,7 +4,7 @@ factory_session_reads_project_fixtures_sql() {
 BEGIN;
 DO $$
 BEGIN
-  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}'
+  IF current_database() <> 'scarlett_rust_parity'
      OR NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id = 'scarlett-session-linked-owner') THEN
     RAISE EXCEPTION 'load project-storage-fixtures.sql and session-storage-fixtures.sql first';
   END IF;

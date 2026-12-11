@@ -4,7 +4,7 @@ use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_automation_ingress::{self, Enqueue};
@@ -20,6 +20,11 @@ const ORCHESTRATOR: &str = "factory-external-orchestrator";
 const BODY_LIMIT: usize = 4_718_592;
 const NOT_FOUND: &str = "Work item not found";
 const INVALID: &str = "invalid_automation_run_request";
+const LEGACY_CARD: &str = "SELECT id::text, title, COALESCE(board, 'work') FROM work_items \
+    WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid";
+const STORED_CONTEXTS: &str = "SELECT COALESCE(runner->>'context', 'work') \
+    FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 \
+    AND board_key = $3 AND kind = 'working'";
 const CARD: &str = "SELECT b.id::text AS id, COALESCE(b.board, 'work') AS board, w.title \
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
       AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
@@ -33,7 +38,7 @@ struct Card {
 }
 
 enum Prepared {
-    Ready { id: String, title: String },
+    Ready { id: String, title: Option<String> },
     Missing,
     InvalidRole,
     Delegate,
@@ -84,6 +89,9 @@ async fn prepare(
     card: &str,
     role: &str,
 ) -> Result<Prepared, ReadError> {
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        return prepare_legacy(pool, project, card, role).await;
+    }
     let mut connection = pool.acquire().await?;
     let card_row = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
@@ -115,8 +123,55 @@ async fn prepare(
     }
     Ok(Prepared::Ready {
         id: card_row.id,
-        title,
+        title: Some(title),
     })
+}
+
+async fn prepare_legacy(
+    pool: &PgPool,
+    project: &str,
+    card: &str,
+    role: &str,
+) -> Result<Prepared, ReadError> {
+    let mut connection = pool.acquire().await?;
+    let row = sqlx::query_as::<_, (String, Option<String>, String)>(LEGACY_CARD)
+        .bind(LOCAL)
+        .bind(project)
+        .bind(card)
+        .fetch_optional(&mut *connection)
+        .await?;
+    let Some((id, title, board)) = row else {
+        return Ok(Prepared::Missing);
+    };
+    let seated = (board == "work" && matches!(role, "triage" | "plan" | "work" | "review"))
+        || stored_contexts(&mut connection, project, &board)
+            .await?
+            .iter()
+            .any(|context| context == role);
+    Ok(if seated {
+        Prepared::Ready { id, title }
+    } else {
+        Prepared::InvalidRole
+    })
+}
+
+async fn stored_contexts(
+    connection: &mut PgConnection,
+    project: &str,
+    board: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    let stored: bool = sqlx::query_scalar("SELECT to_regclass('factory_board_phases') IS NOT NULL")
+        .fetch_one(&mut *connection)
+        .await?;
+    if !stored {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(STORED_CONTEXTS)
+        .bind(LOCAL)
+        .bind(project)
+        .bind(board)
+        .fetch_all(connection)
+        .await
 }
 
 pub(super) async fn handle(
@@ -212,7 +267,14 @@ pub(super) async fn handle(
         Err(failure) => return internal(failure, &parts.headers),
     };
     reply
-        .respond(&storage.pool, &project, &id, &title, input, &parts.headers)
+        .respond(
+            &storage.pool,
+            &project,
+            &id,
+            title.as_deref(),
+            input,
+            &parts.headers,
+        )
         .await
 }
 
@@ -281,7 +343,7 @@ impl<'a> Reply<'a> {
         pool: &PgPool,
         project: &str,
         id: &str,
-        title: &str,
+        title: Option<&str>,
         input: Input<'_>,
         headers: &HeaderMap,
     ) -> Response {

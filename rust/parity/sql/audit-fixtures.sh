@@ -11,7 +11,7 @@ SET LOCAL TIME ZONE 'UTC';
 
 DO $$
 BEGIN
-  IF current_database() <> '${SCARLETT_PARITY_DB:-scarlett_rust_parity}' THEN
+  IF current_database() <> 'scarlett_rust_parity' THEN
     RAISE EXCEPTION 'use the disposable Scarlett parity database';
   END IF;
   IF to_regclass('audit_events') IS NULL
