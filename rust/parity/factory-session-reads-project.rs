@@ -145,6 +145,34 @@ enum Detail {
     NotFound,
 }
 
+/// The local viewer administers org `local` (LocalFactoryAuth), so a Factory session's model can be switched.
+const LOCAL_VIEWER_IS_ADMIN: bool = true;
+const RUN_BOUND: &str = "SELECT EXISTS (SELECT 1 FROM factory_run_bindings WHERE org_id = $1 AND factory_project_id = $2 AND session_id = $3)";
+
+/// ownershipLock (source-control-sessions.js:88-92): why the owner of a session may not change it.
+async fn ownership_lock(pool: &PgPool, session: &Session) -> Result<Option<&'static str>, Error> {
+    if session.branch.starts_with("slack/") {
+        return Ok(Some("slack-thread"));
+    }
+    if session
+        .origin_session_id
+        .as_deref()
+        .is_some_and(|id| !id.is_empty())
+    {
+        return Ok(Some("side-session"));
+    }
+    let Some(project) = session.factory_project_id.as_deref() else {
+        return Ok(None);
+    };
+    let bound: bool = sqlx::query_scalar(RUN_BOUND)
+        .bind(&session.org_id)
+        .bind(project)
+        .bind(&session.session_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(bound.then_some("card"))
+}
+
 async fn session_detail(
     pool: &PgPool,
     session_id: &str,
@@ -179,33 +207,58 @@ async fn session_detail(
         }
         _ => "local".to_owned(),
     };
-    let body = json!({
-        "session": {
-            "id": session.id,
-            "sessionId": session.session_id,
-            "projectRepositoryId": session.project_repository_id,
-            "factoryProjectId": session.factory_project_id,
-            "orgId": session.org_id,
-            "userId": session.user_id,
-            "branch": session.branch,
-            "title": session.title,
-            "visibility": session.visibility,
-            "originSessionId": session.origin_session_id,
-            "originThreadId": session.origin_thread_id,
-            "originMutedAt": session.origin_muted_at.map(datetime),
-            "baseBranch": session.base_branch,
-            "sandboxId": session.sandbox_id,
-            "sandboxWorkdir": session.sandbox_workdir,
-            "materializedAt": session.materialized_at.map(datetime),
-            "firstMessageAt": session.first_message_at.map(datetime),
-            "firstMeaningfulExecAt": session.first_meaningful_exec_at.map(datetime),
-            "createdAt": datetime(session.created_at),
-            "updatedAt": datetime(session.updated_at),
-            "resourceId": resource_id,
-            "capabilities": {"recreateSandbox":false,"takeOwnership":false,"switchModel":true}
-        }
+    // ownershipRefusal (source-control-sessions.js:454): the owner has no refusal, and a session
+    // outside a Factory project, or under a lock, refuses takeover.
+    let is_owner = session.user_id == "local";
+    let lock = match project {
+        Some(_) if !is_owner => ownership_lock(pool, &session).await?,
+        _ => None,
+    };
+    let take_ownership = !is_owner && project.is_some() && lock.is_none();
+    // canSwitchSessionModel (session-access.js:23): the owner, or an org admin for a Factory session.
+    let switch_model = is_owner
+        || factory_live_sessions::session_access::is_factory_principal_id(&session.user_id)
+            && LOCAL_VIEWER_IS_ADMIN;
+    // canRecreateSandbox is false: the lab configures no session retirement.
+    let mut capabilities = json!({
+        "recreateSandbox": false,
+        "takeOwnership": take_ownership,
+        "switchModel": switch_model,
     });
-    Ok(Detail::Found(serde_json::to_string(&body)?))
+    if let Some(lock) = lock {
+        capabilities["ownershipLock"] = json!(lock);
+    }
+    let mut view = json!({
+        "id": session.id,
+        "sessionId": session.session_id,
+        "projectRepositoryId": session.project_repository_id,
+        "factoryProjectId": session.factory_project_id,
+        "orgId": session.org_id,
+        "userId": session.user_id,
+        "branch": session.branch,
+        "title": session.title,
+        "visibility": session.visibility,
+        "originSessionId": session.origin_session_id,
+        "originThreadId": session.origin_thread_id,
+        "originMutedAt": session.origin_muted_at.map(datetime),
+        "baseBranch": session.base_branch,
+        "sandboxId": session.sandbox_id,
+        "sandboxWorkdir": session.sandbox_workdir,
+        "materializedAt": session.materialized_at.map(datetime),
+        "firstMessageAt": session.first_message_at.map(datetime),
+        "firstMeaningfulExecAt": session.first_meaningful_exec_at.map(datetime),
+        "createdAt": datetime(session.created_at),
+        "updatedAt": datetime(session.updated_at)
+    });
+    if factory_live_sessions::session_access::is_factory_principal_id(&session.user_id) {
+        // withOwnerProfile (project-sessions.js:62): a Factory principal is named "Factory".
+        view["owner"] = json!({"id": session.user_id, "name": "Factory"});
+    }
+    view["capabilities"] = capabilities;
+    view["resourceId"] = json!(resource_id);
+    Ok(Detail::Found(serde_json::to_string(
+        &json!({ "session": view }),
+    )?))
 }
 pub(super) async fn user_session_handle(
     State(_original_state): State<Original>,

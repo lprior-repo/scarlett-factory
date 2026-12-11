@@ -353,3 +353,32 @@ At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` 
 Merged the OM observability/tenant stack (`port/om-record-h`, `port/om-buffer`, `port/om-orchestrate`, `port/om-reflect`, `port/om-observe`, `port/om-observe-call`, `port/om-tenant-session`) and the workspace slices (`port/workspace-runtime`, `port/workspace-sandbox-start`) into `land/om-workspace`. The workspace merge touched 97 files; the resolution restored `factory_session_reads::{Read, get, parse_query, digits}` and `PAGE_SQL` that the main-era auto-merge had dropped (main's `project_source_control::Read` supplies them instead), deleted the superseded `factory_source_control_connection_create` module, opened `session_runtime::test_registry` to the bin-side parity test initializers, and added the `sessions` registry and `version_control_configured` fields those initializers now require.
 
 **Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (seed 20261205), at `3e7b442f3ba7511f9d1d90d582a69057cb1df1ef`, Rust Anything 5.2.0, toolchain 1.97.1. `cargo +1.97.1 clippy --all-targets -- -D warnings` is clean for the workspace and the fake-provider oracle; `cargo +1.97.1 test --no-fail-fast` exits 0 (units suite: 342 passed, 0 failed, 20 ignored).
+## Session/patch/live-thread routes slice (land/sessions, 2026-12-10)
+
+Landed six `origin/port/*` slices onto `land/sessions` (base `bae3ba85`, a subset of `origin/main`) covering the session, patch, and live-thread route surfaces. Each slice merged as its true latest iteration:
+
+| Slice | Port tip | Merge commit |
+| --- | --- | --- |
+| `session-sandbox-native` | `c2ce0261` | `fb26df7f` |
+| `session-rows-sites-l6` (session-rows-sites → `-l6`) | `3ebe553e` | `dc51999b` |
+| `session-thread-move` | `2910ca0a` | `e18a0386` |
+| `session-run` (adapter → rebased → restacked) | `5a50b568` | `d0621946` |
+| `patch-sessions-v2` (patch-sessions → `-v2`) | `4f045281` | `fe4e40ec` |
+| `live-thread-subscription` | `59e8f1d6` | `f4fb9e7f` |
+
+Two landing-time resolutions beyond conflict handling:
+
+- **`card_facts` signature consistency** (`3665227a`). `patch-sessions-v2` carried an infallible `card_facts` rewrite (`rust/factory-backend-engine/src/card_facts.rs`, 574 lines, `&Map → Map`, `Ok(card_rule_facts(&card))`) while `l6` and `thread-move` still called the fallible `card_rule_facts(&Value::Object(..)).map_err(..)` and kept orphan `card_facts/{provider,pull_requests,provider/keys}.rs` modules. Unified `create_facts` on the infallible `card_rule_facts(&card)`, removed the orphan modules (superseded by the 574-line `card_facts.rs`, whose `mod tests` loops 1563 port cases), and caught `Cargo.lock` (regex, rig deps) to the landed source.
+- **Session-run chain: `restacked` is the true latest.** `session-run-adapter` (`a6e42b67`), `session-run-rebased` (`b9cd1612`), and `session-run-restacked` (`5a50b568`) are parallel from base `468ad557` (no ancestry either way). `restacked` is latest by date and a superset of `rebased` for the session surface: `git diff session-run-restacked session-run-rebased -- rust/factory-live-sessions/` is empty, so `rebased`'s "make `LiveSession` `thread_id`/`project_id` optional" (`b9cd1612`) is already in `restacked` and `land/sessions` (`live_session_controller.rs`'s `thread_id() -> Option<String>`). `restacked`'s 44 files carry the live-run lifecycle (`rust/app/src/live_run_lifecycle.rs`, wired via `rust/app/src/lib.rs`), `factory-live-sessions`, the `factory-turn` turn loop, `mastra-harness` (`drive_turn_with`), and session-mutation/user-session-detail parity. `adapter`'s `factory-run-start` crate landed on `origin/main` independently (after base `bae3ba85`) and is not referenced by the session-run surface, so `restacked` alone captures the slice.
+
+Verification at `3665227a` (default toolchain for crates without rig; `+1.97.1` for `rust/app`, `mastra-harness`, and `factory-turn`, which depend on rig 0.47.1):
+
+| Check | Result |
+| --- | --- |
+| `rust/app` clippy `+1.97.1 --all-targets -D warnings` | 0 warnings |
+| `rust/app` test `+1.97.1` | 344 passed (lib 12, main 332), 0 failed, 20 ignored |
+| `factory-backend-engine` clippy + test | 0 warnings, 24 passed (`card_facts_replay` loops 1563) |
+| `mastra-harness` check `+1.97.1` | 0 warnings |
+| `factory-turn` test `+1.97.1` | 158 passed, 0 failed |
+
+Gate at `3665227a`: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → **289/289** passed, **20/20** checks, held-out 50 fresh + 50 perturbed (seed `20261205`), Rust Anything 5.2.0, zero fallback cases, `notes: []`.

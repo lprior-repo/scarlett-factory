@@ -46,7 +46,7 @@ start_server() {
     PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
         setsid "$@" >"$recording/$label.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<100; attempt++)); do
+    for ((attempt=0; attempt<600; attempt++)); do
         if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$server" || break
         sleep 0.2
@@ -61,14 +61,14 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-ma
 # (see replay-work-item-scopes.sh: activity_list boards read before verify_activity).
 start_server original 4131 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 for project in e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec; do
-    curl -fsS --max-time 10 -o /dev/null \
+    curl -fsS --max-time 60 -o /dev/null \
         "$base/web/factory/projects/a1000000-0000-4000-8000-0000000000$project/boards"
 done
 stop_server
 
 cp -- "$source_dir/work-item-malformed-inputs.jsonl" "$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-malformed --http --no-traps \
-    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || true
 # 83 = the 78 malformed shapes, the three cold-project activity reads (ed, ee, ef: no Work board pre-seed),

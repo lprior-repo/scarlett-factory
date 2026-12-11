@@ -142,10 +142,15 @@ inspect() {
         (all(.audit[]; .actor_type == "human" and .actor_id == "local" and .action == "factory.work_item.created" and
                        .metadata.stages == ["intake"] and .metadata.externalSource == null and
                        .context.location == "192.0.2.90")) and (.audit|length) == 2' "$root/$mode.storage.json"
+    post "$mode" facts-card "$url" 200 '{"title":"Facts","metadata":{"labels":["bug"],"assignees":["ada"],"author":"ada","key":"ext-1","state":"open","authorTrusted":true}}'
+    facts_card=$(jq -er '.workItem.id' "$root/$mode.facts-card.json")
+    facts_work=$(jq -er '.workItem.workItemId' "$root/$mode.facts-card.json")
+    facts_route=$(jq -er '.workItem.metadata.intakeRouteId' "$root/$mode.facts-card.json")
     ids=$(jq -cn --arg card1 "$first" --arg card2 "$second" --arg work1 "$first_work" --arg work2 "$second_work" \
         --arg project "$project" --arg route "$(jq -er '.workItem.metadata.intakeRouteId' "$root/$mode.first.json")" \
-        '{($card1):"card-1",($card2):"card-2",($work1):"work-1",($work2):"work-2",($project):"project",($route):"intake-route"}')
-    for part in first second storage; do
+        --arg facts "$facts_card" --arg facts_work "$facts_work" --arg facts_route "$facts_route" \
+        '{($facts):"facts-card",($facts_work):"facts-work",($facts_route):"facts-route",($card1):"card-1",($card2):"card-2",($work1):"work-1",($work2):"work-2",($project):"project",($route):"intake-route"}')
+    for part in first second storage facts-card; do
         jq -S --argjson ids "$ids" 'walk(
             if type == "object" then del(.createdAt,.updatedAt,.changedAt,.enteredAt)
             elif type == "string" then ($ids[.] // (if startswith("work-item:") then (split(":") | "work-item:" + $ids[.[1]] + ":" + .[2]) else . end))
@@ -211,5 +216,6 @@ for kind in integration type workspace external-id; do
     diff -u "$root/original.$kind-reuse.normalized" "$root/native.$kind-reuse.normalized"
     diff -u "$root/original.$kind.storage.normalized" "$root/native.$kind.storage.normalized"
 done
+for part in first second storage facts-card; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
 [[ ! -s $root/native.journal ]]
 printf 'HTTP refusal, split-card, parent relation, entry receipt, audit, and immediate-read comparisons matched. Evidence: %s\n' "$root"

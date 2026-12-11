@@ -87,6 +87,12 @@ FROM (VALUES
 ) AS fixtures(n,card,status,age);
 UPDATE factory_deferred_decisions SET lease_expires_at=now()+interval '1 day'
 WHERE id='d5400000-0000-4000-8000-000000000055';
+-- A custom-board row with valid id/stages but array-valued metadata: starter counts read only
+-- id/stages/board for it, so it must not refuse the whole project list (ReviewStoredExtras).
+INSERT INTO work_items (id,org_id,factory_project_id,board,external_source,source_key,title,stages,stage_history,sessions,metadata,revision,created_by,created_at,updated_at)
+VALUES ('d5100000-0000-4000-8000-000000000017','local','d5000000-0000-4000-8000-000000000001','custom-x',
+ '{"type":"issue","integrationId":"github","externalId":"starter:017"}','starter#017','Custom board array metadata',
+ '["intake"]','[]','{}','["not","an","object"]',1,'local',now(),now());
 COMMIT;
 SQL
 }
