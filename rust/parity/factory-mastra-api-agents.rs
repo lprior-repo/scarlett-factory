@@ -1060,8 +1060,8 @@ fn tool_data(bytes: &[u8], headers: &HeaderMap) -> Result<Value, Response> {
     if bytes.is_empty() {
         return Err(root_not_expected("undefined", headers));
     }
-    let payload =
-        serde_json::from_slice::<Value>(bytes).map_err(|error| malformed_json(bytes, &error, headers))?;
+    let payload = serde_json::from_slice::<Value>(bytes)
+        .map_err(|error| malformed_json(bytes, &error, headers))?;
     let mut object = match payload {
         Value::Object(object) => object,
         other => return Err(root_not_object(&other, headers)),

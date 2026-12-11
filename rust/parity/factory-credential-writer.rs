@@ -163,6 +163,8 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use chrono::TimeZone;
     use factory_run_start::StartError;
     use factory_run_start::credential_snapshot::{
@@ -234,11 +236,13 @@ mod tests {
 
     /// The cached `openai` API key for `scope`, after a prime that re-reads only invalidated stores.
     async fn cached(
-        cache: &TenantCredentialCache<DbLister, FixedClock>,
+        cache: &Arc<TenantCredentialCache<DbLister, FixedClock>>,
         scope: CredentialScope,
     ) -> Option<String> {
         cache
-            .prime("local", "local")
+            .prime("local", "local", |future| {
+                tokio::spawn(future);
+            })
             .await
             .expect("prime tenant snapshot");
         cache
@@ -305,13 +309,13 @@ mod tests {
         .await
         .expect("create credentials table");
         let key = key();
-        let cache = TenantCredentialCache::new(
+        let cache = Arc::new(TenantCredentialCache::new(
             DbLister {
                 pool: pool.clone(),
                 key: key.clone(),
             },
             FixedClock,
-        );
+        ));
         let mut notified = Vec::new();
         let mut notify = |tenant: &Tenant| {
             notified.push(tenant.clone());

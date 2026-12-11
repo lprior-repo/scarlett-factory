@@ -4,7 +4,7 @@
 
 use axum::body::{HttpBody, to_bytes};
 
-use axum::extract::{Extension, Request};
+use axum::extract::{Extension, Request, State};
 
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
@@ -12,9 +12,16 @@ use axum::response::{IntoResponse, Response};
 
 use serde_json::{Value, json};
 
+use std::sync::Arc;
+
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
-use super::{ProjectReads, local_mutation_request, native_json, native_raw_json};
+use super::factory_catalog_routes::CustomProviders;
+use super::factory_oauth_credential;
+use super::factory_request_auth::resolve_request_auth;
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
+};
 
 #[path = "factory-mastra-api-agent-generate/anthropic.rs"]
 mod anthropic;
@@ -83,11 +90,14 @@ fn received_type(value: &Value) -> &'static str {
 }
 
 pub(super) async fn handle(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(custom): Extension<Arc<CustomProviders>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
+    let auth = resolve_request_auth(&request);
     if !local_mutation_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -112,7 +122,7 @@ pub(super) async fn handle(
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return plain_not_found(&headers);
     }
-    let body = request.into_body();
+    let (parts, body) = request.into_parts();
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -205,6 +215,29 @@ pub(super) async fn handle(
         );
     };
     let provider_name = provider;
+    if provider == "openai"
+        && let Ok(auth) = &auth
+        && custom.credentials_ready().await
+    {
+        let stored = factory_oauth_credential::refresh_stored_sign_in(
+            &storage.pool,
+            custom.secret_key(),
+            &auth.org_id,
+            &auth.user_id,
+            "openai-codex",
+        )
+        .await;
+        let has_sign_in = match stored {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "stored sign-in refresh failed");
+                true
+            }
+        };
+        if has_sign_in {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
+    }
     let provider = match provider {
         "openai" => WireKind::OpenAi,
         "anthropic" => WireKind::Anthropic,
@@ -438,6 +471,14 @@ pub(super) async fn handle(
             native_json(StatusCode::OK, body, &headers)
         }
     }
+}
+
+async fn proxy_with_body(
+    original: Original,
+    parts: axum::http::request::Parts,
+    body: axum::body::Body,
+) -> Response {
+    original::proxy(State(original), Request::from_parts(parts, body)).await
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {

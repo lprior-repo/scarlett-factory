@@ -977,7 +977,7 @@ pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-use super::*;
+    use super::*;
 
     use serde_json::json;
 

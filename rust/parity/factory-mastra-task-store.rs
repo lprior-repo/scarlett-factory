@@ -6,7 +6,7 @@
 //! original's per-thread mutation queue.
 
 use super::factory_mastra_task_list::{
-    Answer, Mutation, Status, Task, TaskInput, TASK_STATE_TYPE, apply, check,
+    Answer, Mutation, Status, TASK_STATE_TYPE, Task, TaskInput, apply, check,
 };
 use super::factory_mastra_task_tools::TaskTool;
 use chrono::{SecondsFormat, Utc};
@@ -28,10 +28,7 @@ const WRITE_TASKS: &str = r#"INSERT INTO mastra_thread_state
 const LOCK_THREAD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('mastra:task:' || $1, 0))";
 
 /// `readTaskStore`: the stored list, or none when the row or its value is absent.
-async fn read_tasks(
-    conn: &mut sqlx::PgConnection,
-    thread_id: &str,
-) -> Result<Vec<Task>, String> {
+async fn read_tasks(conn: &mut sqlx::PgConnection, thread_id: &str) -> Result<Vec<Task>, String> {
     let row: Option<(Option<String>,)> = sqlx::query_as(READ_TASKS)
         .bind(thread_id)
         .bind(TASK_STATE_TYPE)
@@ -47,7 +44,9 @@ async fn read_tasks(
     };
     items
         .iter()
-        .map(|item| Task::from_json(item).ok_or_else(|| "stored task has an invalid shape".to_owned()))
+        .map(|item| {
+            Task::from_json(item).ok_or_else(|| "stored task has an invalid shape".to_owned())
+        })
         .collect()
 }
 
@@ -138,12 +137,7 @@ fn mutation_for(tool: TaskTool, data: &Value) -> Result<Mutation, String> {
 
 /// The memory-backed answer to a valid task call, with the original's catch-block messages.
 /// `data` has already passed the input schema.
-pub(super) async fn answer(
-    pool: &PgPool,
-    thread_id: &str,
-    tool: TaskTool,
-    data: &Value,
-) -> Value {
+pub(super) async fn answer(pool: &PgPool, thread_id: &str, tool: TaskTool, data: &Value) -> Value {
     if matches!(tool, TaskTool::Check) {
         let mut conn = match pool.acquire().await {
             Ok(conn) => conn,
