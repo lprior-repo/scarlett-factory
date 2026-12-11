@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the shipped issue filing lifecycle without credentials or network access.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -124,7 +123,6 @@ SQL
     snapshot >"$root/$mode.after.json"
     cmp "$root/$mode.before.json" "$root/$mode.after.json"
 
-    # Either concurrent request can become the creator. Their inputs and audit origins are equal.
     fresh=$(jq -c '.title="Concurrent issue" | .metadata={keep:true} | .externalSource.externalId="github:410:issue:54"' <<<"$github")
     race() {
         curl -fsS --max-time 8 -H 'Content-Type: application/json' -H 'User-Agent: source-parity/race' \

@@ -1,14 +1,3 @@
-//! `new Date(string)` as V8 parses it: the ISO-8601 reader (`es5`), then V8's legacy fallback
-//! (`legacy`) for whatever it leaves unread. Both share V8's tokenizer (`token`) and field
-//! composers (`compose`). Replayed against node 20 by the corpus test
-//! (`tests/fixtures/js_date_corpus.json`, captured from node 20 `Date.parse` under TZ=UTC and
-//! TZ=Asia/Kolkata; the throwaway capture script is not committed).
-//!
-//! Results are epoch milliseconds, so the full V8 range (±275760 years) is held without chrono's
-//! date range. Chrono is used only for the local time zone.
-//!
-//! Residual mismatches: none on the corpus.
-
 mod compose;
 mod es5;
 mod legacy;
@@ -22,12 +11,9 @@ use legacy::parse_legacy;
 use token::{Scanner, Token};
 
 const MS_PER_DAY: i64 = 86_400_000;
-/// V8's `TimeClip` bound: ±8.64e15 ms from the epoch.
 const MAX_TIME_CLIP: i64 = 8_640_000_000_000_000;
-/// Well inside chrono's range, so the local offset lookup never fails for a clamped instant.
 const CHRONO_SAFE_MS: i64 = 8_200_000_000_000_000;
 
-/// Parses `value` as V8 does into epoch milliseconds; `None` is an invalid date.
 pub fn parse_js_date(value: &str) -> Option<i64> {
     let mut scanner = Scanner::new(value);
     let mut fields = Fields::default();
@@ -42,7 +28,6 @@ pub fn parse_js_date(value: &str) -> Option<i64> {
     instant(fields)
 }
 
-/// `Date.prototype.toISOString` for a time value, so the full range prints as JS does.
 pub fn to_iso_string(ms: i64) -> String {
     let (year, month, day) = civil_from_days(ms.div_euclid(MS_PER_DAY));
     let in_day = ms.rem_euclid(MS_PER_DAY);
@@ -56,7 +41,6 @@ pub fn to_iso_string(ms: i64) -> String {
     format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z")
 }
 
-/// Resolves the fields into a time value, applying V8's `MakeDay`, `MakeTime`, the zone and `TimeClip`.
 fn instant(fields: Fields) -> Option<i64> {
     let Fields { day, time, zone } = fields;
     let (year, month, date) = day.write()?;
@@ -71,8 +55,6 @@ fn instant(fields: Fields) -> Option<i64> {
     (utc.abs() <= MAX_TIME_CLIP).then_some(utc)
 }
 
-/// Days from 1970-01-01 to `year-month-day`, the day number running on past the month's end as V8's
-/// `MakeDay` does. Howard Hinnant's civil-calendar algorithm, so no chrono range applies.
 fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
     let y = if month <= 2 {
         year.checked_sub(1)?
@@ -89,7 +71,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
         .checked_sub(719_468)
 }
 
-/// Inverse of [`days_from_civil`]: `(year, month, day)` for a day number.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -108,7 +89,6 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// The local zone's offset in ms at a UTC instant, clamped to the range chrono can represent.
 fn local_offset_ms(instant: i64) -> i64 {
     let clamped = instant.clamp(-CHRONO_SAFE_MS, CHRONO_SAFE_MS);
     DateTime::from_timestamp_millis(clamped).map_or(0, |t| {
@@ -120,8 +100,6 @@ fn local_offset_ms(instant: i64) -> i64 {
     })
 }
 
-/// Local wall-clock time (as if it were UTC, in ms) to UTC. Ambiguous times take the earlier instant;
-/// a time in a DST gap takes the offset in force before the transition, as V8 does.
 fn local_to_utc(wall: i64) -> Option<i64> {
     let Some(naive) = DateTime::from_timestamp_millis(wall).map(|t| t.naive_utc()) else {
         return Some(wall - local_offset_ms(wall));
@@ -143,8 +121,6 @@ mod tests {
 
     const CORPUS: &str = include_str!("../tests/fixtures/js_date_corpus.json");
 
-    /// Every corpus entry must match node 20. Zone-dependent entries (`local: true`) are stored as
-    /// wall-clock-as-UTC, so the expected instant subtracts the machine offset at that wall-clock time.
     #[test]
     fn matches_node_20_on_corpus() {
         let corpus: Value = serde_json::from_str(CORPUS).unwrap_or_default();

@@ -1,11 +1,3 @@
-//! Port of the `tokenx` 1.6.0 estimator bundled into `@mastra/memory`
-//! (`dist/src-CHDmfrJu.js:25882-25973`: `PATTERNS`, `DEFAULT_LANGUAGE_CONFIGS`, `walkSegments`,
-//! `estimateSegmentTokens`, `estimateCjkTokens`, `estimateTokenCount`).
-//!
-//! The JS `text.split(/(\s+|P+)/)` keeps the separators, and empty pieces are dropped, so the
-//! segments are exactly the maximal runs of one class: JS whitespace, punctuation, or other.
-//! Lengths follow JS, so they are counted in UTF-16 code units, and `\s` follows JS's set.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -16,14 +8,11 @@ const DEFAULT_CHARS_PER_TOKEN: f64 = 6.0;
 const SHORT_TOKEN_THRESHOLD: usize = 3;
 const KANA_CHARS_PER_TOKEN: f64 = 1.35;
 
-/// The characters of `PATTERNS.punctuation` (`[.,!?;(){}[\]<>:/\\|@#$%^&*+=`~_"-]`).
 const PUNCTUATION: &[char] = &[
     '.', ',', '!', '?', ';', '(', ')', '{', '}', '[', ']', '<', '>', ':', '/', '\\', '|', '@', '#',
     '$', '%', '^', '&', '*', '+', '=', '`', '~', '_', '"', '-',
 ];
 
-/// ECMAScript `\s`: WhiteSpace plus LineTerminator. Rust's `char::is_whitespace` differs (it has
-/// U+0085 and lacks U+FEFF), so it cannot be used here.
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -42,8 +31,6 @@ fn is_punctuation(c: char) -> bool {
     PUNCTUATION.contains(&c)
 }
 
-/// `PATTERNS.cjk`, which is tested on UTF-16 code units. Every range is in the BMP, so testing
-/// code points gives the same answer.
 fn is_cjk(c: char) -> bool {
     matches!(
         c,
@@ -80,8 +67,6 @@ fn class_of(c: char) -> Class {
     }
 }
 
-/// `String.prototype.toUpperCase` as the non-Unicode regex `i` flag canonicalizes it: a
-/// multi-character or ASCII-producing upper case leaves the character unchanged.
 fn js_canonical(c: char) -> char {
     let mut upper = c.to_uppercase();
     match (upper.next(), upper.next()) {
@@ -90,8 +75,6 @@ fn js_canonical(c: char) -> char {
     }
 }
 
-/// A case-insensitive character set for one language config, canonicalized and sorted so a
-/// membership test is a binary search.
 struct LanguageSet {
     canonical: Vec<char>,
     chars_per_token: f64,
@@ -107,8 +90,6 @@ fn language_set(chars: impl IntoIterator<Item = char>, chars_per_token: f64) -> 
     }
 }
 
-/// The first five `DEFAULT_LANGUAGE_CONFIGS` entries, in order. The first one whose pattern occurs
-/// anywhere in a segment decides its chars-per-token.
 static LANGUAGE_SETS: LazyLock<Vec<LanguageSet>> = LazyLock::new(|| {
     vec![
         language_set(['\u{E4}', '\u{F6}', '\u{FC}', '\u{DF}', '\u{1E9E}'], 2.6),
@@ -133,8 +114,6 @@ static LANGUAGE_SETS: LazyLock<Vec<LanguageSet>> = LazyLock::new(|| {
     ]
 });
 
-/// `/^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$/u`, the sixth
-/// config. The literal is fixed, so the `Option` is only `None` if the pattern itself is invalid.
 static EMOJI_SEGMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r"^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$").ok()
 });
@@ -157,7 +136,6 @@ fn estimate_cjk_tokens(segment: &str) -> u64 {
     let mut kana = 0u64;
     let mut other = 0u64;
     for c in segment.chars() {
-        // Hiragana (U+3040..=U+309F) and katakana (U+30A0..=U+30FF).
         if ('\u{3040}'..='\u{30FF}').contains(&c) {
             kana += 1;
         } else {
@@ -171,11 +149,8 @@ fn ceil_div(numerator: f64, divisor: f64) -> u64 {
     (numerator / divisor).ceil() as u64
 }
 
-/// `estimateSegmentTokens`: the branch order matches the JS source.
 fn estimate_segment_tokens(segment: &str) -> u64 {
     if segment.chars().all(is_js_space) {
-        // Whitespace counts a token only when it has structure: a newline followed by more
-        // whitespace (indentation or a blank line).
         let mut chars = segment.chars().peekable();
         while let Some(c) = chars.next() {
             if c == '\n' && chars.peek().is_some() {
@@ -203,7 +178,6 @@ fn estimate_segment_tokens(segment: &str) -> u64 {
     ceil_div(length as f64, DEFAULT_CHARS_PER_TOKEN)
 }
 
-/// `estimateTokenCount(text)`.
 pub fn estimate_token_count(text: &str) -> u64 {
     let mut total = 0u64;
     let mut run: Option<(Class, usize)> = None;

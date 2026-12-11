@@ -1,6 +1,3 @@
-//! Reroute in dry-run writes the legacy `work_items` row, as `moveCardToBoard` does through the
-//! shipped work-items storage (`boards/relocate.js:15-55`, `work-items/base.js:335-342`).
-
 use chrono::{SubsecRound, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
@@ -18,7 +15,6 @@ struct LegacyCard {
     stage_history: Json<Vec<Value>>,
 }
 
-/// A reroute the planner has already decided: the card as read, and where it goes.
 pub(super) struct LegacyMove<'a> {
     pub(super) id: &'a str,
     pub(super) revision: i64,
@@ -44,10 +40,6 @@ pub(super) async fn move_card(
     apply_move(pool, org, actor, &planned, feed).await
 }
 
-/// `expectedRevision` and `expectedBoard` are both checked by the conditional update; a
-/// mismatch is `skipped` (relocate.js:44-48), reported here as `Ok(false)`.
-/// The card is matched by org and id only, as `update()` does (work-items/base.js:3014-3024);
-/// its project is the row's own `factory_project_id`.
 pub(super) async fn apply_move(
     pool: &PgPool,
     org: &str,
@@ -111,7 +103,6 @@ mod replay {
 
     const SCHEMA: &str = include_str!("factory-legacy-reroute-schema.sql");
     const CASES: &str = include_str!("factory-legacy-reroute-cases.json");
-    /// The generator's `userId` and org; each card's project is its row's `factory_project_id`.
     const ORG: &str = "org-a";
     const ACTOR: &str = "user-1";
     const INITIAL_PHASE: &str = "todo";
@@ -146,8 +137,6 @@ mod replay {
         cases: Vec<Recorded>,
     }
 
-    /// Masks the wall-clock `stage_history[*].enteredAt` of each work-item row. Every other value,
-    /// including session data, compares exactly.
     fn normalize(mut rows: Value) -> Value {
         if let Value::Array(items) = &mut rows {
             for row in items {
@@ -164,7 +153,6 @@ mod replay {
         rows
     }
 
-    /// The columns the recorder snapshots; `work_items` timestamps are not part of the oracle.
     async fn work_items(pool: &PgPool) -> Result<Value, sqlx::Error> {
         let rows = sqlx::query_scalar::<_, Json<Value>>(
             "SELECT jsonb_build_object('id', id, 'org_id', org_id, \
@@ -180,7 +168,6 @@ mod replay {
         )))
     }
 
-    /// Restores the recorded starting rows, every column included, so the replay matches the recording.
     async fn reset(pool: &PgPool, rows: &[Value]) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM work_items").execute(pool).await?;
         sqlx::query(
@@ -214,7 +201,6 @@ mod replay {
             .execute(format!("CREATE DATABASE {name}").as_str())
             .await?;
         let target = PgConnectOptions::from_str(&database_url)?.database(&name);
-        // The dump sets search_path to '' for its session, so it gets a connection of its own.
         let mut schema = PgConnection::connect_with(&target).await?;
         sqlx::raw_sql(SCHEMA).execute(&mut schema).await?;
         schema.close().await?;
@@ -226,15 +212,12 @@ mod replay {
         for case in oracle.cases {
             reset(&pool, &case.pre).await?;
             if let Some(sql) = &case.concurrent {
-                // The recorded SQL binds the card id as its only parameter; the id is a fixture
-                // uuid, so it is inlined as a literal instead of binding text to a uuid column.
                 let literal = format!("'{}'", case.input.id);
                 sqlx::raw_sql(&sql.replace("$1", &literal))
                     .execute(&pool)
                     .await?;
             }
             match case.output.as_str() {
-                // The planner refuses an uninstalled target before any write; no move happens.
                 "unchanged" => {}
                 "moved" | "skipped" => {
                     let planned = LegacyMove {

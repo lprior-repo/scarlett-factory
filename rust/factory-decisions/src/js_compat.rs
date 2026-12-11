@@ -1,9 +1,3 @@
-//! JavaScript string semantics the contract schemas rely on: `String.prototype.trim` (and
-//! `Number.parseInt`'s leading-whitespace skip), `Buffer.from(s, "base64url")` decoding, and
-//! `z.string().max()` counting code points.
-
-/// The characters `String.prototype.trim` removes: WhiteSpace (including U+FEFF) and LineTerminator.
-/// Rust's `char::is_whitespace` differs (it keeps U+0085 and drops U+FEFF), so it is not used.
 pub fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -18,18 +12,14 @@ pub fn is_js_space(c: char) -> bool {
     )
 }
 
-/// `String.prototype.trim`.
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_space)
 }
 
-/// `String.prototype.trimStart`, the whitespace skip of `Number.parseInt`.
 pub fn js_trim_start(value: &str) -> &str {
     value.trim_start_matches(is_js_space)
 }
 
-/// `Buffer.from(value, "base64url").toString("utf8")`: both alphabets are read, `=` ends the input,
-/// any other character is skipped, and a trailing partial byte is dropped.
 pub fn base64url_lenient(value: &str) -> String {
     let mut bytes = Vec::with_capacity(value.len() * 3 / 4);
     let mut acc: u32 = 0;
@@ -55,7 +45,6 @@ pub fn base64url_lenient(value: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// `z.string().max(max)` measures code points, not UTF-16 units.
 pub fn js_string_len(value: &str) -> usize {
     value.chars().count()
 }

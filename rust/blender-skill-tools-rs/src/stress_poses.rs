@@ -1,9 +1,3 @@
-//! `stress-poses`: key a `QA_Stress` action of extreme poses (arms, elbows, legs, knees, spine,
-//! head) to review deformation. Rust owns the pose table, bone-role patterns, argument checks and
-//! the report; Blender finds the bones and rotates them about world axes.
-//!
-//! Residual: bone lookup, rotation and keying (`BODY`) are Blender-side Python.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -12,8 +6,6 @@ use std::path::{Path, PathBuf};
 use crate::bpy;
 use crate::runner::run_program;
 
-/// Bone role -> name pattern, tried against the bone name with side suffixes and DEF-/ORG-/MCH- stripped.
-/// Order is not preference: the Blender side prefers `_fk` controls, then DEF bones, then shorter names.
 pub const ROLES: [(&str, &str); 6] = [
     (
         "upper_arm",
@@ -38,7 +30,6 @@ pub const ROLES: [(&str, &str); 6] = [
     ("head", r"^(head|mixamorig:head)$"),
 ];
 
-/// One bone rotation: role, side (`L`/`R`, or none for centre bones), world axis, degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rotation {
     pub role: &'static str,
@@ -47,7 +38,6 @@ pub struct Rotation {
     pub deg: f64,
 }
 
-/// Frame -> rotations. The character faces -Y with Z up; L is +X.
 pub const POSES: [(u32, &[Rotation]); 6] = [
     (1, &[]),
     (
@@ -163,13 +153,10 @@ pub const POSES: [(u32, &[Rotation]); 6] = [
 
 #[derive(Debug, Clone, Args)]
 pub struct StressPosesArgs {
-    /// Armature object name (a Rigify control rig, or a plain/game skeleton).
     #[arg(long)]
     pub armature: String,
-    /// Remove the QA_Stress action and reset the pose instead of keying it.
     #[arg(long)]
     pub clear: bool,
-    /// Save the .blend here after keying (default: not saved).
     #[arg(long)]
     pub save: Option<PathBuf>,
 }

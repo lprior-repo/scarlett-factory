@@ -1,7 +1,3 @@
-//! Replays the captured refresh and intake integration scenarios using the recorded
-//! event-loop turns, store rows, fetch responses, and gates. Calls are compared as one
-//! ordered journal so concurrent refreshes must match the capture at every port boundary.
-
 #[path = "support/exec.rs"]
 mod exec;
 

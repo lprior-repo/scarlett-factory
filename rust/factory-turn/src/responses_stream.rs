@@ -1,14 +1,9 @@
-//! Reduces a streamed OpenAI Responses reply to the unary response object that
-//! `TurnWire::read` consumes. Each event is reported to a [`StepObserver`] as
-//! it is framed; the completed response's object is the reduced body.
-
 use rig_core::http_client::framing::SseFramer;
 use serde_json::Value;
 
 use crate::FactoryError;
 use crate::step_observer::StepObserver;
 
-/// Accumulates a Responses SSE body fed in chunks of any size.
 pub struct StreamReducer {
     framer: SseFramer,
     completed: Option<Value>,
@@ -28,7 +23,6 @@ impl StreamReducer {
         }
     }
 
-    /// Feeds one body chunk. Events in it are reported in order.
     pub fn push(&mut self, chunk: &[u8], observer: &impl StepObserver) -> Result<(), FactoryError> {
         let events: Vec<_> = self.framer.push(chunk).collect();
         for event in events {
@@ -58,8 +52,6 @@ impl StreamReducer {
         Ok(())
     }
 
-    /// The completed response object. A stream that ends before
-    /// `response.completed` is a failed reply.
     pub fn finish(self) -> Result<Value, FactoryError> {
         self.completed
             .ok_or_else(|| FactoryError::new("provider stream ended before response.completed"))

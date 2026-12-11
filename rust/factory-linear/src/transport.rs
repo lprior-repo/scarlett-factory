@@ -1,7 +1,3 @@
-//! The HTTP seam and the GraphQL POST/error mapping. Port of
-//! `linearFetchTransport` / `run` in `graphql.js`. Concrete HTTP clients are
-//! supplied by the caller through [`LinearHttp`]; this crate performs no I/O.
-
 use serde_json::Value;
 
 use crate::error::LinearError;
@@ -9,14 +5,12 @@ use crate::error::LinearError;
 pub const GRAPHQL_URL: &str = "https://api.linear.app/graphql";
 pub const TOKEN_URL: &str = "https://api.linear.app/oauth/token";
 
-/// Request body: JSON for GraphQL, `application/x-www-form-urlencoded` for OAuth.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HttpBody {
     Json(Value),
     Form(Vec<(String, String)>),
 }
 
-/// One outbound POST.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpRequest {
     pub url: &'static str,
@@ -24,7 +18,6 @@ pub struct HttpRequest {
     pub body: HttpBody,
 }
 
-/// A received response; `retry_after` is the raw `retry-after` header value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpResponse {
     pub status: u16,
@@ -32,14 +25,10 @@ pub struct HttpResponse {
     pub body: String,
 }
 
-/// Performs one POST. Implementations own timeouts (the JS used 15 s for
-/// GraphQL and 10 s for token requests) and transport failures.
 pub trait LinearHttp {
     fn post(&self, request: &HttpRequest) -> Result<HttpResponse, LinearError>;
 }
 
-/// `POST {query, variables}` to the GraphQL endpoint with a bearer token and
-/// return the parsed response body (`data` and/or `errors`).
 pub fn graphql_post(
     http: &dyn LinearHttp,
     access_token: &str,
@@ -77,8 +66,6 @@ pub fn graphql_post(
     serde_json::from_str::<Value>(&response.body).map_err(|e| LinearError::Transport(e.to_string()))
 }
 
-/// Run a query and return its `data` value. Mirrors `run` in `graphql.js`:
-/// a non-empty `errors` array fails, and a missing or falsy `data` fails.
 pub fn run(
     http: &dyn LinearHttp,
     access_token: &str,
@@ -110,7 +97,6 @@ pub fn run(
     }
 }
 
-/// JS truthiness for the JSON values the API returns.
 pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -136,7 +122,6 @@ fn error_code(errors: &Option<Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `errors[0].path` when every segment is a string or a number.
 fn error_path(errors: &Option<Value>) -> Option<Vec<Value>> {
     let path = first_error(errors)?.get("path")?.as_array()?;
     path.iter()
@@ -144,15 +129,12 @@ fn error_path(errors: &Option<Value>) -> Option<Vec<Value>> {
         .then(|| path.clone())
 }
 
-/// Node's `Number(header)` followed by the `> 0` and finite checks.
 fn retry_after_seconds(header: Option<&str>) -> Option<f64> {
     let value = header?.trim();
     let number = node_number(value)?;
     (number.is_finite() && number > 0.0).then_some(number)
 }
 
-/// `Number(string)`: empty is 0, `0x`/`0o`/`0b` prefixes are integers, and
-/// anything else must be a decimal literal.
 fn node_number(value: &str) -> Option<f64> {
     if value.is_empty() {
         return Some(0.0);

@@ -3,9 +3,6 @@
     reason = "no native caller until dry-run transitions are wired"
 )]
 
-//! Legacy `work_items` commit: the transactional half of `commitTransition` (base.js:1651-1824).
-//! A stale revision writes nothing; a rejection or missing card writes only the receipt.
-
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -36,7 +33,6 @@ pub(super) struct Transition {
     pub(super) work_item_id: String,
     pub(super) expected_revision: i64,
     pub(super) destination_stage: String,
-    /// Absent (`undefined`) keeps the board; a present key, `null` included, sets it.
     #[serde(default, deserialize_with = "present_or_null")]
     pub(super) destination_board: Option<Option<String>>,
     pub(super) actor_id: String,
@@ -77,15 +73,12 @@ pub(super) enum Evaluation {
     Rejected { code: String, reason: String },
 }
 
-/// `replayed` is true when the ingress receipt already existed; the caller reports `replayed`
-/// or `committed` from it.
 pub(super) struct Committed {
     pub(super) replayed: bool,
     pub(super) item: Option<Value>,
     pub(super) result: Value,
 }
 
-/// Locked legacy card: the wire JSON plus the typed columns the transition reads and rewrites.
 pub(super) struct Card {
     board: Option<String>,
     stages: Vec<Value>,
@@ -99,8 +92,6 @@ pub(super) struct Card {
 
 pub(super) async fn commit(pool: &PgPool, input: &Transition) -> Result<Committed, sqlx::Error> {
     match commit_once(pool, input).await {
-        // base.js retries the whole transaction once on a unique violation; the receipt it
-        // then finds replays the earlier request.
         Err(error) if is_unique_violation(&error) => commit_once(pool, input).await,
         result => result,
     }
@@ -149,7 +140,6 @@ async fn commit_once(pool: &PgPool, input: &Transition) -> Result<Committed, sql
         });
     };
     let wire = legacy_read_wire(&raw).ok_or_else(invalid_card)?;
-    // Stale wins over a rule rejection and writes nothing, not even a receipt.
     if i64::from(current.revision) != input.expected_revision {
         tx.commit().await?;
         return Ok(Committed {
@@ -296,7 +286,6 @@ fn rejected(input: &Transition, code: &str, reason: &str) -> Value {
     })
 }
 
-/// Returns the card after the transition, or `None` when nothing changes (no write, no revision bump).
 fn plan(input: &Transition, cur: Card, now: DateTime<Utc>) -> Option<Card> {
     let arm = input.autonomy == Some(Autonomy::Arm) && cur.autonomy_armed_at.is_none();
     let disarm = input.autonomy == Some(Autonomy::Disarm) && cur.autonomy_armed_at.is_some();
@@ -366,9 +355,6 @@ fn plan(input: &Transition, cur: Card, now: DateTime<Utc>) -> Option<Card> {
     })
 }
 
-/// Port of `applyStageTransition` (base.js:303): closes the last open entry of each stage leaving
-/// `old` for `new`, then appends an entry for each stage entering. Stages are whatever the
-/// `stages` column holds, so comparisons are by JSON value, as JS `includes`/`===` are.
 pub(super) fn apply_stage_transition(
     history: &mut Vec<Value>,
     old: &[Value],
@@ -399,8 +385,6 @@ pub(super) fn apply_stage_transition(
     }
 }
 
-/// Writes the receipt, and when the item was found, the evaluation and its deferred decisions
-/// (base.js:1795-1822). `item` is the card id; `None` means the card was missing.
 async fn finish(
     conn: &mut PgConnection,
     input: &Transition,
@@ -465,7 +449,6 @@ async fn finish(
     Ok(())
 }
 
-/// Port of `decisionSourceKey` (base.js:370).
 fn decision_source_key(decision: &Value) -> Option<String> {
     if decision.get("type")?.as_str()? != "upsertLinkedWorkItem" {
         return None;
@@ -473,7 +456,6 @@ fn decision_source_key(decision: &Value) -> Option<String> {
     decision.get("sourceKey")?.as_str().map(str::to_owned)
 }
 
-/// `String(value)` for an arbitrary JSON value, as the original's `String(decision.idempotencyKey)`.
 fn js_string(value: Option<&Value>) -> String {
     match value {
         None => "undefined".into(),
@@ -520,7 +502,6 @@ mod replay {
         cases: Vec<Recorded>,
     }
 
-    /// Same placeholders as the recorder: timestamps and generated ids become `<ts>`/`<uuid>`.
     fn normalize(value: Value) -> Value {
         match value {
             Value::String(text) if DateTime::parse_from_rfc3339(&text).is_ok() => {
@@ -589,7 +570,6 @@ mod replay {
             .execute(format!("CREATE DATABASE {name}").as_str())
             .await?;
         let target = PgConnectOptions::from_str(&database_url)?.database(&name);
-        // The dump sets search_path to '' for its session, so it gets a connection of its own.
         let mut schema = PgConnection::connect_with(&target).await?;
         sqlx::raw_sql(SCHEMA).execute(&mut schema).await?;
         schema.close().await?;

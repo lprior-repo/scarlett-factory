@@ -1,13 +1,5 @@
-//! Pure GitLab review/comment projections.
-//!
-//! Pinned behavior: `@mastra/factory/dist/integrations/gitlab/version-control.js`,
-//! `toCommentReview` through `mergeRequestUrl` (425–465), `discussionPosition`
-//! (518–520), `toPullRequestComment` and `displayName` (579–590), and
-//! `packDiscussionId`/`packDiscussionNoteId` (482–487).
-
 use serde_json::{Map, Value};
 
-/// Projection failure with the source GitLab API status and exact message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitLabReviewProjectionError {
     status: u16,
@@ -15,18 +7,15 @@ pub struct GitLabReviewProjectionError {
 }
 
 impl GitLabReviewProjectionError {
-    /// HTTP-like status returned by the source integration.
     pub const fn status(self) -> u16 {
         self.status
     }
 
-    /// Exact source error message.
     pub const fn message(self) -> &'static str {
         self.message
     }
 }
 
-/// Selects the first note position, preserving the source's truthy-position check.
 pub fn discussion_position(notes: &[Value]) -> Option<&Value> {
     notes.iter().find_map(|note| {
         let position = note.get("position")?;
@@ -34,7 +23,6 @@ pub fn discussion_position(notes: &[Value]) -> Option<&Value> {
     })
 }
 
-/// Projects a GitLab note as a consumer-facing comment review.
 pub fn to_comment_review(
     host: &str,
     source_id: &str,
@@ -61,7 +49,6 @@ pub fn to_comment_review(
     Ok(Value::Object(result))
 }
 
-/// Projects a GitLab approval actor as a consumer-facing approved review.
 pub fn to_approval_review(
     host: &str,
     source_id: &str,
@@ -92,7 +79,6 @@ pub fn to_approval_review(
     Ok(Value::Object(result))
 }
 
-/// Projects a positioned discussion note as a review comment.
 pub fn to_review_comment(
     host: &str,
     source_id: &str,
@@ -142,7 +128,6 @@ pub fn to_review_comment(
     Ok(Value::Object(result))
 }
 
-/// Builds the canonical web URL for a GitLab merge request.
 pub fn merge_request_url(
     host: &str,
     source_id: &str,

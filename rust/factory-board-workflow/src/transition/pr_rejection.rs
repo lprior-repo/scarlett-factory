@@ -1,19 +1,12 @@
-//! Pull request card shape validation (`boards/semantics.js` `pullRequestCardRejection`):
-//! whether a move to a phase is valid for a card's PR shape.
-
 use super::board::{PhaseKind, TransitionBoard};
 use super::flow::board_flow;
 
-/// A card's pull request shape as the rules read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CardShape {
-    /// Whether the card is itself a pull request (`source === "pullRequest"`).
     pub standalone_pull_request: bool,
-    /// Whether the card has an attached pull request (own or linked).
     pub has_pull_request: bool,
 }
 
-/// Why a card's move is invalid given its PR shape, or `None` when it is valid.
 pub fn pull_request_card_rejection(
     board: &TransitionBoard,
     card: CardShape,
@@ -55,7 +48,6 @@ fn build_exit_keys(board: &TransitionBoard, review: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Value unused
 
     fn test_board(_has_review: bool, working_phases: &[&str]) -> TransitionBoard {
         let mut phases = Vec::new();

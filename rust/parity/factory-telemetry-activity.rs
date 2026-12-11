@@ -1,7 +1,3 @@
-//! Local-profile POST `/web/telemetry/activity` behavior from the pinned Factory route.
-//!
-//! Hosted telemetry is deliberately delegated: its only effect is an external `PostHog` event.
-
 use std::convert::Infallible;
 
 use axum::body::{Body, Bytes, to_bytes};

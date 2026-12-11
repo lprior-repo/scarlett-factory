@@ -1,6 +1,3 @@
-//! One `mastra_observational_memory` row, shaped as `@mastra/pg` returns it from `parseOMRow`
-//! (`dist/index.js:15306-15341`). Timestamps are epoch milliseconds; JSON columns stay `Value`.
-
 use std::borrow::Cow;
 
 use serde_json::Value;
@@ -17,7 +14,6 @@ pub struct ObservationalMemoryRecord {
     pub origin_type: String,
     pub generation_count: i64,
     pub active_observations: String,
-    /// `bufferedObservationChunks`: a JSON array of chunk objects, or absent.
     pub buffered_observation_chunks: Option<Value>,
     pub buffered_observations: Option<String>,
     pub buffered_observation_tokens: Option<i64>,
@@ -34,7 +30,6 @@ pub struct ObservationalMemoryRecord {
     pub is_buffering_reflection: bool,
     pub last_buffered_at_tokens: i64,
     pub last_buffered_at_time_ms: Option<i64>,
-    /// Parsed `config` (JSON text in the table); carries `_overrides` for per-record thresholds.
     pub config: Value,
     pub metadata: Option<Value>,
     pub observed_message_ids: Option<Value>,
@@ -43,9 +38,6 @@ pub struct ObservationalMemoryRecord {
 }
 
 impl ObservationalMemoryRecord {
-    /// `getBufferedChunks(record)` (`dist/src-CHDmfrJu.js:30845`): an array is used as-is, a string
-    /// is parsed as JSON (an unparseable or non-array string yields no chunks), anything else is
-    /// empty.
     pub fn buffered_chunks(&self) -> Cow<'_, [Value]> {
         match self.buffered_observation_chunks.as_ref() {
             Some(Value::Array(chunks)) => Cow::Borrowed(chunks.as_slice()),

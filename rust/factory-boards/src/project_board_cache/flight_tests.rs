@@ -1,6 +1,3 @@
-//! The cache's microtask queue on its own: the order tasks resume in, which the replay of the
-//! original's journals can only see through the cache.
-
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
@@ -11,7 +8,6 @@ use std::task::{Context, Poll, Waker};
 
 use super::flight::{Sched, YieldNow};
 
-/// A future that stays pending until `open` is set, remembering the waker it was last polled with.
 #[derive(Default)]
 struct Gate {
     waker: RefCell<Option<Waker>>,
@@ -48,7 +44,6 @@ impl Future for Parked {
 
 type Log = Rc<RefCell<Vec<&'static str>>>;
 
-/// Parks on `gate`, then logs `first`, takes one turn and logs `second`.
 async fn two_steps(gate: Rc<Gate>, log: Log, first: &'static str, second: &'static str) {
     Parked(gate).await;
     log.borrow_mut().push(first);
@@ -56,7 +51,6 @@ async fn two_steps(gate: Rc<Gate>, log: Log, first: &'static str, second: &'stat
     log.borrow_mut().push(second);
 }
 
-/// Parks on `gate`, then finishes with `value`.
 async fn parked_then<T>(gate: Rc<Gate>, value: T) -> T {
     Parked(gate).await;
     value
@@ -123,8 +117,6 @@ fn callers_outside_the_queue_resume_in_the_order_their_tasks_finished() {
     gate_slow.open.set(true);
     gate_fast.wake();
     gate_slow.wake();
-    // Both tasks finish inside the next poll, the fast one first, so it resumes first even though
-    // the slow one's caller asked first and is polled first.
     assert!(poll_once(&mut wait_slow).is_pending());
     assert_eq!(poll_once(&mut wait_fast), Poll::Ready(9));
     assert_eq!(poll_once(&mut wait_slow), Poll::Ready(7));
@@ -165,7 +157,6 @@ fn a_caller_dropped_before_its_task_finishes_leaves_no_place_in_line() {
     assert_eq!(poll_once(&mut wait_two), Poll::Ready(2));
 }
 
-/// A waker that counts how often it was woken.
 #[derive(Default)]
 struct Counter(std::sync::atomic::AtomicUsize);
 
@@ -190,8 +181,6 @@ fn poll_with<F: Future + Unpin>(future: &mut F, counter: &Arc<Counter>) -> Poll<
     Pin::new(future).poll(&mut Context::from_waker(&waker))
 }
 
-/// Two callers outside the queue whose tasks finished in the order `second`, `first`: the line is
-/// `second`, then `first`; every wake they received so far is forgotten.
 struct TwoInLine {
     wait_first: super::flight::HandleWait<i32>,
     wait_second: super::flight::HandleWait<i32>,
@@ -212,7 +201,6 @@ fn two_callers_in_line() -> TwoInLine {
     gate_first.open.set(true);
     gate_second.wake();
     gate_first.wake();
-    // Both tasks finish inside this poll, the second one first.
     assert!(poll_with(&mut wait_first, &first).is_pending());
     first.reset();
     second.reset();

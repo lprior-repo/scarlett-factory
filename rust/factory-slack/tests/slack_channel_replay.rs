@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_channel.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `createChannelResourceIdResolver`) with the
-//! source-control reads mocked. Capture method: rust/MAP.md ("factory-slack").
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -31,7 +28,6 @@ struct Log {
 
 type SharedLog = Rc<RefCell<Log>>;
 
-/// One provider's canned answers from the fixture's `providers` entry.
 struct MockSource {
     provider: Value,
     log: SharedLog,
@@ -166,8 +162,6 @@ fn string_list(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `accountLinks: false` is absent; otherwise the link is the fixture's `link`,
-/// the default `user_1`/`org_1` link when the key is absent, or no link on `null`.
 fn accounts_for(input: &Value) -> Option<MockAccounts> {
     if input["accountLinks"] == false {
         return None;
@@ -192,8 +186,6 @@ fn accounts_for(input: &Value) -> Option<MockAccounts> {
     })
 }
 
-/// `projects: false` is absent; an object gives its `existing` and `list`;
-/// anything else is an empty directory.
 fn projects_for(input: &Value) -> Option<MockProjects> {
     match input.get("projects") {
         Some(Value::Bool(false)) => None,
@@ -243,7 +235,6 @@ fn channel_resource_replay() {
     assert_eq!(count, 26);
 }
 
-/// Builds the mocks from a fixture input and runs the channel resolver once.
 fn run_channel_resource_case(input: &Value) -> (Value, SharedLog, Option<MockAccounts>) {
     let log: SharedLog = Rc::new(RefCell::new(Log {
         existing_session: input["existingSession"].as_str().map(str::to_owned),

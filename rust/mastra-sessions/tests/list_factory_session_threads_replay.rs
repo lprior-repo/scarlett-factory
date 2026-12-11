@@ -4,10 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `listFactorySessionThreads` and its newest-thread sort against
-//! `fixtures/list_factory_session_threads.json`, captured by running the installed
-//! `@mastra/factory/dist/session/session-threads.js` under Node 20 with an in-memory controller
-//! (throwaway script in `/tmp`, not kept).
 
 use mastra_sessions::memory_resource::{list_factory_session_threads, newest_thread};
 use mastra_sessions::{SessionIdentity, Thread, Visibility};

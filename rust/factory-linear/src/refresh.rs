@@ -1,18 +1,3 @@
-//! Linear OAuth single-flight refresh: `getFreshAccessToken` with the JS per-org
-//! in-flight map, ported from `integrations/linear/integration.js`.
-//!
-//! The JS coordinates concurrent refreshes with a `Map<orgId, promise>`: the first
-//! caller starts the refresh and stores the promise, and concurrent callers for the
-//! same org join that promise instead of starting a second exchange (Linear rotates
-//! refresh tokens, so two exchanges with the same token would invalidate each
-//! other). This port mirrors that with [`RefreshCoordinator`], which holds the same
-//! map and shares one [`RefreshFlight`] per org.
-//!
-//! The ports are async, as the JS awaits `storage.connections.*` and `fetch`; the
-//! coordinator is driven by the caller's executor, so two racing callers interleave
-//! exactly as they do in Node. The synchronous single-caller projection lives in
-//! [`crate::oauth::fresh_access_token`].
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -27,16 +12,10 @@ use crate::error::LinearError;
 use crate::oauth::{TokenSet, is_expiring, normalize_token_response, token_form, usable};
 use crate::transport::HttpResponse;
 
-/// A boxed future, the Rust form of the JS promise the original returns.
 pub type Fut<T> = Pin<Box<dyn Future<Output = T>>>;
 
-/// The outcome every caller of a refresh receives: the fresh access token, or the
-/// error that ended the refresh.
 pub type RefreshResult = Result<String, LinearError>;
 
-/// The org's stored Linear connection as `storage.connections` holds it. The token
-/// fields are what the refresh rules read; the workspace fields are the row's other
-/// data, which `#updateTokens` preserves with `...data`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredConnection {
     pub access_token: String,
@@ -48,7 +27,6 @@ pub struct StoredConnection {
 }
 
 impl StoredConnection {
-    /// Builds the row from the `data` object the JS storage returns.
     pub fn from_value(value: &Value) -> Option<Self> {
         Some(Self {
             access_token: value
@@ -75,7 +53,6 @@ impl StoredConnection {
         })
     }
 
-    /// The `data` object shape, for the journal and the final-row comparison.
     pub fn to_value(&self) -> Value {
         json!({
             "accessToken": self.access_token,
@@ -88,15 +65,10 @@ impl StoredConnection {
     }
 }
 
-/// Linear's token endpoint: the `fetch` inside `#requestTokens`. The coordinator
-/// builds the form and normalizes the response; this seam performs the POST.
 pub trait TokenFetch {
     fn fetch_tokens(&self, form: Vec<(String, String)>) -> Fut<Result<HttpResponse, LinearError>>;
 }
 
-/// The host's connection storage, awaited as the JS awaits `storage.connections.*`.
-/// `update` mirrors `storage.connections.update`: `merge` is applied to the row as it
-/// is at write time, so the rotation is never based on a stale read.
 pub trait ConnectionStoreAsync {
     fn load(&self, org_id: &str) -> Fut<Result<Option<StoredConnection>, LinearError>>;
     fn update(
@@ -106,7 +78,6 @@ pub trait ConnectionStoreAsync {
     ) -> Fut<Result<(), LinearError>>;
 }
 
-/// Wakes every waiter of a flight when anything the flight awaits becomes ready.
 #[derive(Default)]
 struct WaiterList {
     wakers: Mutex<Vec<Waker>>,
@@ -150,8 +121,6 @@ struct Shared {
     waiters: Arc<WaiterList>,
 }
 
-/// One refresh of an org's Linear connection, shared by everyone who asks while it
-/// runs: the JS `#inflightRefreshes` value. Whichever waiter is polled drives it.
 #[derive(Clone)]
 pub struct RefreshFlight {
     shared: Rc<Shared>,
@@ -168,7 +137,6 @@ impl RefreshFlight {
         }
     }
 
-    /// Runs the refresh as far as it can go now, recording its result when it ends.
     fn drive(&self) -> Option<RefreshResult> {
         if let Some(done) = self.shared.result.borrow().clone() {
             return Some(done);
@@ -188,7 +156,6 @@ impl RefreshFlight {
         }
     }
 
-    /// A future of the refresh's outcome.
     pub fn wait(&self) -> RefreshWait {
         RefreshWait {
             flight: self.clone(),
@@ -196,7 +163,6 @@ impl RefreshFlight {
     }
 }
 
-/// Awaits a [`RefreshFlight`].
 pub struct RefreshWait {
     flight: RefreshFlight,
 }
@@ -213,8 +179,6 @@ impl Future for RefreshWait {
     }
 }
 
-/// Coordinates concurrent access-token refreshes for one Linear integration, holding
-/// the JS `#inflightRefreshes` map. One exchange per org; concurrent callers share it.
 pub struct RefreshCoordinator {
     client_id: Rc<str>,
     client_secret: Rc<str>,
@@ -242,13 +206,6 @@ impl RefreshCoordinator {
         })
     }
 
-    /// `getFreshAccessToken`: return a usable access token for `connection`,
-    /// refreshing it when the recorded expiry is past or imminent. An unexpired token
-    /// is returned as is. Otherwise the stored row is re-read; if it is still expired
-    /// the refresh runs against the row's refresh token and the rotated set is stored,
-    /// and a caller that got there first has its in-flight refresh shared instead. A
-    /// 400/401 from the refresh endpoint, or a missing row or refresh token, means
-    /// reauthorization is required.
     pub fn get_fresh_access_token(
         self: &Rc<Self>,
         org_id: &str,
@@ -291,10 +248,6 @@ impl RefreshCoordinator {
         })
     }
 
-    /// The refresh the JS runs as an immediately-invoked async function: exchange the
-    /// refresh token, store the rotated set, return the new access token. A 400/401
-    /// becomes reauthorization; any other error is rethrown. The in-flight entry is
-    /// removed when the refresh settles, as the JS `finally` does.
     fn start_refresh(self: &Rc<Self>, org_key: &str, refresh_token: &str) -> Rc<RefreshFlight> {
         let state = Rc::clone(&self.state);
         let store = Rc::clone(&self.store);
@@ -336,9 +289,6 @@ impl RefreshCoordinator {
     }
 }
 
-/// `#updateTokens`' row merge on the stored row: the rotated tokens replace the row's
-/// tokens, the workspace fields are preserved (`...data`), and the scope is kept when
-/// the response carried none (`tokens.scope ?? data.scope`).
 fn apply_tokens_stored(row: StoredConnection, tokens: &TokenSet) -> StoredConnection {
     StoredConnection {
         access_token: tokens.access_token.clone(),

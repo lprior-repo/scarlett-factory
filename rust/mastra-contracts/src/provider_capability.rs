@@ -1,36 +1,18 @@
-//! Pure capability lookup rules over caller-supplied provider capability data.
-//!
-//! This implements the decision in `@mastra/core/dist/provider-registry-B9YvVrng.js`.
-//! The registry seam borrows its data and does not handle capability file discovery.
-
 use crate::provider_model_id::{parse_model_string, resolve_bedrock_vendor_model};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Capability {
-    /// Models that support attachments.
     Attachment,
-    /// Models that support temperature configuration.
     Temperature,
-    /// Models that support structured output.
     StructuredOutput,
 }
 
-/// Immutable lookup seam for externally supplied capability and provider catalogs.
 pub trait ProviderCapabilityRegistry {
-    /// Returns the models explicitly listed for this provider and dimension.
-    /// `None` means the dimension is unknown or unavailable; `Some([])` is known-empty.
     fn capability_models(&self, provider: &str, capability: Capability) -> Option<&[&str]>;
 
-    /// Returns the provider's model catalog, if available.
     fn provider_models(&self, provider: &str) -> Option<&[&str]>;
 }
 
-/// Answers whether a model supports a capability using supplied registry data.
-///
-/// Direct provider support is authoritative when true. Known false is preserved,
-/// except nested-model lookup may replace it when the outer provider does not list
-/// the model. Nested IDs are resolved once. Bedrock vendor fallback applies only
-/// when the Bedrock dimension is unavailable.
 pub fn model_supports_capability<R: ProviderCapabilityRegistry + ?Sized>(
     registry: &R,
     model_router_id: &str,

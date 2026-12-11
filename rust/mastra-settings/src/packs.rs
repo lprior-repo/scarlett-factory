@@ -1,6 +1,3 @@
-//! Builtin mode packs and the pruning of saved references to packs that no longer exist
-//! (`onboarding/packs.ts`).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -8,16 +5,12 @@ use serde_json::Value;
 use crate::js::{Obj, entries, field, js_to_string, spread_into, string_value, truthy};
 use crate::model::SettingsError;
 
-/// A builtin mode pack with the description for each access kind (`onboarding/packs.ts`).
 pub struct BuiltinPack {
     pub id: &'static str,
     pub provider_id: &'static str,
     pub name: &'static str,
-    /// Description when the provider is reached through OAuth (`access === "oauth"`).
     pub oauth_description: &'static str,
-    /// Description for every other access kind.
     pub apikey_description: &'static str,
-    /// `(mode, model)` pairs in `build`, `plan`, `fast` order.
     pub models: [(&'static str, &'static str); 3],
 }
 
@@ -70,8 +63,6 @@ pub const BUILTIN_MODE_PACKS: [BuiltinPack; 3] = [
     },
 ];
 
-/// A mode pack as the picker and settings present it. `name` is `None` only for a saved custom
-/// pack without a name, which the JS output leaves out.
 pub struct ModePack {
     pub id: String,
     pub name: Option<Value>,
@@ -108,13 +99,11 @@ fn builtin_mode_pack(pack: &BuiltinPack, access: Option<&Value>) -> ModePack {
     }
 }
 
-/// `getBuiltinModePack`: the provider id and the apikey-described pack.
 pub fn get_builtin_mode_pack(pack_id: &str) -> Option<(&'static str, ModePack)> {
     let pack = BUILTIN_MODE_PACKS.iter().find(|p| p.id == pack_id)?;
     Some((pack.provider_id, builtin_mode_pack(pack, None)))
 }
 
-/// `listBuiltinModePacks`: every builtin pack with its apikey description.
 pub fn list_builtin_mode_packs() -> Vec<ModePack> {
     BUILTIN_MODE_PACKS
         .iter()
@@ -122,7 +111,6 @@ pub fn list_builtin_mode_packs() -> Vec<ModePack> {
         .collect()
 }
 
-/// A pack id is known when it is a builtin pack or a saved custom pack (`custom:<name>`).
 pub fn is_known_mode_pack_id(pack_id: &str, saved_custom_packs: &[Value]) -> bool {
     if BUILTIN_MODE_PACKS.iter().any(|p| p.id == pack_id) {
         return true;
@@ -136,7 +124,6 @@ pub fn is_known_mode_pack_id(pack_id: &str, saved_custom_packs: &[Value]) -> boo
     })
 }
 
-/// Drop fallback entries whose source or target pack no longer exists.
 pub fn prune_unknown_mode_pack_fallbacks(fallbacks: &Obj, saved_custom_packs: &[Value]) -> Obj {
     let mut result = Obj::new();
     for (pack_id, fallback) in fallbacks {
@@ -149,7 +136,6 @@ pub fn prune_unknown_mode_pack_fallbacks(fallbacks: &Obj, saved_custom_packs: &[
     result
 }
 
-/// Drop account bindings for missing packs or for models the pack no longer uses.
 pub fn prune_unknown_pack_account_preferences(
     preferences: &Obj,
     saved_custom_packs: &[Value],
@@ -157,7 +143,6 @@ pub fn prune_unknown_pack_account_preferences(
 ) -> Obj {
     let mut pack_models: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for pack in &BUILTIN_MODE_PACKS {
-        // `{ ...pack.models, ...modePackOverrides[pack.id] }`: an override replaces the builtin model.
         let mut merged = Obj::new();
         for (mode, model) in pack.models {
             merged.insert(mode.to_string(), Value::String(model.to_string()));
@@ -198,8 +183,6 @@ pub fn prune_unknown_pack_account_preferences(
     result
 }
 
-/// `getAvailableModePacks`: reachable builtin packs, saved custom packs, then the `custom` entry.
-/// Fails where the JS reads a property of a `null` or missing `models`.
 pub fn get_available_mode_packs(
     access: &Obj,
     saved_custom_packs: &[Value],
@@ -244,7 +227,6 @@ pub(crate) fn saved_custom_pack(cp: &Value) -> Result<ModePack, SettingsError> {
             "cannot read properties of undefined (reading 'build')",
         ));
     }
-    // `cp.models[mode] ?? ""`
     let mut out = Obj::new();
     for mode in ["build", "plan", "fast"] {
         let value = match field(models, mode) {
@@ -264,7 +246,6 @@ pub(crate) fn saved_custom_pack(cp: &Value) -> Result<ModePack, SettingsError> {
     })
 }
 
-/// `resolveModePackFallbackChain`: follow `fallbacks` from `start_pack_id`, allowing one revisit.
 pub fn resolve_mode_pack_fallback_chain(
     fallbacks: &Obj,
     start_pack_id: &str,

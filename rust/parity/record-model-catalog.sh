@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record the original Factory catalog against a fresh, disposable local database.
 set -euo pipefail
 if (($# < 2 || $# > 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING [CANDIDATE]\n' "${0##*/}" >&2
@@ -85,7 +84,6 @@ record_provider_saves() {
     record saves "$inputs" --db-reset "$hook_command reset" --db-dump "$hook_command dump"
     replay_native saves
 
-    # The original tape must include successful writes, not just matching refusals.
     jq -e '.ok and .provider == {id:"save-oracle-shared",name:"Save Oracle Shared",
         url:"https://fixture.example.invalid/v1",hasApiKey:true,scope:"user",authScheme:"x-api-key",
         headers:[{name:"X-Secret",secret:true},{name:"X-Public",secret:false,value:"public-one"}],
@@ -132,7 +130,6 @@ populated=$root/populated/rust/app-cases/http
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body"
 replay_native empty
 
-# Seed through the shipped API. Saving with check:false does not call the provider.
 "${original_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 &
 server=$!
 stop_server() {
@@ -227,7 +224,6 @@ cmp "$populated/catalog-factory-project-session.body" "$populated/catalog-bindin
 grep -Fxq 'status = 404' "$populated/catalog-foreign-project.toml"
 cmp "$populated/catalog-foreign-project.body" "$empty/catalog-local-missing-factory.body"
 while IFS= read -r name; do
-    # Seeded providers change successful catalogs, but not unrelated refusals.
     diff -u "$empty/$name.toml" "$populated/$name.toml"
     case "$name" in
         catalog-unscoped|catalog-user-scope|catalog-org-scope|catalog-first-valid-scope|providers-*) continue ;;
@@ -289,7 +285,6 @@ jq -se '.[0] as $defaults | .[1] | .modelScope == "user" and .defaultModelId == 
 [[ $("${clean_env[@]}" psql -XAt "$expected_db" -c \
     "SELECT user_id || ':' || model_id FROM user_default_models ORDER BY org_id, user_id") == peer-user:peer/legacy ]]
 
-# Damage a stored header only after startup to exercise the catalog, not startup migration.
 (
     damaged="mastra:factory-secret:v1:!!!"
     cleanup_damage() {

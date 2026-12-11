@@ -43,31 +43,29 @@ if host_system != 'sunos'
 endif
 
 if host_system == 'darwin'
-  # https://github.com/quickjs-ng/quickjs/issues/453
   qjs_gcc_warning_args += '-Wno-maybe-uninitialized'
 endif
 
-# https://github.com/microsoft/cpp-docs/tree/main/docs/error-messages/compiler-warnings
 qjs_msvc_warning_args = [
-  '/wd4018', # -Wno-sign-conversion
-  '/wd4061', # -Wno-implicit-fallthrough
-  '/wd4100', # -Wno-unused-parameter
-  '/wd4200', # -Wno-zero-length-array
-  '/wd4242', # -Wno-shorten-64-to-32
-  '/wd4244', # -Wno-shorten-64-to-32
-  '/wd4245', # -Wno-sign-compare
-  '/wd4267', # -Wno-shorten-64-to-32
-  '/wd4388', # -Wno-sign-compare
-  '/wd4389', # -Wno-sign-compare
-  '/wd4710', # Function not inlined
-  '/wd4711', # Function was inlined
-  '/wd4820', # Padding added after construct
-  '/wd4996', # -Wdeprecated-declarations
-  '/wd5045', # Compiler will insert Spectre mitigation for memory load if /Qspectre switch specified
+  '/wd4018',
+  '/wd4061',
+  '/wd4100',
+  '/wd4200',
+  '/wd4242',
+  '/wd4244',
+  '/wd4245',
+  '/wd4267',
+  '/wd4388',
+  '/wd4389',
+  '/wd4710',
+  '/wd4711',
+  '/wd4820',
+  '/wd4996',
+  '/wd5045',
 ]
 qjs_msvc_args = [
   '/experimental:c11atomics',
-  '/J', # -funsigned-char
+  '/J',
 ]
 
 if cc.get_argument_syntax() == 'msvc'
@@ -86,10 +84,6 @@ else
 endif
 
 if host_system == 'windows'
-  # Set a 8MB default stack size on Windows.
-  # It defaults to 1MB on MSVC, which is the same as our current JS stack size,
-  # so it will overflow and crash otherwise.
-  # On MinGW it defaults to 2MB.
   stack_size = 8 * 1024 * 1024
   if cc.get_argument_syntax() == 'msvc'
     add_project_link_arguments(f'/STACK:@stack_size@', language: 'c')
@@ -102,7 +96,6 @@ if meson.is_cross_build()
   native_cc = meson.get_compiler('c', native: true)
 
   if native_cc.get_argument_syntax() == 'msvc'
-    # https://github.com/microsoft/cpp-docs/tree/main/docs/error-messages/compiler-warnings
     add_project_arguments(
       native_cc.get_supported_arguments(qjs_msvc_warning_args),
       native_cc.get_id().contains('clang') ? native_cc.get_supported_arguments(qjs_gcc_warning_args) : [],
@@ -187,12 +180,6 @@ qjs_export_variables = [
   f'have_parser=@qjs_parser@'
 ]
 
-# This note is only of interest on Windows.
-# Be conservative here: only pass -DUSING_QJS_SHARED iff default_library ==
-# 'shared', thus qjs is guaranteed to be a DLL. Not passing -DUSING_QJS_SHARED if
-# qjs is a DLL is not harmful, but passing the definition for DLL qjs is desired.
-# Conversely, if -DUSING_QJS_SHARED is passed for static qjs, the consumers
-# will not compile.
 qjs_dep_args = get_option('default_library') == 'shared' ? ['-DUSING_QJS_SHARED'] : []
 
 qjs_dep = declare_dependency(
@@ -212,7 +199,6 @@ else
   qjs_module_dep = declare_dependency(
     compile_args: [qjs_dep_args, '-DQUICKJS_NG_MODULE_BUILD'],
     include_directories: include_directories('.'),
-    # Windows can't resolve symbols at runtime thus we explicitly link to qjs.
     dependencies: qjs_dep,
   )
 endif
@@ -233,7 +219,6 @@ else
   )
   qjs_libc_dep = declare_dependency(
     link_with: qjs_libc_lib,
-    # Pick up quickjs-libc.h.
     include_directories: include_directories('.'),
   )
 endif
@@ -244,15 +229,14 @@ if host_system == 'emscripten'
     'qjs_wasm',
     qjs_srcs,
     link_args: cc.get_supported_link_arguments(
-      # in emscripten 3.x, this will be set to 16k which is too small for quickjs.
-      '-sSTACK_SIZE=@0@'.format(2 * 1024 * 1024), # let it be 2m = 2 * 1024 * 1024, otherwise, stack overflow may be occured at bootstrap
+      '-sSTACK_SIZE=@0@'.format(2 * 1024 * 1024),
       '-sNO_INVOKE_RUN',
       '-sNO_EXIT_RUNTIME',
-      '-sMODULARIZE', # do not mess the global
-      '-sEXPORT_ES6', # export js file to morden es module
-      '-sEXPORT_NAME=@0@'.format(qjs_wasm_export_name), # give a name
-      '-sTEXTDECODER=1', # it will be 2 if we use -Oz, and that will cause js -> c string convertion fail
-      '-sNO_DEFAULT_TO_CXX', # this project is pure c project, no need for c plus plus handle
+      '-sMODULARIZE',
+      '-sEXPORT_ES6',
+      '-sEXPORT_NAME=@0@'.format(qjs_wasm_export_name),
+      '-sTEXTDECODER=1',
+      '-sNO_DEFAULT_TO_CXX',
       '-sEXPORTED_RUNTIME_METHODS=ccall,cwrap',
     ),
     dependencies: m_dep,
@@ -294,7 +278,6 @@ import('pkgconfig').generate(
   url: 'https://github.com/quickjs-ng/quickjs',
   version: meson.project_version(),
   variables: qjs_export_variables,
-  # Export -DUSING_QJS_SHARED, if needed, in the pkgconfig file.
   extra_cflags: qjs_dep_args,
 )
 
@@ -302,7 +285,6 @@ if not qjs_parser
   subdir_done()
 endif
 
-# QuickJS bytecode compiler
 qjsc_srcs = files(
   'qjsc.c',
 )
@@ -324,7 +306,6 @@ if mimalloc_sys_dep.found()
   )
 endif
 
-# QuickJS CLI
 qjs_exe_srcs = files(
   'gen/repl.c',
   'gen/standalone.c',
@@ -411,7 +392,6 @@ examples = get_option('examples').disable_auto_if(meson.is_subproject())
 
 if tests.allowed()
   if host_system != 'emscripten'
-    # Test262 runner
     run262_exe = executable(
       'run-test262',
       'run-test262.c',
@@ -510,7 +490,6 @@ if tests.allowed()
     endforeach
   endif
 
-  # API test
   test(
     'api',
     executable(
@@ -523,7 +502,6 @@ if tests.allowed()
     ),
   )
 
-  # LRE test
   test(
     'lre',
     executable(
@@ -537,7 +515,6 @@ if tests.allowed()
     ),
   )
 
-  # Function.toString() test
   test(
     'function_source',
     executable(
@@ -551,7 +528,6 @@ if tests.allowed()
   )
 endif
 
-# Unicode generator
 unicode_gen = executable(
   'unicode_gen',
   'unicode_gen.c',
@@ -569,7 +545,6 @@ run_target(
   ],
 )
 
-# bytecode to c source code for builtin and examples
 alias_target('codegen',
   run_target(
     'codegen_repl.c',

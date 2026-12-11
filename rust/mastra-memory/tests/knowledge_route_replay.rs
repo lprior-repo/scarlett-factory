@@ -1,5 +1,3 @@
-//! Replays `parity/knowledge_route_capture.jsonl`, recorded from the pinned original JS route
-//! helpers, against the native Knowledge query guards and change filter.
 use std::{error::Error, io};
 
 use mastra_memory::knowledge_params::{

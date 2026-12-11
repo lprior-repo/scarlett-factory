@@ -3,7 +3,7 @@
 #ifndef _INTTYPES_H
 #define _INTTYPES_H
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -1,7 +1,3 @@
-//! Replays `@mastra/memory` dist outputs (`fixtures/observer-format-dist-vectors.json`, extracted by
-//! `fixtures/dump-observer-format-vectors.mjs`) against `formatObserverLines` and
-//! `createObserverToolFormattingState`.
-
 use mastra_memory::om::message::OmMessage;
 use mastra_om::observe::observer_format::{
     ObserverLine, ObserverLineContext, ToolCallKey, ToolSignature, create_tool_formatting_state,

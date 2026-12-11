@@ -1,5 +1,3 @@
-//! Read, create, and conditionally edit or delete intake rules on a local Factory project.
-
 use axum::body::{Body, to_bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Extension, Path, Request};
@@ -36,7 +34,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path((project, id))) = path else {
-        // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
             StatusCode::NOT_FOUND,
             project_not_found_body(),
@@ -89,7 +86,6 @@ pub(super) async fn create(
     request: Request,
 ) -> Response {
     let Ok(Path(project)) = path else {
-        // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
             StatusCode::NOT_FOUND,
             project_not_found_body(),
@@ -368,7 +364,6 @@ async fn remove(
     expected_revision: i64,
     headers: &HeaderMap,
 ) -> ResultOrRefusal<()> {
-    // The route's preflight snapshot supplies the audit target, and a missing rule does not seed.
     let Some(before) = get_route(pool, LOCAL, project, id).await? else {
         return Ok(Err(Refusal::missing()));
     };
@@ -579,7 +574,6 @@ fn next_position(position: i32) -> Result<i32, sqlx::Error> {
         .ok_or_else(|| sqlx::Error::Protocol("intake route positions exhausted".into()))
 }
 
-/// Insert before the last of the first catch-alls, but only if every arrival kind has one.
 fn insertion_index(
     routes: &[IntakeRoute],
     (mut issue, mut pull_request): (bool, bool),

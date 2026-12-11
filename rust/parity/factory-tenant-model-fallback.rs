@@ -1,17 +1,5 @@
-//! Pure port of the installed `@mastra/factory` tenant model fallback:
-//! `dist/routes/tenant-credentials.js:193-204` and `dist/routes/config.js:1344-1352`.
-//!
-//! Inputs describe credential registration, a snapshot that the caller has already made fresh,
-//! and the deployment credential allowlist. This module does not refresh OAuth, acquire credentials,
-//! or perform HTTP or catalog I/O. A refresh failure is supplied as a boundary state so the config
-//! route's catch-and-use-configured-model behavior can be represented without faking a refresh.
-//!
-//! `PROVIDER_DEFAULT_MODELS` below preserves the order exported by the installed
-//! `@mastra/code-sdk/auth/storage` (`dist/auth/storage.js:35-41`).
-
 use super::factory_model_projection::get_auth_provider_id;
 
-/// Ordered verbatim from installed `@mastra/code-sdk/dist/auth/storage.js:35-41`.
 const PROVIDER_DEFAULT_MODELS: &[(&str, &str)] = &[
     ("anthropic", "anthropic/claude-fable-5"),
     ("openai-codex", "openai/gpt-5.6-sol"),
@@ -20,14 +8,12 @@ const PROVIDER_DEFAULT_MODELS: &[(&str, &str)] = &[
     ("xai", "xai/grok-4.5"),
 ];
 
-/// Credential identifiers already present in the fresh tenant snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FreshCredentials<'a> {
     pub available_provider_ids: &'a [&'a str],
     pub deployment_provider_allowlist: &'a [&'a str],
 }
 
-/// State supplied by the async credential-snapshot boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialState<'a> {
     Unregistered,
@@ -35,7 +21,6 @@ pub enum CredentialState<'a> {
     RefreshError,
 }
 
-/// Why resolver logic did or did not select a tenant provider default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolution<'a> {
     Unregistered,
@@ -56,9 +41,6 @@ fn usable_model(model_id: &str, credentials: FreshCredentials<'_>) -> bool {
             .contains(&provider)
 }
 
-/// Mirrors `resolveTenantProviderDefaultModel` after the caller has ensured its credential
-/// snapshot is fresh. `RefreshError` is the injected outcome of that boundary, not a simulated
-/// refresh; the HTTP wrapper below catches it and falls back to the configured mode model.
 #[must_use]
 pub fn resolve_tenant_provider_default_model(
     credential_state: CredentialState<'_>,
@@ -93,18 +75,13 @@ pub fn resolve_tenant_provider_default_model(
     Resolution::NoConnectedProviderDefault
 }
 
-/// Result of the HTTP config route's selection and exact catalog membership filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HttpFallback<'a> {
-    /// Candidate after `resolver(...).catch(... ) ?? modeModelId`.
     pub candidate_model_id: Option<&'a str>,
-    /// Candidate only when an exact `models.find(model.id === candidate)` succeeds.
     pub fallback_model_id: Option<&'a str>,
     pub resolution: Resolution<'a>,
 }
 
-/// Mirrors `config.js:1344-1352`. Catalog IDs are compared exactly; a selected ID absent from
-/// the catalog becomes `fallback_model_id: None`, while the candidate remains observable.
 #[must_use]
 pub fn select_http_fallback<'a>(
     credential_state: CredentialState<'_>,

@@ -1,9 +1,3 @@
-//! Decision parts of `tools/session-tools.js`: session title derivation, model
-//! catalog wording, the preflight refusals of `factory_switch_session_model` and
-//! `factory_start_session`, the side-session model choice, and the zod input
-//! checks of both tools. Catalog, credential and session I/O stay with the caller.
-//! Replay: `tests/session_tools_replay.rs` (fixtures in `tests/fixtures/session_tools.json`).
-
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
@@ -13,7 +7,6 @@ use crate::js_text::js_trim;
 pub const TITLE_LENGTH: usize = 120;
 pub const LISTED_MODELS: usize = 8;
 
-/// The caller's identity and the session it runs in (`createFactorySessionTools` scope).
 pub struct ToolScope {
     pub org_id: String,
     pub factory_project_id: String,
@@ -22,7 +15,6 @@ pub struct ToolScope {
     pub interactive: bool,
 }
 
-/// The Factory session row fields the preflight checks read.
 pub struct SessionRow {
     pub org_id: String,
     pub factory_project_id: Option<String>,
@@ -30,17 +22,12 @@ pub struct SessionRow {
     pub origin_session_id: Option<String>,
 }
 
-/// Models a session may switch to: `usable` runs now, `known` also includes models
-/// that exist but lack a credential for their provider in this scope.
 pub struct ModelCatalog {
     pub usable: Vec<String>,
     pub known: BTreeSet<String>,
     pub scope_label: &'static str,
 }
 
-/// `titleFrom`: the first non-blank line, trimmed, cut to 120 UTF-16 units.
-/// A cut inside a surrogate pair is dropped; the original keeps the lone half,
-/// which a Rust `String` cannot hold.
 pub fn title_from(prompt: &str) -> String {
     let base = prompt
         .split('\n')
@@ -63,8 +50,6 @@ fn utf16_prefix(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-/// Label for a tenant-scoped catalog: `modelScope === "factory" ? "Factory" : "session owner"`,
-/// with a missing credential scope read as `"user"`.
 pub fn tenant_scope_label(credential_scope: Option<&str>) -> &'static str {
     if credential_scope.unwrap_or("user") == "factory" {
         "Factory"
@@ -73,7 +58,6 @@ pub fn tenant_scope_label(credential_scope: Option<&str>) -> &'static str {
     }
 }
 
-/// `unrunnableModelError`: the refusal text for a model the session cannot run.
 pub fn unrunnable_model_error(model_id: &str, catalog: &ModelCatalog) -> String {
     let options = if catalog.usable.is_empty() {
         " No models are available to it; connect a provider credential first.".to_owned()
@@ -101,9 +85,6 @@ pub fn unrunnable_model_error(model_id: &str, catalog: &ModelCatalog) -> String 
     }
 }
 
-/// Refusal for `factory_switch_session_model`, checked in the original's order:
-/// ownership of the row, the no-person gate, then messaging availability. `messaging_available`
-/// is called only once both pass, as the original calls `deps.messaging()` only at that point.
 pub fn switch_preflight_error(
     scope: &ToolScope,
     session_id: &str,
@@ -131,7 +112,6 @@ pub fn switch_preflight_error(
     None
 }
 
-/// Refusal for `factory_start_session` before any session is created.
 pub fn start_preflight_error(
     has_parent_row: bool,
     has_source_control: bool,
@@ -146,9 +126,6 @@ pub fn start_preflight_error(
     None
 }
 
-/// The model a side session starts on. `inherited` is read only when no `model` is
-/// given (the original skips that read otherwise). An inherited model the catalog
-/// cannot run is dropped silently; an explicit one is refused.
 pub fn requested_model(
     model: Option<&str>,
     inherited: Option<&str>,
@@ -168,7 +145,6 @@ pub fn requested_model(
     }
 }
 
-/// Credential resource of a new side session: the owner for a private parent, else the project.
 pub fn kickoff_resource_id(parent_is_private: bool, user_id: &str, project_id: &str) -> String {
     if parent_is_private {
         user_id
@@ -178,7 +154,6 @@ pub fn kickoff_resource_id(parent_is_private: bool, user_id: &str, project_id: &
     .to_owned()
 }
 
-/// Resource of the parent's thread; the session id stands in when the thread is missing.
 pub fn parent_resource_id(
     parent_thread_id: Option<&str>,
     queried_resource_id: Option<&str>,
@@ -191,8 +166,6 @@ pub fn parent_resource_id(
     .to_owned()
 }
 
-/// Input checks of both tools (zod): strict keys, strings trimmed, then length
-/// bounds counted in UTF-16 units. Returns the trimmed object, or `None` on refusal.
 pub fn parse_switch_input(args: &Value) -> Option<Value> {
     parse_object(args, &[("sessionId", true, 200), ("modelId", false, 200)])
 }

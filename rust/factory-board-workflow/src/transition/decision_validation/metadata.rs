@@ -1,5 +1,3 @@
-//! `normalizeFactoryRuleJsonValue` and `sanitizeMetadata`: bounded JSON with sensitive keys redacted.
-
 use serde_json::{Map, Value};
 
 use super::fields::{Result, check_bounded, fail};
@@ -7,7 +5,6 @@ use super::js::json_text_len;
 use super::patterns::{is_identifier, is_sensitive_key};
 use super::vocab::{MAX_JSON_COLLECTION_SIZE, MAX_JSON_DEPTH, MAX_METADATA_JSON_LENGTH};
 
-/// `sanitizeMetadata`: `None` when absent; otherwise a sanitized object within the size bound.
 pub(super) fn sanitize_metadata(value: Option<&Value>) -> Result<Option<Value>> {
     let Some(raw) = value else {
         return Ok(None);

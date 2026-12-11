@@ -1,5 +1,3 @@
-//! The `invokeSkill` decision shape and its `goal` object.
-
 use serde_json::{Map, Value};
 
 use super::fields::{
@@ -81,7 +79,6 @@ pub(super) fn invoke_skill(map: &Map<String, Value>) -> Result<Value> {
     Ok(Value::Object(out))
 }
 
-/// Either a literal `prompt`, or a `skillName` (with `resume` only when it is set).
 fn put_skill_target(
     out: &mut Map<String, Value>,
     map: &Map<String, Value>,

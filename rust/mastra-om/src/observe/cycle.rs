@@ -1,8 +1,3 @@
-//! One observer cycle's persist step: `SyncObservationStrategy.persist` in `@mastra/memory`
-//! (`dist/src-CHDmfrJu.js:34521`). The cycle's observations are committed to the lineage head
-//! first. The new group is then indexed and the thread patched, and both are skipped when the
-//! head already covered the cycle.
-
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use mastra_pg::{om_lifecycle::OmClock, om_lineage::lineage_head, om_record::OmRecordError};
 use serde_json::Value;
@@ -17,28 +12,20 @@ use super::persist::{AbortCheck, PersistError, PersistInput, PersistedThread, pe
 use super::temporal::TemporalMessage;
 use super::thread_metadata::ExtractorSlot;
 
-/// What the cycle's persist step is given: `this.opts` and `composedFrom` in the dist.
 #[derive(Clone, Copy, Debug)]
 pub struct CycleInput<'a> {
-    /// The record the observer ran against. Its lineage head is the commit target.
     pub origin: &'a ObservationalMemoryRecord,
-    /// The `activeObservations` the cycle was composed against.
     pub composed_from: &'a str,
     pub thread_id: &'a str,
     pub resource_id: &'a str,
     pub messages: &'a [TemporalMessage],
-    /// `observationConfig.extractors`, used when `processed.extractors` is unset.
     pub config_extractors: &'a [ExtractorSlot<'a>],
-    /// The dist's `opts.abortSignal`. Checked before the thread patch; `None` never aborts.
     pub abort: Option<&'a dyn AbortCheck>,
 }
 
-/// Why the cycle did not commit (`{status: "not-committed"}` in the dist).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotCommitted {
-    /// The lineage has no live record: the observational memory record was cleared.
     RecordCleared,
-    /// Every commit attempt lost its head: the observational memory head kept changing.
     HeadKeptChanging,
 }
 
@@ -48,12 +35,8 @@ pub enum CycleOutcome<'a> {
     Committed {
         processed: Box<ProcessedObservations<'a>>,
         record: Box<ObservationalMemoryRecord>,
-        /// The head already held this cycle, so nothing new was written or indexed.
         already_covered: bool,
-        /// Present only when a new group was indexed.
         index: Option<IndexSummary>,
-        /// Present only when the thread exists and was patched. The caller emits the
-        /// thread-update marker from `patch.title` when it is set.
         thread: Option<Box<PersistedThread>>,
     },
 }
@@ -68,8 +51,6 @@ pub enum CycleError<E> {
     Thread(#[from] PersistError),
 }
 
-/// Commits one cycle's observations, indexes its new group and patches its thread. `hooks.recompose`
-/// is called when the head has moved, as `commit_to_head` documents.
 pub async fn persist_observation_cycle<'a, I, E, R, B>(
     pool: &PgPool,
     clock: &dyn OmClock,

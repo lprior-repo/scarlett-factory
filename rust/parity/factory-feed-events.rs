@@ -1,6 +1,3 @@
-//! Local SSE for Factory's live board projections. The request gate handles route auth
-//! and method misses before this handler; native events remain scoped to this process.
-
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,8 +18,6 @@ use super::factory_projects::is_uuid;
 use super::{ProjectReads, native_json};
 
 const KEEPALIVE: Duration = Duration::from_secs(25);
-// A touch only invalidates the current projection. A slow reader still gets a
-// wakeup if the ring overwrites older touches; there is no replay on reconnect.
 const BUFFER: usize = 32;
 const PING: &[u8] = b": ping\n\n";
 const TOUCH: &[u8] = b"event: feed\ndata: {}\n\n";
@@ -57,7 +52,6 @@ impl Feed {
     }
 }
 
-// Invalidate cached board projections when a card or source changes.
 pub(super) async fn bump_board_version<'e>(
     executor: impl PgExecutor<'e>,
     org: &str,
@@ -86,8 +80,6 @@ struct Subscription {
 impl Drop for Subscription {
     fn drop(&mut self) {
         let mut topics = self.feed.topics();
-        // Drop the receiver while holding the lock so simultaneous disconnects
-        // cannot both leave behind a topic with no readers.
         drop(self.receiver.take());
         if topics
             .get(&self.project)
@@ -130,7 +122,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(project)) = path else {
-        // feed-events.js:27-33 rejects an invalid project identifier or missing project.
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Project not found"}),

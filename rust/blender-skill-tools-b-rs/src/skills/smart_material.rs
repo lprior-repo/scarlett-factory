@@ -1,11 +1,3 @@
-//! Reversible "smart material" layers on existing Principled materials (port of
-//! `blender-texturing/scripts/smart_material.py`): edge wear (paint chipped to an under-material),
-//! cavity grime, top dust, rust and roughness breakup, driven by curvature. Curvature is either a
-//! `TX_Curvature` point attribute computed in the program (KDTree neighbourhood elevation) or a
-//! baked map. One `TX_Layers` group node is inserted in front of each Principled BSDF's Base
-//! Color, Roughness and Metallic; `remove` restores the originals. Rust validates options and
-//! builds the Blender program; Blender applies the node edits.
-
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -26,37 +18,28 @@ const WRAPPED: [&str; 3] = ["Base Color", "Roughness", "Metallic"];
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Object names; empty = selected objects, else all visible ones.
     pub objects: Vec<String>,
     pub wear: f64,
     pub grime: f64,
     pub dust: f64,
     pub rust: f64,
     pub breakup: f64,
-    /// Mask pattern scale in metres.
     pub scale: f64,
-    /// Curvature band width in metres (point-attribute path).
     pub edge_width: f64,
     pub gain: f64,
-    /// Linear-ready sRGB 0-1 values, converted with [`srgb_to_linear`].
     pub under_color: [f64; 3],
     pub under_metallic: f64,
     pub under_roughness: f64,
     pub grime_color: [f64; 3],
     pub dust_color: [f64; 3],
-    /// Baked curvature image (replaces the computed `TX_Curvature` attribute).
     pub curvature_map: Option<String>,
-    /// Baked ambient-occlusion image for the grime mask.
     pub ao_map: Option<String>,
-    /// UV map for the mask images (default: active).
     pub uv: Option<String>,
-    /// Restore the original inputs and drop the layer nodes.
     pub remove: bool,
     pub save: Option<String>,
     pub blend: Option<PathBuf>,
 }
 
-/// `_lin(c)`: sRGB 0-1 to Blender's linear RGBA colour socket value.
 pub fn srgb_to_linear(c: [f64; 3]) -> [f64; 4] {
     let lin = |x: f64| {
         if x <= 0.04045 {
@@ -68,8 +51,6 @@ pub fn srgb_to_linear(c: [f64; 3]) -> [f64; 4] {
     [lin(c[0]), lin(c[1]), lin(c[2]), 1.0]
 }
 
-/// Node-graph helpers mirroring the Python `_G` class. Each takes the group tree `ng` implicitly
-/// and returns a socket-valued expression, so nested calls build the graph in the same order.
 fn math(op: &str, a: Expr, b: Expr) -> Expr {
     call(
         "_math",
@@ -112,7 +93,6 @@ fn math_clamped(op: &str, a: Expr, b: Expr) -> Expr {
     )
 }
 
-/// `_mrange(v, a, b)`: clamped map onto 0..1.
 fn mrange(v: Expr, a: Expr, b: Expr) -> Expr {
     call(
         "_mrange",
@@ -151,7 +131,6 @@ fn rgba(c: [f64; 4]) -> Expr {
     tuple(c.iter().map(|v| float(*v)).collect())
 }
 
-/// Group sockets: (name, kind, default). Colours are linear RGBA.
 enum Dv {
     F(f64),
     C([f64; 4]),
@@ -183,13 +162,10 @@ const OUTPUTS: [(&str, &str); 4] = [
     ("Wear Mask", "Float"),
 ];
 
-/// A node created on the group tree: `ng.nodes.new(kind)`.
-/// A node created on the group tree: `ng.nodes.new(kind)`.
 fn node(kind: &str) -> Expr {
     name("ng").attr("nodes").method("new", vec![pos(s(kind))])
 }
 
-/// `ng.links.new(a, b)` as a statement.
 fn link(b: &mut Block, a: Expr, to: Expr) {
     b.expr(
         name("ng")
@@ -198,7 +174,6 @@ fn link(b: &mut Block, a: Expr, to: Expr) {
     );
 }
 
-/// `_build_group()`: the TX_Layers node group, rebuilt from scratch on every run.
 fn def_build_group(b: &mut Block) {
     b.def("_build_group", &[], |d| {
         d.set(
@@ -245,7 +220,6 @@ fn def_build_group(b: &mut Block) {
         d.set("gi", node("NodeGroupInput"));
         d.set("go", node("NodeGroupOutput"));
         d.set("I", name("gi").attr("outputs"));
-        // object space: masks stick to the asset
         d.set(
             "obj",
             node("ShaderNodeTexCoord").attr("outputs").at(s("Object")),
@@ -262,7 +236,6 @@ fn def_build_group(b: &mut Block) {
         let i = |k: &str| name("I").at(s(k));
         d.set("convex", mrange(i("Curvature"), float(0.5), float(1.0)));
         d.set("concave", mrange(i("Curvature"), float(0.5), float(0.0)));
-        // edge wear: convexity above 1 - Wear, noise breaks the line into chips
         d.set(
             "chips",
             math(
@@ -293,7 +266,6 @@ fn def_build_group(b: &mut Block) {
                 math("GREATER_THAN", i("Wear"), float(0.0)),
             ),
         );
-        // grime: cavities + (1 - AO), blotchy
         d.set(
             "cav",
             math(
@@ -325,7 +297,6 @@ fn def_build_group(b: &mut Block) {
                 math("GREATER_THAN", i("Grime"), float(0.0)),
             ),
         );
-        // dust: up-facing, in noisy patches whose coverage grows with Dust
         d.set("d_thr", math("SUBTRACT", float(1.0), i("Dust")));
         d.set(
             "patches",
@@ -364,7 +335,6 @@ fn def_build_group(b: &mut Block) {
                 math("GREATER_THAN", i("Dust"), float(0.0)),
             ),
         );
-        // rust: blotches seeded in cavities and on worn edges
         d.set(
             "r_n",
             noise(
@@ -416,7 +386,6 @@ fn def_build_group(b: &mut Block) {
                 rgba([0.3, 0.1, 0.03, 1.0]),
             ),
         );
-        // roughness breakup: +-25% fine variation
         d.set(
             "br",
             math3(
@@ -435,7 +404,6 @@ fn def_build_group(b: &mut Block) {
                 float(1.0),
             ),
         );
-        // stack: base -> wear (reveals under-material) -> rust -> grime -> dust
         d.set(
             "col",
             mix("RGBA", name("wear"), i("Base Color"), i("Under Color")),
@@ -507,14 +475,10 @@ fn def_build_group(b: &mut Block) {
     });
 }
 
-/// Slice `lo:hi` (either bound optional), for `x[a:b, c]` index tuples.
 fn sl(lo: Option<i64>, hi: Option<i64>) -> Expr {
     Expr::Slice(lo.map(|v| Box::new(int(v))), hi.map(|v| Box::new(int(v))))
 }
 
-/// `curvature_attribute(ob, width, gain)`: writes the `TX_Curvature` point attribute and returns
-/// `(c, edge)`. Mean elevation of the neighbours within `width` below/above the vertex tangent
-/// plane (1-ring fallback below 3 neighbours); `edge` is the median edge length in world metres.
 fn def_curvature(b: &mut Block) {
     b.def("curvature_attribute", &["ob", "width", "gain"], |d| {
         d.set("me", name("ob").attr("data"));
@@ -597,7 +561,6 @@ fn def_curvature(b: &mut Block) {
                 .attr("edges")
                 .method("foreach_get", vec![pos(s("vertices")), pos(name("ed"))]),
         );
-        // ed[0::2], ed[1::2] as the (a, b) rows of ed.reshape(-1, 2)
         d.set(
             "ea",
             name("ed").method("reshape", vec![pos(int(-1)), pos(int(2))]),
@@ -734,7 +697,6 @@ fn def_curvature(b: &mut Block) {
     });
 }
 
-/// `_src(sock)`: a wrapped BSDF input's source, either the linked node output or its default.
 fn def_src(b: &mut Block) {
     b.def("_src", &["sock"], |d| {
         d.if_(name("sock").attr("is_linked"), |t| {
@@ -756,7 +718,6 @@ fn def_src(b: &mut Block) {
     });
 }
 
-/// `_image_node(nt, nm, path, uv, x, y)`: a mask image loaded as non-colour data, optional UV map.
 fn def_image_node(b: &mut Block) {
     b.def("_image_node", &["nt", "nm", "path", "uv", "x", "y"], |d| {
         d.set(
@@ -818,8 +779,6 @@ fn def_image_node(b: &mut Block) {
     });
 }
 
-/// `_apply_mat(mat, ng, vals, curv_map, ao_map, uv)`: inserts the TX_Layers group in front of each
-/// Principled BSDF and records the original sources in the `tx_layers` custom property.
 fn def_apply_mat(b: &mut Block) {
     b.def(
         "_apply_mat",
@@ -1007,7 +966,6 @@ fn def_apply_mat(b: &mut Block) {
     );
 }
 
-/// `_remove_mat(mat)`: restores each recorded input, drops the layer nodes and the record.
 fn def_remove_mat(b: &mut Block) {
     b.def("_remove_mat", &["mat"], |d| {
         d.set("nt", name("mat").attr("node_tree"));
@@ -1109,8 +1067,6 @@ fn opt_str(v: &Option<String>) -> Expr {
     v.as_deref().map_or_else(none, s)
 }
 
-/// Embedded bpy program: builds the TX_Layers group, applies or removes it on the selected meshes'
-/// Principled materials and reports the curvature band statistics.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     b.push(Stmt::Import("numpy".to_owned(), Some("np".to_owned())));
@@ -1381,7 +1337,6 @@ mod tests {
         assert_eq!(black, [0.0, 0.0, 0.0, 1.0]);
         let white = srgb_to_linear([1.0, 1.0, 1.0]);
         assert!((white[0] - 1.0).abs() < 1e-12);
-        // sRGB 0.5 is about 0.214 linear.
         let mid = srgb_to_linear([0.5, 0.5, 0.5]);
         assert!((mid[0] - 0.214).abs() < 1e-3);
     }

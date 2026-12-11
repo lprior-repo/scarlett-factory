@@ -1,4 +1,3 @@
-//! OpenAI Responses generate and stream result builders.
 use super::completion::provider_headers;
 use super::openai_diagnostic as diagnostic;
 use super::request::{Turn, stored_message};
@@ -157,7 +156,6 @@ fn stream_step(
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"openai"});
     let messages = ctx.messages(&non_user);
-    // Key order is part of the wire bytes: providerMetadata leads the object.
     let mut metadata = json!({});
     if let Some(provider_metadata) = provider_metadata {
         metadata["providerMetadata"] = provider_metadata;
@@ -188,7 +186,6 @@ fn stream_output(
         success.map_or_else(|| (None, json!({})), |(id, usage)| (Some(id), usage));
     let mut content = Vec::new();
     if !text.is_empty() || item_id.is_some() {
-        // Key order is part of the wire bytes: openai precedes mastra.
         let mut provider_options = json!({});
         if let Some(item_id) = item_id {
             provider_options["openai"] = json!({"itemId":item_id});

@@ -1,11 +1,3 @@
-//! Replays every case of `fixtures/session_resolve.jsonl`, captured from the
-//! original `resolveSubscriptionSession` (see `rust/MAP.md`, "factory-integration-core
-//! capture method"). The controller, session, thread and source-control are
-//! recording fakes that log in the capture's shape; each case's call log, result
-//! and warnings are compared. The JS `console.warn(message, error)` pair is
-//! compared as the port's single line `"{message} Error: {error}"` (the Node stack
-//! is not reproduced).
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::rc::Rc;
@@ -22,7 +14,6 @@ use serde_json::{Map, Value, json};
 const FIXTURE: &str = include_str!("fixtures/session_resolve.jsonl");
 const ROW_OWNER_FIXTURE: &str = include_str!("fixtures/row_owned_session_create.jsonl");
 
-/// Ordered calls made against the fakes, shared by every fake in one case.
 type Log = Rc<RefCell<Vec<Value>>>;
 
 struct FakeState {
@@ -87,9 +78,6 @@ impl ControllerSession for FakeSession {
     }
 }
 
-/// A live session from the case's `live` input: `org` and `unresolved` seed its
-/// state, `stateless` drops the state object, and `switchNoop` leaves the thread
-/// where it was when switched.
 fn live_session(log: &Log, live: &Value) -> FakeSession {
     let mut data = Map::new();
     if let Some(org) = live.get("org") {
@@ -292,8 +280,6 @@ fn check_field(
     Err(format!("{name}: {field}\n  actual:   {actual}\n  expected: {expected}").into())
 }
 
-/// The port's single warning line per captured `console.warn(message, error)`:
-/// the error's message is appended after `Error: `, as the Node stack is not reproduced.
 fn expected_warnings(case: &Value) -> Result<Value, Box<dyn Error>> {
     let warnings = case["warnings"].as_array().ok_or("case without warnings")?;
     Ok(Value::Array(

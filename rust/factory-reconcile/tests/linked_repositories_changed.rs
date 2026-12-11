@@ -1,5 +1,3 @@
-//! Behavior of the linked-repository share against a fake broker and a fake set.
-
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;

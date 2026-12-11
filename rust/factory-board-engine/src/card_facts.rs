@@ -2,8 +2,6 @@
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::manual_map)]
 #![allow(dead_code)]
-//! Card rule facts (`boards/card-facts.js`): the facts a rule's `when` condition can test about
-//! a card. Pure over the item's metadata, source, and work item.
 
 use serde_json::{Map, Value, json};
 
@@ -15,17 +13,13 @@ use crate::pull_requests::{
     working_pull_request,
 };
 
-/// The source type a pull request card carries.
 const PULL_REQUEST_SOURCE_TYPE: &str = "pull-request";
 
-/// Facts a condition (`autoStartWhen`, `exitTool.autoApproveWhen`, an intake route's `when`)
-/// can test about a card.
 pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     let source = item.get("externalSource").filter(|s| !s.is_null());
     let metadata = item.get("metadata").and_then(Value::as_object);
     let stored = item.get("workItem").and_then(Value::as_object);
 
-    // Get provider adapter and normalize
     let normalized = if let Some(source) = source {
         let provider = source
             .get("integrationId")
@@ -34,7 +28,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         let source_type = source_type(source);
         let adapter = adapter_for(provider, source_type);
         let url = source.get("url").and_then(Value::as_str);
-        // Case 64 debug
         let integration_id = source.get("integrationId").and_then(Value::as_str);
         let external_id = source.get("externalId").and_then(Value::as_str);
 
@@ -45,12 +38,9 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         None
     };
 
-    // Labels: stored or normalized
     let labels = if let Some(normalized) = &normalized {
         let (_, _, norm) = normalized;
-        // Original JS: (stored ?? normalized)?.labels ?? []
         if stored.is_some() {
-            // Stored workItem exists, use its labels field
             match stored.and_then(|s| s.get("labels")) {
                 Some(Value::Null) => Value::Array(Vec::new()),
                 Some(stored_labels) if stored_labels.is_array() => stored_labels.clone(),
@@ -58,11 +48,9 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
                 None => Value::Array(Vec::new()),
             }
         } else {
-            // No stored workItem, use normalized labels
             Value::Array(norm.labels.clone().into_iter().map(|l| json!(l)).collect())
         }
     } else {
-        // No source: filter card metadata labels to strings only
         let arr: Vec<Value> = labels_from_metadata(metadata)
             .into_iter()
             .map(|l| json!(l))
@@ -133,18 +121,15 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         None
     };
 
-    // Author: stored or normalized
     let author = if let Some(normalized) = &normalized {
         let (_, _, norm) = normalized;
         if stored.is_some() {
-            // Stored workItem exists, use its author field
             match stored.and_then(|s| s.get("author")) {
                 Some(Value::Null) => Some(json!(null)),
                 Some(stored_author) => Some(stored_author.clone()),
                 None => Some(json!(null)),
             }
         } else {
-            // No stored workItem, use normalized author
             norm.author.clone().map(|a| json!(a)).or(Some(json!(null)))
         }
     } else {
@@ -154,7 +139,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
             .cloned()
     };
 
-    // Key: stored or normalized
     let key = stored
         .and_then(|s| s.get("key"))
         .filter(|k| !k.is_null())
@@ -165,7 +149,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
                 .and_then(|(_, _, norm)| norm.key.as_deref().map(|s| json!(s)))
         });
 
-    // State: stored or normalized
     let state = stored
         .and_then(|s| s.get("state"))
         .filter(|s| !s.is_null())
@@ -176,7 +159,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
                 .and_then(|(_, _, norm)| norm.state.as_deref().map(|s| json!(s)))
         });
 
-    // Provider metadata: stored or normalized
     let provider_metadata_value = stored
         .and_then(|s| s.get("metadata"))
         .filter(|m| !m.is_null())
@@ -188,7 +170,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         });
     let provider_metadata = provider_metadata_value.as_ref().and_then(Value::as_object);
 
-    // Repository: from adapter using key
     let repository = if let Some(normalized) = &normalized {
         let (adapter, _, _) = normalized;
         adapter
@@ -201,9 +182,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         None
     };
 
-    // Compute assignees using the same logic as original JS
     let assignees_value = if source.is_some() {
-        // Use provider metadata; if not an object, use null
         provider_metadata_value.as_ref()
     } else {
         None
@@ -214,7 +193,6 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     let attached_open_pull_request = if pointer.is_some() && !own_pull_request {
         true
     } else if own_pull_request {
-        // For own PR cards, check for OTHER attached open PRs
         pr_item
             .work_item
             .as_ref()
@@ -538,16 +516,12 @@ fn assignees_for_source(
     provider_metadata: Option<&Value>,
     card_metadata: Option<&Map<String, Value>>,
 ) -> Vec<String> {
-    // If there's a source with provider metadata, use it; otherwise use card metadata
     let md = if provider_metadata.is_some() {
-        // Provider metadata is available, but might not be an object
         provider_metadata.and_then(Value::as_object)
     } else {
-        // No provider metadata, use card metadata
         card_metadata
     };
     if let Some(m) = md {
-        // Try assignees list first
         if let Some(list) = m.get("assignees").and_then(Value::as_array) {
             let filtered: Vec<String> = list
                 .iter()
@@ -563,7 +537,6 @@ fn assignees_for_source(
                 return filtered;
             }
         }
-        // Fall back to single assignee
         if let Some(one) = m.get("assignee").and_then(Value::as_str) {
             if !one.is_empty() {
                 return vec![one.to_owned()];

@@ -1,7 +1,3 @@
-//! `with_lease` renews on a timer while an effect runs, with the failure rules of the shipped
-//! `#withLease` (`rules/dispatcher.js`). The same five outcomes were captured from the shipped
-//! class under Node 20 at the real 30 s lease (see MAP.md); this file asserts them at a scaled-down
-
 use mastra_pg::factory_dispatch_lease_renewal::{LeaseError, LeaseFailure, with_lease};
 use std::error::Error;
 use std::sync::Arc;

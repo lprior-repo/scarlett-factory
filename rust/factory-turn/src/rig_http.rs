@@ -11,21 +11,18 @@ use crate::provider::{
     AsyncProvider, Provider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
 
-/// A streamed reply. The body is not read; the caller polls it.
 pub struct StreamReply {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: BodyStream,
 }
 
-/// A whole reply: status, headers and the undecoded body bytes.
 pub struct RawReply {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Bytes,
 }
 
-/// The async Rig transport. Owns no runtime, so it is safe to use and drop inside async code.
 #[derive(Clone)]
 pub struct RigHttp {
     base_url: String,
@@ -50,7 +47,6 @@ impl RigHttp {
         })
     }
 
-    /// Sends `request` and waits for the whole reply. A non-success status is a reply, not an error.
     pub async fn send_raw(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
         let http_request = self.build(request)?;
         match self.client.send(http_request).await {
@@ -79,8 +75,6 @@ impl RigHttp {
         }
     }
 
-    /// Sends `request` as a streamed exchange; the body streams as the provider sends it.
-    /// A non-success status comes back as the reply, its body as one chunk.
     pub async fn send_stream(&self, request: &WireRequest) -> Result<StreamReply, FactoryError> {
         let http_request = self.build(request)?;
         match self.client.send_streaming(http_request).await {
@@ -141,7 +135,6 @@ fn fetch_default_headers() -> HeaderMap {
     .collect()
 }
 
-/// The synchronous [`Provider`] driver. Owns a runtime; must not be dropped inside async code.
 pub struct RigProvider {
     http: RigHttp,
     runtime: tokio::runtime::Runtime,

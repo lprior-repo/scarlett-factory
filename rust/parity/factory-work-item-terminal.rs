@@ -1,20 +1,11 @@
-//! Port of `isTerminalWorkItem` (boards/semantics.js:257-265) and the `isTerminal` predicate that
-//! `migrateOpenLegacyCards` receives (factory.js:656-673). The open pass copies every legacy card
-//! this rejects; terminal cards wait for the full backfill.
-
 use std::collections::BTreeMap;
 
 use super::factory_intake_order_compare::PhaseKind;
 
-/// Installed boards of one project: board id → phase kinds.
 pub(super) type Boards = BTreeMap<String, BTreeMap<String, PhaseKind>>;
 
-/// `boardForWorkItem` (semantics.js:12-14): a card without a board sits on the work board.
 const WORK_BOARD: &str = "work";
 
-/// `isTerminalWorkItem` (semantics.js:257-265). Only a single-stage card has a terminal stage.
-/// An installed board answers from its own phase kinds; an uninstalled board falls back to the
-/// seeded work or review board, whose `done` and `canceled` phases are terminal.
 pub(super) fn is_terminal_work_item(
     boards: &Boards,
     board: Option<&str>,
@@ -28,8 +19,6 @@ pub(super) fn is_terminal_work_item(
     !boards.contains_key(board) && seeded_terminal(board, stage)
 }
 
-/// The `isTerminal` closure of factory.js:656-673. An unknown project, a registry that failed to
-/// load, or a board the project does not install is not terminal, so the open pass copies it.
 pub(super) fn open_pass_terminal(
     project: Option<&Boards>,
     board: Option<&str>,
@@ -40,8 +29,6 @@ pub(super) fn open_pass_terminal(
     boards.contains_key(id) && is_terminal_work_item(boards, board, stages)
 }
 
-/// Seeded `done` and `canceled` phases of the default work board (work.js) and the retired
-/// review board (review.js), the only boards `isTerminalWorkItem` falls back to.
 fn seeded_terminal(board: &str, stage: &str) -> bool {
     matches!((board, stage), ("work" | "review", "done" | "canceled"))
 }

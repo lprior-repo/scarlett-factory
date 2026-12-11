@@ -1,7 +1,3 @@
-//! Accepted manual run starts past preflight: the start coordinator's storage writes
-//! (rules/start-coordinator.js:118-282, storage/domains/work-items/base.js:2715-2885), with the
-//! live agent controller behind [`RunStartController`].
-
 use std::io::Write as _;
 use std::path::PathBuf;
 
@@ -20,9 +16,7 @@ use super::factory_work_item_split_migration::{
 
 const LOCAL: &str = "local";
 const JOURNAL_ENV: &str = "SCARLETT_RUN_START_CONTROLLER_JOURNAL";
-/// Scarlett's `contextModels` (src/mastra/index.ts:149).
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
-/// Scarlett's `workItemModelIds` (src/mastra/work-models.ts:4).
 const WORK_MODELS: &[&str] = &[
     "local-5090/qwen3.8-27b-uncensored",
     "local-3090/qwen3.8-27b-uncensored",
@@ -38,25 +32,16 @@ pub(super) enum ControllerError {
     Database(#[from] sqlx::Error),
 }
 
-/// The in-process agent controller calls the coordinator makes around its storage writes
-/// (start-coordinator.js:28-34, 83-94, 163-238, 269). Every call before `prepareRunStart`
-/// can refuse the start without a storage write.
 pub(super) trait RunStartController {
-    /// `controller.queryThreadById`: `None` without a thread, else its resource.
     async fn thread_resource(
         &self,
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError>;
-    /// `controller.createSession(..)`, then the session's `state.get()?.pluginInstructions`.
     async fn create_session(&self, request: Value) -> Result<Vec<String>, ControllerError>;
-    /// `hydrateFactorySession(session, ..)`: the model the session settled on.
     async fn hydrate(&self, request: Value) -> Result<Option<String>, ControllerError>;
-    /// A call whose result the coordinator does not read.
     async fn call(&self, name: &'static str, args: Vec<Value>) -> Result<(), ControllerError>;
 }
 
-/// Records every boundary call as one JSON line, so a replay compares them with the calls the
-/// shipped coordinator made. Memory threads are read from the controller's Postgres store.
 pub(super) struct JournalController {
     path: PathBuf,
     pool: PgPool,
@@ -125,7 +110,6 @@ pub(super) struct StartRequest<'a> {
     pub(super) input: &'a Map<String, Value>,
 }
 
-/// The source session preflight resolved (start-coordinator.js:51-70).
 pub(super) struct SourceSession {
     pub(super) link: String,
     pub(super) branch: Option<String>,
@@ -140,7 +124,6 @@ pub(super) struct Accepted {
 
 pub(super) enum Started {
     Prepared(Value),
-    /// A thrown coordinator error: the route answers 500 with its message.
     Refused(String),
 }
 
@@ -168,7 +151,6 @@ pub(super) async fn start(
         None => request.input.get("metadata"),
     };
 
-    // runMemoryResource (start-coordinator.js:28-34).
     let untrusted = accepted.untrusted_checkout || accepted.externally_authored;
     let existing = controller.thread_resource(request.session).await?;
     let resource = match existing {
@@ -289,7 +271,6 @@ pub(super) async fn start(
         )
         .await?;
     controller.call("markPendingStart", Vec::new()).await?;
-    // markPendingStart (base.js:2879-2885).
     sqlx::query(
         "UPDATE factory_pending_starts SET status = 'sent', \
          updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE binding_id = $1",
@@ -310,8 +291,6 @@ pub(super) async fn start(
     }})))
 }
 
-/// resolveFactorySessionModel (session/factory-session.js:14-39) for a run
-/// (effectiveModelScope, projects/base.js:18-21).
 async fn session_model(
     pool: &PgPool,
     project: &str,
@@ -353,7 +332,6 @@ struct Prepared {
     card_written: bool,
 }
 
-/// prepareRunStart retries a transaction that lost a unique race (base.js:2870-2877).
 async fn prepare_with_retry(
     pool: &PgPool,
     window: &SplitWindow,
@@ -397,7 +375,6 @@ struct StoredCard {
     primary_type: Option<String>,
 }
 
-// cards.js:56-91 joins a placement with its work item and origin-first sources.
 const STORED_CARD: &str = "\
     SELECT b.id::text AS id, b.work_item_id, w.id IS NOT NULL AS joined, b.board, \
            b.stages::jsonb AS stages, b.stage_history::jsonb AS stage_history, \
@@ -442,7 +419,6 @@ async fn prepare(
     resource: &str,
 ) -> Result<Result<Prepared, String>, sqlx::Error> {
     let project = request.project;
-    // A kickoff key already prepared replays its active binding (base.js:2729-2756).
     let prior: Option<(String, String)> = sqlx::query_as(
         "SELECT id::text, binding_id FROM factory_pending_starts \
          WHERE org_id = $1 AND factory_project_id = $2 AND kickoff_key = $3",
@@ -508,7 +484,6 @@ async fn prepare(
         },
     };
 
-    // Revoke the session's, the role's, and the card's other active bindings (base.js:2805-2835).
     sqlx::query(
         "UPDATE factory_run_bindings SET status = 'revoked', revoked_at = $4 \
          WHERE org_id = $1 AND factory_project_id = $2 AND status = 'active' AND ( \
@@ -563,9 +538,6 @@ async fn prepare(
     }))
 }
 
-/// applyUpdate with `{sessions: {[role]: session}}` (base.js:330-354) through
-/// Cards.updateAtomic (cards.js:254-348): the merged JSON always differs from the stored row,
-/// so the placement is written and a retired Review placement is stored as Work.
 async fn update_sessions(
     tx: &mut PgConnection,
     card: &StoredCard,
@@ -618,8 +590,6 @@ async fn update_sessions(
     .await
 }
 
-/// insertOne for a card the project does not hold (base.js:2779-2804, cards.js:233-253):
-/// a fresh placement id, never the requested one.
 async fn insert_card(
     tx: &mut PgConnection,
     window: &SplitWindow,
@@ -633,7 +603,6 @@ async fn insert_card(
         .await?;
     let parent = input.get("parentWorkItemId").and_then(Value::as_str);
     if let Some(parent) = parent {
-        // #copyLegacyParent then validateParentRelation (base.js:1020-1025, 2780-2784).
         copy_legacy_card_on(tx, window, LOCAL, parent).await?;
         match factory_work_item_parent::validate(tx, LOCAL, request.project, &id, parent).await? {
             Relation::Valid => {}

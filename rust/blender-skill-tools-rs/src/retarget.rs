@@ -1,11 +1,3 @@
-//! `retarget`: copy an animated source skeleton (mocap, BVH, Mixamo, any rig) onto a target rig as a
-//! new constraint-free action. Native Rust does the bone-name matching, the spine mapping, the
-//! key-part judgement and the frame and action-name choice. Blender reads the rigs and writes keys.
-//!
-//! Residual: the bake (`BAKE_PROGRAM`) and the rig dump (`DUMP_PROGRAM`) are Blender-side Python,
-//! because quaternion/matrix math and the action/fcurve API exist only in `bpy` and `mathutils`.
-//! They are not a native port.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -15,21 +7,18 @@ use std::path::Path;
 use crate::bpy;
 use crate::runner::run_program;
 
-/// A bone as Blender reports it: its name and depth (number of ancestors).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bone {
     pub name: String,
     pub depth: usize,
 }
 
-/// A rig's bones and its active action (name and frame range), as Blender reports them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rig {
     pub bones: Vec<Bone>,
     pub action: Option<(String, [f64; 2])>,
 }
 
-/// Canonical body part for a normalized core name, or `None` when the name is not a mapped part.
 fn canon(core: &str) -> Option<&'static str> {
     Some(match core {
         "hips" | "pelvis" => "hips",
@@ -47,7 +36,6 @@ fn canon(core: &str) -> Option<&'static str> {
     })
 }
 
-/// Spine-chain names: `spine`, `spine1`.., `chest`, `upperchest`, `torso`, `abdomen`, `back`.
 fn is_spine(core: &str) -> bool {
     match core.strip_prefix("spine") {
         Some(rest) => rest.chars().all(|c| c.is_ascii_digit()),
@@ -55,7 +43,6 @@ fn is_spine(core: &str) -> bool {
     }
 }
 
-/// Removes a rig's name prefix: Mixamo `mixamorig:`, Rigify `DEF-`/`ORG-`, `cc_base_`, `Bip01 `, `b_`, `bn_`.
 fn strip_rig_prefix(n: &str) -> &str {
     if let Some(rest) = n.strip_prefix("mixamorig") {
         let digits_done = rest.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -77,7 +64,6 @@ fn strip_rig_prefix(n: &str) -> &str {
     n
 }
 
-/// True when the lowercase name marks `letter` as its side (`left`, `l_`, `_l`, `.l.` ...).
 fn has_side(n: &str, word: &str, letter: char) -> bool {
     let sep = |c: char| c == '_' || c == '.';
     n.starts_with(word)
@@ -88,7 +74,6 @@ fn has_side(n: &str, word: &str, letter: char) -> bool {
         || n.contains(&format!("_{letter}_"))
 }
 
-/// Removes the side marker that `has_side` matched, then the words `left`/`right` everywhere.
 fn strip_side(n: &str, word: &str, letter: char) -> String {
     let mut s = n.to_string();
     if let Some(r) = s.strip_prefix(word) {
@@ -115,7 +100,6 @@ fn strip_side(n: &str, word: &str, letter: char) -> String {
     s.replace("left", "").replace("right", "")
 }
 
-/// `0+` before a nonzero digit is dropped (`spine001` -> `spine1`); other zeros stay.
 fn collapse_zeros(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
@@ -138,7 +122,6 @@ fn collapse_zeros(s: &str) -> String {
     out
 }
 
-/// Normalized `(core, side)` of a bone name; side is `""`, `"L"` or `"R"`.
 pub fn split(name: &str) -> (String, &'static str) {
     let n = strip_rig_prefix(&name.to_lowercase()).to_string();
     let side = if has_side(&n, "left", 'l') {
@@ -157,7 +140,6 @@ pub fn split(name: &str) -> (String, &'static str) {
     (collapse_zeros(&kept), side)
 }
 
-/// `(part, side)` -> bone name, plus the spine chain ordered shallowest first (hips to neck).
 type Parts = (BTreeMap<(&'static str, &'static str), String>, Vec<String>);
 
 fn parts(rig: &Rig) -> Parts {
@@ -179,8 +161,6 @@ fn parts(rig: &Rig) -> Parts {
     (out, spine.iter().map(|b| b.name.clone()).collect())
 }
 
-/// Auto map (target bone -> source bone) and the target's hips bone. Spine chains of different
-/// lengths map proportionally; any other target bone whose normalized name matches maps directly.
 pub fn auto_map(src: &Rig, tgt: &Rig) -> (BTreeMap<String, String>, Option<String>) {
     let (sp, ss) = parts(src);
     let (tp, ts) = parts(tgt);
@@ -215,10 +195,8 @@ pub fn auto_map(src: &Rig, tgt: &Rig) -> (BTreeMap<String, String>, Option<Strin
     (m, hips)
 }
 
-/// Body parts whose absence leaves a visible error; reported, never silently skipped.
 const KEY_PARTS: [&str; 6] = ["hips", "upperarm", "forearm", "thigh", "shin", "head"];
 
-/// Target key parts with no mapped source bone, as `part` or `part.side`, sorted.
 pub fn unmapped_key_parts(tgt: &Rig, bmap: &BTreeMap<String, String>) -> Vec<String> {
     let (tp, _) = parts(tgt);
     let mut out: Vec<String> = tp
@@ -236,7 +214,6 @@ pub fn unmapped_key_parts(tgt: &Rig, bmap: &BTreeMap<String, String>) -> Vec<Str
     out
 }
 
-/// The bone map, hips, judged gaps and the bake range/name, decided before Blender touches the rigs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub map: BTreeMap<String, String>,
@@ -246,8 +223,6 @@ pub struct Plan {
     pub action_name: String,
 }
 
-/// Builds the plan from both rigs. `explicit` is a user map `{target_bone: source_bone}`, else auto.
-/// Bones absent from either rig are dropped from the map, as the bake would fail on them.
 pub fn plan(
     src: &Rig,
     tgt: &Rig,
@@ -286,7 +261,6 @@ pub fn plan(
     }
 }
 
-/// Reads a user map file: a JSON object of `{target_bone: source_bone}` strings.
 pub fn read_map(path: &Path) -> Result<BTreeMap<String, String>> {
     let text = std::fs::read_to_string(path)?;
     let value: Value = serde_json::from_str(&text)?;
@@ -303,7 +277,6 @@ pub fn read_map(path: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
-/// Parses the rig dump Blender emits: `{"bones": [{"name", "depth"}], "action": {"name", "range"} | null}`.
 pub fn parse_rig(v: &Value) -> Result<Rig> {
     let bones = v
         .get("bones")
@@ -424,37 +397,27 @@ mod tests {
         assert_eq!(p.action_name, "Walk");
     }
 }
-/// Arguments for `retarget`: a source rig's animation onto a target rig, as a new action.
 #[derive(Debug, Clone, Args)]
 pub struct RetargetArgs {
-    /// Source rig (animated: mocap, BVH, Mixamo or any rig).
     #[arg(long)]
     pub source: String,
-    /// Target rig that receives the keys.
     #[arg(long)]
     pub target: String,
-    /// `auto`, or a JSON file {target_bone: source_bone}.
     #[arg(long, default_value = "auto")]
     pub map: String,
-    /// Frame range to bake, as START END (default: the source action's range).
     #[arg(long, num_args = 2, value_names = ["START", "END"])]
     pub frames: Option<Vec<i64>>,
-    /// Bake without hips translation.
     #[arg(long)]
     pub in_place: bool,
-    /// Name of the new action (default: the source action's name).
     #[arg(long)]
     pub name: Option<String>,
-    /// Print the bone map and judged gaps instead of baking.
     #[arg(long)]
     pub show_map: bool,
-    /// Save the .blend to this path after baking.
     #[arg(long)]
     pub save: Option<String>,
 }
 
 impl RetargetArgs {
-    /// Rejects requests that cannot run before Blender is launched.
     pub fn validate(&self) -> Result<()> {
         if let Some(f) = &self.frames {
             match f.as_slice() {
@@ -473,7 +436,6 @@ impl RetargetArgs {
     }
 }
 
-/// Dumps both rigs (bones with depth, active action) so Rust can plan the map.
 const DUMP_PROGRAM: &str = r##"
 def rig(ob):
     a = ob.animation_data.action if ob.animation_data else None
@@ -483,7 +445,6 @@ def rig(ob):
 emit({"source": rig(bpy.data.objects[A["source"]]), "target": rig(bpy.data.objects[A["target"]])})
 "##;
 
-/// Plans in Rust, dumps the rigs, bakes the planned map in Blender, and merges the results.
 pub fn run(
     exe: &Path,
     blend: Option<&Path>,
@@ -548,8 +509,6 @@ pub fn run(
     }))
 }
 
-/// Blender-side bake: keys each mapped target bone to the source's rotation change from rest, with
-/// optional hips translation scaled by the hips-height ratio. Residual Python (mathutils/bpy only).
 const BAKE_PROGRAM: &str = r##"
 import math
 object_mode()

@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-work-item-legacy-delete-fixtures.sql. Usage: . sql/factory-work-item-legacy-delete-fixtures.sh; factory_work_item_legacy_delete_fixtures_sql | psql ...
 factory_work_item_legacy_delete_fixtures_sql() {
   cat <<'SQL'
 -- Legacy-mode DELETE fixture, used only in the disposable replay database.

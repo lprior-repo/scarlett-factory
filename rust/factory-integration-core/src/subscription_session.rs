@@ -1,18 +1,8 @@
-//! Port of `integrations/subscription-session.js`: the request user a
-//! provider-triggered run executes under, and the Factory session owner
-//! resolution used when a run has no inbound request.
-//!
-//! Not ported here: `resolveSubscriptionSession` and `createSessionAsRowOwner`,
-//! which drive the controller and thread runtime. See `rust/MAP.md`.
-
 use mastra_memory::org_seed::has_resolved_org;
 use serde_json::{Value, json};
 
 use crate::Failure;
 
-/// The `user` entry a run's request context carries: `{workosId, organizationId}`.
-/// `workos_id` is optional because JavaScript passes a session row's `userId`
-/// through unchecked; tenant priming decides whether that identity is usable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestUser {
     pub workos_id: Option<String>,
@@ -20,13 +10,11 @@ pub struct RequestUser {
 }
 
 impl RequestUser {
-    /// The JSON shape the JavaScript request context stores.
     pub fn to_json(&self) -> Value {
         json!({ "workosId": self.workos_id, "organizationId": self.organization_id })
     }
 }
 
-/// The fields of a Factory session row the run context reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SessionRow {
     pub user_id: Option<String>,
@@ -34,19 +22,14 @@ pub struct SessionRow {
     pub project_repository_id: Option<String>,
 }
 
-/// Reads Factory session rows (`sourceControl.sessions.getBySessionId`).
 pub trait SessionLookup {
     fn get_by_session_id(&self, session_id: &str) -> Result<Option<SessionRow>, Failure>;
 }
 
-/// Primes tenant credentials for a request user (`primeTenantCredentialsForRequestContext`).
-/// An error means the tenant's credentials could not be resolved.
 pub trait TenantCredentialPrimer {
     fn prime(&self, user: &RequestUser) -> Result<(), Failure>;
 }
 
-/// The subscription fields `subscriptionRunContext` reads. Empty strings are
-/// passed as `Some("")`; the JavaScript truthiness checks happen here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubscriptionRef<'a> {
     pub id: &'a str,
@@ -55,12 +38,9 @@ pub struct SubscriptionRef<'a> {
     pub subscribed_by_user_id: Option<&'a str>,
 }
 
-/// Failures of [`subscription_run_context`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunContextError {
-    /// The session row lookup failed.
     Lookup(Failure),
-    /// Tenant credential priming failed for the subscription's run.
     PrimeTenant {
         subscription_id: String,
         cause: Failure,
@@ -83,8 +63,6 @@ impl std::fmt::Display for RunContextError {
 
 impl std::error::Error for RunContextError {}
 
-/// Outcome of [`prepare_session_run_context`]; the non-prepared arms leave the
-/// request context untouched, so credential resolution fails closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrepareOutcome {
     SessionNotFound,
@@ -97,10 +75,6 @@ pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
-/// `subscriptionRunContext`: the subscribing user in the subscription's org. A
-/// subscription without `subscribed_by_user_id` falls back to its session row
-/// (only when it names a session and a lookup is available). Returns `None`
-/// when no user or no resolved org remains.
 pub fn subscription_run_context(
     subscription: &SubscriptionRef<'_>,
     sessions: Option<&dyn SessionLookup>,
@@ -135,10 +109,6 @@ pub fn subscription_run_context(
     Ok(Some(user))
 }
 
-/// `prepareSessionRunContext`: the owner of a Factory session, in its org, for a
-/// run with no inbound request. `expected_org` is `None` when the caller does
-/// not constrain the org, and `Some(value)` when it must match exactly
-/// (`Some(None)` never matches a resolved org).
 pub fn prepare_session_run_context(
     sessions: &dyn SessionLookup,
     primer: &dyn TenantCredentialPrimer,

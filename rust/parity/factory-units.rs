@@ -1,4 +1,3 @@
-//! Native HTTP handlers and shared boundary for disposable Factory replays.
 #![forbid(unsafe_code)]
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
@@ -495,7 +494,6 @@ pub struct ProjectReads {
     pub pool: PgPool,
     pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
-    /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
     pub session_repository_registered: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
@@ -525,7 +523,6 @@ fn local_auth_host(request: &Request) -> bool {
 }
 
 fn plain_loopback_request(request: &Request) -> bool {
-    // These deployer routes stay public (`routes/config.js:810-821`; `routes/surface.js:378-423`; `integrations/slack/connect-route.js:133-173`).
     let path = request.uri().path();
     matches!(
         path,
@@ -537,7 +534,6 @@ fn plain_loopback_request(request: &Request) -> bool {
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    // Skill write contracts explicitly disable Factory auth (`routes/skills.js:317-336`).
     request.uri().path().split('/').nth(5) == Some("skills")
         || factory_request_gate::local_request(request)
 }
@@ -575,8 +571,6 @@ fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
 }
 
-/// Express `qs` query parsing: a component whose percent-decoding fails keeps its
-/// plus-decoded raw text, so a malformed `expectedRevision` reaches the vendor's validator.
 pub(super) fn query_pairs_lenient(request: &Request) -> QueryPairs<'_> {
     query_components(request)
         .map(|(key, value)| (qs_decode(key), qs_decode(value)))

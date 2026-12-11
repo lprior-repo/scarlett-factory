@@ -1,4 +1,3 @@
-# Verbatim SQL from attention-get-fixtures.sql. Usage: . sql/attention-get-fixtures.sh; attention_get_fixtures_sql | psql ...
 attention_get_fixtures_sql() {
   cat <<'SQL'
 -- Populated fixture for GET /web/factory/projects/:id/attention (replayed, read-only GET).

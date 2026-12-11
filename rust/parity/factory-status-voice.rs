@@ -24,15 +24,10 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path();
     let method = request.method().clone();
-    // The gate answers non-local requests to Standard-auth routes with 401 before this handler
-    // runs (factory-request-gate.rs `auth_mode`); github/status and config/versions pass through
-    // to answer their own auth, so this handler checks locality itself where it matters.
     if method == Method::GET && path == "/web/config/versions" {
         return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
     }
     if method == Method::GET && path == "/web/github/status" {
-        // Missing config answers before any auth (`integrations/github/routes.js:224-233`); a configured
-        // integration needs a tenant, which only a local request resolves (`local-auth.js:39-46`).
         if !storage.integrations.contains(&"github") {
             return native_json(StatusCode::OK, github_missing_config(), request.headers());
         }
@@ -51,7 +46,6 @@ pub(super) async fn handle(
     if path == "/web/voice/settings" && (method == Method::GET || method == Method::PUT) {
         return factory_web_voice::settings(&storage, method, request).await;
     }
-    // Only the registered method/path pairs above reach this handler (the gate rejects the rest).
     native_json(
         StatusCode::NOT_FOUND,
         json!({"error":"Not Found"}),

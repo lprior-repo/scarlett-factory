@@ -1,7 +1,3 @@
-//! Replays `#dispatchDecision` scenarios captured from the installed JS dispatcher
-//! (`fixtures/dispatch_decision_replay.json`) through `dispatch_decision`, with fake collaborators
-//! that record the calls they receive in the captured shape.
-
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::future::{Future, ready};
@@ -47,14 +43,12 @@ impl Log {
     }
 }
 
-/// What the captured effect did: resolved, threw its own error, or was not configured at all.
 enum Effect {
     Ok,
     Throw(String),
     Absent(String),
 }
 
-/// The knobs a captured scenario drove its collaborators with.
 struct Knobs {
     effect: Effect,
     complete: bool,
@@ -276,7 +270,6 @@ impl DecisionEffects for FakeEffects<'_> {
     }
 }
 
-/// Hands out the captured write times in the order the JS dispatcher read its clock.
 struct QueueClock(Mutex<VecDeque<i64>>);
 
 impl WriteClock for QueueClock {

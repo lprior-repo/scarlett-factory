@@ -1,9 +1,3 @@
-//! Port of `blender-stylized-npr`'s `toon_setup.py`: banded toon shading, shadow tint, rim, hard
-//! specular, inverted-hull outlines, smoothed outline normals and an optional Line Art pass.
-//!
-//! Flag combinations and colour linearisation resolve natively; the emitted bpy program holds only
-//! the node-group, material, modifier and light statements the chosen flags need.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -27,35 +21,26 @@ const LINE_MAT: &str = "NPR_M_Line";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Lighting {
-    /// N.L against one sun through drivers (Cycles and EEVEE; matches engine toon shaders).
     Key,
-    /// EEVEE Shader to RGB: reacts to every light and cast shadows.
     Scene,
 }
 
 pub struct Options {
     pub objects: Vec<String>,
-    /// Shading bands: 2 or 3.
     pub bands: u8,
-    /// sRGB shadow multiplier.
     pub shadow_tint: [f64; 3],
     pub threshold: f64,
     pub softness: f64,
     pub rim: f64,
     pub spec: f64,
     pub lighting: Lighting,
-    /// Sun object for key lighting (default: first sun, created if missing).
     pub light: Option<String>,
-    /// Outline width in metres; 0 disables outlines.
     pub outline: f64,
-    /// sRGB outline and Line Art colour.
     pub outline_color: [f64; 3],
-    /// Vertex group scaling the outline width.
     pub outline_group: Option<String>,
     pub smooth_normals: bool,
     pub line_art: bool,
     pub line_radius: f64,
-    /// Restore materials, slots, modifiers and view transform instead of applying the look.
     pub remove: bool,
     pub save: Option<String>,
 }
@@ -68,14 +53,12 @@ fn srgb_to_lin(c: f64) -> f64 {
     }
 }
 
-/// `_lin(c)`: sRGB to linear RGBA tuple with alpha 1.
 fn lin(c: [f64; 3]) -> Expr {
     let mut v: Vec<Expr> = c.iter().map(|x| float(srgb_to_lin(*x))).collect();
     v.push(float(1.0));
     tuple(v)
 }
 
-/// A node input: a link from another socket, or a constant default value.
 #[derive(Clone)]
 enum Sock {
     Link(Expr),
@@ -98,7 +81,6 @@ fn out_at(var: &str, key: Expr) -> Sock {
     Sock::Link(name(var).attr("outputs").at(key))
 }
 
-/// Wires `v` into the input socket `target` (a link, or a default value).
 fn set_input(b: &mut Block, target: Expr, v: Sock) {
     match v {
         Sock::Link(from) => {
@@ -122,8 +104,6 @@ fn link(b: &mut Block, from: Expr, to: Expr) {
     );
 }
 
-/// Emits node-group construction statements as straight-line Python with unique temp names.
-/// Mirrors the `_G` helper class of `toon_setup.py`.
 struct Graph {
     next: usize,
 }
@@ -173,7 +153,6 @@ impl Graph {
         )
     }
 
-    /// `_G.step`: smoothstep edge at `edge` with width `soft` on each side.
     fn step(&mut self, b: &mut Block, v: Sock, edge: Sock, soft: Sock) -> Sock {
         let var = self.node(
             b,
@@ -191,7 +170,6 @@ impl Graph {
         out_at(&var, int(0))
     }
 
-    /// `_G.mix` on RGBA sockets: factor, A (6), B (7); result is output 2.
     fn mix(&mut self, b: &mut Block, fac: Sock, a: Sock, c: Sock, blend: &str) -> Sock {
         let var = self.node(
             b,
@@ -217,8 +195,6 @@ fn outp(var: &str, key: Expr) -> Expr {
     name(var).attr("outputs").at(key)
 }
 
-/// `build_group()`: the `NPR_Toon` node group, banded ramp with shadow tint, mid band, hard
-/// specular, rim and an emission output. Mirrors the Python `_G` graph statement for statement.
 fn def_build_group(b: &mut Block) {
     b.def("build_group", &[], |d| {
         d.set(
@@ -280,7 +256,6 @@ fn def_build_group(b: &mut Block) {
         let view = out_at(&geo, s("Incoming"));
         let l = g.vmath(d, "NORMALIZE", i_("Light Direction"), None);
         let ndl = g.vmath(d, "DOT_PRODUCT", nrm.clone(), Some(l.clone()));
-        // scene lighting (EEVEE): luminance of a lit white diffuse, remapped to the -1..1 range
         let s2r = g.node(d, "ShaderNodeShaderToRGB", vec![]);
         let dif = g.node(d, "ShaderNodeBsdfDiffuse", vec![]);
         link(d, outp(&dif, int(0)), inp(&s2r, int(0)));
@@ -297,7 +272,6 @@ fn def_build_group(b: &mut Block) {
         set_input(d, inp(&shade, int(3)), out_at(&scene_v, int(0)));
         let sh = out_at(&shade, int(0));
         let lit = g.step(d, sh.clone(), i_("Threshold"), i_("Softness"));
-        // optional mid band (Bands >= 3) halfway between shadow and light, 0.45 above the threshold
         let mid_edge = g.math(d, "ADD", i_("Threshold"), val(0.45), false);
         let mid_step = g.step(d, sh.clone(), mid_edge, i_("Softness"));
         let bands_gt = g.math(d, "GREATER_THAN", i_("Bands"), val(2.5), false);
@@ -308,7 +282,6 @@ fn def_build_group(b: &mut Block) {
         let inner_mid = g.mix(d, mid, mid_col, i_("Base Color"), "MIX");
         let banded = g.mix(d, three, i_("Base Color"), inner_mid, "MIX");
         let mut col = g.mix(d, lit.clone(), shadow_col, banded, "MIX");
-        // hard specular: N.H above 1 - size (Blinn half vector), only on the lit side
         let sum = g.vmath(d, "ADD", l.clone(), Some(view.clone()));
         let h = g.vmath(d, "NORMALIZE", sum, None);
         let spec_on = g.math(d, "GREATER_THAN", i_("Specular"), val(0.0), false);
@@ -319,7 +292,6 @@ fn def_build_group(b: &mut Block) {
         let spec1 = g.math(d, "MULTIPLY", spec0, lit.clone(), false);
         let spec = g.math(d, "MULTIPLY", spec1, spec_on, false);
         col = g.mix(d, spec, col, rgba((1.0, 1.0, 1.0)), "SCREEN");
-        // rim: grazing angles on the lit side
         let lw = g.node(d, "ShaderNodeLayerWeight", vec![]);
         d.assign(inp(&lw, s("Blend")).attr("default_value"), float(0.5));
         let rim_mul = g.math(d, "MULTIPLY", i_("Rim"), val(0.35), false);
@@ -337,7 +309,6 @@ fn def_build_group(b: &mut Block) {
     });
 }
 
-/// `nt.nodes.new(kind)` bound to `var`, inside a def that has `nt` in scope.
 fn new_node(b: &mut Block, var: &str, kind: &str) {
     b.set(
         var,
@@ -345,7 +316,6 @@ fn new_node(b: &mut Block, var: &str, kind: &str) {
     );
 }
 
-/// `_node(tree, type_)`: first node of `type_`, or None (names are localized, never look up by name).
 fn def_node(b: &mut Block) {
     b.def("_node", &["tree", "type_"], |d| {
         d.ret(helpers::first_or_none(comp(
@@ -357,7 +327,6 @@ fn def_node(b: &mut Block) {
     });
 }
 
-/// `_outline_material(color)`: backface-only emission shell (flipped hull), dithered and culled.
 fn def_outline_material(b: &mut Block) {
     b.def("_outline_material", &["color"], |d| {
         d.set(
@@ -379,19 +348,16 @@ fn def_outline_material(b: &mut Block) {
         new_node(d, "mx", "ShaderNodeMixShader");
         new_node(d, "geo", "ShaderNodeNewGeometry");
         d.assign(inp("em", s("Color")).attr("default_value"), name("color"));
-        // flipped hull: only its far shell faces us
         link(d, outp("geo", s("Backfacing")), inp("mx", int(0)));
         link(d, outp("em", int(0)), inp("mx", int(1)));
         link(d, outp("tr", int(0)), inp("mx", int(2)));
         link(d, outp("mx", int(0)), inp("out", s("Surface")));
-        // EEVEE/Workbench cull; Cycles relies on the Backfacing mix
         d.assign(name("mat").attr("use_backface_culling"), boolean(true));
         d.assign(name("mat").attr("surface_render_method"), s("DITHERED"));
         d.ret(name("mat"));
     });
 }
 
-/// `_key_light(name)`: the named object, else the first sun, else a new sun `NPR_Key`.
 fn def_key_light(b: &mut Block) {
     b.def("_key_light", &["name"], |d| {
         d.if_(name("name"), |t| {
@@ -443,8 +409,6 @@ fn def_key_light(b: &mut Block) {
     });
 }
 
-/// `_drive_light(sock, sun)`: Light Direction = the sun's local +Z in world space (the sun shines
-/// along -Z). Unrolled over the three components.
 fn def_drive_light(b: &mut Block) {
     b.def("_drive_light", &["sock", "sun"], |d| {
         for i in 0..3i64 {
@@ -481,8 +445,6 @@ fn def_drive_light(b: &mut Block) {
     });
 }
 
-/// `_apply_mat(mat, ng, vals, sun)`: routes the active output's Surface through the NPR group,
-/// remembering the original Surface link on first use. Re-runs re-wire (rebuilding the group drops links).
 fn def_apply_mat(b: &mut Block) {
     b.def("_apply_mat", &["mat", "ng", "vals", "sun"], |d| {
         d.set("nt", name("mat").attr("node_tree"));
@@ -611,7 +573,6 @@ fn def_apply_mat(b: &mut Block) {
     });
 }
 
-/// `_remove_mat(mat)`: deletes every NPR node, drops light drivers, restores the original Surface link.
 fn def_remove_mat(b: &mut Block) {
     b.def("_remove_mat", &["mat"], |d| {
         d.set("nt", name("mat").attr("node_tree"));
@@ -697,7 +658,6 @@ fn def_remove_mat(b: &mut Block) {
     });
 }
 
-/// `_line_art(radius, color)`: a grease-pencil Line Art object fed from the scene (color already linear).
 fn def_line_art(b: &mut Block) {
     b.def("_line_art", &["radius", "color"], |d| {
         d.set(
@@ -793,8 +753,6 @@ fn def_line_art(b: &mut Block) {
     });
 }
 
-/// `smooth_outline_normals(ob)`: position-welded normal in tangent space, packed 0.5 + 0.5 n into
-/// NPR_OutlineNormal; returns the minimum tangent-space z.
 fn def_smooth_normals(b: &mut Block) {
     b.def("smooth_outline_normals", &["ob"], |d| {
         let xyz = |v: &str| name(v).method("reshape", vec![pos(int(-1)), pos(int(3))]);
@@ -980,7 +938,6 @@ fn def_smooth_normals(b: &mut Block) {
     });
 }
 
-/// Materials of the target objects' slots in first-seen order, skipping the outline material.
 fn collect_mats(b: &mut Block) {
     b.set("mats", list(vec![]));
     b.for_(name("ob"), name("obs"), |f| {
@@ -999,7 +956,6 @@ fn collect_mats(b: &mut Block) {
     });
 }
 
-/// `--remove`: restores materials, slots, modifiers, normals, view transform and optional Line Art.
 fn remove_section(b: &mut Block, o: &Options) {
     b.for_(name("m"), name("mats"), |f| {
         f.expr(call("_remove_mat", vec![pos(name("m"))]));
@@ -1051,7 +1007,6 @@ fn remove_section(b: &mut Block, o: &Options) {
             name("sc").attr("view_settings").attr("view_transform"),
             name("sc").at(s(KEY)),
         );
-        // `del sc[KEY]`: the statement enum has no `del`; `pop` removes the same ID property.
         t.expr(name("sc").method("pop", vec![pos(s(KEY))]));
     });
     if o.line_art {
@@ -1095,7 +1050,6 @@ fn remove_section(b: &mut Block, o: &Options) {
     );
 }
 
-/// Apply branch: material shading, view transform, outline shell, smooth normals and Line Art.
 fn apply_section(b: &mut Block, o: &Options) {
     let scene = o.lighting == Lighting::Scene;
     b.set(
@@ -1293,7 +1247,6 @@ fn apply_section(b: &mut Block, o: &Options) {
     }
 }
 
-/// The Blender program: helpers inlined, the result dict emitted last.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     b.push(Stmt::Import("numpy".to_owned(), Some("np".to_owned())));
@@ -1323,7 +1276,6 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// `toon-setup` entry: runs the Blender program, optionally on a `.blend` file.
 pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
     blender::execute(program(o), blend)
 }

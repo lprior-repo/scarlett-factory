@@ -1,6 +1,3 @@
-//! JavaScript string semantics the original Slack integration relies on.
-
-/// Characters matched by the JavaScript `\s` class and by `String.prototype.trim`.
 pub fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -15,23 +12,18 @@ pub fn is_js_whitespace(c: char) -> bool {
     )
 }
 
-/// `String.prototype.trim`.
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace)
 }
 
-/// `String.prototype.trimEnd`.
 pub fn js_trim_end(value: &str) -> &str {
     value.trim_end_matches(is_js_whitespace)
 }
 
-/// `String.prototype.trimStart`.
 pub fn js_trim_start(value: &str) -> &str {
     value.trim_start_matches(is_js_whitespace)
 }
 
-/// `parseInt(value, 10)`: optional leading whitespace, optional sign, then the
-/// longest run of decimal digits. `NaN` when no digit leads.
 pub fn js_parse_int10(value: &str) -> f64 {
     let trimmed = js_trim_start(value);
     let (negative, rest) = match trimmed.as_bytes().first() {

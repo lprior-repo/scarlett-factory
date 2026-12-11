@@ -1,11 +1,7 @@
-//! Port of the pure label and record helpers in `dist/metrics/sandbox.js`.
-
 use crate::metrics::{FactoryMetrics, labels};
 
 const GROUP: &str = "sandbox";
 
-/// Maps a `timedPhase` name to the `phase` label. Only `workspace.*` phases count; the
-/// `(…)` argument names a repository or outcome and is never sent.
 pub fn workspace_phase_label(phase: &str) -> Option<&'static str> {
     let rest = phase.strip_prefix("workspace.")?;
     let name_len = rest
@@ -33,7 +29,6 @@ pub fn workspace_phase_label(phase: &str) -> Option<&'static str> {
     }
 }
 
-/// Maps a sandbox command `phase` (e.g. `repository clone`) to the `step` label.
 pub fn command_step_label(phase: &str) -> &'static str {
     if phase == "repository clone" {
         return "clone";
@@ -55,7 +50,6 @@ pub fn command_step_label(phase: &str) -> &'static str {
     "other"
 }
 
-/// Records one workspace phase duration; `ok` selects the outcome label.
 pub fn record_workspace_phase(metrics: &mut FactoryMetrics, phase: &str, ms: f64, ok: bool) {
     if !metrics.enabled(GROUP) {
         return;
@@ -74,7 +68,6 @@ pub fn record_workspace_phase(metrics: &mut FactoryMetrics, phase: &str, ms: f64
     );
 }
 
-/// Records one attempt of a sandbox command run during workspace setup.
 pub fn record_sandbox_command(metrics: &mut FactoryMetrics, phase: &str, ms: f64, outcome: &str) {
     metrics.observe(
         GROUP,

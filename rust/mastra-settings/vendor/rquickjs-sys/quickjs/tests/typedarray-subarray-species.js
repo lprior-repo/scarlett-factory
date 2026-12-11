@@ -1,11 +1,5 @@
 import { assert } from "./assert.js";
 
-/* %TypedArray%.prototype.subarray: the species constructor arguments are
-   computed from the [[ByteOffset]] slot and must not be revalidated against
-   the buffer, and a length-tracking result gets no length argument. */
-
-/* detaching the buffer while coercing 'end' must not throw: the species
-   constructor still receives the original byte offset */
 {
     const ab = new ArrayBuffer(16);
     const ta = new Float64Array(ab, 8, 1);
@@ -30,8 +24,6 @@ import { assert } from "./assert.js";
     assert(args[2], 0);
 }
 
-/* a length-tracking view with undefined 'end' calls the species constructor
-   with two arguments so the result is length-tracking too */
 {
     const rab = new ArrayBuffer(24, { maxByteLength: 32 });
     const ta = new Float64Array(rab);
@@ -50,7 +42,6 @@ import { assert } from "./assert.js";
     assert(res.length, 3);
 }
 
-/* with an explicit 'end' the length argument is passed */
 {
     const rab = new ArrayBuffer(24, { maxByteLength: 32 });
     const ta = new Float64Array(rab);
@@ -66,8 +57,6 @@ import { assert } from "./assert.js";
     assert(args[2], 2);
 }
 
-/* without a species constructor, subarray of a detached typed array still
-   throws a TypeError from the typed array constructor */
 {
     const ab = new ArrayBuffer(16);
     const ta = new Float64Array(ab, 8);

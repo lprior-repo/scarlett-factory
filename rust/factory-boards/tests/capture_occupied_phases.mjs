@@ -1,11 +1,3 @@
-// Capture driver: runs the installed `occupiedPhasesOf` (`dist/boards/project-boards.js`) over
-// scripted work-item lists and prints `tests/fixtures/occupied_phases_capture.json`.
-//
-//   MASTRA_LAB=/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules \
-//     /home/lewis/.local/share/mise/installs/node/24.14.0/bin/node tests/capture_occupied_phases.mjs \
-//     > tests/fixtures/occupied_phases_capture.json
-// A case's `result` is the original's return (null, or the Map of Sets as [board, [phase...]] pairs
-// in iteration order); the Rust replay feeds `legacyBackfillPending` and `items` verbatim.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

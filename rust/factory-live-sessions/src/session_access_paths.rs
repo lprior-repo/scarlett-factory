@@ -1,14 +1,5 @@
-//! Route classification of `routes/session-access.js`: which session ids, memory resources and
-//! model or thinking-level writes a request addresses. The JS regular expressions are matched by
-//! hand here so the crate needs no regex dependency; each function notes the pattern it mirrors.
-//!
-//! The request body is the field map the server adapter exposes: a JSON object, or the fields of a
-//! multipart form with each string field already JSON-parsed when it parses. A non-object body has
-//! no fields.
-
 use serde_json::Value;
 
-/// A request as the access guard sees it: method, path, query fields and the decoded body.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
     pub method: &'a str,
@@ -17,8 +8,6 @@ pub struct Request<'a> {
     pub body: Option<&'a Value>,
 }
 
-/// A query or body field that may be named in both places. `Ambiguous` means they disagree, which
-/// the guard answers with a 400 since handlers read one or the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Named {
     Absent,
@@ -26,15 +15,12 @@ pub enum Named {
     Ambiguous,
 }
 
-/// The sessions and memory resources a request addresses. `None` when it names a field ambiguously.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Addressed {
     pub session_ids: Vec<String>,
     pub resource_ids: Vec<String>,
 }
 
-/// The `/agent-controller/<segment>` prefix of `path`, returning the remainder after it. Every
-/// occurrence is yielded, since the JS patterns are unanchored at the start.
 fn controller_tails(path: &str) -> impl Iterator<Item = &str> {
     const PREFIX: &str = "/agent-controller/";
     path.match_indices(PREFIX).filter_map(move |(index, _)| {
@@ -44,13 +30,11 @@ fn controller_tails(path: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The first non-empty path segment (no `/`) at the start of `text`, and what follows it.
 fn segment(text: &str) -> Option<(&str, &str)> {
     let end = text.find('/').unwrap_or(text.len());
     (end > 0).then(|| (&text[..end], &text[end..]))
 }
 
-/// `/sessions/<id>` followed by `suffix` and an optional trailing slash, anchored at the end.
 fn session_with_suffix<'a>(rest: &'a str, suffix: &str) -> Option<&'a str> {
     let after = rest.strip_prefix("/sessions/")?;
     let (id, tail) = segment(after)?;
@@ -58,7 +42,6 @@ fn session_with_suffix<'a>(rest: &'a str, suffix: &str) -> Option<&'a str> {
     (tail.is_empty() || tail == "/").then_some(id)
 }
 
-/// `/agent-controller/[^/]+/sessions/([^/]+)`: the leftmost session id in the path, undecoded.
 pub fn session_segment(path: &str) -> Option<&str> {
     controller_tails(path).find_map(|rest| {
         let after = rest.strip_prefix("/sessions/")?;
@@ -70,46 +53,38 @@ fn controller_tail_matches(path: &str, matches: impl Fn(&str) -> bool) -> bool {
     controller_tails(path).any(matches)
 }
 
-/// `/agent-controller/[^/]+/sessions/?$`
 pub fn is_create_session(path: &str) -> bool {
     controller_tail_matches(path, |rest| rest == "/sessions" || rest == "/sessions/")
 }
 
-/// `/agent-controller/[^/]+/sessions/[^/]+/resource/?$`
 pub fn is_set_resource(path: &str) -> bool {
     controller_tail_matches(path, |rest| {
         session_with_suffix(rest, "/resource").is_some()
     })
 }
 
-/// `/agent-controller/[^/]+/active-runs/?$`
 pub fn is_active_runs(path: &str) -> bool {
     controller_tail_matches(path, |rest| {
         rest == "/active-runs" || rest == "/active-runs/"
     })
 }
 
-/// `/agent-controller/[^/]+/sessions/[^/]+/model/?$`
 pub fn is_switch_model(path: &str) -> bool {
     controller_tail_matches(path, |rest| session_with_suffix(rest, "/model").is_some())
 }
 
-/// `/agent-controller/[^/]+/sessions/[^/]+/state/?$`
 pub fn is_set_state(path: &str) -> bool {
     controller_tail_matches(path, |rest| session_with_suffix(rest, "/state").is_some())
 }
 
-/// `^/web/config/session-model/?$`
 pub fn is_session_model(path: &str) -> bool {
     path == "/web/config/session-model" || path == "/web/config/session-model/"
 }
 
-/// `^/web/config/om(/|$)`
 pub fn is_om_config(path: &str) -> bool {
     under_prefix(path, "/web/config/om")
 }
 
-/// `^/api/memory(/|$)`
 pub fn is_memory(path: &str) -> bool {
     under_prefix(path, "/api/memory")
 }
@@ -119,8 +94,6 @@ fn under_prefix(path: &str, prefix: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// `decodeURIComponent` with its fallback: a segment that does not decode as UTF-8 percent-encoding
-/// is returned as written.
 pub fn decode_segment(segment: &str) -> String {
     decode_percent(segment).unwrap_or_else(|| segment.to_owned())
 }
@@ -144,7 +117,6 @@ fn decode_percent(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// A body field as the JS `bodyField` reads it: a non-empty string, else absent.
 pub fn body_field(request: &Request<'_>, field: &str) -> Option<String> {
     body_value(request, field)?
         .as_str()
@@ -152,7 +124,6 @@ pub fn body_field(request: &Request<'_>, field: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A body field of any type, when the body is an object that has it.
 pub fn body_value<'a>(request: &Request<'a>, field: &str) -> Option<&'a Value> {
     request.body?.as_object()?.get(field)
 }
@@ -166,7 +137,6 @@ fn query_field(request: &Request<'_>, field: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The value of `field` from the query or the body (a body only for non-GET requests).
 pub fn query_or_body(request: &Request<'_>, field: &str) -> Named {
     let from_query = query_field(request, field);
     let from_body = if request.method == "GET" {
@@ -182,7 +152,6 @@ pub fn query_or_body(request: &Request<'_>, field: &str) -> Named {
     }
 }
 
-/// Whether the request switches the model a session's turns run on, or its thinking level.
 pub fn switches_model(request: &Request<'_>) -> bool {
     let (method, path) = (request.method, request.path);
     if method == "POST" && is_switch_model(path) {
@@ -207,7 +176,6 @@ fn named_list(value: Named) -> Option<Option<String>> {
     }
 }
 
-/// The sessions and resources the request addresses; `None` when a query and body field disagree.
 pub fn addressed(request: &Request<'_>) -> Option<Addressed> {
     let path = request.path;
     if let Some(raw) = session_segment(path) {

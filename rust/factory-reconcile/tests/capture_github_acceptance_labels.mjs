@@ -1,18 +1,3 @@
-// Capture driver: runs the installed `reconcileGithubAcceptanceLabels` and `resolveRepository`
-// (`dist/integrations/github/acceptance-labels.js`) over synthetic source-control, GitHub label
-// and console boundaries, and prints `tests/fixtures/github_acceptance_labels_capture.json`.
-//
-//   MASTRA_LAB=/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules \
-//     /home/lewis/.local/share/mise/installs/node/24.14.0/bin/node \
-//     tests/capture_github_acceptance_labels.mjs \
-//     > tests/fixtures/github_acceptance_labels_capture.json
-//
-// A row's `calls` is the ordered boundary journal (one entry per original call, with the exact
-// scope the original passed); `warns` is every `console.warn(message, error)` the original wrote;
-// `result` is `resolveRepository`'s return (`{installationId, slug}` or `null` for `undefined`)
-// and `error` its thrown `{status, message}`. `reconcileGithubAcceptanceLabels` is void, so its
-// `result`/`error` are `null` and its observable outcome is `calls` plus `warns`. The Rust replay
-// feeds `input`, `source` and `github` verbatim and compares all four.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,7 +18,6 @@ const errOf = (source, key) => {
   return entry === undefined ? null : makeError(entry);
 };
 
-// The source-control boundary: one entry per original call, in walk order, sharing `calls`.
 const sourceBoundary = (source, calls) => ({
   connections: {
     list: async ({ orgId, factoryProjectId }) => {
@@ -71,7 +55,6 @@ const sourceBoundary = (source, calls) => ({
   },
 });
 
-// The GitHub label boundary: the single write the acceptance gesture performs.
 const githubBoundary = (github, calls) => ({
   removeIssueLabel: async (installationId, repoFullName, issueNumber, label) => {
     calls.push({ op: "removeIssueLabel", args: [installationId, repoFullName, issueNumber, label] });
@@ -83,7 +66,6 @@ const githubBoundary = (github, calls) => ({
 const ORG = "org-a";
 const PROJECT = "fp-1";
 
-// One connection whose installation and repository resolve to external id 123 / installation 456.
 const resolving = (overrides = {}) => ({
   connections: [{ id: "conn-1", installationId: "inst-1" }],
   installations: { "inst-1": { externalId: "456" } },
@@ -100,7 +82,6 @@ const githubIssue = (metadata, id = "wi-1") => ({
 });
 
 const SCENARIOS = [
-  // ---- resolveRepository: resolution, JS numeric coercion, absent rows, scopes ----
   {
     name: "resolve_single_connection",
     fn: "resolveRepository",
@@ -200,7 +181,6 @@ const SCENARIOS = [
     source: { connections: [] },
     github: { removeLabel: { ok: true } },
   },
-  // ---- resolveRepository: read errors propagate (the reconcile, not the walk, suppresses) ----
   {
     name: "resolve_connection_read_error",
     fn: "resolveRepository",
@@ -222,7 +202,6 @@ const SCENARIOS = [
     source: resolving({ errors: { "installations.get:inst-1": { status: 404, message: "gone" } } }),
     github: { removeLabel: { ok: true } },
   },
-  // ---- reconcile: source filter and metadata early refusals ----
   {
     name: "accept_source_filter_non_github",
     fn: "reconcileGithubAcceptanceLabels",
@@ -358,7 +337,6 @@ const SCENARIOS = [
     source: resolving(),
     github: { removeLabel: { ok: true } },
   },
-  // ---- reconcile: success, exact label, call order ----
   {
     name: "accept_success_removes_label",
     fn: "reconcileGithubAcceptanceLabels",
@@ -392,7 +370,6 @@ const SCENARIOS = [
     source: resolving({ repositories: { "repo-1": { externalId: "999", slug: "acme/other" } } }),
     github: { removeLabel: { ok: true } },
   },
-  // ---- reconcile: 404 suppression on read and write ----
   {
     name: "accept_resolve_read_404_suppressed",
     fn: "reconcileGithubAcceptanceLabels",
@@ -415,7 +392,6 @@ const SCENARIOS = [
     source: resolving(),
     github: { removeLabel: { status: 404, message: "gone" } },
   },
-  // ---- reconcile: other read/write warnings ----
   {
     name: "accept_write_other_warning",
     fn: "reconcileGithubAcceptanceLabels",

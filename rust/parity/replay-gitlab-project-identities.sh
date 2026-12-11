@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare original/native GitLab project identity reconciliation against synthetic loopback GitLab.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
@@ -64,7 +63,6 @@ done
 work=$(mktemp -d "${TMPDIR:-/tmp}/gitlab-project-identities.XXXXXX")
 printf 'GitLab project identity replay: %s\n' "$work"
 mkdir -p "$work/home" "$work/tmp" "$work/no-node"
-# Encode the real pinned opaque IDs from synthetic payloads; never bake in an answer.
 opaque() {
   jq -cjn "$1" | base64 | tr -d '\n=' | tr '/+' '_-'
 }
@@ -75,7 +73,6 @@ legacy="gitlab-project:$legacy"
 legacy_b="gitlab-project:$legacy_b"
 canonical="gitlab-project:$canonical"
 
-# Keep Node and npm out of every native process PATH, including the direct server run.
 for tool in curl; do ln -s "$(command -v "$tool")" "$work/no-node/$tool"; done
 if PATH="$work/no-node" command -v node >/dev/null 2>&1 || PATH="$work/no-node" command -v npm >/dev/null 2>&1; then
   printf 'Native PATH unexpectedly exposes Node or npm.\n' >&2; exit 2
@@ -86,7 +83,6 @@ printf '#!/bin/bash\nexport PATH=%q SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@
 chmod +x "$native_wrapper"
 
 psql_run=(psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1)
-# Start and stop original once before fixture insertion to let the real app establish its schema.
 seed_log=$work/original-schema.log
 setsid env -i "PATH=$PATH" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC \
   PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory DATABASE_URL="$DATABASE_URL" \
@@ -121,8 +117,6 @@ env -i "PATH=$work/no-node" "HOME=$work/home" "$fixture" "$fixture_log" >"$work/
 fixture_pid=$!
 wait_ready http://127.0.0.1:43935/health "$fixture_pid" --noproxy '*' || { cat "$work/fixture.stderr" >&2; printf 'GitLab projects fixture failed to become ready.\n' >&2; exit 1; }
 
-# Remove only the fixed synthetic fixture rows, preserve all other orgs and settings,
-# and seed one local-org case plus an unrelated-org sentinel for every mode/case.
 seed_case() {
   local case_name=$1
   local sources config_json
@@ -264,7 +258,6 @@ for case_name in rename duplicate conflict; do
   done
 done
 
-# All six HTTP requests must traverse both pages with the synthetic private token.
 jq -se 'length == 12 and all(.[]; .method=="GET" and .private_token_matches==true) and
   ([.[].path | capture("page=(?<page>[0-9]+)") | .page] == ["1","2","1","2","1","2","1","2","1","2","1","2"])' \
   "$fixture_log" >/dev/null

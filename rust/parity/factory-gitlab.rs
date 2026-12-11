@@ -1,5 +1,3 @@
-//! Native direct GitLab transport and routes for the disposable loopback profile.
-
 #[path = "factory-gitlab-loopback-config.rs"]
 mod configuration;
 #[path = "factory-gitlab-installation-store.rs"]
@@ -68,12 +66,10 @@ pub(super) async fn handle_subscriptions(
 pub(super) use projects::handle as handle_projects;
 pub(super) use registration::handle as handle_registration;
 
-/// The native read gate passes HEAD exactly when GitLab is configured.
 fn native_head(storage: &ProjectReads, request: &Request) -> bool {
     request.method() == Method::HEAD && storage.gitlab.is_some()
 }
 
-/// HEAD answers like the pinned Hono server: no body and no Content-Length (see factory-mcp-metadata.rs).
 fn head_without_body(response: Response) -> Response {
     let (mut parts, _) = response.into_parts();
     parts.headers.remove(header::CONTENT_LENGTH);
@@ -240,7 +236,6 @@ impl LoopbackGitLab {
         }
         let body = match bounded_body(&mut response).await {
             Ok(body) => body,
-            // The SDK keeps the HTTP status when the error body can't be decoded.
             Err(_) if !status.is_success() => Vec::new(),
             Err(message) => return Err(message),
         };
@@ -332,8 +327,6 @@ fn auth_failure(message: &str) -> StatusResponse {
     }
 }
 
-/// Percent-decodes one route segment like Hono's `tryDecodeURIComponent`: each maximal run of
-/// `%XX` escapes decodes on its own, and a run whose bytes are not UTF-8 stays raw.
 fn path_segment(raw: &str) -> String {
     let mut decoded = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -342,7 +335,6 @@ fn path_segment(raw: &str) -> String {
         decoded.push_str(literal);
         let run = escape_run_len(escaped.as_bytes());
         if run == 0 {
-            // A `%` without two hex digits is literal.
             let (percent, tail) = escaped.split_at(1);
             decoded.push_str(percent);
             rest = tail;
@@ -359,7 +351,6 @@ fn path_segment(raw: &str) -> String {
     decoded
 }
 
-/// Byte length of the maximal leading run of `%XX` escapes.
 fn escape_run_len(bytes: &[u8]) -> usize {
     bytes
         .chunks_exact(3)
@@ -371,7 +362,6 @@ fn escape_run_len(bytes: &[u8]) -> usize {
         * 3
 }
 
-/// Decodes a run of `%XX` escapes; `None` when the decoded bytes are not UTF-8.
 fn decode_escape_run(run: &str) -> Option<String> {
     let bytes = run
         .as_bytes()
@@ -452,7 +442,6 @@ pub(super) async fn handle(
         },
         Err(message) => TransportOutcome::Failure { message },
     };
-    // The header was validated as printable ASCII before it could enter the client.
     let token = String::from_utf8_lossy(status.token.as_bytes());
     let mapped = map_status(&status.endpoint_host, outcome, &token);
     native_json(mapped.status, mapped.body, request.headers())

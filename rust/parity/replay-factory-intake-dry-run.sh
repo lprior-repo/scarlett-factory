@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare Factory intake checks against the patched original.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -246,12 +245,10 @@ assert_both "$cases/reversed-order.body" "$native_cases/reversed-order.body" \
 assert_both "$cases/same-board-and-other-board-loss.body" "$native_cases/same-board-and-other-board-loss.body" \
     '.boards[0].rules[1].lost[0].boardKey == "alpha" and .boards[0].lostTo == []
     and any(.boards[1:][]; any(.lostTo[]; .boardKey == "alpha" and (.keys|length) > 0))'
-# Node `boards/intake-routing.js:110-116` exposes a closed issue phase only for one current stage.
 assert_both "$cases/closed-scoped-facts.body" "$native_cases/closed-scoped-facts.body" \
     '([.items[] | select(.placement.boardKey == "alpha") | .key] | sort)
     == ["closed-open","closed-with-pr","jira-arrival"]
     and any(.items[]; .key == "closed-with-many-stages" and .placement == null)'
-# Node `boards/card-facts.js:5-11,47` reads shared assignee fields; `work-items/providers/linear.js:5-22` does not alias `linearAssignee`.
 for field in author state key repository; do
     jq -e --arg field "$field" 'any(.items[]; .key == ("linear-" + $field) and .placement.boardKey == "alpha")' \
         "$cases/linear-$field.body" >/dev/null

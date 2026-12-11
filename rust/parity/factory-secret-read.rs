@@ -1,8 +1,3 @@
-//! Read the v1 envelopes written by Scarlett's configured Factory encryptor.
-//!
-//! Kept in the parity target until credential storage initialization and tenant
-//! listing are ported. The decrypted value never belongs in a catalog response.
-
 use std::borrow::Cow;
 
 use aes_gcm::{Nonce, Tag, aead::AeadInPlace};
@@ -132,7 +127,6 @@ fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadErro
             .and_then(decode_node_base64)
             .ok_or(ReadError::WrongKey)
     };
-    // The shipped writer always emits a 96-bit nonce and a full 128-bit tag.
     let iv: [u8; 12] = decode("iv")?.try_into().map_err(|_| ReadError::WrongKey)?;
     let tag: [u8; 16] = decode("tag")?.try_into().map_err(|_| ReadError::WrongKey)?;
     let mut ciphertext = decode("ciphertext")?;

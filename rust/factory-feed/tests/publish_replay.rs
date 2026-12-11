@@ -1,6 +1,3 @@
-//! Replays `publish_side.jsonl` (envelopes and fire-and-forget failures),
-//! `board_changes.jsonl` and `dispatch_wake.jsonl` against the in-memory broker.
-
 mod common;
 
 use common::{TestResult, ensure_eq, load, raw_event, scope_of, str_field};
@@ -17,8 +14,6 @@ use factory_feed::memory_broker::MemoryBroker;
 use factory_feed::topic::{BOARD_CHANGES_TOPIC, DISPATCH_WAKE_TOPIC, Scope, feed_topic};
 use serde_json::{Map, Value, json};
 
-/// The wire envelope the original publishes: `topic`, `type`, and the
-/// optional `runId` and `data`, each present only when the event has it.
 fn envelope(topic: &str, event: &Event) -> Value {
     let mut map = Map::new();
     map.insert("topic".to_owned(), json!(topic));
@@ -36,8 +31,6 @@ fn scope_json(scope: &Scope) -> Value {
     json!({ "orgId": scope.org_id, "factoryProjectId": scope.factory_project_id })
 }
 
-/// A recorded failed publish as the caller logs it: the warning line and the
-/// details the original attaches (`factoryProjectId` when there is a project).
 fn failure(message: &str, project: Option<&str>, error: &BrokerError) -> Value {
     let mut details = Map::new();
     if let Some(project) = project {
@@ -110,8 +103,6 @@ fn publish_envelopes_replay_exactly() -> TestResult {
                 }
                 other => return Err(format!("unknown envelope via {other}").into()),
             }
-            // Each input publishes to one topic, so draining every subscription
-            // after it keeps the cross-topic publish order.
             for event in feed_sub.drain() {
                 envelopes.push(envelope(&feed, &event));
             }
@@ -174,7 +165,6 @@ fn publish_failures_return_errors_for_the_caller_to_log() -> TestResult {
             };
             warnings.extend(warning);
         }
-        // Every publish fails and is returned, never raised past the caller.
         ensure_eq(
             name,
             &json!({ "threw": false, "warnings": warnings }),

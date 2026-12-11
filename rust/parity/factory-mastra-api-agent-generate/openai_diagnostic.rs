@@ -1,4 +1,3 @@
-//! Public validation diagnostics for terminal Responses events, in AI SDK union order.
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Value, json};
 
@@ -68,8 +67,6 @@ const ITEM: Fields = &[("output_index", Number), ("item", DiscriminatedObject)];
 const ITEM_DELTA: Fields = &[("item_id", Text), ("output_index", Number), ("delta", Text)];
 const SUMMARY: Fields = &[("item_id", Text), ("summary_index", Number)];
 
-// The shipped app's union includes both error shapes and rejects recognized
-// chunk types in its final extension/fallback branch.
 const UNION: &[(&[&str], Fields)] = &[
     (
         &["response.output_text.delta"],
@@ -211,7 +208,6 @@ fn field_issues(
                 "Invalid input: expected {expected}, received {}",
                 kind(value)
             );
-            // Zod emits the same issue with a different key order for a discriminated union.
             let issue = if matches!(field, DiscriminatedObject) {
                 json!({"code":"invalid_type","expected":expected,"path":path,"message":message})
             } else {

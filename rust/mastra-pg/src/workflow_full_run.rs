@@ -1,5 +1,3 @@
-//! Full and successful-step-summary reads from a coherent workflow journal snapshot.
-
 use std::collections::HashSet;
 
 pub use mastra_contracts::workflow_stored_steps::SuccessfulSteps;
@@ -34,11 +32,6 @@ pub enum WorkflowFullRunError {
     AbsentStepPatch(String),
 }
 
-/// Reads the header, state and step results of an existing storage-v2 workflow run.
-/// Successful steps may be summarized; input and unsuccessful steps always remain full.
-///
-/// # Errors
-/// Returns database errors or a failure reconstructing persisted state or step patches.
 pub async fn load_workflow_run(
     pool: &PgPool,
     workflow_name: &str,
@@ -145,8 +138,6 @@ fn decode_entries(rows: Vec<StoredEntry>) -> Result<Vec<WorkflowRunEntry>, Workf
     Ok(entries)
 }
 
-// Restrict the journal to the entries needed by materialization. Unpatched successful results
-// are projected in PostgreSQL, so summary mode does not transfer their output data to Rust.
 const FULL_RUN_SQL: &str = r#"
 SELECT jsonb_build_object(
     'header', r.header, 'lastSeq', r."lastSeq", 'startStateSeq', r."startStateSeq",

@@ -1,5 +1,3 @@
-//! Persist the project deletion branch in the cold local lab.
-
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
@@ -23,9 +21,6 @@ const CONNECTIONS: &str = "\
       AND EXISTS (SELECT 1 FROM factory_projects p
                   WHERE p.id::text = c.factory_project_id AND p.org_id = $1)
     ORDER BY array_position($3::text[], c.integration_id), c.created_at, c.id";
-// Sessions retired before a connection is removed. Retirement only acts on rows
-// in the tenant org (session-retirement.js #retireSession); foreign-org rows are
-// removed by the connection cleanup, which matches by project repository alone.
 const RETIRABLE_SESSIONS: &str = "\
     SELECT s.id::text, s.session_id
     FROM source_control_sessions s
@@ -44,7 +39,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // Shared request middleware resolves Host/Origin and unsupported methods.
     if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
@@ -98,10 +92,6 @@ async fn preflight(
     Ok(Preflight::Ready(connections))
 }
 
-// Mirrors projects.js:410-422: each connection's sessions are retired, then the
-// connection is removed, before the project. Retirement commits per session and
-// connection cleanup commits per statement, so a later failure keeps earlier
-// effects, as the shipped handler does.
 async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(), sqlx::Error> {
     for connection in connections {
         let sessions = sqlx::query_as::<_, (String, String)>(RETIRABLE_SESSIONS)
@@ -117,9 +107,6 @@ async fn delete_connections(pool: &PgPool, connections: &[String]) -> Result<(),
     Ok(())
 }
 
-// Mirrors SourceControlStorage connections.delete: session links and sessions of
-// the connection's repositories are removed regardless of org, then the
-// repositories and the connection.
 pub(super) async fn remove_connection(pool: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
     sqlx::query(

@@ -31,11 +31,8 @@ public_dir=$(realpath -e -- "$4")
 for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm rustc; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
-# Native registries are pinned to the locked package; a lab an online original refreshed would diverge.
 bash "$repo/rust/parity/refresh-factory-provider-registries.sh" --check-lab "$lab_source"
 
-# Pinned to an absolute Node 24.14.0 (the version the oauth-start trace ran the app under); a mise shim may resolve
-# differently. SCARLETT_REPLAY_NODE overrides it. The check below still enforces the shipped engines floor.
 node_path=$(realpath -e -- "${SCARLETT_REPLAY_NODE:-$HOME/.local/share/mise/installs/node/24.14.0/bin/node}")
 node_version=$("$node_path" -p 'process.versions.node')
 IFS=. read -r node_major node_minor _ <<<"$node_version"
@@ -47,7 +44,6 @@ node_bin=$(dirname -- "$node_path")
 recorder_bin=$(dirname -- "$recorder")
 summary="${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/summary.tsv"
 : > "$summary"
-# Host cargo is a wrapper that calls systemd-run --user, which fails inside --clearenv; use the real 1.97.1 toolchain cargo.
 cargo_bin=$(dirname -- "$(rustup which --toolchain 1.97.1 cargo)")
 cargo_home=${CARGO_HOME:?CARGO_HOME must name the shared cargo cache}
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
@@ -56,17 +52,11 @@ mkdir -p -- "$host_tmp"
 export TMPDIR="${TMPDIR:-$host_tmp}"
 export PGPORT=$PG_PORT
 replay_only=${SCARLETT_REPLAY_ONLY:-}
-# Short prefix: oracles' Postgres Unix socket path must stay under 107 bytes.
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
 chmod 700 "$run_root"
-# Per-invocation logs outlive the run workspace; the sandbox sees only this directory.
 replay_logs_dir="$host_tmp/replay-logs/${run_root##*/}"
 mkdir -p -- "$replay_logs_dir"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
-# Cargo runs inside the sandbox (fake-provider build): the shared cargo home is an overlay whose writes land
-# in a discarded tmpfs, so shipped Node code cannot change the host Cargo config or cache; rustup home found
-# without HOME, a sandbox-owned target dir (repo is read-only there), and no rustc-scoped wrapper: the shared
-# cargo config sets it, but it needs systemd-run --user, which the sandbox cannot reach.
 cargo_env=(--overlay-src "$cargo_home" --tmp-overlay "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
   --setenv CARGO_NET_OFFLINE true --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
 if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then cargo_env+=(--setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN"); fi
@@ -87,10 +77,7 @@ units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --m
 [[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
 lab="$run_root/lab/original"
 mkdir "$lab"
-# A writable directory tree with links to the read-only shipped source files.
 cp -as -- "$lab_source/." "$lab/"
-# The shipped lab may carry a Postgres data directory and log from an earlier run; the copy would
-# otherwise hold symlinks into the original, and oracles' own Postgres writes there.
 for scratch in .mastra .cache tmp logs pgdata pgsock; do
   if [[ -e $lab/$scratch || -L $lab/$scratch ]]; then rm -rf -- "$lab/$scratch"; fi
   mkdir -p -- "$lab/$scratch"

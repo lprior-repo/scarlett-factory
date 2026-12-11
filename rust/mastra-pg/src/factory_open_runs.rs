@@ -1,9 +1,3 @@
-//! PostgreSQL reads and writes for the Factory open-run ledger.
-//!
-//! The storage contract is ported from `storage/domains/open-runs/base.js`:
-//! imported kickoff ids count as known, closed rows remain addressable by `get`,
-//! and thread listings include ended rows until they are closed.
-
 use std::collections::HashSet;
 
 use serde::Serialize;
@@ -17,7 +11,6 @@ pub enum FactoryOpenRunsError {
 
 const FACTORY_RUN_END_RETENTION_MS: i64 = 86_400_000;
 
-/// Public run fields returned by the original `toRun` row adapter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FactoryOpenRun {
@@ -41,7 +34,6 @@ pub struct FactoryOpenRun {
     pub started_at: Option<i64>,
 }
 
-/// The end record exposed by `get` only when both source columns are non-null.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FactoryOpenRunEnd {
@@ -49,7 +41,6 @@ pub struct FactoryOpenRunEnd {
     pub ended_at: i64,
 }
 
-/// One ledger row as returned by `get`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FactoryOpenRunView {
     pub run: FactoryOpenRun,
@@ -57,11 +48,6 @@ pub struct FactoryOpenRunView {
     pub end: Option<FactoryOpenRunEnd>,
 }
 
-/// The IDs already represented by a run row or a legacy-import marker.
-///
-/// The JavaScript method returns a `Set`; only membership is defined by its contract.
-/// Its native `OpenRunLedger` consumer takes a `Vec<String>` but does not rely on the
-/// order, so matching request IDs are emitted in request order for deterministic output.
 pub async fn known(
     pool: &PgPool,
     kickoff_ids: &[String],
@@ -94,7 +80,6 @@ pub async fn known(
     Ok(known_ids)
 }
 
-/// Returns a run by kickoff id, including a retained closed row and its end.
 pub async fn get(
     pool: &PgPool,
     kickoff_id: &str,
@@ -110,7 +95,6 @@ pub async fn get(
     }
 }
 
-/// Lists all not-yet-closed rows for a thread, oldest first; ended rows remain visible.
 pub async fn list_by_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -128,7 +112,6 @@ pub async fn list_by_thread(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Lists rows without a recorded end or closure for a thread, oldest first.
 pub async fn list_running(
     pool: &PgPool,
     thread_id: &str,
@@ -147,8 +130,6 @@ pub async fn list_running(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Inserts a run using `created_at_ms` as the JavaScript `new Date()` epoch-ms timestamp.
-/// Returns `false` only when the kickoff id already exists.
 pub async fn open(
     pool: &PgPool,
     run: &FactoryOpenRun,
@@ -162,7 +143,6 @@ pub async fn open(
     }
 }
 
-/// Renews the matching owner only while the run has no recorded end.
 pub async fn heartbeat(
     pool: &PgPool,
     kickoff_id: &str,
@@ -181,7 +161,6 @@ pub async fn heartbeat(
     Ok(result.rows_affected() > 0)
 }
 
-/// Records the first end, only while the row is not ended or closed.
 pub async fn end(
     pool: &PgPool,
     kickoff_id: &str,
@@ -200,10 +179,6 @@ pub async fn end(
     Ok(result.rows_affected() > 0)
 }
 
-/// Closes one row, then separately prunes its thread's closed rows at the strict retention cutoff.
-///
-/// These statements intentionally use the pool without an explicit transaction, matching the
-/// storage domain's update, thread read, and per-row deletes as separate operations.
 pub async fn close(
     pool: &PgPool,
     run: &FactoryOpenRun,

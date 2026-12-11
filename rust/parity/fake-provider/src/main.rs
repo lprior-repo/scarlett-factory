@@ -1,15 +1,3 @@
-// Fake model provider for isolated parity testing.
-// Listens on FAKE_PROVIDER_PORT (default 4131) and responds to model API calls
-// with deterministic synthetic responses derived from the request.
-//
-// Supports:
-// - OpenAI chat/completions (streaming + non-streaming)
-// - OpenAI responses API
-// - Anthropic Messages API
-// - Gemini generateContent
-// - JSON schema/structured output
-// - Tool calls
-
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -32,7 +20,6 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 #[derive(Clone)]
 struct ProviderState {
     log_path: Option<String>,
-    /// `FAKE_PROVIDER_SCRIPT`: ordered steps, one consumed per model request.
     script: Option<std::sync::Arc<std::sync::Mutex<std::vec::IntoIter<Value>>>>,
 }
 
@@ -68,8 +55,6 @@ fn canonical_json(value: &Value) -> String {
     }
 }
 
-// Deterministic structured output: a json_schema text format yields a JSON value
-// that satisfies the schema (one element per array, strings name their path).
 fn schema_value(schema: &Value, path: &str) -> Value {
     if let Some(first) = schema["enum"].as_array().and_then(|enumerated| enumerated.first()) {
         return first.clone();
@@ -106,7 +91,6 @@ fn schema_value(schema: &Value, path: &str) -> Value {
     }
 }
 
-// Raw model text per marker, so the oracle can exercise the structured-output text parser.
 const RAW_PROSE: &str = "Here are the items:\n{\"items\":[{\"input\":\"refund a duplicate charge\",\"groundTruth\":\"refunded\"}]}\nLet me know if you need more.";
 const RAW_FENCED: &str = "```json\n{\"items\":[{\"input\":\"fenced input\"}]}\n```";
 const RAW_TWO_OBJECTS: &str = "{\"items\":[]} then {\"items\":[{\"input\":\"second object\"}]}";
@@ -138,7 +122,6 @@ fn find_raw_output(text: &str) -> Option<&'static str> {
     }
 }
 
-// Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
 fn request_schema<'a>(request: &'a Value) -> Option<Cow<'a, Value>> {
     if request["generationConfig"]["responseSchema"].is_object() {
         return Some(Cow::Borrowed(
@@ -151,7 +134,6 @@ fn request_schema<'a>(request: &'a Value) -> Option<Cow<'a, Value>> {
     if request["output_config"]["format"]["type"] == "json_schema" {
         return Some(Cow::Borrowed(&request["output_config"]["format"]["schema"]));
     }
-    // Check tools for json tool
     if let Some(tools) = request["tools"].as_array() {
         for tool in tools {
             if tool["name"] == "json"
@@ -170,7 +152,6 @@ fn request_schema<'a>(request: &'a Value) -> Option<Cow<'a, Value>> {
     if request["response_format"]["type"] != "json_object" {
         return None;
     }
-    // Look for schema in messages
     if let Some(messages) = request["messages"].as_array() {
         for msg in messages {
             if let Some(content) = msg["content"].as_str()
@@ -346,7 +327,6 @@ fn chat_completion(request: &Value, request_id: &str, text: &str, call: Option<&
     })
 }
 
-// Anthropic Messages answer: a json_schema request is answered as one text block.
 fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
     json!({
         "id": format!("msg_{request_id}"),
@@ -360,7 +340,6 @@ fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
     })
 }
 
-// Gemini generateContent answer: one candidate whose single text part carries the model text.
 fn gemini_object(text: &str) -> Value {
     json!({
         "candidates": [{
@@ -390,7 +369,6 @@ fn sse_response(events: String) -> Response {
         .unwrap()
 }
 
-// One named server-sent event whose data is the JSON value.
 fn sse_event(events: &mut String, name: &str, data: &Value) {
     events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
 }
@@ -595,7 +573,6 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
     events
 }
 
-// Scripted step -> (assistant text, tool call). Tool steps render on OpenAI shapes only.
 fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Value>), Response> {
     match step["kind"].as_str() {
         Some("text") => Ok((step["text"].as_str().unwrap_or_default().to_string(), None)),
@@ -648,7 +625,6 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
     log_exchange(&state, &head, path, &body, response).await
 }
 
-// Logs one exchange as request plus the exact response bytes, so recorders can replay it.
 async fn log_exchange(
     state: &ProviderState,
     head: &axum::http::request::Parts,
@@ -819,8 +795,6 @@ async fn main() {
         std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
     });
     let state = ProviderState { log_path, script };
-    // Every provider path (`/v1/chat/completions`, `/v1/messages`, `/v1beta/models/<m>:generateContent`,
-    // `/v1/responses`, ...) reaches the handler, which dispatches on the path suffix.
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .fallback(handle_request)

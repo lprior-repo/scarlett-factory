@@ -1,9 +1,3 @@
-//! Portable Verus trust-marker scanner (port of `trust_scan_adapter.py`).
-//!
-//! A lightweight token scanner, not a Rust parser: attributes are read as
-//! balanced token trees before falling back to same-line text patterns, so
-//! multiline and nested `cfg_attr` markers stay visible to reviewers.
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -105,7 +99,6 @@ fn line_starts(text: &str) -> Vec<usize> {
     starts
 }
 
-/// 1-based line and column (in characters) of a byte offset.
 fn line_col(text: &str, starts: &[usize], offset: usize) -> (usize, usize) {
     let line = starts
         .partition_point(|start| *start <= offset)
@@ -157,7 +150,6 @@ fn attributes(text: &str) -> Vec<(usize, &str)> {
     found
 }
 
-/// Source text with its line table, shared by every marker found in one file.
 struct Source<'a> {
     path: &'a Path,
     scope: &'a str,

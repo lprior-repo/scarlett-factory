@@ -1,5 +1,3 @@
-// This test cannot use imports because it needs to run in non-strict mode.
-
 function assert(actual, expected, message) {
     if (arguments.length == 1)
         expected = true;
@@ -44,8 +42,6 @@ function assert_throws(expected_error, func, message)
         throw Error(`expected ${expected_error.name}${msg}`);
     }
 }
-
-/*----------------*/
 
 function test_op1()
 {
@@ -238,7 +234,6 @@ function test_delete()
     assert((delete a.x), true, "delete");
     assert(("x" in a), false, "delete");
 
-    /* the following are not tested by test262 */
     assert(delete "abc"[100], true);
 
     err = false;
@@ -274,7 +269,6 @@ function test_prototype()
     assert(f.prototype.constructor, f, "prototype");
 
     var g = function g() { };
-    /* QuickJS bug */
     Object.defineProperty(g, "prototype", { writable: false });
     assert(g.prototype.constructor, g, "prototype");
 }
@@ -288,7 +282,6 @@ function test_arguments()
     }
     f2(1, 3);
 
-    /* mapped arguments with GC must not crash (non-detached var_refs) */
     function f3(a) {
         arguments;
         gc();
@@ -350,7 +343,6 @@ function test_class()
     assert(o.z, 20);
     assert(o.h(), 1);
 
-    /* test class name scope */
     var E1 = class E { static F() { return E; } };
     assert(E1, E1.F());
 
@@ -377,7 +369,6 @@ function test_class()
     assert(new P().async(), "789");
     assert(new P().static(), 42);
 
-    /* test that division after private field in parens is not parsed as regex */
     class Q {
         #x = 10;
         f() { return (this.#x / 2); }
@@ -470,7 +461,6 @@ function test_argument_scope()
     var c = "global";
 
     f = function(a = eval("var arguments")) {};
-    // for some reason v8 does not throw an exception here
     if (typeof require === 'undefined')
         assert_throws(SyntaxError, f);
 
@@ -539,9 +529,6 @@ function test_function_expr_name()
 {
     var f;
 
-    /* non strict mode test : assignment to the function name silently
-       fails */
-
     f = function myfunc() {
         myfunc = 1;
         return myfunc;
@@ -562,9 +549,6 @@ function test_function_expr_name()
         return myfunc;
     };
     assert(f(), f);
-
-    /* strict mode test : assignment to the function name raises a
-       TypeError exception */
 
     f = function myfunc() {
         "use strict";
@@ -688,7 +672,6 @@ function test_syntax()
     assert_throws(SyntaxError, "if \\u0123");
 }
 
-/* optional chaining tests not present in test262 */
 function test_optional_chaining()
 {
     var a, z;
@@ -715,8 +698,6 @@ function test_optional_chaining()
 
 function test_parse_semicolon()
 {
-    /* 'yield' or 'await' may not be considered as a token if the
-       previous ';' is missing */
     function *f()
     {
         function func() {
@@ -773,13 +754,9 @@ function assert_array_eq(actual, expected, message)
     }
 }
 
-/* TC39 explicit resource management: `using` declaration */
 function test_using()
 {
-    /* AddDisposableResource validates and snapshots the dispose method at
-       declaration; the body must not run on failure. */
 
-    /* Missing Symbol.dispose → TypeError before the body runs. */
     (function() {
         var bodyRan = false;
         var caught;
@@ -790,7 +767,6 @@ function test_using()
         assert(caught instanceof TypeError, true);
     })();
 
-    /* Non-object, non-null → TypeError. */
     (function() {
         var bodyRan = false;
         var caught;
@@ -801,7 +777,6 @@ function test_using()
         assert(caught instanceof TypeError, true);
     })();
 
-    /* Symbol.dispose getter throwing propagates at declaration. */
     (function() {
         var bodyRan = false;
         var caught;
@@ -820,7 +795,6 @@ function test_using()
         assert(caught.message, "getter");
     })();
 
-    /* Non-callable dispose → TypeError. */
     (function() {
         var bodyRan = false;
         var caught;
@@ -834,7 +808,6 @@ function test_using()
         assert(caught instanceof TypeError, true);
     })();
 
-    /* null / undefined are spec-permitted and must not throw. */
     (function() {
         var disposed = 0;
         (function() {
@@ -845,7 +818,6 @@ function test_using()
         assert(disposed, 1);
     })();
 
-    /* for-of using: validation applies per-iteration. */
     (function() {
         var iters = 0;
         var caught;
@@ -860,8 +832,6 @@ function test_using()
         assert(caught instanceof TypeError, true);
     })();
 
-    /* for-of using: normal completion must not throw (regression for
-       a prior bug where each iteration threw `undefined`). */
     (function() {
         var log = [];
         (function() {
@@ -876,7 +846,6 @@ function test_using()
         assert_array_eq(log, ["iter", "a", "iter", "b", "iter", "c"]);
     })();
 
-    /* LIFO disposal order. */
     (function() {
         var log = [];
         (function() {
@@ -887,8 +856,6 @@ function test_using()
         assert_array_eq(log, ["c", "b", "a"]);
     })();
 
-    /* Multiple dispose errors chain as SuppressedError (error=new,
-       suppressed=previous). */
     (function() {
         var caught;
         try {
@@ -898,8 +865,6 @@ function test_using()
                 using c = { [Symbol.dispose]() { throw new Error("c"); } };
             })();
         } catch (e) { caught = e; }
-        /* LIFO: c first → error_state=c. b → Suppressed(b, c).
-           a → Suppressed(a, Suppressed(b, c)). */
         assert(caught instanceof SuppressedError, true);
         assert(caught.error.message, "a");
         assert(caught.suppressed instanceof SuppressedError, true);
@@ -907,7 +872,6 @@ function test_using()
         assert(caught.suppressed.suppressed.message, "c");
     })();
 
-    /* Symbol.dispose is read exactly once at declaration (snapshot). */
     (function() {
         var reads = 0;
         var disposed = 0;
@@ -923,9 +887,6 @@ function test_using()
         assert(disposed, 1);
     })();
 
-    /* DisposableStack.prototype.move uses the %DisposableStack%
-       intrinsic; tampering with or deleting the global binding must
-       not redirect it. */
     (function() {
         var saved = globalThis.DisposableStack;
         try {
@@ -947,7 +908,6 @@ function test_using()
         }
     })();
 
-    /* SuppressedError wrapping can't be hijacked via prototype.constructor. */
     (function() {
         var savedCtor = SuppressedError.prototype.constructor;
         try {
@@ -973,10 +933,8 @@ function test_using()
     })();
 }
 
-/* Async counterpart: `await using` and AsyncDisposableStack. */
 async function test_await_using()
 {
-    /* await using validates the async/sync dispose method at declaration. */
     {
         var bodyRan = false;
         var caught;
@@ -990,7 +948,6 @@ async function test_await_using()
         assert(caught instanceof TypeError, true);
     }
 
-    /* Falls back to Symbol.dispose when @@asyncDispose is absent. */
     {
         var ok = false;
         await (async function() {
@@ -1000,9 +957,6 @@ async function test_await_using()
         assert(ok, true);
     }
 
-    /* AsyncDisposableStack.disposeAsync must await each dispose's returned
-       promise before invoking the next one (regression for a prior bug
-       that called all disposes in a single synchronous pass). */
     {
         var log = [];
         var stack = new AsyncDisposableStack();
@@ -1027,8 +981,6 @@ async function test_await_using()
         ]);
     }
 
-    /* disposeAsync called twice without awaiting the first must still
-       dispose all resources in LIFO order. */
     {
         var log = [];
         var stack = new AsyncDisposableStack();
@@ -1040,7 +992,6 @@ async function test_await_using()
         assert_array_eq(log, [43, 42]);
     }
 
-    /* LIFO. */
     {
         var log = [];
         var stack = new AsyncDisposableStack();
@@ -1051,7 +1002,6 @@ async function test_await_using()
         assert_array_eq(log, ["c", "b", "a"]);
     }
 
-    /* SuppressedError chaining across async dispose errors. */
     {
         var stack = new AsyncDisposableStack();
         stack.use({
@@ -1064,14 +1014,11 @@ async function test_await_using()
         try {
             await stack.disposeAsync();
         } catch (e) { caught = e; }
-        /* LIFO: second throws → completion=second. first throws →
-           Suppressed(error=first, suppressed=second). */
         assert(caught instanceof SuppressedError, true);
         assert(caught.error.message, "first");
         assert(caught.suppressed.message, "second");
     }
 
-    /* disposeAsync always resolves to undefined. */
     {
         var stack = new AsyncDisposableStack();
         stack.use({ [Symbol.asyncDispose]() { return 42; } });

@@ -1,5 +1,3 @@
-//! Propose a better trigger description from eval evidence (port of `improve_description.py`).
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;

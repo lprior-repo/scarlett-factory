@@ -1,6 +1,3 @@
-//! Deprecated agent stream routes. The original validates the body against the
-//! shared execution schema, then refuses without looking the agent up or running it.
-
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -16,7 +13,6 @@ const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 const UI_DEPRECATED: &str = "This endpoint is deprecated. Please use the @mastra/ai-sdk package to for uiMessage transformations";
 
-/// `POST /api/agents/:agentId/streamVNext`: removed; the handler throws a 410.
 pub(in super::super) async fn gone_stream_vnext(request: Request) -> Response {
     refuse(request, |headers| {
         native_json(
@@ -28,8 +24,6 @@ pub(in super::super) async fn gone_stream_vnext(request: Request) -> Response {
     .await
 }
 
-/// `POST /api/agents/:agentId/stream/ui` and `/stream/vnext/ui`: removed; the
-/// handler reports a deprecated `MastraError`, which the server returns as 500.
 pub(in super::super) async fn refused_stream_ui(request: Request) -> Response {
     refuse(request, |headers| {
         native_json(

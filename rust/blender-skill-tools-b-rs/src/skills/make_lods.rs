@@ -1,7 +1,3 @@
-//! LOD chain generator: `<name>_LOD1..N` via Decimate, after an optional merge-by-distance cleanup.
-//! The Blender program is emitted at runtime. The ratio list and flags are baked into it when the
-//! program is built, so the LOD loop is unrolled in Rust rather than emitted as a Python loop.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -11,16 +7,13 @@ use crate::blender;
 use crate::helpers;
 use crate::py::{Block, boolean, call, dict, float, kw, list, name, pos, s};
 
-/// Default decimation ratios: triangles halve per level.
 pub const DEFAULT_RATIOS: [f64; 3] = [0.5, 0.25, 0.125];
 
-/// Vertex-merge distance used by the cleanup pass (Blender units).
 const CLEANUP_DIST: f64 = 1e-4;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub objects: Vec<String>,
-    /// Empty means [`DEFAULT_RATIOS`].
     pub ratios: Vec<f64>,
     pub symmetry: bool,
     pub cleanup: bool,
@@ -39,7 +32,6 @@ impl Options {
     }
 }
 
-/// `_cleanup(ob)`: merge by distance, dissolve degenerate, delete loose. Returns removed vert count.
 fn def_cleanup(b: &mut Block) {
     b.def("_cleanup", &["ob"], |d| {
         d.set("_bm", name("bmesh").attr("new").call0());
@@ -87,7 +79,6 @@ fn def_cleanup(b: &mut Block) {
     });
 }
 
-/// Blender program. Emits `{"lods": {<object>: {"LOD0": tris, "LOD1": tris, ...}}}`.
 pub fn program(o: &Options) -> Block {
     let ratios = o.ratios();
     let mut b = Block::new();
@@ -248,7 +239,6 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// Runs the LOD program and assembles the result, including the optional saved path.
 pub fn run(opts: &Options, blend: Option<&Path>) -> Result<Value> {
     let facts = blender::execute(program(opts), blend)?;
     let mut out = json!({

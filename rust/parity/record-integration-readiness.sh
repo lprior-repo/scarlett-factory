@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Record Scarlett's GitHub integration-readiness behavior for three stored-settings states.
-# No outbound traffic: the GitHub token is synthetic and every case is a single GET /web/github/status.
 set -euo pipefail
 
 if (($# != 2)); then
@@ -45,7 +43,6 @@ fi
 
 recording=$(mktemp -d "$lab/integration-readiness-oracle.XXXXXX")
 mkdir -p "$recording/home" "$recording/tmp"
-# Snapshot the two integration tables so the shared DB is left exactly as found.
 snapshot="$recording/integration-tables.sql"
 pg_dump --data-only --no-owner -t integration_settings -t integration_connections \
   "$expected_db" >"$snapshot"

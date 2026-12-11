@@ -12,7 +12,6 @@ struct Command {
     route: Route,
 }
 
-/// The factory id from a `/factories/:id/...` address, if the browser is inside one.
 fn current_project_id() -> Option<String> {
     let path = web_sys::window()?.location().pathname().ok()?;
     let mut parts = path.split('/').filter(|part| !part.is_empty());
@@ -22,7 +21,6 @@ fn current_project_id() -> Option<String> {
     }
 }
 
-/// One switch command per factory other than the current one, in list order.
 fn switch_commands(current: Option<&str>, factories: &[Project]) -> Vec<Command> {
     factories
         .iter()
@@ -37,7 +35,6 @@ fn switch_commands(current: Option<&str>, factories: &[Project]) -> Vec<Command>
         .collect()
 }
 
-/// Commands offered for the current location. Factory commands appear only inside a factory.
 fn commands(project_id: Option<&str>, factories: &[Project]) -> Vec<Command> {
     let mut commands = switch_commands(project_id, factories);
     let Some(project_id) = project_id else {
@@ -231,7 +228,6 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     }
 }
 
-/// Opens the palette on Cmd/Ctrl+K. The listener lives for the whole page.
 pub(super) fn register_shortcuts(mut is_open: Signal<bool>) {
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
@@ -246,7 +242,6 @@ pub(super) fn register_shortcuts(mut is_open: Signal<bool>) {
     if let Some(window) = web_sys::window() {
         let _ = window.add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref());
     }
-    // The listener must outlive this call; the app shell never unmounts.
     on_key.forget();
 }
 

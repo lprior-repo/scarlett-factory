@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-work-item-patch-fixtures.sql. Usage: . sql/factory-work-item-patch-fixtures.sh; factory_work_item_patch_fixtures_sql | psql ...
 factory_work_item_patch_fixtures_sql() {
   cat <<'SQL'
 -- Only for the isolated, vendor-initialized Scarlett replay database.

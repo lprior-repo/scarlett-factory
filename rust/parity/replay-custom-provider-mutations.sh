@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Run in a loopback-only namespace against a disposable Scarlett DB.
-# Each scenario seeds state through the original server, then records recorded
-# inputs against the original and replays the same inputs against native Rust.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -42,7 +39,6 @@ key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 common=("PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
     HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_STATE_SECRET=scarlett-provider-mutations)
-# Scenario environments. The original entry requires FACTORY_CREDENTIAL_ENCRYPTION_KEY at startup.
 keyed_env=("${common[@]}" "FACTORY_CREDENTIAL_ENCRYPTION_KEY=$key")
 hosted_env=("${keyed_env[@]}" MASTRA_DEPLOYMENT_ID=dep-mutation-replay)
 psql_db() {
@@ -74,7 +70,6 @@ save() {
     curl -q --noproxy '*' -fsS --max-time 5 -H 'Content-Type: application/json' -H "Origin: $origin" \
         --data-binary "$1" "$base/web/config/custom-providers" | jq -e '.ok == true' >/dev/null
 }
-# record SCENARIO_ENV_NAME INPUTS_FILE CASE_COUNT
 record() {
     local -n scenario_env=$1
     local dir=$root/$2
@@ -91,7 +86,6 @@ record() {
     jq -e --argjson total "$3" '.total == $total and .passed == $total and .fallback.cases == 0' "$dir/replay.json"
 }
 
-# Scenario 1: undecodable id delete against a DB that has providers.
 truncate_state
 start_original keyed_env undecodable-seed
 save '{"name":"Alpha","scope":"user","url":"https://fixture.example.invalid/v1","models":["a"],"apiKey":"synthetic-provider-key","check":false}'
@@ -103,8 +97,6 @@ JSON
 record keyed_env undecodable 2
 jq -e '[.providers[].id] == ["alpha"]' "$root/undecodable/rust/app-cases/http/settings-after-undecodable.body"
 
-# Scenario 2: hosted refusal on save and on both check paths. The legacy row
-# keeps an http URL that a hosted Factory must refuse before any outbound call.
 truncate_state
 start_original keyed_env hosted-seed
 save '{"name":"Legacy","scope":"user","url":"http://fixture.example.invalid/v1","models":["l"],"check":false}'

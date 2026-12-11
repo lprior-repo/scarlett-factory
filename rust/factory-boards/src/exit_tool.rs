@@ -1,16 +1,11 @@
-//! A working phase's `exitTool`, validated as `resolveExitTool` in `dist/boards/define-board.js`.
-//! Its `autoApproveWhen` condition shares the phase rule-group validator.
-
 use crate::board::{BoardResult, is_identifier, refuse};
 use crate::decl::{ExitToolDecl, Flag};
 use crate::phase::resolve_rule_group;
 use serde_json::Value;
 
-/// The Factory tools that already end a phase; a working phase cannot exit with them.
 const MOVE_TOOLS: [&str; 2] = ["factory_transition_work_item", "factory_report_outcome"];
 const MAX_TOOL_ID_LENGTH: usize = 128;
 
-/// A resolved exit tool. `auto_approve` is `false` when the declaration omits it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitTool {
     pub id: String,
@@ -18,7 +13,6 @@ pub struct ExitTool {
     pub auto_approve_when: Option<Value>,
 }
 
-/// Validates an exit tool in the original's order; `label` is the `Phase "…"` prefix.
 pub fn resolve_exit_tool(label: &str, decl: &ExitToolDecl) -> BoardResult<ExitTool> {
     if decl.unknown_keys {
         return refuse(format!(

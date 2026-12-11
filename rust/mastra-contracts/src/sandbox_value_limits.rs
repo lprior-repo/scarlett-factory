@@ -1,5 +1,3 @@
-//! Value validators from the pinned Mastra Core workspace and process handle.
-
 use std::fmt::{self, Display, Formatter};
 
 pub const MIN_SANDBOX_FILE_MODE: u16 = 0o001;
@@ -34,8 +32,6 @@ impl Display for SandboxFileModeValidationError {
 
 impl std::error::Error for SandboxFileModeValidationError {}
 
-/// Mirrors `validateSandboxFileMode`: an explicit mode must be an integer from
-/// 1 through 511 inclusive. JS-number rendering is used in the error text.
 pub fn validate_sandbox_file_mode(mode: f64) -> Result<(), SandboxFileModeValidationError> {
     if !mode.is_finite()
         || mode.fract() != 0.0
@@ -58,8 +54,6 @@ impl Display for MaxRetainedProcessOutputBytesValidationError {
 
 impl std::error::Error for MaxRetainedProcessOutputBytesValidationError {}
 
-/// Mirrors `validateMaxRetainedProcessOutputBytes`: all non-negative integer
-/// JS numbers and positive Infinity are accepted, with no finite upper bound.
 pub fn validate_max_retained_process_output_bytes(
     max_retained_bytes: f64,
 ) -> Result<f64, MaxRetainedProcessOutputBytesValidationError> {

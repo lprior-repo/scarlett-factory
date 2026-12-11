@@ -1,19 +1,13 @@
-//! Admission order of the `/mcp` handler: bearer token, verified tenant, organization,
-//! then the oldest Factory project of that organization.
-
 use crate::config::{is_js_whitespace, js_trim};
 
-/// A verified caller: the token's subject and, when present, its organization.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tenant {
     pub user_id: String,
     pub org_id: Option<String>,
 }
 
-/// Why a request is refused before any MCP work happens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// No usable token (`invalid_token` false) or a token the verifier rejected (true).
     Unauthorized {
         invalid_token: bool,
     },
@@ -22,8 +16,6 @@ pub enum Refusal {
     NotFound,
 }
 
-/// `/^Bearer\s+(.+)$/i` on the `Authorization` header, then trimmed. `None` when the header
-/// does not match or the token is empty, which the handler treats the same way.
 pub fn bearer_token(authorization: Option<&str>) -> Option<&str> {
     let header = authorization?;
     let bytes = header.as_bytes();
@@ -39,9 +31,6 @@ pub fn bearer_token(authorization: Option<&str>) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
-/// The verifier's answer (`None` for a token that is not valid here) must name a user; a
-/// token without an organization or for another configured organization is refused.
-/// `token_presented` is whether [`bearer_token`] produced a token.
 pub fn check_tenant(
     tenant: Option<Tenant>,
     token_presented: bool,
@@ -67,7 +56,6 @@ pub(crate) fn check_organization<'a>(
     Ok(org_id)
 }
 
-/// The earliest-created project, keeping the first listed on a tie. `None` is `NotFound`.
 pub fn select_project<P, K: Ord>(projects: &[P], created: impl Fn(&P) -> K) -> Option<&P> {
     let mut iter = projects.iter();
     let mut best = iter.next()?;

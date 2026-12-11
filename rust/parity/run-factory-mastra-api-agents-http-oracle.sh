@@ -2,7 +2,6 @@
 set -euo pipefail
 
 run_inner() {
-  # The drift check imports the lab app, so it runs here inside the network-less sandbox, never on the host.
   TMPDIR=$LAB node "$ROOT/generate-mastra-listing.mjs" --lab "$APP" --check || { printf 'Listing snapshot drifted from the lab app\n' >&2; exit 2; }
   local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
@@ -21,8 +20,6 @@ run_inner() {
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      # Native probes Common binaries on the same effective PATH npm gives the original's children (NATIVE_PATH).
-      # The original runs under `npm --prefix "$APP"`, so its process.cwd() is $APP; native matches it.
       setsid env -C "$APP" -i PATH="$NATIVE_PATH" HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
@@ -115,9 +112,6 @@ else
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/probe-bin"
   cmp -s "$APP/node_modules/@mastra/core/dist/provider-registry.json" "$ROOT/factory-mastra-provider-registry.json" \
     || { printf 'Lab provider registry differs from the vendored registry: %s\n' "$APP" >&2; exit 2; }
-  # Common binaries are probed with `which` on PATH. Each probed tool the host has is linked into probe-bin, which
-  # precedes the host PATH, so both sides resolve every probed name exactly as the host does. npm is left out: its shim derives its lib dir from $0, so a link here breaks it; the host PATH resolves it identically. npm prepends the app's
-  # node_modules/.bin and node's directory for its children; NATIVE_PATH is that same effective PATH for native.
   for name in python python3 node pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo which; do
     real=$(type -P "$name") || continue
     ln -s "$real" "$LAB/probe-bin/$name"

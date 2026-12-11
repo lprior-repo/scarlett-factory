@@ -1,4 +1,3 @@
-# Verbatim SQL from session-rows-fixtures.sql. Usage: . sql/session-rows-fixtures.sh; session_rows_fixtures_sql | psql ...
 session_rows_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for GET /web/factory/projects/:id/session-rows.

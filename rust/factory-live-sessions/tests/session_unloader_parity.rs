@@ -1,14 +1,3 @@
-//! Replays `parity/session_unloader.json`, captured from `@mastra/factory`
-//! `SessionUnloader` with a fake controller and fake sessions (node 20, the capture script
-//! kept in `/tmp/unloader-capture`). Every scenario uses a 1000 ms idle timeout and a 60 ms
-//! sweep interval.
-//!
-//! The capture gates settle, invalidateSession, deleteSession and the process listing. Each
-//! gate is a pause: the replay's host futures return `Pending` once at the same points, and
-//! the driver applies the captured group of ops at each pause before resuming. Each step's
-//! clock, its host calls, its pause count, its recorded groups and its result must match the
-//! capture exactly.
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -53,7 +42,6 @@ fn flag(value: &Value) -> Result<bool, Box<dyn Error>> {
     value.as_bool().ok_or_else(|| "expected a boolean".into())
 }
 
-/// A fake session's state, as the capture's `fresh()` defaults plus per-scenario overrides.
 struct FakeState {
     stream_active: bool,
     pending: bool,
@@ -91,7 +79,6 @@ impl FakeState {
     }
 }
 
-/// The capture's controller: fake sessions and the call log they write to.
 #[derive(Default)]
 struct HostState {
     sessions: BTreeMap<String, FakeState>,
@@ -106,7 +93,6 @@ struct FakeHost {
     refuse_delete: bool,
 }
 
-/// One await of the original JS: pending on its first poll, ready on the next.
 #[derive(Default)]
 struct Pause {
     passed: bool,
@@ -154,7 +140,6 @@ impl FakeHost {
         self.with(|s| s.log[start..].to_vec())
     }
 
-    /// `controller.deleteSession` without the gate: removes the session unless refused.
     fn remove_session(&self, session_id: &str) -> bool {
         if self.refuse_delete {
             return false;
@@ -163,7 +148,6 @@ impl FakeHost {
         true
     }
 
-    /// The capture's `deleteNow`: an external deletion, logged like a controller delete.
     fn delete_now(&self, session_id: &str) -> bool {
         self.log(json!({"call": "deleteSession", "sessionId": session_id}));
         self.remove_session(session_id)
@@ -244,27 +228,22 @@ fn release_name(outcome: ReleaseResult) -> &'static str {
     }
 }
 
-/// A top-level op's result, pause count and recorded groups (`None` for plain ops).
 type TopRun = (Option<Value>, usize, Option<Vec<Value>>);
 
-/// What a driven unload or sweep returned, with the groups applied at its pauses.
 struct Driven<T> {
     value: T,
     pauses: usize,
     during: Vec<Value>,
 }
 
-/// The unloader under test, the fake host, the fake clock, and the watch tokens by name.
 struct Replay {
     host: FakeHost,
     unloader: SessionUnloader,
     clock: Cell<u64>,
     tokens: RefCell<BTreeMap<String, (String, WatchToken)>>,
-    /// Created sessions by their captured `ref`: the id and the load generation they got.
     refs: RefCell<BTreeMap<String, (String, u64)>>,
 }
 
-/// The captured groups of a driven op; an op without any has none.
 fn groups_of(op: &Value) -> &[Value] {
     match op.get("during").and_then(Value::as_array) {
         Some(groups) => groups.as_slice(),
@@ -272,7 +251,6 @@ fn groups_of(op: &Value) -> &[Value] {
     }
 }
 
-/// The op with its recorded `result`, if any; a stale result is dropped first.
 fn with_result(op: &Value, result: Option<Value>) -> Value {
     let mut entry = op.clone();
     if let Some(map) = entry.as_object_mut() {
@@ -348,8 +326,6 @@ impl Replay {
         deleted
     }
 
-    /// A deletion callback for the session created under `ref`, delivered after its id was
-    /// reloaded: the callback names the old load's generation.
     fn delete_callback(&self, name: &str) -> Result<(), Box<dyn Error>> {
         let refs = self.refs.borrow();
         let (id, generation) = refs.get(name).ok_or("delete_callback of unknown ref")?;
@@ -357,7 +333,6 @@ impl Replay {
         Ok(())
     }
 
-    /// Applies one op that runs without a pause; returns its result when it has one.
     fn apply(&self, op: &Value) -> Result<Option<Value>, Box<dyn Error>> {
         let now = self.clock.get();
         match str_field(op, "op")? {
@@ -385,8 +360,6 @@ impl Replay {
         }
     }
 
-    /// Polls a pending unload or sweep. Each pause applies the next captured group, then
-    /// resumes; a group past the captured ones is empty, as in the capture's `drive`.
     fn drive<F: Future>(
         &self,
         fut: F,
@@ -416,7 +389,6 @@ impl Replay {
         }
     }
 
-    /// Runs one top-level op: returns its result, its pause count and its recorded groups.
     fn run_top(&self, op: &Value) -> Result<TopRun, Box<dyn Error>> {
         match str_field(op, "op")? {
             "release" => {
@@ -442,8 +414,6 @@ impl Replay {
         }
     }
 
-    /// One captured step, rebuilt from the op: `now`, `pauses`, `calls` and the recorded
-    /// groups or result are recomputed, and an unwatch records its token's session id.
     fn run_step(&self, op: &Value) -> Result<Value, Box<dyn Error>> {
         let before = self.host.log_len();
         let (result, pauses, during) = self.run_top(op)?;

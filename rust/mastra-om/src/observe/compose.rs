@@ -1,10 +1,3 @@
-//! Composes one observer cycle's observations onto the record's existing observations.
-//!
-//! Port of `SyncObservationStrategy.prototype.compose` (`@mastra/memory`
-//! `dist/src-CHDmfrJu.js:34497`) with `buildMessageRange` (`:37946`),
-//! `messageHasVisibleContent` (`:37933`), `getMaxMessageTimestamp` (`:33972`) and
-//! `countString` (`:29455`). Persisting the composed result is not done here.
-
 use std::collections::HashSet;
 
 use mastra_memory::js::truthy;
@@ -19,30 +12,22 @@ use super::observer_output::{ExtractedValues, ExtractionFailure, ParsedObserverO
 use super::thread_metadata::{ExtractorSlot, iso_timestamp};
 use super::thread_tag::{ObservationScope, create_observation_group, wrap_observations};
 
-/// The `Date` time clip: outside ±8.64e15 ms `new Date(t)` is invalid, and `toISOString` throws.
 const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
 
-/// One observer cycle to compose onto a record's observations.
 pub struct ComposeInput<'a> {
     pub output: ParsedObserverOutput,
-    /// `output.extractors` in the dist: the observer call's resolved extractor list, which
-    /// `persist` prefers over the config list. `None` is JS `undefined`.
     pub observer_extractors: Option<&'a [ExtractorSlot<'a>]>,
     pub existing_observations: Option<&'a str>,
-    /// `baseRecord.observedMessageIds`; `None` when the record has none.
     pub base_observed_message_ids: Option<Value>,
     pub thread_id: &'a str,
     pub messages: &'a [OmMessage],
     pub scope: ObservationScope,
     pub retrieval: bool,
     pub obscure_thread_ids: bool,
-    /// The group id. The dist draws a random one; the caller supplies it.
     pub anchor_id: &'a str,
-    /// The time used when no message has a usable `createdAt`.
     pub now_ms: i64,
 }
 
-/// The output of `compose`: what one cycle wants written, plus what `persist` needs next.
 #[derive(Debug)]
 pub struct ProcessedObservations<'a> {
     pub composed: Composed,
@@ -54,20 +39,15 @@ pub struct ProcessedObservations<'a> {
     pub thread_title: Option<String>,
     pub extracted_values: ExtractedValues,
     pub extraction_failures: Vec<ExtractionFailure>,
-    /// `processed.extractors`, passed through unchanged from `ComposeInput::observer_extractors`.
     pub extractors: Option<&'a [ExtractorSlot<'a>]>,
 }
 
-/// Failures the dist raises as thrown errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ComposeError {
-    /// `buildMessageRange` reads `first.id` of an empty list.
     #[error("cannot compose observations for zero messages")]
     NoMessages,
-    /// `toISOString` on an invalid date.
     #[error("observed-at time is outside the Date range")]
     InvalidTimestamp,
-    /// `part.type.startsWith` on a truthy non-string type.
     #[error("message part type is not a string")]
     NonStringPartType,
 }
@@ -96,7 +76,6 @@ pub fn compose<'a>(input: ComposeInput<'a>) -> Result<ProcessedObservations<'a>,
         degenerate: _,
     } = output;
 
-    // `getMaxMessageTimestamp`: `new Date(createdAt)` is NaN outside the clip, and NaN never wins.
     let created: Vec<Option<i64>> = messages
         .iter()
         .map(|message| message.created_at_ms.filter(|ms| ms.abs() <= MAX_DATE_MS))
@@ -143,7 +122,6 @@ pub fn compose<'a>(input: ComposeInput<'a>) -> Result<ProcessedObservations<'a>,
     })
 }
 
-/// `countString`: the token estimate of a string, 0 when it is empty.
 fn count_string(text: &str) -> u64 {
     if text.is_empty() {
         0
@@ -152,9 +130,6 @@ fn count_string(text: &str) -> u64 {
     }
 }
 
-/// `[...new Set([...existingIds, ...messageIds])]`, where `existingIds` is the record's array or
-/// empty. A JS `Set` dedupes strings, numbers, booleans and null by value, and arrays and objects
-/// by identity, which parsed JSON never shares, so those always stay.
 fn observed_message_ids(base: Option<Value>, messages: &[OmMessage]) -> Value {
     let existing = match base {
         Some(Value::Array(items)) => items,
@@ -180,12 +155,10 @@ fn observed_message_ids(base: Option<Value>, messages: &[OmMessage]) -> Value {
 enum SetKey {
     Null,
     Bool(bool),
-    /// The `f64` bits, with `-0` folded to `0` as SameValueZero does.
     Num(u64),
     Str(String),
 }
 
-/// `None` for arrays and objects, which a `Set` keeps by identity.
 fn set_key(value: &Value) -> Option<SetKey> {
     match value {
         Value::Null => Some(SetKey::Null),
@@ -198,8 +171,6 @@ fn set_key(value: &Value) -> Option<SetKey> {
     }
 }
 
-/// `buildMessageRange`: `first:last` over the messages with visible content, falling back to the
-/// first and last message when none has any.
 pub fn build_message_range(messages: &[OmMessage]) -> Result<String, ComposeError> {
     let mut first = None;
     for message in messages {
@@ -224,8 +195,6 @@ pub fn build_message_range(messages: &[OmMessage]) -> Result<String, ComposeErro
     Ok(format!("{}:{}", first.id, last.id))
 }
 
-/// `messageHasVisibleContent`: a parts array needs one part whose truthy `type` is not `data-*` or
-/// `step-start`; otherwise the content needs a truthy `content` field.
 pub fn message_has_visible_content(message: &OmMessage) -> Result<bool, ComposeError> {
     let content = &message.content;
     if let Some(Value::Array(parts)) = field(content, "parts") {
@@ -248,7 +217,6 @@ pub fn message_has_visible_content(message: &OmMessage) -> Result<bool, ComposeE
     Ok(truthy(field(content, "content")))
 }
 
-/// `value?.[key]` for an object; `None` for anything else, as JS yields `undefined`.
 fn field<'v>(value: &'v Value, key: &str) -> Option<&'v Value> {
     value.as_object().and_then(|object| object.get(key))
 }

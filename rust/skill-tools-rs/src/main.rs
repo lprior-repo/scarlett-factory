@@ -53,123 +53,84 @@ impl Mode {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Validate portable skill folders.
     Validate {
-        /// Path(s) to skill directories or SKILL.md files
         #[arg(required = true)]
         skill_paths: Vec<PathBuf>,
-        /// Only print failures
         #[arg(long)]
         quiet: bool,
     },
-    /// Package a validated portable skill folder as a .skill archive.
     Package {
-        /// Path to a skill directory or SKILL.md
         skill_path: PathBuf,
-        /// Directory for the generated .skill archive
         #[arg(short, long, default_value = "dist")]
         output_dir: PathBuf,
     },
-    /// Run portable skill eval prompts through a configurable host command.
     RunEval {
-        /// Path to the skill directory or SKILL.md
         skill_path: PathBuf,
-        /// JSON file with evals or trigger queries
         #[arg(long, default_value = "evals/evals.json")]
         evals: PathBuf,
-        /// Workspace root for generated artifacts
         #[arg(long)]
         workspace: Option<PathBuf>,
         #[arg(long, default_value_t = 1)]
         iteration: u32,
-        /// Default configuration set to run
         #[arg(long, value_enum, default_value = "both")]
         mode: Mode,
-        /// Custom configuration name; can be repeated and overrides --mode
         #[arg(long)]
         configuration: Vec<String>,
-        /// Runs per eval/configuration
         #[arg(long, default_value_t = 1)]
         runs: u32,
-        /// Host runner command template. Also read from SKILL_WRITER_RUNNER.
         #[arg(long)]
         command_template: Option<String>,
-        /// Optional old/baseline skill path
         #[arg(long)]
         baseline_skill_path: Option<String>,
-        /// Opaque model label passed to templates
         #[arg(long, default_value = "")]
         model: String,
-        /// Command timeout in seconds
         #[arg(long, default_value_t = 600)]
         timeout: u64,
-        /// Regex whose presence in runner output means the skill triggered
         #[arg(long)]
         trigger_regex: Option<String>,
-        /// Create artifact folders without invoking a host command
         #[arg(long)]
         manual: bool,
     },
-    /// Aggregate grading artifacts into benchmark JSON and Markdown.
     AggregateBenchmark {
-        /// Workspace containing grading.json artifacts
         workspace: PathBuf,
-        /// Output benchmark.json path
         #[arg(long)]
         output_json: Option<PathBuf>,
-        /// Output benchmark.md path
         #[arg(long)]
         output_md: Option<PathBuf>,
     },
-    /// Generate a neutral HTML report for description optimization runs.
     GenerateReport {
-        /// Description optimization JSON
         results_json: PathBuf,
-        /// HTML output path
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Propose a better portable skill trigger description from eval evidence.
     ImproveDescription {
-        /// Path to a skill directory or SKILL.md
         skill_path: PathBuf,
-        /// JSON file with eval or trigger evidence
         #[arg(long)]
         results: Option<PathBuf>,
-        /// Model command template. Also read from SKILL_WRITER_MODEL_CMD.
         #[arg(long)]
         command_template: Option<String>,
-        /// Opaque model label passed to templates
         #[arg(long, default_value = "")]
         model: String,
         #[arg(long, default_value_t = 1024)]
         max_length: usize,
         #[arg(long, default_value_t = 600)]
         timeout: u64,
-        /// Optional JSON output path
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Optimize a portable skill description against trigger evals.
     RunLoop {
-        /// Path to skill directory or SKILL.md
         skill_path: PathBuf,
-        /// Trigger eval JSON with queries/evals and should_trigger booleans
         evals: PathBuf,
-        /// Workspace for optimizer artifacts
         #[arg(long)]
         workspace: Option<PathBuf>,
         #[arg(long, default_value_t = 3)]
         iterations: u32,
         #[arg(long, default_value_t = 0.7)]
         train_ratio: f64,
-        /// Trigger runner command template. Also read from SKILL_WRITER_RUNNER.
         #[arg(long)]
         command_template: Option<String>,
-        /// Description improver command template. Also read from SKILL_WRITER_MODEL_CMD.
         #[arg(long)]
         improver_command_template: Option<String>,
-        /// Regex meaning the host selected the skill
         #[arg(long)]
         trigger_regex: Option<String>,
         #[arg(long, default_value = "")]
@@ -178,75 +139,54 @@ enum Command {
         timeout: u64,
         #[arg(long, default_value_t = 1024)]
         max_length: usize,
-        /// Write the best description back to SKILL.md
         #[arg(long)]
         apply: bool,
     },
-    /// Generate a portable eval review page and optional feedback server.
     GenerateReview {
-        /// Eval workspace containing transcript.md files
         workspace: PathBuf,
-        /// Display name for the review page
         #[arg(long, default_value = "")]
         skill_name: String,
-        /// Generated HTML path
         #[arg(long, default_value = "review.html")]
         output: PathBuf,
-        /// Only write HTML; do not start a server
         #[arg(long = "static")]
         static_only: bool,
         #[arg(long, default_value_t = 8765)]
         port: u16,
-        /// Open the local review page in a browser
         #[arg(long)]
         open: bool,
     },
-    /// Validate verus-reviewer eval suite structure.
     CheckEvalSuite {
-        /// Path to evals.json
         eval_file: PathBuf,
-        /// Skill root containing eval fixture paths
         #[arg(long)]
         root: Option<PathBuf>,
     },
-    /// Scan Rust/Verus files for trust markers.
     TrustScan {
-        /// Files or directories to scan when scopes are not split.
         paths: Vec<PathBuf>,
-        /// Changed proof-relevant files.
         #[arg(long, num_args = 1..)]
         changed: Vec<PathBuf>,
-        /// Verifier trust-closure files or directories.
         #[arg(long, num_args = 1..)]
         closure: Vec<PathBuf>,
-        /// Emit JSON instead of text.
         #[arg(long)]
         json: bool,
-        /// Exit 0 even when markers are found.
         #[arg(long)]
         no_fail: bool,
     },
-    /// Deterministic bead decomposition sessions (replaces planner.nu).
     Planner {
         #[command(subcommand)]
         command: Option<PlannerCommand>,
     },
-    /// Deterministic Red Queen adversarial-QA state machine (replaces liza-advanced.nu).
     #[command(name = "redqueen")]
     RedQueen {
         #[command(subcommand)]
         command: RedQueenCommand,
     },
-    /// Reap stale Cargo targets system-wide while protecting personal/model data.
     RustClean {
-        /// Tree to scan (protected paths remain excluded)
         #[arg(long, default_value = "/")]
         root: PathBuf,
         #[arg(long, default_value_t = 1, allow_negative_numbers = true)]
         age_days: i64,
         #[arg(long)]
         dry_run: bool,
-        /// Do not print the report-only Documents/Downloads inventory
         #[arg(long)]
         skip_protected_report: bool,
         #[arg(long)]
@@ -254,7 +194,6 @@ enum Command {
     },
 }
 
-/// Report an error the way the Python scripts did and return exit status 1.
 fn fail(error: impl std::fmt::Display) -> u8 {
     eprintln!("ERROR: {error}");
     1

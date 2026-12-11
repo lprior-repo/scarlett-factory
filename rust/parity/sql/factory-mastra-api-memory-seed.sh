@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-mastra-api-memory-seed.sql. Usage: . sql/factory-mastra-api-memory-seed.sh; factory_mastra_api_memory_seed_sql | psql ...
 factory_mastra_api_memory_seed_sql() {
   cat <<'SQL'
 -- LocalFactoryAuth identity is "local" (@mastra/factory/dist/local-auth.js:2-7); memory routes default to that viewer (@mastra/factory/dist/routes/session-access.js:174-190).

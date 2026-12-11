@@ -1,24 +1,10 @@
-//! Production readers of the observational-memory role inputs, and the per-role resolution
-//! over them. Ports `resolveOmRoleModelForRequest` (`@mastra/code-sdk` `agents/memory.js`
-//! L68-108) together with the inputs it reads:
-//!
-//! - the controller's per-role selection, restored from thread metadata
-//!   (`@mastra/core` `agent-controller-uT4kW9LT.js` L2593-2607);
-//! - the role override in the boot settings snapshot (`memory.js` L104-105);
-//! - the active model route's memory models (`memory.js` L14-30, `model.js` L345-355 and
-//!   L425-441);
-//! - the factory memory settings request context, read from the `memory_settings` row
-//!   (`memory.js` L52 and L69-74).
-
 use mastra_memory::om::config::StoredOmRecord;
 use mastra_memory::om::config_routes::OmSettingsStore;
 use mastra_settings::Settings;
 use serde_json::{Map, Value};
 
-/// `sessionModelRoute` keeps at most this many route entries (`route.slice(0, 32)`).
 const ROUTE_ENTRY_CAP: usize = 32;
 
-/// One of the two observational-memory roles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OmRole {
     Observer,
@@ -48,23 +34,13 @@ impl OmRole {
     }
 }
 
-/// A role's selection as the controller restores it from thread metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControllerRoleState {
-    /// `state.<role>ModelSelection` or the legacy `state.<role>ModelId`: the model id, or absent.
-    /// An object `modelId` of `auto` stays an ordinary id that fails to resolve.
     pub selection: Option<String>,
-    /// `true` only for the string selection `"auto"` (`memory.js` L102), which means Memory's
-    /// auto policy.
     pub auto: bool,
-    /// `state.<role>ModelId`: the legacy concrete id; `None` for the string selection `"auto"`.
     pub legacy_model_id: Option<String>,
 }
 
-/// The controller's restore of one role from `thread.metadata` (`agent-controller-uT4kW9LT.js`
-/// L2593-2607), read the way memory reads the selection (`memory.js` L100-104): a non-empty string
-/// selection, or a `{modelId}` object with a non-empty string `modelId`, wins. Otherwise a
-/// non-empty string legacy id seeds both fields. A concrete selection is also its legacy id.
 pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> ControllerRoleState {
     let (selection, auto) = match meta.get(role.selection_key()) {
         Some(Value::String(selection)) if !selection.is_empty() => {
@@ -102,7 +78,6 @@ pub fn controller_role_state(meta: &Map<String, Value>, role: OmRole) -> Control
     }
 }
 
-/// `settings.models.<role>ModelOverride` from the boot settings snapshot, when truthy.
 pub fn settings_role_override(settings: &Settings, role: OmRole) -> Option<String> {
     settings
         .doc
@@ -114,17 +89,12 @@ pub fn settings_role_override(settings: &Settings, role: OmRole) -> Option<Strin
         .map(str::to_owned)
 }
 
-/// One entry of the session's `modelRoute.entries`, reduced to what memory reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteEntry {
     pub id: String,
     pub memory_model_id: Option<String>,
 }
 
-/// `sessionModelRoute` (`model.js` L345-355) and `getActiveMemoryRoute` (L425-428): the route
-/// entries capped at 32, read from the first entry of a pending fallback hop onward. The caller
-/// parses the pending fallback and passes its `toEntryId` only when the pending `threadId` is
-/// absent or equals this thread; `None` means no pending hop for this thread.
 pub fn session_route<'a>(
     entries: &'a [RouteEntry],
     pending_to_entry: Option<&str>,
@@ -134,27 +104,19 @@ pub fn session_route<'a>(
     start.map_or(entries, |index| &entries[index..])
 }
 
-/// One concrete memory model of the active route, named as memory names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteMemoryModel {
-    /// `<entry id>:memory`, with `#n` for the n-th model an entry contributes.
     pub id: String,
     pub model_id: String,
 }
 
-/// The active route's memory models (`resolveRouteMemoryModels`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RouteMemory {
-    /// The route's first memory model is `auto`.
     Auto,
-    /// The concrete memory models, in route order, each distinct model once.
     Models(Vec<RouteMemoryModel>),
-    /// The route sets no memory model.
     None,
 }
 
-/// `resolveRouteMemoryModels` over an active route. `resolves` reports whether a model id
-/// resolves; the first id that does not ends the list, as the original's `break` does.
 pub fn route_memory(route: &[RouteEntry], mut resolves: impl FnMut(&str) -> bool) -> RouteMemory {
     if route
         .first()
@@ -204,42 +166,24 @@ pub fn route_memory(route: &[RouteEntry], mut resolves: impl FnMut(&str) -> bool
     }
 }
 
-/// The factory memory settings request context (`mastra__factoryMemorySettings`).
-///
-/// Set by the Factory's `loadMemorySettings` (`@mastra/factory` dist/factory.js L1054-1057):
-/// `requestContext.set("mastra__factoryMemorySettings", await memorySettingsStorage.get(rowKey))`.
-/// The value is the raw PG row or `null` when no row exists, so a `Settings` value with no ids is
-/// normal and resolves to `auto`. It is loaded per request from `factory.js` L1280 (no Factory
-/// processor) and from `rules/processor.js` L248-263 (prepare, processInput, processInputStep).
-/// A failed load stores the sentinel `{status: "unavailable"}` (`rules/processor.js` L202-208).
-/// The row key is built by `factory.js` L1025-1052; `factory_project_settings_user_id` gives its user part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FactoryMemory {
-    /// The load failed; memory falls back to `auto` (`rules/processor.js` L202-208).
     Unavailable,
-    /// The org/user row, read as `{observerModelId, reflectorModelId}`.
     Settings(FactoryMemorySettings),
 }
 
-/// The role model ids of a factory memory settings row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FactoryMemorySettings {
     pub observer_model_id: Option<String>,
     pub reflector_model_id: Option<String>,
 }
 
-/// The memory-settings user id for a factory project: `factory-project:<id>`
-/// (`@mastra/factory` dist/storage/domains/projects/base.js L27, `factoryProjectSettingsUserId`).
 pub fn factory_project_settings_user_id(factory_project_id: &str) -> String {
     format!("factory-project:{factory_project_id}")
 }
 
-/// The user id used when no factory project or tenant scope applies.
 pub const LOCAL_SCOPE: &str = "local";
 
-/// Reads the factory memory settings row for one org and user (`memorySettingsStorage.get`).
-/// A store error is `Unavailable`; a missing row (`null` in the dist) carries no role ids.
-/// The caller passes the user id from `factory_project_settings_user_id`, or `LOCAL_SCOPE`.
 pub fn factory_memory(store: &impl OmSettingsStore, org_id: &str, user_id: &str) -> FactoryMemory {
     match store.get(org_id, user_id) {
         Ok(record) => {
@@ -253,34 +197,23 @@ pub fn factory_memory(store: &impl OmSettingsStore, org_id: &str, user_id: &str)
     }
 }
 
-/// Everything one role's model resolution reads, gathered once per request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OmRoleInput {
     pub role: OmRole,
-    /// `state.factoryProjectId` is a string.
     pub is_factory: bool,
-    /// `None` when the request carries no factory memory settings context.
     pub factory_memory: Option<FactoryMemory>,
     pub route_memory: RouteMemory,
     pub controller: ControllerRoleState,
     pub settings_override: Option<String>,
 }
 
-/// A role's resolved model: Memory's `auto` policy, one concrete model id, or the whole route
-/// memory model list when the active route names more than one (`memory.js` L94-99).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoleModel<'a> {
-    /// Memory's `auto` policy, from the string selection `"auto"` only.
     Auto,
-    /// A concrete id. An object selection `{modelId: "auto"}` lands here as `Model("auto")`, and
-    /// the resolver must throw `Invalid model id: auto` for it (`agents/model.js:135`).
     Model(String),
     Route(&'a [RouteMemoryModel]),
 }
 
-/// `resolveOmRoleModelForRequest`'s order: factory settings, then the route's memory models,
-/// then the controller selection, the settings override, and the legacy id. Anything not
-/// concrete falls back to `auto`.
 pub fn resolve_om_role_model(input: &OmRoleInput) -> RoleModel<'_> {
     match &input.factory_memory {
         Some(FactoryMemory::Unavailable) => return RoleModel::Auto,

@@ -1,6 +1,3 @@
-//! Per-tenant model-credential snapshot cache: `TenantCredentialStore` and
-//! `primeTenantCredentials` (`@mastra/factory` dist `routes/tenant-credentials.js:12-86`).
-
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -10,20 +7,15 @@ use futures_util::future::{BoxFuture, Either, FutureExt, Shared, select};
 
 use crate::StartError;
 
-/// `SNAPSHOT_TTL_MS` (`tenant-credentials.js:9`).
 pub const SNAPSHOT_TTL_MS: u64 = 15_000;
-/// `MAX_CACHED_TENANTS` (`tenant-credentials.js:11`).
 pub const MAX_CACHED_TENANTS: usize = 1_000;
 
-/// `tenant.credentialScope`. `factory` reads the organization's credentials,
-/// `user` reads the account's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CredentialScope {
     User,
     Factory,
 }
 
-/// Storage scope a credential row was saved at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoredScope {
     User,
@@ -31,7 +23,6 @@ pub enum StoredScope {
 }
 
 impl CredentialScope {
-    /// `storedScopeFor(runScope)` (`provider-credentials.js:92`): `factory` reads `org`, everything else `user`.
     pub fn stored(self) -> StoredScope {
         match self {
             Self::Factory => StoredScope::Org,
@@ -40,7 +31,6 @@ impl CredentialScope {
     }
 }
 
-/// One `listCredentials` row (`storage/domains/credentials/base.js:172`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CredentialRecord {
     pub provider: String,
@@ -48,7 +38,6 @@ pub struct CredentialRecord {
     pub credential: serde_json::Value,
 }
 
-/// `storage.listCredentials(orgId, userId)`: the user's rows plus the org's rows.
 pub trait CredentialLister: Send + Sync + 'static {
     fn list_credentials(
         &self,
@@ -57,12 +46,10 @@ pub trait CredentialLister: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Vec<CredentialRecord>, StartError>> + Send;
 }
 
-/// Wall clock in epoch milliseconds, injected so the TTL is testable.
 pub trait Clock: Send + Sync + 'static {
     fn now_ms(&self) -> u64;
 }
 
-/// `Date.now()`.
 pub struct SystemClock;
 
 impl Clock for SystemClock {
@@ -75,14 +62,10 @@ impl Clock for SystemClock {
 
 type Hydration = Shared<BoxFuture<'static, Result<(), StartError>>>;
 
-/// `TenantCredentialStore` state. `fetched_at` starts at 0, as in
-/// `#fetchedAt = 0`, so a store is stale until its first hydrate.
 #[derive(Default)]
 struct Snapshot {
     fetched_at: u64,
     records: HashMap<String, serde_json::Value>,
-    /// `#hydrating`: the one in-flight hydrate every concurrent caller joins,
-    /// tagged so the hydrate can clear only its own slot.
     hydrating: Option<(u64, Hydration)>,
     next_hydration: u64,
 }
@@ -95,8 +78,6 @@ fn lock(snapshot: &Mutex<Snapshot>) -> MutexGuard<'_, Snapshot> {
 
 type StoreKey = (String, String, CredentialScope);
 
-/// `tenantStores`: keyed by tenant and scope, with the insertion order kept so
-/// the oldest-inserted store is evicted past the cap.
 #[derive(Default)]
 struct Stores {
     by_key: HashMap<StoreKey, (u64, SharedSnapshot)>,
@@ -112,8 +93,6 @@ impl Stores {
     }
 }
 
-/// The tenant snapshot cache that the pending-start dispatcher primes before a
-/// session run (`dispatcher.js:1108`, via `primeTenantCredentials`).
 pub struct TenantCredentialCache<L, C> {
     lister: Arc<L>,
     clock: Arc<C>,
@@ -129,11 +108,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         }
     }
 
-    /// `primeTenantCredentials` (`tenant-credentials.js:59`): both exclusive
-    /// scopes, concurrently, as `Promise.all`. The first settled `ensureFresh`
-    /// decides the prime: a rejection returns at once, and the sibling keeps
-    /// running on `spawn`, since the dist leaves it running. A success waits for
-    /// the sibling and returns its error if it fails.
     pub async fn prime(
         self: &Arc<Self>,
         org_id: &str,
@@ -165,7 +139,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         async move { cache.ensure_fresh(&org_id, &user_id, scope).await }.boxed()
     }
 
-    /// `TenantCredentialStore.ensureFresh` (`tenant-credentials.js:34`).
     pub async fn ensure_fresh(
         &self,
         org_id: &str,
@@ -198,9 +171,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         hydration.await
     }
 
-    /// `#hydrate` (`tenant-credentials.js:41`): replaces the snapshot with the
-    /// rows of the scope's storage and stamps `fetchedAt`. The `finally` of
-    /// `this.#hydrating` clears this hydrate's slot on every settlement.
     fn hydrate(
         &self,
         snapshot: Weak<Mutex<Snapshot>>,
@@ -213,8 +183,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         let clock = Arc::clone(&self.clock);
         async move {
             let listed = lister.list_credentials(&org_id, &user_id).await;
-            // Weak, so the stored hydration never owns its own snapshot: a
-            // store dropped mid-hydrate is freed once its callers are gone.
             let Some(snapshot) = snapshot.upgrade() else {
                 return listed.map(|_| ());
             };
@@ -240,7 +208,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         .shared()
     }
 
-    /// `TenantCredentialStore.get`: the cached credential, without hydrating.
     pub fn get(
         &self,
         org_id: &str,
@@ -254,10 +221,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         lock(snapshot).records.get(provider).cloned()
     }
 
-    /// `invalidateTenantCredentialSnapshots` (`tenant-credentials.js:219`): a
-    /// user write drops that user's two stores; an org write drops every store
-    /// under the organization. Dropped stores that are still hydrating keep
-    /// their in-flight write, as the dist's orphaned store does.
     pub fn invalidate(&self, org_id: &str, user_id: Option<&str>) {
         let mut stores = lock_stores(&self.stores);
         match user_id.filter(|user| !user.is_empty()) {
@@ -280,9 +243,6 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         }
     }
 
-    /// `storeFor` (`tenant-credentials.js:128`): returns the store for a tenant
-    /// and scope, creating it on first use and evicting the oldest-inserted
-    /// store once the cap is reached.
     fn store(&self, org_id: &str, user_id: &str, scope: CredentialScope) -> SharedSnapshot {
         let key = (org_id.to_owned(), user_id.to_owned(), scope);
         let mut stores = lock_stores(&self.stores);
@@ -323,7 +283,6 @@ mod tests {
     const ORG: &str = "org";
     const START_MS: u64 = 1_000_000;
 
-    /// Yields once, so a hydrate stays in flight long enough for a second caller to join it.
     struct YieldOnce(bool);
 
     impl Future for YieldOnce {
@@ -419,8 +378,6 @@ mod tests {
         h.calls.load(Ordering::SeqCst)
     }
 
-    /// `prime` with the detached sibling driven to completion, so tests see the
-    /// state the dist reaches once both `ensureFresh` calls settle.
     fn prime_all(h: &Harness, org_id: &str, user_id: &str) -> Result<(), StartError> {
         let mut sibling = None;
         let result = futures_executor::block_on(h.cache.prime(org_id, user_id, |f| {

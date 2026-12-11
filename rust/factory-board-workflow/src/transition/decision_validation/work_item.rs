@@ -1,6 +1,3 @@
-//! `boardEvent`, `itemChange`, `closedIssueFacts`, `linkedItemReference` and the
-//! `upsertLinkedWorkItem` decision shape.
-
 use serde_json::{Map, Value};
 
 use super::fields::{
@@ -218,7 +215,6 @@ pub(super) fn upsert_linked_work_item(map: &Map<String, Value>) -> Result<Value>
     Ok(Value::Object(out))
 }
 
-/// The idempotency key, board, source, source key, title and optional description.
 fn put_linked_identity(out: &mut Map<String, Value>, map: &Map<String, Value>) -> Result<()> {
     put(out, "idempotencyKey", idempotency_key(map)?);
     put(

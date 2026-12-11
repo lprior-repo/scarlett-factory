@@ -1,4 +1,3 @@
-# Verbatim SQL from attention-receipts-fixtures.sql. Usage: . sql/attention-receipts-fixtures.sh; attention_receipts_fixtures_sql | psql ...
 attention_receipts_fixtures_sql() {
   cat <<'SQL'
 -- After project-storage-fixtures.sql and after the original has created its storage tables,

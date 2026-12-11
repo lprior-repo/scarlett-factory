@@ -49,7 +49,6 @@ stop_original() {
   [[ -z $server ]] || wait "$server" 2>/dev/null || true
   server=''
 }
-# Initialize vendor schemas while no split cards exist; dry-run mode serves the frozen table.
 start_original
 stop_original
 while IFS= read -r case; do
@@ -73,7 +72,6 @@ while IFS= read -r case; do
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=legacy-delete-parity-only PORT=4127 HOST=127.0.0.1 \
       MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev
-  # Keep each request at the same legacy baseline; its response may contain dynamic fields.
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-work-item-legacy-delete-fixtures.sh"; factory_work_item_legacy_delete_fixtures_sql)
   native_wrapper="$LAB/native-only-$case"
   printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=%q SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run\nexec %q "$@" >>%q 2>&1\n' \
@@ -124,8 +122,6 @@ VALUES ('f5000000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-800
         'f5000000-0000-4000-8000-000000000002', '[]', '[]', '{}', 'local', now(), now());
 SQL
 refusal_log="$LAB/dry-run-migrated.log"
-# The shipped entry requires the key before storage starts (src/mastra/index.ts:137),
-# so the dry-run guard is only reachable with a key set.
 setsid env -i PATH=/nonexistent DATABASE_URL="$DATABASE_URL" \
   SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
   FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \

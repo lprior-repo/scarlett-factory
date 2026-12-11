@@ -1,14 +1,6 @@
-//! Native port of the original's `validateToolInput` pipeline
-//! (`@mastra/core/dist/tool-Z3bykc1m.js:339-644`): null normalisation, stringified-JSON coercion,
-//! null stripping at the failing paths, retry, and the 200 `{error, message, validationErrors}`
-//! body. Issues follow zod v4 (`Invalid input: expected T, received R`, non-aborting `min` issues,
-//! `refine` only when no aborting issue exists) for the object schemas declared by each tool.
-
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
-/// A value as the original sees it. `Undefined` appears only where null stripping leaves a hole
-/// in an array (`stripNullishValuesAtPaths` returns `undefined` for those elements).
 #[derive(Clone, Debug)]
 pub(super) enum Js {
     Undefined,
@@ -20,32 +12,24 @@ pub(super) enum Js {
     Object(Vec<(String, Js)>),
 }
 
-/// A zod schema node: the kinds the native tools declare.
 pub(super) enum Ty {
-    /// `z.string()`, with `.min(1)` when `min_one`.
     Str { min_one: bool },
-    /// `z.enum([...])`.
     Enum(&'static [&'static str]),
-    /// `z.array(item)`.
     Array(&'static Ty),
-    /// `z.object({...})`.
     Object(&'static [Field]),
 }
 
-/// One key of a `z.object`; `optional` accepts an absent (undefined) value only.
 pub(super) struct Field {
     pub(super) name: &'static str,
     pub(super) ty: Ty,
     pub(super) optional: bool,
 }
 
-/// `.refine(holds, { message })` on the root object.
 pub(super) struct Refine {
     pub(super) message: &'static str,
     pub(super) holds: fn(&Js) -> bool,
 }
 
-/// A tool's root `z.object`, with its optional root refinement.
 pub(super) struct Schema {
     pub(super) fields: &'static [Field],
     pub(super) refine: Option<Refine>,
@@ -55,7 +39,6 @@ pub(super) struct Schema {
 struct Issue {
     path: Vec<String>,
     message: String,
-    /// zod marks every issue aborting except `min` checks; a refinement runs only without one.
     aborting: bool,
 }
 
@@ -96,7 +79,6 @@ impl Js {
         }
     }
 
-    /// zod's `getParsedType` name, used in `received …` messages.
     fn received(&self) -> &'static str {
         match self {
             Js::Undefined => "undefined",
@@ -124,7 +106,6 @@ fn is_nullish(value: &Js) -> bool {
     matches!(value, Js::Null | Js::Undefined)
 }
 
-/// `input ?? {}` for an object root (`normalizeNullishInput`).
 fn normalize_object(input: Js) -> Js {
     if is_nullish(&input) {
         Js::Object(Vec::new())
@@ -189,7 +170,6 @@ fn check(ty: &Ty, value: &Js, path: &mut Vec<String>, issues: &mut Vec<Issue>) {
     }
 }
 
-/// `safeValidate` for the root schema: the issues in zod's order, empty when the input passes.
 fn validate(schema: &Schema, input: &Js) -> Vec<Issue> {
     let mut issues = Vec::new();
     check(
@@ -207,7 +187,6 @@ fn validate(schema: &Schema, input: &Js) -> Vec<Issue> {
     issues
 }
 
-/// JavaScript's `String.prototype.trim` whitespace set (includes U+FEFF, excludes U+0085).
 fn is_js_whitespace(ch: char) -> bool {
     matches!(
         ch,
@@ -222,8 +201,6 @@ fn is_js_whitespace(ch: char) -> bool {
     )
 }
 
-/// The coerced value for one top-level field: a string holding a JSON array or object is parsed
-/// when the field's schema is that array or object (`coerceStringifiedJsonValues`).
 fn coerced_field(fields: &[Field], key: &str, value: &Js) -> Option<Js> {
     let Js::String(text) = value else {
         return None;
@@ -244,7 +221,6 @@ fn coerced_field(fields: &[Field], key: &str, value: &Js) -> Option<Js> {
     Some(Js::from_value(&parsed))
 }
 
-/// `coerceStringifiedJsonValues`: `Some` only when at least one field was replaced.
 fn coerce(fields: &[Field], input: &Js) -> Option<Js> {
     let Js::Object(entries) = input else {
         return None;
@@ -276,7 +252,6 @@ fn child_path(current: &str, key: &str) -> String {
     }
 }
 
-/// `stripNullishValues`: drops nullish object members, keeps `null` array elements.
 fn strip_nullish(input: &Js) -> Js {
     match input {
         Js::Null | Js::Undefined => Js::Undefined,
@@ -300,8 +275,6 @@ fn strip_nullish(input: &Js) -> Js {
     }
 }
 
-/// `stripNullishValuesAtPaths`: nullish values only at the given dotted paths are removed (object
-/// members) or turned into holes (array elements).
 fn strip_at_paths(input: &Js, paths: &BTreeSet<String>, current: &str) -> Js {
     match input {
         Js::Null | Js::Undefined => {
@@ -351,8 +324,6 @@ fn child<'a>(node: &'a Js, segment: &str) -> Option<&'a Js> {
     }
 }
 
-/// `getValueAtPath` followed by the nullish test: a missing key reads as `undefined`, and a path
-/// through a non-object is not a value at all (so it does not count).
 fn nullish_at(root: &Js, path: &[String]) -> bool {
     let mut current = Some(root);
     for segment in path {
@@ -368,7 +339,6 @@ fn nullish_at(root: &Js, path: &[String]) -> bool {
     }
 }
 
-/// `Array.prototype.join`-style path label; the empty path is `root`.
 fn path_label(path: &[String]) -> String {
     let joined = path.join(".");
     if joined.is_empty() {
@@ -378,7 +348,6 @@ fn path_label(path: &[String]) -> String {
     }
 }
 
-/// `buildFormattedErrors`: root issues in `errors`, nested ones under `fields` by path.
 #[derive(Default)]
 struct Formatted {
     errors: Vec<String>,
@@ -424,8 +393,6 @@ fn is_js_index(key: &str) -> Option<u32> {
     key.parse::<u32>().ok().filter(|index| *index < u32::MAX)
 }
 
-/// Object members in `JSON.stringify` order: array-index keys ascending, then the rest in
-/// insertion order.
 fn js_key_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
     let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
     let mut named: Vec<(&String, &Value)> = Vec::new();
@@ -443,7 +410,6 @@ fn js_key_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
         .collect()
 }
 
-/// `Number.prototype.toString` for a finite double.
 fn js_number(number: f64) -> String {
     if number == 0.0 {
         return "0".to_owned();
@@ -486,7 +452,6 @@ fn newline_indent(out: &mut String, depth: usize) {
     }
 }
 
-/// `JSON.stringify(value, null, 2)`.
 fn js_json_pretty(value: &Value, depth: usize, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
@@ -533,7 +498,6 @@ fn js_json_pretty(value: &Value, depth: usize, out: &mut String) {
     }
 }
 
-/// `truncateForLogging(input)`: the first 200 UTF-16 units of the pretty JSON, marked when cut.
 fn truncate_for_logging(raw: &Value) -> String {
     let mut text = String::new();
     js_json_pretty(raw, 0, &mut text);
@@ -562,8 +526,6 @@ fn validation_error_body(tool_id: &str, issues: &[Issue], raw: &Value) -> Value 
     json!({"error": true, "message": message, "validationErrors": formatted.to_value()})
 }
 
-/// The original's answer when `raw` fails `schema`: `Some(body)` is the 200 validation error, and
-/// `None` means the input passes and the tool body runs.
 pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &Value) -> Option<Value> {
     let raw_js = Js::from_value(raw);
     let normalized = normalize_object(raw_js.clone());

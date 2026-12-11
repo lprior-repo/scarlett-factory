@@ -1,7 +1,3 @@
-//! Storm lightning (port of `blender-weather-fx/scripts/lightning.py`): keyed multi-stroke flashes,
-//! a cloud-lit flash light, an optional branching emissive bolt and a sky flash on the world.
-//! Everything is `ENV_Storm_*`; re-running replaces it. Times are in frames of the scene fps.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -13,16 +9,13 @@ use crate::py::{
     Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary, tuple,
 };
 
-/// Prefix of every object, light, curve and material this tool owns; re-running replaces them.
 const PREFIX: &str = "ENV_Storm_";
 
 #[derive(Debug, Clone)]
 pub struct Options {
     pub flashes: i64,
-    /// Explicit flash start frames; empty spreads `flashes` randomly over the scene.
     pub frames: Vec<i64>,
     pub strokes: i64,
-    /// Strike point on the ground plane; default: in view, far off the camera.
     pub at: Option<(f64, f64)>,
     pub distance: f64,
     pub height: f64,
@@ -33,7 +26,6 @@ pub struct Options {
     pub save: Option<String>,
 }
 
-/// `_clear()`: removes this tool's previous objects and the data they leave without users.
 fn def_clear(b: &mut Block) {
     b.def("_clear", &[], |d| {
         let owned = comp(
@@ -100,7 +92,6 @@ fn def_clear(b: &mut Block) {
     });
 }
 
-/// `_bolt_points(rng, top, bottom, depth, jag)`: midpoint displacement between top and bottom.
 fn def_bolt_points(b: &mut Block) {
     b.def(
         "_bolt_points",
@@ -144,7 +135,6 @@ fn def_bolt_points(b: &mut Block) {
     );
 }
 
-/// `_curve(name, polylines, radii, mat, col)`: a tapered poly-spline bevelled curve object.
 fn def_curve(b: &mut Block) {
     b.def(
         "_curve",
@@ -226,8 +216,6 @@ fn def_curve(b: &mut Block) {
     );
 }
 
-/// `_envelope(rng, starts, strokes, fps)`: `{frame: intensity 0..1}`. Each stroke is a peak, 20%
-/// the next frame, 5% after that; strokes are ~50 ms apart.
 fn def_envelope(b: &mut Block) {
     b.def("_envelope", &["rng", "starts", "strokes", "fps"], |d| {
         d.set("env", dict(vec![]));
@@ -301,7 +289,6 @@ fn def_envelope(b: &mut Block) {
     });
 }
 
-/// Keyframes `owner.prop` at each frame of `env`, set to `value(v)` there.
 fn key_each(b: &mut Block, owner: Expr, prop: &str, value: impl Fn(Expr) -> Expr) {
     b.for_(
         tuple(vec![name("f"), name("v")]),
@@ -487,7 +474,6 @@ pub fn program(o: &Options) -> Block {
         }
     }
 
-    // Flash light: diffuse cloud light from the strike direction, scaled from the sun/moon key.
     b.set(
         "key",
         helpers::first_or_none(comp(
@@ -627,7 +613,6 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// Branching emissive bolt: a main polyline from the cloud to the strike plus four side branches.
 fn emit_bolt(b: &mut Block) {
     b.set(
         "mat",
@@ -755,7 +740,6 @@ fn emit_bolt(b: &mut Block) {
     b.assign(name("res").at(s("bolt")), name("bo").attr("name"));
 }
 
-/// Sky flash: the world background strength swells with each stroke, then returns to its base.
 fn emit_sky(b: &mut Block) {
     b.set("w", name("sc").attr("world"));
     b.if_(name("w").and(name("w").attr("node_tree")), |t| {

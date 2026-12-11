@@ -4,13 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_handlers.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js` `createHandlers`, with a recording Mastra
-//! memory store, Slack adapter, and gate). Capture method: rust/MAP.md
-//! ("factory-slack"). Compared: the default-handler run, thread patches,
-//! reactions, typing acks, pre-dispatch and gate posts, and internal-thread
-//! lookups. Not compared: the `sets` (request-context writes), which are
-//! session bookkeeping outside the routing decision.
 use std::cell::{Cell, RefCell};
 
 use factory_slack::connect::StoreError;
@@ -91,8 +84,6 @@ fn observed(input: &Value) -> (Value, usize, Option<bool>) {
     (observed, lookups.get(), marked)
 }
 
-/// Replays the side effects a route performs and records them as the JSON
-/// shape the fixtures capture, plus the `mark_new_channel` flag when dispatched.
 fn record_route(route: &Route) -> (Value, Option<bool>) {
     let recorder = Recorder::default();
     let mut default_handler = false;

@@ -1,11 +1,3 @@
-//! Port of `@mastra/pg` `PgFactoryStorage#ensureCollection`
-//! (`dist/index.js:30073-30081`, `30103-30106`, `30464-30517`).
-//!
-//! Factory storage domains declare a collection schema; the original creates or
-//! upgrades the table with exactly this statement sequence. Native routes that
-//! own a domain call [`ensure_collection`] so a fresh database ends up with the
-//! same DDL the shipped app would have produced, and an older table is upgraded
-//! the same way.
 #![allow(
     dead_code,
     reason = "the full PgFactoryStorage column/index vocabulary; domains adopt variants as they are ported"
@@ -44,7 +36,6 @@ impl ColumnType {
     }
 }
 
-/// A schema `default`: JS strings are quoted, every other value is `String(value)`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ColumnDefault {
     Text(&'static str),
@@ -182,7 +173,6 @@ fn is_identifier(name: &str) -> bool {
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Runs the original's create/upgrade statements in the original order.
 pub(crate) async fn ensure_collection(
     pool: &PgPool,
     schema: &CollectionSchema,

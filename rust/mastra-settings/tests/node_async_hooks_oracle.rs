@@ -1,8 +1,4 @@
 #![allow(clippy::expect_used)]
-//! Replays `fixtures/node_async_hooks/vectors.jsonl`, recorded from Node 24.14.0 by
-//! `oracle/generate_async_hooks_vectors.mjs`, against `node:async_hooks` as the plugin runtime serves it.
-//! Each vector is a plugin entry that imports `node:async_hooks`; the entry reports the JSON it leaves in
-//! `globalThis.__result` through its `instructions` field, and that text must equal Node's output.
 
 use std::fs;
 use std::path::PathBuf;
@@ -14,7 +10,6 @@ use serde_json::{Value, json};
 
 const VECTORS: &str = include_str!("fixtures/node_async_hooks/vectors.jsonl");
 
-/// Runs one case as a plugin entry and returns the JSON text its `instructions` carries.
 fn observe(name: &str, source: &str) -> Result<Value, String> {
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "mastra-settings-node-async-hooks-{}-{name}",
@@ -80,9 +75,6 @@ fn node_async_hooks_matches_node_24_14() {
     );
 }
 
-/// The recorded vectors do not reach promise hooks, so this checks them directly: an AsyncLocalStorage
-/// store must survive `await` and a `then` continuation, and be absent outside the run. This needs the
-/// engine's promise events forwarded to the JS promise hooks.
 #[test]
 fn async_local_storage_survives_await_and_then() {
     let source = r#"

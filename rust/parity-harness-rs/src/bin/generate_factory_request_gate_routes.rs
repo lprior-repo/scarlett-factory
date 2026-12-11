@@ -1,5 +1,3 @@
-//! Generate the gate route table from Factory contracts and direct-route extras.
-
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +9,6 @@ use regex::Regex;
 const OUTPUT_NAME: &str = "factory-request-gate-contract-routes.rs";
 const EXTRAS_NAME: &str = "factory-request-gate-extras.txt";
 
-/// `:camelCase` route parameters become `{snake_case}`.
 fn normalize_path(path: &str) -> Result<String> {
     let parameter = Regex::new(r":([A-Za-z_$][\w$]*)")?;
     Ok(parameter
@@ -78,7 +75,6 @@ fn generated(app: &Path, extras: &Path) -> Result<String> {
     let contract = Regex::new(
         r#"(?m)^\s*([A-Za-z_$][\w$]*):\s*\{\s*\n\s*method:\s*"([A-Z]+)",\s*\n\s*path:\s*"([^"]+)""#,
     )?;
-    // Like a Python dict comprehension: a repeated name keeps its first position and its last value.
     let mut order: Vec<String> = Vec::new();
     let mut definitions: HashMap<String, (String, String)> = HashMap::new();
     for captures in contract.captures_iter(&fs::read_to_string(&contracts_path)?) {

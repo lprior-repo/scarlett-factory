@@ -6,7 +6,6 @@ use mastra_contracts::pg_observability::{
 };
 use serde_json::{Map, Value, json};
 
-// Rust Anything recordings of the pinned Mastra filter builders at f342fd8c.
 const COMMON: &str = include_str!("../parity/pg_observability_common.jsonl");
 const HELPERS: &str = include_str!("../parity/pg_observability_helpers.jsonl");
 
@@ -42,7 +41,6 @@ fn qualifier(value: &Value) -> Result<Option<Identifier<'_>>, Box<dyn Error>> {
     }
 }
 
-// Decode the synthetic Date marker only at the test boundary, not in the compiler.
 fn bound(
     timestamp: &Value,
     key: &str,
@@ -82,7 +80,6 @@ fn pinned_common_filters_preserve_sql_and_bind_order() -> Result<(), Box<dyn Err
         let (start, end) = match (start, end) {
             (Ok(start), Ok(end)) => (start, end),
             (Err(kind), _) | (_, Err(kind)) => {
-                // There is no malformed JavaScript Date in the native input type.
                 assert_eq!(case["error_type"], kind, "{line}");
                 outside_typed_domain += 1;
                 continue;
@@ -90,7 +87,6 @@ fn pinned_common_filters_preserve_sql_and_bind_order() -> Result<(), Box<dyn Err
         };
         let options = &args[2];
         let Some(index) = index(&args[0]) else {
-            // The original builds a $0 query with an unchecked prefix; neither is valid here.
             assert_eq!(case["ok"]["conditions"], json!(["a\"b.\"traceId\" = $0"]));
             assert!(qualifier(&options["prefix"]).is_err());
             outside_typed_domain += 1;

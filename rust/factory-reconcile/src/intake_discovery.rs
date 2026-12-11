@@ -1,15 +1,3 @@
-//! Port of `@mastra/factory` `dist/integrations/intake-discovery.js`: extends a provider's
-//! reconcile sweep so it also files issues that no card covers yet.
-//!
-//! After the base sweep, each project's intake selection is read. For an enabled integration,
-//! every board source is paged (up to [`INTAKE_DISCOVERY_MAX_PAGES`] pages) and each non-empty
-//! page is handed to ingest. A failing project, or a failing source within a project, is recorded
-//! and the sweep moves on. A failure of the base sweep or of the project listing is returned.
-//!
-//! Errors arrive here already reduced to their message: the JavaScript `instanceof Error ? message
-//! : String(error)` happens at the boundary. A cursor a page returns as empty is treated as no
-//! cursor, as the JavaScript falsy check does.
-
 use std::collections::{BTreeMap, HashSet};
 
 use async_trait::async_trait;
@@ -18,33 +6,27 @@ use serde_json::Value;
 use crate::issue_reconciler::{DISPATCHER_USER_ID, ReconcileError, ReconcileSummary};
 use crate::kept_cards::Project;
 
-/// Pages read per source when the caller does not set a limit.
 pub const INTAKE_DISCOVERY_MAX_PAGES: usize = 5;
 
-/// The base sweep this extends, returning its counts.
 #[async_trait]
 pub trait Sweep: Send + Sync {
     async fn sweep(&self) -> Result<ReconcileSummary, String>;
 }
 
-/// The project list, read once per sweep.
 #[async_trait]
 pub trait ProjectList: Send + Sync {
     async fn list_all(&self) -> Result<Vec<Project>, String>;
 }
 
-/// One project's intake selection for one integration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntakeSelection {
     pub enabled: bool,
     pub source_ids: Option<Vec<String>>,
 }
 
-/// The intake service: readiness and per-org selections.
 #[async_trait]
 pub trait IntakeConfig: Send + Sync {
     async fn ensure_ready(&self) -> Result<(), String>;
-    /// Selections keyed by integration id; an integration with no selection is absent.
     async fn get_config(
         &self,
         org_id: &str,
@@ -52,20 +34,17 @@ pub trait IntakeConfig: Send + Sync {
     ) -> Result<BTreeMap<String, IntakeSelection>, String>;
 }
 
-/// One page of a board source's issues.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IssuePage {
     pub issues: Vec<Value>,
     pub next_cursor: Option<String>,
 }
 
-/// One source's page reader. `cursor` is `None` for the first page.
 #[async_trait]
 pub trait IssueListPage: Send + Sync {
     async fn page(&self, cursor: Option<&str>) -> Result<IssuePage, String>;
 }
 
-/// Opens each board source for a project's selected source ids.
 #[async_trait]
 pub trait IssueSources: Send + Sync {
     async fn open(
@@ -75,7 +54,6 @@ pub trait IssueSources: Send + Sync {
     ) -> Result<Vec<Box<dyn IssueListPage>>, String>;
 }
 
-/// One batch of issues to file for a project.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntakeBatch<'a> {
     pub org_id: &'a str,
@@ -84,20 +62,17 @@ pub struct IntakeBatch<'a> {
     pub issues: &'a [Value],
 }
 
-/// Files issues through the provider rules.
 #[async_trait]
 pub trait IntakeIngest: Send + Sync {
     async fn ingest(&self, batch: IntakeBatch<'_>) -> Result<(), String>;
 }
 
-/// The base sweep's counts plus the number of issues discovery observed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoverySummary {
     pub base: ReconcileSummary,
     pub observed: usize,
 }
 
-/// One integration's intake discovery, run after its base sweep.
 pub struct IntakeDiscovery<B, P, C, S, G> {
     integration_id: String,
     max_pages: usize,
@@ -135,15 +110,12 @@ where
         }
     }
 
-    /// Sets the pages read per source, in place of [`INTAKE_DISCOVERY_MAX_PAGES`].
     #[must_use]
     pub fn with_max_pages(mut self, max_pages: usize) -> Self {
         self.max_pages = max_pages;
         self
     }
 
-    /// One sweep: the base sweep, then discovery over every project. A failure of the base sweep
-    /// or of the project listing is returned; any other failure is recorded and the sweep moves on.
     pub async fn run(&self) -> Result<DiscoverySummary, String> {
         let mut summary = DiscoverySummary {
             base: self.sweep.sweep().await?,

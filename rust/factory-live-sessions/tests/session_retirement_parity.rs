@@ -1,19 +1,3 @@
-//! Replays `parity/session_retirement.json`, captured from `@mastra/factory`
-//! `SessionRetirementCoordinator` (node 20, `/tmp/retire-capture/capture.mjs`) with fake
-//! sandboxes, a fake source-control store and a fake work-item store.
-//!
-//! The fake host records every host call in the fixture's event format. The fake sandbox
-//! reproduces the capture's handle semantics: a pending instance's `_destroy` returns without
-//! logging, a failed `_destroy` leaves the status at `destroying`, and the memo is the handle
-//! itself, so `mark_destroyed` sets its status. A scenario matches when its result, memo
-//! presence, handle statuses, rows and events all equal the capture. Fan-out scenarios
-//! compare the events as a multiset, since the JS fans out under `Promise.all`.
-//!
-//! A scenario's `clearRefsFailures` make that session's clear-references call stall for
-//! `delayMs` polls and then fail, so the replay covers a slow failure racing a fast one.
-//!
-//! The failed-setup memo is not in the fixture's observable state, so the fake drops it.
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -101,7 +85,6 @@ fn plain(message: &str) -> Fault {
     }
 }
 
-/// The provider error a behaviour raises, as the capture's `providerError` builds it.
 fn settle_fault(behave: Behave) -> Result<(), Fault> {
     let (status, code, message) = match behave {
         Behave::Ok => return Ok(()),
@@ -118,7 +101,6 @@ fn settle_fault(behave: Behave) -> Result<(), Fault> {
     })
 }
 
-/// Pends for `remaining` polls, standing in for a slow store call.
 struct Yield {
     remaining: u64,
 }
@@ -135,8 +117,6 @@ impl Future for Yield {
     }
 }
 
-/// Drives a retirement future to completion on the calling thread. The fake host's futures
-/// resolve without external wakeups, so a polling loop is enough.
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     let mut cx = Context::from_waker(Waker::noop());
@@ -147,8 +127,6 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// A held sandbox. Its status lives in a shared cell so the replay reads it after eviction,
-/// as the capture reads the handle it kept.
 struct FakeSandbox {
     name: String,
     status: Rc<RefCell<String>>,
@@ -267,13 +245,11 @@ struct Identity {
     destroy: Behave,
 }
 
-/// A slow-then-failing clear-references call for one session.
 struct RefsFailure {
     delay: u64,
     message: String,
 }
 
-/// The fake source-control, work-item and provider stores, plus the held memo.
 struct FakeHost {
     log: Log,
     rows: RefCell<Vec<Row>>,
@@ -288,7 +264,6 @@ struct FakeHost {
     identity: Option<Identity>,
     held: RefCell<BTreeMap<String, HeldEntry<FakeSandbox>>>,
     reattach_on_persist: bool,
-    /// Set by a reset whose sandbox nulls the stored workdir, as the capture does.
     nulled: Rc<Cell<bool>>,
 }
 
@@ -443,7 +418,6 @@ impl RetirementHost for FakeHost {
         self.env.get(session_id).cloned().unwrap_or_default()
     }
 
-    /// The failed-setup memo is not observable in the fixture, so the fake keeps none.
     fn clear_failed_setup(&self, _row_id: &str) {}
 
     fn take_held(&self, row_id: &str) -> Option<HeldEntry<FakeSandbox>> {
@@ -533,7 +507,6 @@ fn build_memo(
     Ok((held, handles))
 }
 
-/// A fresh memo entry, left behind when the persist step re-attaches a sandbox.
 fn fresh_entry(log: &Log, nulled: &Rc<Cell<bool>>) -> HeldEntry<FakeSandbox> {
     let sandbox = FakeSandbox {
         name: "fresh".to_owned(),
@@ -648,8 +621,6 @@ fn build(s: &Value) -> Result<(FakeHost, Handles), Box<dyn Error>> {
     Ok((host, handles))
 }
 
-/// Runs the scenario's operation. A coordinator error is returned as `{"error": message}`,
-/// as the capture records it.
 fn dispatch(host: &FakeHost, s: &Value) -> Result<Value, Box<dyn Error>> {
     let input = s.get("input").ok_or("missing input")?;
     let org = text(input, "orgId")?;
@@ -712,7 +683,6 @@ fn observe(s: &Value) -> Result<Value, Box<dyn Error>> {
     }))
 }
 
-/// Whether `actual` holds the same values as `expected` with the same multiplicities.
 fn same_multiset(actual: &[Value], expected: &[Value]) -> bool {
     if actual.len() != expected.len() {
         return false;
@@ -729,7 +699,6 @@ fn same_multiset(actual: &[Value], expected: &[Value]) -> bool {
     true
 }
 
-/// Compares one scenario with its capture. Returns a description of each mismatched field.
 fn check(s: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     let observed = observe(s)?;
     let mut mismatches = Vec::new();

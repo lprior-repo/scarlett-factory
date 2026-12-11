@@ -1,5 +1,3 @@
-//! Session scopes include the holders and their immediate board relationships, in board order.
-
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -16,8 +14,6 @@ struct Card<'a> {
 }
 
 impl<'a> Card<'a> {
-    /// Cards reach here through `checked_card`, so the keys read below are present; a missing
-    /// optional read is an absent value, as the original reads it.
     fn from_wire(card: &'a Value) -> Self {
         let source = card.get("externalSource");
         let work = card.get("workItem");
@@ -50,8 +46,6 @@ impl<'a> Card<'a> {
         }
     }
 
-    /// `holds` in `sessionCards` (`Object.values(card.sessions).some(...)`) or `allSessionCards`
-    /// (`Object.keys(card.sessions).length > 0`); both read the sessions as the original does.
     fn holds(&self, wanted: Option<&HashSet<&str>>) -> Result<bool, JsFault> {
         match wanted {
             None => Ok(keys_len(self.sessions)? > 0),
@@ -67,8 +61,6 @@ impl<'a> Card<'a> {
         }
     }
 
-    /// `Object.values(card.sessions).map((session) => session.branch)`, which the original reads
-    /// for every non-pull-request card before any card is tested.
     fn branches(&self) -> Result<Vec<&'a str>, JsFault> {
         let mut branches = Vec::new();
         for session in values_of(self.sessions)? {
@@ -109,7 +101,6 @@ pub(super) fn select<'a>(
     let mut parents_or_closed = HashSet::new();
     let mut authors = HashSet::new();
     let mut unlinked_pull_requests = HashSet::new();
-    // Index only actual holders. A card reached in the second pass never expands the selection.
     for (card, card_branches) in board.iter().zip(&branches) {
         if !card.holds(wanted)? {
             continue;

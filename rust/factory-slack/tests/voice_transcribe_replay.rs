@@ -4,16 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_voice_transcribe.jsonl`, captured from the original
-//! JS (`integrations/slack/voice-clips.js`: `transcribeVoiceClips` and
-//! `voiceClipFailureCard`). Capture method: rust/MAP.md ("factory-slack").
-//!
-//! The speech-to-text choice (credentials, voice settings, policy, model
-//! choice) and the provider call are the unported transcription slice. The
-//! replay supplies their captured results through `SpeechToText` and
-//! `FactoryLookup`; the port's own orchestration is what is checked. No
-//! captured case reaches the settings link: `voiceSettingsLink` is undefined
-//! in the capture environment, so the card is built without a link.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -29,11 +19,8 @@ use serde_json::{Value, json};
 
 const FIXTURES: &str = include_str!("fixtures/slack_voice_transcribe.jsonl");
 
-/// Per-clip timeout for the replay. Only the hanging case reaches it.
 const TEST_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// How long a hanging provider call blocks. It outlives `TEST_TIMEOUT`; the
-/// abandoned worker ends with the test process.
 const HANG_FOR: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
@@ -49,8 +36,6 @@ enum Outcome {
     Hang,
 }
 
-/// Captured speech-to-text behavior for one case. Records what the port asked
-/// of it so the calls can be compared with the JS.
 struct Replay {
     choice: Value,
     outcomes: Mutex<VecDeque<Outcome>>,
@@ -186,8 +171,6 @@ fn sender(value: &Value) -> Option<Sender> {
     })
 }
 
-/// Pairs each captured outcome with the provider error class and user-facing
-/// fragment the JS derived from the thrown error (`expected.kinds`/`fragments`).
 fn outcomes(case: &Value) -> VecDeque<Outcome> {
     let inputs = case["input"]["outcomes"].as_array().unwrap();
     let kinds = case["expected"]["kinds"].as_array().unwrap();
@@ -243,8 +226,6 @@ fn card_json(card: &FailureCard) -> Value {
     json!({"type": "card", "title": card.title, "children": children})
 }
 
-/// What one run observed: the port's report, the message state it left,
-/// and the calls it made to the replayed speech-to-text.
 struct Observed {
     messages: Vec<Message>,
     report: ClipReport,

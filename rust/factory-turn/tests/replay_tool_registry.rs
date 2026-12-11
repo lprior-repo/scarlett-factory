@@ -1,10 +1,3 @@
-//! Replays `fixtures/tool_registry_original.json`, recorded from the original
-//! Factory agent in a run where the model really calls tools: an active `read`
-//! that succeeds, a `read` that fails, a call to a registered tool that is not
-//! in the turn's `activeTools`, and a call to a name nothing registers. The
-//! Rust registry drives the turn; the requests it sends and the outcome must
-//! equal the recording.
-
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,10 +16,8 @@ use serde_json::{Map, Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/tool_registry_original.json");
-/// Stands in for the scratch workspace path; the fixture carries it normalized.
 const WORKSPACE_TOKEN: &str = "<workspace>";
 
-/// Serves the recorded provider steps in order and records each request.
 struct ScriptedProvider {
     steps: Vec<Value>,
     sent: Mutex<Vec<WireRequest>>,
@@ -63,7 +54,6 @@ impl AsyncProvider for ScriptedProvider {
     }
 }
 
-/// A scratch directory, removed when the test ends.
 struct Workspace(PathBuf);
 
 impl Workspace {
@@ -84,7 +74,6 @@ impl Drop for Workspace {
     }
 }
 
-/// The original's `read`: the file's text, or Node's error text for a missing file.
 struct ReadFile(PathBuf);
 
 impl ToolHandler for ReadFile {
@@ -103,8 +92,6 @@ impl ToolHandler for ReadFile {
     }
 }
 
-/// A handler the recorded run must never reach. Counting calls lets the test
-/// prove it stayed unreached.
 struct Unreached {
     message: &'static str,
     calls: Arc<AtomicUsize>,
@@ -142,7 +129,6 @@ fn handler_for(
     })
 }
 
-/// The JSON with every object's keys sorted, so two bodies compare byte for byte.
 fn sorted(value: &Value) -> Value {
     match value {
         Value::Object(map) => {

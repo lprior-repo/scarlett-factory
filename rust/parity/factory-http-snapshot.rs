@@ -1,5 +1,3 @@
-//! Cache validators for Factory card snapshots (`routes/board-snapshot.js`).
-
 use std::io::{self, Write as _};
 use std::sync::OnceLock;
 
@@ -58,7 +56,6 @@ impl Snapshot {
     }
 }
 
-/// The oracle separately names the card array and the remaining object.
 pub(super) fn work_items<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     total: Option<usize>,
@@ -111,7 +108,6 @@ pub(super) fn delta<'a>(
         }
         write_js_string(id, &mut body);
     }
-    // The checksum and cursor are decimal digits separated only by the checksum's dot.
     body.push_str(&format!(
         "],\"check\":\"{check}\",\"cursor\":\"{cursor}\"}}"
     ));
@@ -127,7 +123,6 @@ fn card_array_body<'a>(cards: impl IntoIterator<Item = &'a Value>, versioned: bo
         let start = body.len();
         write_js_value(card, &mut body);
         if versioned {
-            // The digest omits the field it names, and `version` is last in the wire object.
             let version = digest(&body.as_bytes()[start..]);
             body.pop();
             body.push_str(",\"version\":");
@@ -148,7 +143,6 @@ pub(super) fn hashed_snapshot(body: String) -> Snapshot {
     Snapshot::new(body, format!("W/\"{hash}\""))
 }
 
-/// The phase route names its body by the base object; `cards=true` adds a versioned-body variant.
 pub(super) fn named_snapshot(body: String, names: &str) -> Snapshot {
     Snapshot::new(body, format!("W/\"{}.bodies\"", digest(names.as_bytes())))
 }
@@ -224,7 +218,6 @@ fn bare_tag(tag: &str) -> &str {
     tag.strip_prefix("W/").unwrap_or(tag)
 }
 
-// Matches the vendor's case-sensitive /\bgzip\b/, including the case `gzip;q=0`.
 fn accepts_gzip(value: &[u8]) -> bool {
     value
         .split(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_'))

@@ -1,5 +1,3 @@
-//! PostgreSQL reads for Factory's intake exception lists (`storage/domains/boards/base.js`).
-
 use chrono::{DateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer};
@@ -38,8 +36,6 @@ fn scoped<'a>(org: &'a str, project: &'a str) -> QueryBuilder<'a, Postgres> {
     query
 }
 
-/// An issued cursor has millisecond precision even if a database row has finer precision.
-/// Compare the stored tuple to that exact instant, without rounding the stored row.
 pub(super) async fn not_routed(
     pool: &PgPool,
     org: &str,
@@ -135,7 +131,6 @@ pub(super) async fn skipped(pool: &PgPool, org: &str, project: &str) -> Result<V
             break;
         }
     }
-    // Object.entries enumerates array-index keys before the other keys in insertion order.
     if groups.keys().any(|key| array_index(key).is_some()) {
         groups.sort_by(|left, _, right, _| {
             array_index(left)
@@ -158,7 +153,6 @@ fn array_index(key: &str) -> Option<u32> {
     }
 }
 
-// The original summary uses a plain object, so these inherited names never become own keys.
 fn inherited_key(key: &str) -> bool {
     matches!(
         key,

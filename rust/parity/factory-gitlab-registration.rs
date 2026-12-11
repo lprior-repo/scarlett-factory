@@ -1,5 +1,3 @@
-//! Native `POST /web/gitlab/projects/registration` for the direct loopback profile.
-
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};

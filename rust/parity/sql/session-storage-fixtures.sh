@@ -1,4 +1,3 @@
-# Verbatim SQL from session-storage-fixtures.sql. Usage: . sql/session-storage-fixtures.sh; session_storage_fixtures_sql | psql ...
 session_storage_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for the native GET .../threads/:threadId/messages guard and paging cases.

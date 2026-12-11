@@ -1,9 +1,6 @@
-//! Write authority for a workflow run lasts until its ownership generation changes.
-
 use sqlx::{Postgres, Transaction};
 use thiserror::Error;
 
-/// The ownership identity carried by a durable workflow execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunWriteFence<'a> {
     pub run_id: &'a str,
@@ -26,11 +23,8 @@ pub enum WorkflowWriteFenceError {
     },
 }
 
-/// Claims table of workflow runs: `public.mastra_workflow_run_owners`.
 const WORKFLOW_RUN_CLAIMS: &str = "public.mastra_workflow_run_owners";
 
-/// Take the ownership row lock before any run row lock and hold it through the write.
-/// Lease expiry or release does not revoke the same generation and owner.
 pub(crate) async fn assert_write_fence(
     tx: &mut Transaction<'_, Postgres>,
     fence: RunWriteFence<'_>,
@@ -39,8 +33,6 @@ pub(crate) async fn assert_write_fence(
     assert_claim_fence(tx, WORKFLOW_RUN_CLAIMS, fence, operation).await
 }
 
-/// Same check against any run-claims table with `runId`, `generation` and `ownerId` columns.
-/// `claims_table` is a crate constant, never caller input.
 pub(crate) async fn assert_claim_fence(
     tx: &mut Transaction<'_, Postgres>,
     claims_table: &str,

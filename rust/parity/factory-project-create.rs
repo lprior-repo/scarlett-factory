@@ -1,5 +1,3 @@
-//! Local `POST /web/factory/projects`, matching the shipped project route and storage defaults.
-
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
@@ -21,10 +19,6 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    // The shipped route validates this body and returns `invalid_project`
-    // for unsupported inputs (routes/projects.js:335-358).
-    // LocalFactoryAuth and method misses are resolved by the shared request
-    // gate; comparison mode and disabled native features use the shipped route.
     if !storage.native_features || !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }

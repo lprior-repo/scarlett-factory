@@ -12,7 +12,7 @@ extern "C" {
 
 int gettimeofday (struct timeval *__restrict, void *__restrict);
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no getitimer */
+#ifdef __wasilibc_unmodified_upstream
 #define ITIMER_REAL    0
 #define ITIMER_VIRTUAL 1
 #define ITIMER_PROF    2
@@ -32,14 +32,14 @@ struct timezone {
 	int tz_minuteswest;
 	int tz_dsttime;
 };
-#ifdef __wasilibc_unmodified_upstream /* WASI libc doesn't build the legacy functions */
+#ifdef __wasilibc_unmodified_upstream
 int futimes(int, const struct timeval [2]);
 #endif
 int futimesat(int, const char *, const struct timeval [2]);
-#ifdef __wasilibc_unmodified_upstream /* WASI libc doesn't build the legacy functions */
+#ifdef __wasilibc_unmodified_upstream
 int lutimes(const char *, const struct timeval [2]);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no way to set the time */
+#ifdef __wasilibc_unmodified_upstream
 int settimeofday(const struct timeval *, const struct timezone *);
 int adjtime (const struct timeval *, struct timeval *);
 #endif

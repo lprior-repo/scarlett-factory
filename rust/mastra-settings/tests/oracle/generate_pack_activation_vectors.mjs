@@ -1,6 +1,3 @@
-// Generates tests/fixtures/pack_activation/vectors.json by running the real JS onboarding/pack-activation.js.
-// Usage: PATH=$HOME/.local/share/mise/installs/node/24.14.0/bin:$PATH node tests/oracle/generate_pack_activation_vectors.mjs
-// Override the JS source with SCARLETT_PACK_ACTIVATION_JS=/path/to/onboarding/pack-activation.js.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,7 +23,6 @@ const base = () => ({
 	customModelPacks: [],
 });
 
-// Real builtin model ids are read from the JS module so account preferences key on them.
 const P = await import(pathToFileURL(join(dirname(activationJs), "packs.js")).href);
 const openaiBuild = P.getBuiltinModePack("openai").models.build;
 const anthropicBuild = P.getBuiltinModePack("anthropic").models.build;

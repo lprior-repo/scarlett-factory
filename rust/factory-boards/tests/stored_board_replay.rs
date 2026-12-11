@@ -1,8 +1,3 @@
-//! Replays `tests/fixtures/stored_board_original.json`, captured from the installed
-//! `dist/boards/stored-board.js` under Node 20 (see `rust/MAP.md`, factory-boards). Each stored
-//! definition's compiled board, each refusal message, and each code-behaviour conflict list is
-//! compared to the original's output.
-
 use std::collections::HashMap;
 use std::error::Error;
 
@@ -114,7 +109,6 @@ fn stored_from_json(value: &Value) -> Result<StoredBoard, Box<dyn Error>> {
     })
 }
 
-/// The shape of the original's `project(board)` in the capture script.
 fn project(board: &Board) -> Value {
     let phases: Vec<Value> = board
         .phases()
@@ -288,8 +282,6 @@ fn names(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
 }
 
-/// The code board the capture declares: tool rules, event rules, a transition policy and
-/// `sourceClosed`.
 fn code_board() -> Result<Board, Box<dyn Error>> {
     let phase = |name: &str, kind: &str, next: &[&str]| PhaseDecl {
         name: Some(name.to_owned()),
@@ -339,8 +331,6 @@ fn code_board() -> Result<Board, Box<dyn Error>> {
     Ok(Board::define(&declared)?)
 }
 
-/// `project` plus the code behaviour the merge keeps: tool names, event integrations, the policy
-/// flag and `sourceClosed`.
 fn project_full(board: &Board) -> Value {
     let mut value = project(board);
     if let Some(map) = value.as_object_mut() {
@@ -365,7 +355,6 @@ fn project_full(board: &Board) -> Value {
     value
 }
 
-/// A captured error matches on its message alone; a captured success must match exactly.
 fn same_outcome(actual: &Value, expected: &Value) -> bool {
     match expected.get("err") {
         Some(err) => actual.get("err") == Some(err),

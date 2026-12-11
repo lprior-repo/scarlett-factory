@@ -1,8 +1,3 @@
-//! Port of `#dispatchPendingStart` (dispatcher.js:2566-2656): the lease-guarded run-start leg for one
-//! pending start. The store owns the `pending_start` lease and the binding rows; the effects own the
-//! audit writes; the session source and run host own the live harness session. Retry scheduling and
-//! the failure classification come from `mastra-contracts`.
-
 use mastra_contracts::factory_dispatch_errors::{
     FailureCode, is_terminal_failure, retry_at_ms, sanitize_dispatch_error,
 };
@@ -14,10 +9,8 @@ use crate::request_context::{ContextInput, factory_request_context};
 use crate::run_watch::{self, RunWatch, WatchConfig};
 use crate::session::{EndReason, Owner, RunBinding, RunHost, SessionSource};
 
-/// The `label` `#dispatchPendingStart` gives its watch.
 const WATCH_LABEL: &str = "Factory kickoff run";
 
-/// The `pending_start` row the leg claims. `message: None` is a start with nothing to kick off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingStart {
     pub id: String,
@@ -29,7 +22,6 @@ pub struct PendingStart {
     pub attempts: i64,
 }
 
-/// An active `run_binding` joined to its work item (`listRunBindings` + `storage.get`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveBinding {
     pub run: RunBinding,
@@ -37,13 +29,10 @@ pub struct ActiveBinding {
     pub factory_project_id: String,
     pub work_item_id: String,
     pub role: String,
-    /// `item.title`, recorded as the run's work-item name.
     pub title: Option<String>,
-    /// `item.sessions[role].startedBy`.
     pub started_by: Option<String>,
 }
 
-/// The retry the dispatcher schedules (`failPendingStart`). The store stamps `now` and the lease.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFailure {
     pub available_at_ms: i64,
@@ -52,7 +41,6 @@ pub struct PendingFailure {
     pub terminal: bool,
 }
 
-/// `reportRunEnd` for a run that failed terminally (`outcome: {status: "failed", ...}`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunEndFailure {
     pub binding: ActiveBinding,
@@ -62,7 +50,6 @@ pub struct RunEndFailure {
     pub reason: String,
 }
 
-/// `recordRunStart`'s inputs: the kickoff's run id, who approved it, and the run's end as observed.
 #[derive(Debug)]
 pub struct RunStart<'a> {
     pub binding: &'a ActiveBinding,
@@ -71,17 +58,12 @@ pub struct RunStart<'a> {
     pub observed_end: Option<EndReason>,
 }
 
-/// The `pending_start` storage the leg reads and settles. `take_renewal_failure` is the error the
-/// lease renewal recorded while the effect ran (`withLease`'s `renewalFailure`), taken once.
 pub trait PendingStartStore: Send {
-    /// `listRunBindings(...)` for the record's project, active rows only, joined to the work item.
-    /// `None` when the binding is unavailable or revoked.
     fn active_binding(
         &mut self,
         record: &PendingStart,
     ) -> impl Future<Output = Result<Option<ActiveBinding>, StartError>> + Send;
 
-    /// `#autoApprovedExitTool`: the exit tool the board approves without a person, if any.
     fn auto_approved_tool(
         &mut self,
         binding: &ActiveBinding,
@@ -89,13 +71,11 @@ pub trait PendingStartStore: Send {
 
     fn take_renewal_failure(&mut self) -> Option<String>;
 
-    /// `completePendingStart`: `false` when this dispatcher no longer holds the lease.
     fn complete(
         &mut self,
         record: &PendingStart,
     ) -> impl Future<Output = Result<bool, StartError>> + Send;
 
-    /// `failPendingStart`.
     fn fail(
         &mut self,
         record: &PendingStart,
@@ -103,23 +83,16 @@ pub trait PendingStartStore: Send {
     ) -> impl Future<Output = Result<(), StartError>> + Send;
 }
 
-/// The audit writes the run leg makes. Both are no-ops when the dispatcher has no audit store.
 pub trait RunEffects: Send {
-    /// `#recordRunStart`.
     fn record_run_start<H: RunHost>(
         &mut self,
         host: &mut H,
         start: &RunStart<'_>,
     ) -> impl Future<Output = Result<(), StartError>> + Send;
 
-    /// `reportRunEnd(...)`, fire-and-forget: the dispatcher never waits on it, and the host logs
-    /// its own failure.
     fn report_run_end(&mut self, failure: RunEndFailure);
 }
 
-/// `#dispatchPendingStart(record, now)`: run the lease-guarded leg, then complete the start or fail
-/// it with the retry the dispatcher schedules. `now_ms` is the dispatcher's clock for `retryAt`;
-/// `timeout_ms` is the run's observation timeout.
 pub async fn dispatch_pending_start<S, E, R>(
     store: &mut S,
     effects: &mut E,
@@ -135,7 +108,6 @@ where
 {
     match lease_guarded(store, effects, sessions, record, timeout_ms).await {
         Ok(()) => Ok(()),
-        // `FactoryRunStopped` settles the start without a retry and without a failure record.
         Err(StartError::Stopped) => {
             store.complete(record).await?;
             Ok(())
@@ -158,8 +130,6 @@ where
     }
 }
 
-/// `withLease(renew, effect)` then `completePendingStart`. An effect error wins over a renewal
-/// failure, and a renewal failure is only raised once the effect has returned.
 async fn lease_guarded<S, E, R>(
     store: &mut S,
     effects: &mut E,
@@ -185,8 +155,6 @@ where
     }
 }
 
-/// The body under the lease: resolve the binding and its owner, open the live session, kick it off,
-/// record the start, then settle the run.
 async fn run_effect<S, E, R>(
     store: &mut S,
     effects: &mut E,
@@ -257,7 +225,6 @@ where
     verdict
 }
 
-/// The values the run needs once its live session is open.
 struct LiveRun<'a> {
     binding: &'a ActiveBinding,
     started_by: &'a str,
@@ -266,8 +233,6 @@ struct LiveRun<'a> {
     since_ms: i64,
 }
 
-/// The kickoff, the run-start record, then the run's verdict. A failed verdict is reported when it
-/// will not be retried; a stop and a run that already ended in error are not.
 async fn kickoff_and_settle<E: RunEffects, H: RunHost>(
     effects: &mut E,
     host: &mut H,
@@ -308,8 +273,6 @@ async fn kickoff_and_settle<E: RunEffects, H: RunHost>(
     verdict
 }
 
-/// `#reportingRunEnd`'s guard: skip `RunEndedInError` and `FactoryDecisionSuperseded` (a stop),
-/// then report only a failure that will not be retried.
 fn is_reportable(error: &StartError, attempts: i64) -> bool {
     match error {
         StartError::Failed {
@@ -322,7 +285,6 @@ fn is_reportable(error: &StartError, attempts: i64) -> bool {
     }
 }
 
-/// `factoryDispatchFailureCode`: a dispatch error's code, or `unknown` for anything else.
 fn failure_code(error: &StartError) -> FailureCode {
     match error {
         StartError::Failed { code, .. } => *code,
@@ -337,7 +299,6 @@ fn error_message(error: &StartError) -> &str {
     }
 }
 
-/// `sanitizeDispatchError(error)`.
 fn sanitized_message(error: &StartError) -> Result<String, StartError> {
     sanitize_dispatch_error(error_message(error))
         .map_err(|error| StartError::unknown(error.to_string()))

@@ -1,9 +1,3 @@
-//! Ordered PostgreSQL workflow journal write inputs and Core step-result merging.
-//!
-//! Oracle provenance: shipped `@mastra/pg/dist/index.js` journalEntries at 27623–27659
-//! and pinned Core `packages/core/src/storage/workflow-snapshot.ts` at f342fd8
-//! (`mergeStepResult`, lines 7–42 and 60–136).
-
 use std::borrow::Cow;
 
 use serde::Serialize;
@@ -11,7 +5,6 @@ use serde_json::{Map, Value};
 
 use crate::workflow_projection::array_index;
 
-/// One journal row to be written by the PostgreSQL storage adapter.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct JournalWriteEntry<'a> {
     pub kind: &'static str,
@@ -20,7 +13,6 @@ pub struct JournalWriteEntry<'a> {
     pub payload: Option<Cow<'a, Value>>,
 }
 
-/// Optional whole-state write fields; `Some(Value::Null)` is an explicit JSON null.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WorkflowWriteState<'a> {
     pub state: Option<&'a Value>,
@@ -28,9 +20,6 @@ pub struct WorkflowWriteState<'a> {
     pub state_patch: Option<&'a Value>,
 }
 
-/// Construct `journalEntries` in JavaScript `Object.entries` order.
-///
-/// Explicit null payloads remain present. An absent `state` differs from `Some(null)`.
 pub fn journal_entries<'a>(
     steps: &'a Map<String, Value>,
     state: WorkflowWriteState<'a>,
@@ -95,10 +84,6 @@ fn append_step_entries<'a>(
     }
 }
 
-/// Merge a newly written Core StepResult with its previously stored result.
-///
-/// Foreach output arrays merge element-wise, pending markers reset only resettable slots,
-/// first failure status/error metadata remains durable, and nested child run IDs accumulate.
 pub fn merge_step_result(existing: Option<&Value>, result: &Value) -> Value {
     let existing_object = existing.and_then(Value::as_object);
     let result_object = result.as_object();

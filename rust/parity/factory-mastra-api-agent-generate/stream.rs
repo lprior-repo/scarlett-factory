@@ -1,6 +1,3 @@
-//! Drive Rig's incremental SSE framer and provider decoders at the HTTP edge.
-//! Only the projection from provider events to the Mastra public stream lives here.
-
 use std::{ops::ControlFlow, sync::LazyLock};
 
 use axum::body::{Body, Bytes};
@@ -231,7 +228,6 @@ enum ProviderDecoder {
     Messages(AnthropicState),
 }
 
-// Classification is read-only and does not use a decoder's per-reply state.
 static ANTHROPIC_CLASSIFIER: LazyLock<MessagesDecoder> =
     LazyLock::new(|| MessagesDecoder::new(Quirks::anthropic()));
 
@@ -434,8 +430,6 @@ struct Relay {
     decoder: ProviderDecoder,
     framer: SseFramer,
     projection: Projection,
-    // The original Anthropic SDK yields an empty SSE result for an HTTP 200 JSON
-    // body on a stream request; a truncated genuine SSE response is not success.
     legacy_anthropic_json: bool,
     retry: Option<Retry>,
     memory: Option<StreamTurn>,
@@ -485,7 +479,6 @@ impl Relay {
         let Some(retry) = self.retry.as_mut().filter(|retry| retry.pending) else {
             return Ok(());
         };
-        // Dropping the response body also cancels the previous attempt.
         self.upstream = Box::pin(stream::empty());
         retry.pending = false;
         let reply = retry
@@ -505,8 +498,6 @@ impl Relay {
     }
 
     fn schedule_retry(&mut self, failure: Option<&FailedEvent>) -> bool {
-        // The stored run retries the failed model step once, even when the
-        // provider marks its error non-retryable at the transport level.
         if failure.is_some_and(|failure| {
             failure.retryable
                 || (self.memory.is_some() && failure.payload["error"]["statusCode"].is_number())

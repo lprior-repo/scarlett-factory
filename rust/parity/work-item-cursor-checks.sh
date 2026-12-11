@@ -1,4 +1,3 @@
-# Loaded by replay-work-item-scopes.sh after its lab guard and server setup.
 board_header() {
     awk -v name="$2:" 'tolower($1) == name { sub(/\r$/, ""); sub(/^[^:]*:[[:space:]]*/, ""); print }' "$1"
 }
@@ -64,8 +63,6 @@ verify_versioned_board() {
     jq -e --arg live "${card}1" --arg gone "${card}7" --arg check "$check" \
         '[.workItems[].id] == [$live] and .removedIds == [$gone] and .check == $check' "$prefix.old.json"
 
-    # An unstamped row must not leak into a warm snapshot, even after an unrelated write bumps
-    # its version. Actual changed and deleted rows overlap the preceding cursor by two seconds.
     stamp=$((cursor-2000))
     changed_at=$(date -u -d "@$((stamp/1000)).$(printf '%03d' "$((stamp%1000))")" +%Y-%m-%dT%H:%M:%S.%3NZ)
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -v project="$project" -v stamp="$stamp" <<'SQL'

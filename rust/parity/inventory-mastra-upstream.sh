@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Emit a source census, not a parity result. No npm install, checkout, or build is needed.
 set -euo pipefail
 export LC_ALL=C
 
@@ -22,7 +21,6 @@ git -C "$upstream" show "$pin:pnpm-workspace.yaml" |
     awk '/^packages:$/ { packages=1; next } packages && /^  - / { print substr($0,5); next } { packages=0 }' > "$scratch/workspaces"
 mapfile -t patterns < "$scratch/workspaces"
 (( ${#patterns[@]} > 0 ))
-# Only literal paths and one-level globs occur in this pin; fail if the pin's format changes.
 for pattern in "${patterns[@]}"; do
     if [[ ! $pattern =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*(/\*)?$ ]]; then
         printf 'Unsupported workspace pattern: %s\n' "$pattern" >&2
@@ -75,7 +73,6 @@ printf '%s\n' "${manifests[@]/#/$pin:}" | git -C "$upstream" cat-file --batch > 
     done
 } > "$scratch/vendor"
 
-# These pinned tsdown configurations expose their entry declarations as literals.
 {
     for file in "${manifests[@]}"; do
         case $file in

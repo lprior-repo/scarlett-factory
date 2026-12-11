@@ -1,7 +1,3 @@
-// Records Node's ESM resolution for plugin specifiers: `import.meta.resolve` from a real module in
-// a fixture tree. Usage (Node 24.14.0): node generate_resolve_vectors.mjs > ../fixtures/resolve/vectors.jsonl
-// Each case materializes its files under a fresh temp root; the root is written as "<ROOT>" in
-// every path, both in specifiers and in results, so the Rust replay can substitute its own root.
 import fs from "fs";
 import os from "os";
 import path from "path";

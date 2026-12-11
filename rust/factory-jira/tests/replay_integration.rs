@@ -1,7 +1,3 @@
-//! Replays `fixtures/integration.json` (captured from the installed JS
-//! `JiraIntegration`): every request each intake method put on the wire, and its
-//! outcome, including the refusal and error paths.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -22,8 +18,6 @@ const UUID_OK: &str = "11111111-2222-3333-4444-555555555555";
 const UUID_FAIL: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
 const UUID_NONE: &str = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
 
-/// Scripted wire: `METHOD path?decodedquery` keys; an array is a queue whose
-/// last entry repeats. Every request is recorded in the shape the fixture uses.
 #[derive(Default)]
 struct Scripted {
     script: Value,
@@ -66,8 +60,6 @@ impl JiraTransport for Scripted {
     }
 }
 
-/// The routing key and the recorded request, with the query decoded as the JS
-/// harness records it.
 fn record(request: &Request) -> (String, Value) {
     let url = Url::parse(&request.url).ok();
     let path = url

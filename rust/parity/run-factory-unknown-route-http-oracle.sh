@@ -117,7 +117,6 @@ run_inner() {
     capture "unknown-post-$suffix" POST /__route-registry-absent__
     capture "unknown-head-$suffix" HEAD /__route-registry-absent__
     capture "trailing-slash-$suffix" GET /web/__route-registry-absent__/ spa
-    # Hono's strict router treats a trailing slash as a different path, even for registered API routes.
     capture "api-workflows-$suffix" GET /api/workflows
     capture "api-workflows-slash-$suffix" GET /api/workflows/
     capture "api-vector-indexes-$suffix" GET /api/vector/factory-vectors/indexes

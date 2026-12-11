@@ -1,8 +1,3 @@
-// Captures the generation-rollover decision and the buffered-activation text from the pinned @mastra/memory dist
-// as JSON for `tests/om_reflection_apply_replay.rs`: `isReflectionApplied` (src-CHDmfrJu.js 36652) and
-// `bufferedActivationText` (36659). Both functions are module-private, so their source is sliced out of the dist
-// verbatim and evaluated; nothing is re-typed. The dist is read-only.
-// Usage: node gen_om_reflection_apply.mjs <path-to-@mastra/memory/dist> <out-file>
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -13,7 +8,6 @@ mkdirSync(dirname(out), { recursive: true });
 
 const source = readFileSync(join(dist, "src-CHDmfrJu.js"), "utf8");
 
-// Slice `function name(...) {...}` from its header to the first closing brace at column 0.
 function extractFunction(name) {
 	const start = source.indexOf(`function ${name}(`);
 	if (start < 0) throw new Error(`${name} not found in dist`);
@@ -25,8 +19,6 @@ function extractFunction(name) {
 const isReflectionApplied = new Function(`${extractFunction("isReflectionApplied")}; return isReflectionApplied;`)();
 const bufferedActivationText = new Function(`${extractFunction("bufferedActivationText")}; return bufferedActivationText;`)();
 
-// `returned.supersededBy` has three observable states to the original: absent (undefined), null and a string.
-// Only absent-versus-present matters to the rollover check, so each case records which one it used.
 function returnedRecord(id, supersededBy) {
 	const record = { id };
 	if (supersededBy !== "absent") record.supersededBy = supersededBy;

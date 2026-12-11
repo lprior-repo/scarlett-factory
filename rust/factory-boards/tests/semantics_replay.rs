@@ -164,7 +164,6 @@ fn make_work_board() -> Result<Board, String> {
     })
 }
 
-/// Defines a board from its declaration; an invalid fixture board is a test bug, so it panics.
 fn define_board(decl: BoardDecl) -> Result<Board, String> {
     Board::define(&decl).map_err(|err| format!("fixture board {} must define: {err:?}", decl.id))
 }
@@ -202,7 +201,6 @@ fn make_deploy_board() -> Result<Board, String> {
     })
 }
 
-/// A board that declares board-level `tools`; each `onResult` is a function in the original.
 fn make_tooled_board() -> Result<Board, String> {
     let phases = vec![
         (
@@ -232,7 +230,6 @@ fn make_tooled_board() -> Result<Board, String> {
     })
 }
 
-/// The fixture form of a JS function: `JSON.stringify` drops functions, so the probe records this marker.
 const FUNCTION_MARKER: &str = "[function onResult]";
 
 type Boards = HashMap<String, Board>;
@@ -296,7 +293,6 @@ fn eval_pull_request_rejection(inputs: &Value, boards: &Boards) -> Result<Value,
     )))
 }
 
-/// Evaluates one fixture row against the Rust export it names.
 fn eval_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, String> {
     match name {
         "awaitsAcceptance" => {
@@ -353,7 +349,6 @@ fn eval_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, String
     }
 }
 
-/// Evaluates the rule, phase, and closure fixture rows.
 fn eval_rule_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, String> {
     match name {
         "resolveBoardClosure" => Ok(json!(resolve_board_closure(boards, &inputs["item"]))),
@@ -382,7 +377,6 @@ fn eval_rule_row(name: &str, inputs: &Value, boards: &Boards) -> Result<Value, S
     }
 }
 
-/// Compares a row's result with its fixture expectation, printing any mismatch.
 fn judge(name: &str, result: &Value, expected: Option<&Value>, expects_error: bool) -> bool {
     if expects_error {
         if !result.is_null() {
@@ -411,7 +405,6 @@ fn judge(name: &str, result: &Value, expected: Option<&Value>, expects_error: bo
     }
 }
 
-/// Replays one fixture row, returning whether it passed.
 fn replay_row(fixture: &Value, boards: &Boards) -> bool {
     let Some(name) = fixture["fn"].as_str() else {
         println!("FAIL (missing fn field)");
@@ -459,7 +452,6 @@ const EXPECTED_FNS: [&str; 28] = [
     "workItemPhaseSemantics",
 ];
 
-/// Every exported function needs at least eight fixture rows.
 fn check_fn_coverage(fixtures: &[Value]) -> Result<(), String> {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for name in fixtures.iter().filter_map(|f| f["fn"].as_str()) {

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the warmed Factory lab's loopback-only namespace.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -73,7 +72,6 @@ jq -e '.error == "internal_error" and .message ==
     "$cases/run-queue-corrupt-linked-work-item.body" >/dev/null
 "$recorder" app replay "$recording"
 report=$recording/replay.json
-# An absolute Bash launcher gives the candidate no npm or Node on PATH.
 native=$recording/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"

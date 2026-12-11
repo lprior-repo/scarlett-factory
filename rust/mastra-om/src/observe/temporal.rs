@@ -1,16 +1,3 @@
-//! Temporal-gap reminders. Port of `insertTemporalGapMarkers` and helpers in `@mastra/memory`
-//! (`dist/src-CHDmfrJu.js`): `formatTemporalGap` at `:25816`, message timestamp helpers at
-//! `:25852-25861`, marker planner at `:40751-40830`.
-//!
-//! The timestamp text (an `Intl.DateTimeFormat` call in the original) is injected by the caller, so
-//! the planner stays pure. The caller emits the signal with id `__temporal_gap_<uuid>`, type
-//! `reactive` and tag `system-reminder`.
-//!
-//! Timestamps are JS numbers (`f64`): `getMessagePartTimestamp` returns `new Date(createdAt).getTime()`
-//! for a message without numeric part timestamps, which is `NaN` for an unparseable `createdAt`.
-//! The planner then still emits a signal (`gapMs` is `NaN`, the text `NaN years later`) with an
-//! `Invalid Date` timestamp, so NaN flows through here exactly as in the dist.
-
 use super::js_text::js_number_text;
 use serde_json::{Value, json};
 
@@ -20,49 +7,36 @@ const DAY_MS: f64 = 24.0 * HOUR_MS;
 const WEEK_MS: f64 = 7.0 * DAY_MS;
 const MONTH_MS: f64 = 30.0 * DAY_MS;
 const YEAR_MS: f64 = 365.0 * DAY_MS;
-/// Gaps below this produce no reminder.
 const MIN_GAP_MS: f64 = 600_000.0;
-/// `TimeClip` bound: `new Date(x)` is invalid beyond ±8.64e15 ms.
 const MAX_TIME_MS: f64 = 8.64e15;
 const REMINDER_TYPE: &str = "temporal-gap";
 const MARKER_PREFIX: &str = "__temporal_";
 const GAP_ID_PREFIX: &str = "__temporal_gap_";
 
-/// A message as the planner reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TemporalMessage {
     pub id: String,
     pub created_at_ms: f64,
-    /// `createdAt` of each part that carries a numeric one, in part order.
     pub part_created_at_ms: Vec<f64>,
-    /// `content.metadata`.
     pub metadata: Value,
 }
 
-/// A reminder to emit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TemporalGapSignal {
-    /// `__temporal_gap_`. The dist appends `crypto.randomUUID()`, which the caller supplies.
     pub id_prefix: &'static str,
-    /// `reactive`, the dist's `type`.
     pub signal_type: &'static str,
-    /// `system-reminder`, the dist's `tagName`.
     pub tag_name: &'static str,
     pub contents: String,
-    /// Raw JS numbers; the caller builds `new Date(x)` from them, which clips per [`time_clip`].
     pub created_at_ms: f64,
     pub accepted_at_ms: f64,
     pub attributes: Value,
     pub metadata: Value,
 }
 
-/// `isTemporalGapMarker`: a message whose id carries the temporal prefix.
 pub fn is_temporal_marker(message: &TemporalMessage) -> bool {
     message.id.starts_with(MARKER_PREFIX)
 }
 
-/// `isTemporalGapMarkerForMessage`: a marker that precedes `target_id`, directly or through its
-/// `systemReminder` block.
 fn is_marker_for(message: &TemporalMessage, target_id: &str) -> bool {
     if !is_temporal_marker(message) {
         return false;
@@ -79,7 +53,6 @@ fn is_marker_for(message: &TemporalMessage, target_id: &str) -> bool {
             })
 }
 
-/// `TimeClip`: the time value `new Date(x)` stores, or `NaN` when it is out of range.
 pub fn time_clip(ms: f64) -> f64 {
     if !ms.is_finite() || ms.abs() > MAX_TIME_MS {
         return f64::NAN;
@@ -87,8 +60,6 @@ pub fn time_clip(ms: f64) -> f64 {
     ms.trunc() + 0.0
 }
 
-/// `formatTemporalTimestamp(new Date(ms))`: `Invalid Date` when the clipped time value is `NaN`,
-/// otherwise `render` of the whole-millisecond value. `render` is the `Intl.DateTimeFormat` call.
 pub fn format_timestamp_text(ms: f64, render: &dyn Fn(i64) -> String) -> String {
     let clipped = time_clip(ms);
     if clipped.is_nan() {
@@ -97,8 +68,6 @@ pub fn format_timestamp_text(ms: f64, render: &dyn Fn(i64) -> String) -> String 
     render(clipped as i64)
 }
 
-/// A JS number as `JSON.stringify` writes it: integral values in safe range as integers, `NaN` and
-/// infinities as `null`.
 fn js_number(value: f64) -> Value {
     const MAX_SAFE: f64 = 9_007_199_254_740_992.0;
     if value.fract() == 0.0 && value.abs() <= MAX_SAFE {
@@ -112,8 +81,6 @@ fn unit(value: f64, name: &str) -> String {
     format!("{} {name}{plural}", js_number_text(value))
 }
 
-/// `formatTemporalGap`: relative gap text, or `None` under ten minutes. `NaN` falls through every
-/// comparison and formats as `NaN years later`, as in the dist.
 pub fn format_temporal_gap(diff_ms: f64) -> Option<String> {
     if diff_ms < MIN_GAP_MS {
         return None;
@@ -143,7 +110,6 @@ pub fn format_temporal_gap(diff_ms: f64) -> Option<String> {
     Some(format!("{} later", parts.join(" ")))
 }
 
-/// `getMessagePartTimestamp`: first or last numeric part timestamp, else the message's `createdAt`.
 fn part_timestamp_ms(message: &TemporalMessage, first: bool) -> f64 {
     let picked = if first {
         message.part_created_at_ms.first()
@@ -153,11 +119,6 @@ fn part_timestamp_ms(message: &TemporalMessage, first: bool) -> f64 {
     picked.copied().unwrap_or(message.created_at_ms)
 }
 
-/// `insertTemporalGapMarkers`: the reminder for the latest input message, or `None` when none
-/// applies. None applies when the latest is a marker, is the first message, is already preceded by
-/// a reminder, has no non-marker predecessor, or its gap is under ten minutes.
-///
-/// `all` is the observable message list in order and must contain `latest_input`.
 pub fn plan_temporal_gap(
     all: &[TemporalMessage],
     latest_input: &TemporalMessage,

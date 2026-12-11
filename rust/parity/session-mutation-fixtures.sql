@@ -1,4 +1,3 @@
--- Synthetic ownership-lock rows used by the session-mutation oracle replay.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$

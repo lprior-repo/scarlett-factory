@@ -1,13 +1,3 @@
-//! The message the original's boards API refuses a board create with when the body fails its zod
-//! schema, plus the superRefine message that follows it (boards/stored-board.js).
-//!
-//! `issueMessage` (boards/board-writes.js) joins zod's issues with "; ", prefixing each with its
-//! dotted path. The walk follows `storedBoardInputSchema` and `storedPhaseInputSchema` in
-//! factory-contract: fields in schema order, nested values before the object's unrecognized keys,
-//! which keep insertion order. The superRefine only runs when no type or option issue aborted the
-//! board, and its message is the compiler's first error (`first_error`). Anything this module
-//! cannot reproduce is `Unported`, so the caller keeps delegating.
-
 use std::fmt::Display;
 
 use serde_json::{Map, Value};
@@ -17,11 +7,8 @@ use super::factory_intake_board_compile::valid_group;
 use super::factory_js_text::json_type;
 
 pub(super) enum Shape {
-    /// No schema or compile issue: the body may go on to the create path.
     Clean,
-    /// The original refuses the body with `invalid_board` and this message.
     Refused(String),
-    /// Issues this module does not reproduce; the caller keeps delegating.
     Unported,
 }
 
@@ -44,7 +31,6 @@ const GOAL_KEYS: &[&str] = &["objective", "maxRuns"];
 const EXIT_TOOL_KEYS: &[&str] = &["id", "autoApprove", "autoApproveWhen"];
 const OUTCOME_KEYS: &[&str] = &["key", "label", "to"];
 
-/// Checks a board create body the way the original validates it before compiling the board.
 pub(super) fn check(input: &Value) -> Shape {
     let mut walk = Walk::default();
     walk.board(input);
@@ -98,18 +84,14 @@ impl Kind {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Presence {
-    /// `z.x()`: `undefined` and `null` are both invalid.
     Required,
-    /// `z.x().optional()`: `undefined` is accepted, `null` is not.
     Optional,
-    /// `z.x().nullish()`: `undefined` and `null` are both accepted.
     Nullish,
 }
 
 #[derive(Default)]
 struct Walk {
     issues: Vec<String>,
-    /// A type or option issue. zod skips superRefine once one is present.
     aborting: bool,
     unported: bool,
 }
@@ -150,8 +132,6 @@ impl Walk {
         );
     }
 
-    /// A field of `kind` under `presence`: its value when the nested checks still apply, otherwise
-    /// `None` after any issue has been recorded.
     fn field<'a>(
         &mut self,
         path: &str,
@@ -203,7 +183,6 @@ impl Walk {
         }
     }
 
-    /// `z.object(...).strict()`: keys outside `known`, in insertion order.
     fn unrecognized(&mut self, path: &str, object: &Map<String, Value>, known: &[&str]) {
         let unknown: Vec<&String> = object
             .keys()
@@ -221,7 +200,6 @@ impl Walk {
         self.issue(path, format!("Unrecognized {label}: {names}"), false);
     }
 
-    /// A rule group that is not a valid group is not reproduced here; the caller delegates.
     fn rule_group(&mut self, group: &Value) {
         if !valid_group(group, 1) {
             self.unported = true;

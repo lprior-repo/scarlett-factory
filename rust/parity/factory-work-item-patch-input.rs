@@ -1,5 +1,3 @@
-//! Request parsing shared by Factory work-item creation and edits.
-
 use std::collections::HashSet;
 
 use mastra_contracts::js_json::write_js_object;
@@ -8,7 +6,6 @@ use serde_json::{Map, Value};
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 
-/// Stable field order from `updateWorkItemBodySchema` in `routes/contracts.js`.
 pub(super) const FIELDS: [&str; 7] = [
     "title",
     "description",
@@ -19,13 +16,11 @@ pub(super) const FIELDS: [&str; 7] = [
     "metadata",
 ];
 
-/// Validates the shipped patch fields, strips unknown properties, and emits normalized values.
 pub(super) fn parse(body: &Value) -> Option<Map<String, Value>> {
     let output = parse_fields(body, false)?;
     (!output.is_empty()).then_some(output)
 }
 
-/// Validates a create body, including the external-source input omitted by PATCH.
 pub(super) fn parse_create(body: &Value) -> Option<Map<String, Value>> {
     parse_fields(body, true)
 }
@@ -180,7 +175,6 @@ fn parse_metadata(value: &Value) -> Option<Value> {
     if serialized.encode_utf16().take(16_385).count() > 16_384 {
         return None;
     }
-    // JSON.parse on the original receives JavaScript numbers, not precise 64-bit integers.
     let mut metadata: Map<String, Value> = serde_json::from_str(&serialized).ok()?;
     metadata.retain(|key, _| !is_withheld_metadata_key(key));
     Some(Value::Object(metadata))

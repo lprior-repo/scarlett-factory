@@ -1,5 +1,3 @@
-//! Retry, approve and dismiss for stored decisions (`work-items/decision-actions.js`).
-
 use chrono::{DateTime, Utc};
 
 use crate::applicability::{BoardSemantics, SiblingDecision, WorkItemView, overtaken_decision_ids};
@@ -8,25 +6,20 @@ use crate::decision::{
     skill_decision_role,
 };
 
-/// The org and factory a decision belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope {
     pub org_id: String,
     pub factory_project_id: String,
 }
 
-/// Decision storage. Each method is scoped to one factory and returns `None` when the decision is
-/// missing, belongs to another factory, or is not in the state the method needs.
 pub trait DecisionStore {
     fn get(&self, scope: &Scope, decision_id: &str) -> Result<Option<DecisionRecord>, String>;
-    /// Re-queues a failed decision as `pending`.
     fn retry(
         &self,
         scope: &Scope,
         decision_id: &str,
         now: DateTime<Utc>,
     ) -> Result<Option<DecisionRecord>, String>;
-    /// Releases a `proposed` decision and arms the item's autonomy in the same transaction.
     fn approve(
         &self,
         scope: &Scope,
@@ -34,7 +27,6 @@ pub trait DecisionStore {
         now: DateTime<Utc>,
         user_id: &str,
     ) -> Result<Option<DecisionRecord>, String>;
-    /// Drops a `proposed` decision.
     fn dismiss(
         &self,
         scope: &Scope,
@@ -43,7 +35,6 @@ pub trait DecisionStore {
     ) -> Result<Option<DecisionRecord>, String>;
 }
 
-/// Reads the work items and sibling decisions the overtaken rule needs.
 pub trait WorkItemSource {
     fn list_by_ids(&self, scope: &Scope, ids: &[String]) -> Result<Vec<WorkItemView>, String>;
     fn list_decisions_for_evaluations(
@@ -53,7 +44,6 @@ pub trait WorkItemSource {
     ) -> Result<Vec<SiblingDecision>, String>;
 }
 
-/// Consent audit events (`audit.record`).
 pub trait AuditSink {
     fn record(&self, event: AuditEvent) -> Result<(), String>;
 }
@@ -73,7 +63,6 @@ pub struct AuditEvent {
     pub effect: String,
 }
 
-/// Why a retry or resolve was refused. Carries the JS `code` and `message`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     NotRetryable,
@@ -122,8 +111,6 @@ impl From<UnknownFailureCode> for ConsentError {
     }
 }
 
-/// `retryFactoryDecision`: re-queue a failed run unless its failure cannot be fixed by a rerun or the
-/// card has left the phase the run was decided for.
 pub fn retry_factory_decision(
     store: &impl DecisionStore,
     items: &impl WorkItemSource,
@@ -172,8 +159,6 @@ fn is_overtaken(
     Ok(!overtaken_decision_ids(boards, &found, &siblings, records).is_empty())
 }
 
-/// `resolveFactoryProposal`: release (approve) or drop (dismiss) an open proposal as `user_id`. The
-/// caller records the returned audit event through [`AuditSink`].
 pub fn resolve_factory_proposal(
     store: &impl DecisionStore,
     audit: &impl AuditSink,

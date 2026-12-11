@@ -1,23 +1,16 @@
-//! Linear GraphQL operations. Port of `integrations/linear/graphql.js`.
-//! Results keep the JSON shapes the JS returned, so replay tests compare
-//! values directly. Fields JS would read as `undefined` come back as `null`.
-
 use serde_json::{Map, Value, json};
 
 use crate::error::LinearError;
 use crate::queries::{COMMENT_FIELDS, ISSUE_FIELDS, PAGE_INFO, PROJECTS, TEAMS};
 use crate::transport::{LinearHttp, run, truthy};
 
-/// The workflow state types Factory treats as open work.
 pub const ACTIVE_ISSUE_STATE_TYPES: [&str; 4] = ["triage", "backlog", "unstarted", "started"];
 
-/// A bearer-authenticated GraphQL client over an injected HTTP seam.
 pub struct Client<'a> {
     pub http: &'a dyn LinearHttp,
     pub access_token: &'a str,
 }
 
-/// Filters for [`Client::list_issues`]. Empty lists narrow nothing, as in JS.
 #[derive(Default)]
 pub struct IssueFilter<'a> {
     pub state_types: Option<&'a [String]>,
@@ -48,7 +41,6 @@ impl Client<'_> {
         }))
     }
 
-    /// One page of projects. Mirrors `listProjects`.
     pub fn list_projects(&self, first: u32, after: Option<&str>) -> Result<Value, LinearError> {
         let data = self.run(PROJECTS, page_variables(first, after))?;
         let projects = child(&data, "projects")?;
@@ -70,7 +62,6 @@ impl Client<'_> {
         Ok(json!({ "nodes": nodes, "pageInfo": pick_one(projects, "pageInfo") }))
     }
 
-    /// One page of teams. Mirrors `listTeams`.
     pub fn list_teams(&self, first: u32, after: Option<&str>) -> Result<Value, LinearError> {
         let data = self.run(TEAMS, page_variables(first, after))?;
         let teams = child(&data, "teams")?;
@@ -81,7 +72,6 @@ impl Client<'_> {
         Ok(json!({ "nodes": nodes, "pageInfo": pick_one(teams, "pageInfo") }))
     }
 
-    /// Every project, following pages up to `max_pages`. Mirrors `listAllProjects`.
     pub fn list_all_projects(
         &self,
         max_pages: u32,
@@ -90,7 +80,6 @@ impl Client<'_> {
         collect_pages(max_pages, |after| self.list_projects(page_size, after))
     }
 
-    /// Every team, following pages up to `max_pages`. Mirrors `listAllTeams`.
     pub fn list_all_teams(
         &self,
         max_pages: u32,
@@ -99,7 +88,6 @@ impl Client<'_> {
         collect_pages(max_pages, |after| self.list_teams(page_size, after))
     }
 
-    /// One page of issues, most recently updated first. Mirrors `listIssues`.
     pub fn list_issues(
         &self,
         first: u32,
@@ -156,7 +144,6 @@ impl Client<'_> {
         Ok(json!({ "nodes": nodes, "pageInfo": page_info }))
     }
 
-    /// One issue with its first page of comments; `None` when it doesn't exist.
     pub fn get_issue(
         &self,
         id_or_identifier: &str,
@@ -184,7 +171,6 @@ impl Client<'_> {
         Ok(Some(mapped))
     }
 
-    /// One page of an issue's comments; `None` when the issue doesn't exist.
     pub fn list_issue_comments(
         &self,
         id_or_identifier: &str,
@@ -206,7 +192,6 @@ impl Client<'_> {
         }
     }
 
-    /// Every comment of an issue, following `first_page` up to `max_pages`. Mirrors `collectIssueComments`.
     pub fn collect_issue_comments(
         &self,
         id_or_identifier: &str,
@@ -239,7 +224,6 @@ impl Client<'_> {
         Ok(nodes)
     }
 
-    /// Resolve an identifier (`ENG-123`) or UUID to the issue UUID; `None` when it doesn't exist.
     pub fn resolve_issue_id(&self, id_or_identifier: &str) -> Result<Option<String>, LinearError> {
         let variables = json!({ "id": id_or_identifier });
         let data = match self.run(
@@ -257,7 +241,6 @@ impl Client<'_> {
             .map(str::to_owned))
     }
 
-    /// Post a comment. `issue_id` must be the UUID. Mirrors `createComment`.
     pub fn create_comment(&self, issue_id: &str, body: &str) -> Result<Value, LinearError> {
         let query = format!(
             "mutation CommentCreate($input: CommentCreateInput!) {{\n      commentCreate(input: $input) {{ success comment {{ {COMMENT_FIELDS} }} }}\n    }}"
@@ -273,7 +256,6 @@ impl Client<'_> {
         }
     }
 
-    /// Move an issue to a workflow state. `issue_id` must be the UUID. Mirrors `updateIssueState`.
     pub fn update_issue_state(&self, issue_id: &str, state_id: &str) -> Result<(), LinearError> {
         let query = "mutation UpdateIssueState($id: String!, $stateId: String!) {\n      issueUpdate(id: $id, input: { stateId: $stateId }) { success }\n    }";
         let data = self.run(query, json!({ "id": issue_id, "stateId": state_id }))?;
@@ -287,7 +269,6 @@ impl Client<'_> {
         }
     }
 
-    /// A team's workflow states; empty when the team doesn't exist. Mirrors `listWorkflowStates`.
     pub fn list_workflow_states(&self, team_id: &str) -> Result<Vec<Value>, LinearError> {
         let query = "query TeamStates($teamId: String!) {\n      team(id: $teamId) { id states(first: 100) { nodes { id name type position } } }\n    }";
         let data = self.run(query, json!({ "teamId": team_id }))?;
@@ -312,7 +293,6 @@ impl Client<'_> {
     }
 }
 
-/// `pageInfo` as the JS read it: `hasNextPage` truthy, `endCursor` a non-empty string.
 struct PageInfo {
     has_next: bool,
     end: Option<String>,
@@ -331,7 +311,6 @@ impl PageInfo {
     }
 }
 
-/// Follow `pageInfo` until the last page, stopping at `max_pages`; a repeated cursor is invalid.
 fn collect_pages(
     max_pages: u32,
     mut fetch: impl FnMut(Option<&str>) -> Result<Value, LinearError>,
@@ -353,7 +332,6 @@ fn collect_pages(
     Ok(nodes)
 }
 
-/// Mirrors `toIssue`: labels flattened to `{id, name}`; project, assignee and creator null-filled.
 fn to_issue(node: &Value) -> Result<Value, LinearError> {
     let mut out = node.as_object().cloned().ok_or(LinearError::NoData)?;
     let labels = nodes_of(child(node, "labels")?)?
@@ -367,7 +345,6 @@ fn to_issue(node: &Value) -> Result<Value, LinearError> {
     Ok(Value::Object(out))
 }
 
-/// Mirrors `toComment`: user and parent null-filled.
 fn to_comment(node: &Value) -> Result<Value, LinearError> {
     let mut out = node.as_object().cloned().ok_or(LinearError::NoData)?;
     out.insert("user".into(), nullish(node.get("user")));
@@ -375,7 +352,6 @@ fn to_comment(node: &Value) -> Result<Value, LinearError> {
     Ok(Value::Object(out))
 }
 
-/// Mirrors `toCommentPage`.
 fn to_comment_page(page: &Value) -> Result<Value, LinearError> {
     let nodes = nodes_of(page)?
         .iter()
@@ -384,12 +360,10 @@ fn to_comment_page(page: &Value) -> Result<Value, LinearError> {
     Ok(json!({ "nodes": nodes, "pageInfo": pick_one(page, "pageInfo") }))
 }
 
-/// `Some` only for a non-empty list: the JS sent these filters only when present.
 fn non_empty(values: &[String]) -> Option<&[String]> {
     (!values.is_empty()).then_some(values)
 }
 
-/// Pagination variables; `after` is omitted when absent or empty, as in JS.
 fn page_variables(first: u32, after: Option<&str>) -> Value {
     match after.filter(|a| !a.is_empty()) {
         Some(after) => json!({ "first": first, "after": after }),
@@ -416,7 +390,6 @@ fn nullish(value: Option<&Value>) -> Value {
     }
 }
 
-/// Copies only the keys present on `value`, as JS spread-then-read does.
 fn pick(value: &Value, keys: &[&str]) -> Value {
     let mut out = Map::new();
     for key in keys {

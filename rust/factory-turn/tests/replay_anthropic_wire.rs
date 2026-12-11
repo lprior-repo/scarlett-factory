@@ -1,8 +1,3 @@
-//! Replays `fixtures/anthropic_wire.json`, captured from `@ai-sdk/anthropic`
-//! (the pinned provider layer the original Mastra agent calls) against a stub
-//! Anthropic server. Each case's `input` is fed to `build_request`; the
-//! resulting path, headers and body must equal the captured request exactly.
-
 use std::error::Error;
 
 use factory_turn::FactoryError;
@@ -15,11 +10,9 @@ use serde_json::{Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/anthropic_wire.json");
-/// The captured model's default output limit (`max_tokens` on every request).
 const CAPTURED_MAX_TOKENS: u64 = 128_000;
 const CAPTURED_KEY: &str = "test-key";
 
-/// The capture's tool handlers are never invoked; only the wire shape matters.
 struct Unused;
 
 impl ToolHandler for Unused {
@@ -74,7 +67,6 @@ fn replays_every_captured_anthropic_request() -> TestResult {
     Ok(())
 }
 
-/// One assistant step calling `calls`, then a tool message answering them.
 fn tool_batch(calls: Vec<(&str, ToolOutput)>) -> [Message; 2] {
     let assistant = Message {
         role: Role::Assistant,
@@ -114,8 +106,6 @@ fn tool_result_blocks(request: &factory_turn::provider::WireRequest) -> Vec<Valu
         .collect()
 }
 
-/// `toolu_b` is not the leading id of either batch, so `upsert` keeps both
-/// batches and the id appears twice with different results.
 #[test]
 fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
     let config = ModelConfig {

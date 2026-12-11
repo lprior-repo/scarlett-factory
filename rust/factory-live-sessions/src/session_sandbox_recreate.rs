@@ -1,10 +1,3 @@
-//! Port of `POST /web/user-sessions/:sessionId/sandbox/recreate` in
-//! `routes/source-control-sessions.js`, with its `abortActiveRun` helper.
-//!
-//! The route checks, in order: the tenant (401/403), the session (404), the owner-or-admin gate
-//! (404 hidden, 403), then sandbox-recreate availability (503). Only then does it abort the
-//! session's active run, wait for the run to settle, and recreate the sandbox.
-
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,7 +18,6 @@ pub const NOT_SETTLED_WARNING: &str = "[Factory Sessions] Aborted run did not se
 pub const ABORT_FAILED_WARNING: &str = "[Factory Sessions] Failed to abort the active run";
 pub const SETTLE_POLL: Duration = Duration::from_millis(50);
 
-/// The session row the route reads: its id, its owner and visibility, and its organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRecord {
     pub session_id: String,
@@ -34,42 +26,33 @@ pub struct SessionRecord {
     pub visibility: String,
 }
 
-/// What the retirement port reports for a recreate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecreateStatus {
     Recreated,
     NotFound,
 }
 
-/// One live session's run state, as `abortActiveRun` reads it.
 pub trait AbortLive {
     fn is_active(&self) -> bool;
     fn abort(&self);
 }
 
-/// The host calls the recreate route makes.
 pub trait RecreateHost: TenantHost + OrgAdminCheck {
     type Live: AbortLive;
     fn session(&self, session_id: &str) -> Result<Option<SessionRecord>, HostError>;
-    /// The live session, or `None` when the controller has none (or no controller exists).
     fn live_session(&self, session_id: &str) -> Result<Option<Self::Live>, HostError>;
-    /// Whether the server can recreate sandboxes: retirement is wired and supported.
     fn recreate_supported(&self) -> bool;
     fn recreate_sandbox(&self, org_id: &str, session_id: &str)
     -> Result<RecreateStatus, HostError>;
-    /// A `console.warn` with the session id, or with the error text when there is one.
     fn warn(&self, message: &str, session_id: &str, error: Option<&str>);
-    /// A `console.error` with the session id and the error text.
     fn error(&self, message: &str, session_id: &str, error: &str);
 }
 
-/// The wait `abortActiveRun` runs before it gives up on a run that will not settle.
 pub trait SettleClock {
     fn before_deadline(&mut self) -> bool;
     fn poll_wait(&mut self);
 }
 
-/// A settle clock that waits in real time for a fixed budget.
 pub struct WallClock {
     deadline: Instant,
 }
@@ -92,8 +75,6 @@ impl SettleClock for WallClock {
     }
 }
 
-/// Port of `abortActiveRun`: abort the session's run if one is active, then wait for it to
-/// settle. Returns `true` when a run was aborted, whether or not it settled.
 pub fn abort_active_run<H: RecreateHost>(
     host: &H,
     session_id: &str,
@@ -117,8 +98,6 @@ pub fn abort_active_run<H: RecreateHost>(
     true
 }
 
-/// Run the recreate route for `session_id` as the viewer the host reports, returning the status
-/// and body the route answers with. A host failure outside the recreate call propagates.
 pub fn recreate_session_route<H: RecreateHost>(
     host: &H,
     session_id: &str,

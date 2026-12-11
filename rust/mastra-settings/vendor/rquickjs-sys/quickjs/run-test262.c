@@ -49,8 +49,6 @@
 
 #define CMD_NAME "run-test262"
 
-// not quite correct because in theory someone could compile quickjs.c
-// with a different compiler but in practice no one does that, right?
 #ifdef __TINYC__
 #define CC_IS_TCC 1
 #else
@@ -60,10 +58,8 @@
 typedef struct {
     js_mutex_t agent_mutex;
     js_cond_t agent_cond;
-    /* list of Test262Agent.link */
     struct list_head agent_list;
     js_mutex_t report_mutex;
-    /* list of AgentReport.link */
     struct list_head report_list;
     int async_done;
 } ThreadLocalStorage;
@@ -74,7 +70,7 @@ typedef struct namelist_t {
     int size;
 } namelist_t;
 
-long nthreads; // invariant: 0 < nthreads < countof(threads)
+long nthreads;
 js_thread_t threads[32];
 js_thread_t progress_thread;
 js_cond_t progress_cond;
@@ -86,11 +82,11 @@ namelist_t exclude_dir_list;
 
 FILE *outfile;
 enum test_mode_t {
-    TEST_DEFAULT_NOSTRICT, /* run tests as nostrict unless test is flagged as strictonly */
-    TEST_DEFAULT_STRICT,   /* run tests as strict unless test is flagged as nostrict */
-    TEST_NOSTRICT,         /* run tests as nostrict, skip strictonly tests */
-    TEST_STRICT,           /* run tests as strict, skip nostrict tests */
-    TEST_ALL,              /* run tests in both strict and nostrict, unless restricted by spec */
+    TEST_DEFAULT_NOSTRICT,
+    TEST_DEFAULT_STRICT,
+    TEST_NOSTRICT,
+    TEST_STRICT,
+    TEST_ALL,
 } test_mode = TEST_DEFAULT_NOSTRICT;
 int local;
 int skip_async;
@@ -215,7 +211,7 @@ char *skip_prefix(const char *str, const char *prefix)
 {
     int i;
     for (i = 0;; i++) {
-        if (prefix[i] == '\0') {  /* skip the prefix */
+        if (prefix[i] == '\0') {
             str += i;
             break;
         }
@@ -258,7 +254,6 @@ char *compose_path(const char *path, const char *name)
 
 int namelist_cmp(const char *a, const char *b)
 {
-    /* compare strings in modified lexicographical order */
     for (;;) {
         int ca = (unsigned char)*a++;
         int cb = (unsigned char)*b++;
@@ -293,7 +288,6 @@ void namelist_sort(namelist_t *lp)
     int i, count;
     if (lp->count > 1) {
         qsort(lp->array, lp->count, sizeof(*lp->array), namelist_cmp_indirect);
-        /* remove duplicates */
         for (count = i = 1; i < lp->count; i++) {
             if (namelist_cmp(lp->array[count - 1], lp->array[i]) == 0) {
                 free(lp->array[i]);
@@ -359,7 +353,7 @@ void namelist_load(namelist_t *lp, const char *filename)
     while (fgets(buf, sizeof(buf), f) != NULL) {
         char *p = str_strip(buf);
         if (*p == '#' || *p == ';' || *p == '\0')
-            continue;  /* line comment */
+            continue;
 
         namelist_add(lp, base_name, p);
     }
@@ -463,7 +457,6 @@ static void find_test_files(const char *path)
 #endif
 }
 
-/* find js files from the directory tree and sort the list */
 static void enumerate_tests(const char *path)
 {
     namelist_t *lp = &test_list;
@@ -484,7 +477,6 @@ static JSValue js_print_262(JSContext *ctx, JSValueConst this_val,
     for (i = 0; i < argc; i++) {
         v = argv[i];
         s = JS_ToCString(ctx, v);
-        // same logic as js_print in quickjs-libc.c
         if (local && !s && JS_IsObject(v)) {
             JS_FreeValue(ctx, JS_GetException(ctx));
             JSValue t = JS_ToObjectString(ctx, v);
@@ -496,7 +488,7 @@ static JSValue js_print_262(JSContext *ctx, JSValueConst this_val,
         if (!strcmp(s, "Test262:AsyncTestComplete")) {
             tls->async_done++;
         } else if (js__strstart(s, "Test262:AsyncTestFailure", NULL)) {
-            tls->async_done = 2; /* force an error */
+            tls->async_done = 2;
         }
         if (outfile) {
             if (i != 0)
@@ -577,7 +569,7 @@ typedef struct {
     char *script;
     JSValue broadcast_func;
     bool broadcast_pending;
-    JSValue broadcast_sab; /* in the main context */
+    JSValue broadcast_sab;
     uint8_t *broadcast_sab_buf;
     size_t broadcast_sab_size;
     int32_t broadcast_val;
@@ -602,7 +594,7 @@ static void agent_start(void *arg)
     int ret;
 
     agent = arg;
-    tls = agent->tls; // shares thread-local storage with parent thread
+    tls = agent->tls;
     rt = JS_NewRuntime();
     if (rt == NULL) {
         fatal(1, "JS_NewRuntime failure");
@@ -650,7 +642,7 @@ static void agent_start(void *arg)
 
                 args[0] = JS_NewArrayBuffer(ctx, agent->broadcast_sab_buf,
                                             agent->broadcast_sab_size,
-                                            /*max_len*/0, NULL, NULL, true);
+                                             0, NULL, NULL, true);
                 args[1] = JS_NewInt32(ctx, agent->broadcast_val);
                 ret_val = JS_Call(ctx, agent->broadcast_func, JS_UNDEFINED,
                                   2, (JSValueConst *)args);
@@ -691,7 +683,7 @@ static JSValue js_agent_start(JSContext *ctx, JSValueConst this_val,
     agent->tls = tls;
     JS_FreeCString(ctx, script);
     list_add_tail(&agent->link, &tls->agent_list);
-    js_thread_create(&agent->tid, agent_start, agent, /*flags*/0);
+    js_thread_create(&agent->tid, agent_start, agent,  0);
     return JS_UNDEFINED;
 }
 
@@ -716,7 +708,6 @@ static JSValue js_agent_leaving(JSContext *ctx, JSValueConst this_val,
     Test262Agent *agent = JS_GetContextOpaque(ctx);
     if (!agent)
         return JS_ThrowTypeError(ctx, "must be called inside an agent");
-    /* nothing to do */
     return JS_UNDEFINED;
 }
 
@@ -752,14 +743,10 @@ static JSValue js_agent_broadcast(JSContext *ctx, JSValueConst this_val,
     if (JS_ToInt32(ctx, &val, argv[1]))
         return JS_EXCEPTION;
 
-    /* broadcast the values and wait until all agents have started
-       calling their callbacks */
     js_mutex_lock(&tls->agent_mutex);
     list_for_each(el, &tls->agent_list) {
         agent = list_entry(el, Test262Agent, link);
         agent->broadcast_pending = true;
-        /* the shared array buffer is used by the thread, so increment
-           its refcount */
         agent->broadcast_sab = JS_DupValue(ctx, sab);
         agent->broadcast_sab_buf = buf;
         agent->broadcast_sab_size = buf_size;
@@ -864,15 +851,12 @@ static JSValue js_agent_report(JSContext *ctx, JSValueConst this_val,
 }
 
 static const JSCFunctionListEntry js_agent_funcs[] = {
-    /* only in main */
     JS_CFUNC_DEF("start", 1, js_agent_start ),
     JS_CFUNC_DEF("getReport", 0, js_agent_getReport ),
     JS_CFUNC_DEF("broadcast", 2, js_agent_broadcast ),
-    /* only in agent */
     JS_CFUNC_DEF("report", 1, js_agent_report ),
     JS_CFUNC_DEF("leaving", 0, js_agent_leaving ),
     JS_CFUNC_DEF("receiveBroadcast", 1, js_agent_receiveBroadcast ),
-    /* in both */
     JS_CFUNC_DEF("sleep", 1, js_agent_sleep ),
     JS_CFUNC_DEF("monotonicNow", 0, js_agent_monotonicNow ),
 };
@@ -896,7 +880,6 @@ static JSValue js_createRealm(JSContext *ctx, JSValueConst this_val,
     if (!ctx1)
         return JS_ThrowOutOfMemory(ctx);
     ret = add_helpers1(ctx1);
-    /* ctx1 has a refcount so it stays alive */
     JS_FreeContext(ctx1);
     return ret;
 }
@@ -937,7 +920,6 @@ static JSValue add_helpers1(JSContext *ctx)
     JS_SetPropertyStr(ctx, obj262, "IsHTMLDDA", is_html_dda);
     JS_SetPropertyStr(ctx, obj262, "agent", js_new_agent(ctx));
     JS_SetPropertyStr(ctx, obj262, "global", JS_GetGlobalObject(ctx));
-    /* $262 special object used by the tests */
     JS_SetPropertyStr(ctx, global_obj, "$262", JS_DupValue(ctx, obj262));
     JS_FreeValue(ctx, global_obj);
     return obj262;
@@ -966,8 +948,6 @@ static JSModuleDef *js_module_loader_test(JSContext *ctx,
 {
     char *filename, *slash, path[1024];
 
-    // interpret import("bar.js") from path/to/foo.js as
-    // import("path/to/bar.js") but leave import("./bar.js") untouched
     filename = opaque;
     if (!strchr(module_name, '/')) {
         slash = strrchr(filename, '/');
@@ -1016,7 +996,6 @@ char *find_word(const char *str, const char *word)
     return NULL;
 }
 
-/* handle exclude directories */
 void update_exclude_dirs(void)
 {
     namelist_t *lp = &test_list;
@@ -1026,7 +1005,6 @@ void update_exclude_dirs(void)
     int i, j, count;
     size_t include, exclude;
 
-    /* split directpries from exclude_list */
     for (count = i = 0; i < ep->count; i++) {
         name = ep->array[i];
         if (js__has_suffix(name, "/")) {
@@ -1040,7 +1018,6 @@ void update_exclude_dirs(void)
 
     namelist_sort(dp);
 
-    /* filter out excluded directories */
     for (count = i = 0; i < lp->count; i++) {
         name = lp->array[i];
         include = exclude = 0;
@@ -1051,7 +1028,6 @@ void update_exclude_dirs(void)
             if (*path == '!' && has_prefix(name, &path[1]))
                 include = strlen(&path[1]);
         }
-        // most specific include/exclude wins
         if (exclude > include) {
             test_excluded++;
             free(name);
@@ -1087,10 +1063,9 @@ void load_config(const char *filename, const char *ignore)
         lineno++;
         p = str_strip(buf);
         if (*p == '#' || *p == ';' || *p == '\0')
-            continue;  /* line comment */
+            continue;
 
         if (*p == "[]"[0]) {
-            /* new section */
             p++;
             p[strcspn(p, "]")] = '\0';
             if (str_equal(p, "config"))
@@ -1107,7 +1082,6 @@ void load_config(const char *filename, const char *ignore)
         }
         q = strchr(p, '=');
         if (q) {
-            /* setting: name=value */
             *q++ = '\0';
             q = str_strip(q);
         }
@@ -1208,7 +1182,6 @@ void load_config(const char *filename, const char *ignore)
             namelist_add(&test_list, base_name, p);
             break;
         default:
-            /* ignore settings in other sections */
             break;
         }
     }
@@ -1235,7 +1208,6 @@ char *find_error(const char *filename, int *pline, int is_strict)
                 while (*q == ' ') {
                     q++;
                 }
-                /* check strict mode indicator */
                 if (!js__strstart(q, "strict mode: ", &q) != !is_strict)
                     continue;
                 r = q = skip_prefix(q, "unexpected error: ");
@@ -1338,9 +1310,8 @@ static int eval_buf(JSContext *ctx, const char *buf, size_t buf_len,
     exception_val = JS_UNDEFINED;
     error_name = NULL;
 
-    /* a module evaluation returns a promise */
     ret_promise = ((eval_flags & JS_EVAL_TYPE_MODULE) != 0);
-    tls->async_done = 0; /* counter of "Test262:AsyncTestComplete" messages */
+    tls->async_done = 0;
 
     start = get_clock_ms();
     res_val = JS_Eval(ctx, buf, buf_len, filename, eval_flags);
@@ -1360,14 +1331,12 @@ static int eval_buf(JSContext *ctx, const char *buf, size_t buf_len,
                 break;
             } else if (ret == 0) {
                 if (is_async) {
-                    /* test if the test called $DONE() once */
                     if (tls->async_done != 1) {
                         res_val = JS_ThrowTypeError(ctx, "$DONE() not called");
                     } else {
                         res_val = JS_UNDEFINED;
                     }
                 } else {
-                    /* check that the returned promise is fulfilled */
                     JSPromiseStateEnum state = JS_PromiseState(ctx, promise);
                     if (state == JS_PROMISE_FULFILLED)
                         res_val = JS_UNDEFINED;
@@ -1453,12 +1422,12 @@ static int eval_buf(JSContext *ctx, const char *buf, size_t buf_len,
             msg_val = JS_ToString(ctx, exception_val);
             msg = JS_ToCString(ctx, msg_val);
         }
-        if (is_negative) {  // expect error
+        if (is_negative) {
             if (ret == 0) {
                 if (msg && s &&
                     (str_equal(s, "expected error") ||
                      js__strstart(s, "unexpected error type:", NULL) ||
-                     str_equal(s, msg))) {     // did not have error yet
+                     str_equal(s, msg))) {
                     if (!has_error_line) {
                         longest_match(buf, msg, pos, &pos, pos_line, &error_line);
                     }
@@ -1468,7 +1437,7 @@ static int eval_buf(JSContext *ctx, const char *buf, size_t buf_len,
                     is_unexpected_error = false;
                 }
             } else {
-                if (!s) {   // not yet reported
+                if (!s) {
                     if (msg) {
                         fprintf(error_out, "%s:%d: %sunexpected error type: %s\n",
                                 filename, error_line, strict_mode, msg);
@@ -1479,7 +1448,7 @@ static int eval_buf(JSContext *ctx, const char *buf, size_t buf_len,
                     atomic_inc(&new_errors);
                 }
             }
-        } else {            // should not have error
+        } else {
             if (msg) {
                 if (!s || !str_equal(s, msg)) {
                     if (!has_error_line) {
@@ -1705,7 +1674,7 @@ static JSValue qjs_black_box(JSContext *ctx, JSValueConst this_val,
 }
 
 static const JSCFunctionListEntry qjs_methods[] = {
-    JS_CFUNC_MAGIC_DEF("getStringKind", 1, qjs_black_box, /*GetStringKind*/3),
+    JS_CFUNC_MAGIC_DEF("getStringKind", 1, qjs_black_box,  3),
 };
 
 static const JSCFunctionListEntry qjs_object =
@@ -1760,7 +1729,6 @@ int run_test_buf(ThreadLocalStorage *tls, const char *filename, char *harness,
 
     JS_SetCanBlock(rt, can_block);
 
-    /* loader for ES6 modules */
     JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader_test, NULL, (void *) filename);
 
     if (track_promise_rejections)
@@ -1772,7 +1740,6 @@ int run_test_buf(ThreadLocalStorage *tls, const char *filename, char *harness,
         if (eval_file(ctx, harness, ip->array[i], JS_EVAL_TYPE_GLOBAL)) {
             fatal(1, "error including %s for %s", ip->array[i], filename);
         }
-        // hack to get useful stack traces from Test262Error exceptions
         if (verbose > 1 && str_equal(ip->array[i], "sta.js")) {
             static const char hack[] =
                 ";(function(C){"
@@ -1783,8 +1750,6 @@ int run_test_buf(ThreadLocalStorage *tls, const char *filename, char *harness,
         }
     }
 
-    // must be big enough that the script isn't interrupted before it
-    // gets to the meat but not so big that it takes ages to kick in
     interrupt_countdown = 150;
     if (set_interrupt_handler)
         JS_SetInterruptHandler(rt, interrupt_handler, &interrupt_countdown);
@@ -1842,7 +1807,6 @@ int run_test(ThreadLocalStorage *tls, const char *filename, int *msec)
         namelist_add(ip, NULL, "sta.js");
         namelist_add(ip, NULL, "assert.js");
     }
-    /* extract the YAML frontmatter */
     desc = extract_desc(buf);
     if (desc) {
         char *ifile, *option;
@@ -1850,7 +1814,6 @@ int run_test(ThreadLocalStorage *tls, const char *filename, int *msec)
         p = find_tag(desc, "includes:", &state);
         if (p) {
             while ((ifile = get_option(&p, &state)) != NULL) {
-                // skip unsupported harness files
                 if (find_word(harness_exclude, ifile)) {
                     skip |= 1;
                 } else {
@@ -1896,7 +1859,6 @@ int run_test(ThreadLocalStorage *tls, const char *filename, int *msec)
         }
         p = find_tag(desc, "negative:", &state);
         if (p) {
-            /* XXX: should extract the phase */
             char *q = find_tag(p, "type:", &state);
             if (q) {
                 while (isspace((unsigned char)*q))
@@ -1909,12 +1871,9 @@ int run_test(ThreadLocalStorage *tls, const char *filename, int *msec)
         if (p) {
             while ((option = get_option(&p, &state)) != NULL) {
                 if (find_word(harness_features, option)) {
-                    /* feature is enabled */
                 } else if (find_word(harness_skip_features, option)) {
-                    /* skip disabled feature */
                     skip |= 1;
                 } else {
-                    /* feature is not listed: skip and warn */
                     printf("%s:%d: unknown feature: %s\n", filename, 1, option);
                     skip |= 1;
                 }
@@ -1927,8 +1886,6 @@ int run_test(ThreadLocalStorage *tls, const char *filename, int *msec)
         namelist_add(ip, NULL, "doneprintHandle.js");
 
     use_strict = use_nostrict = 0;
-    /* XXX: should remove 'test_mode' or simplify it just to force
-       strict or non strict mode for single file tests */
     switch (test_mode) {
     case TEST_DEFAULT_NOSTRICT:
         if (is_onlystrict)
@@ -1996,7 +1953,6 @@ int run_test(ThreadLocalStorage *tls, const char *filename, int *msec)
     return ret;
 }
 
-/* run a test when called by test262-harness+eshost */
 int run_test262_harness_test(ThreadLocalStorage *tls, const char *filename,
                              bool is_module, bool can_block)
 {
@@ -2007,7 +1963,7 @@ int run_test262_harness_test(ThreadLocalStorage *tls, const char *filename,
     int eval_flags, ret_code, ret;
     JSValue res_val;
 
-    outfile = stdout; /* for js_print_262 */
+    outfile = stdout;
 
     rt = JS_NewRuntime();
     if (rt == NULL) {
@@ -2024,7 +1980,6 @@ int run_test262_harness_test(ThreadLocalStorage *tls, const char *filename,
 
     JS_SetCanBlock(rt, can_block);
 
-    /* loader for ES6 modules */
     JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader_test, NULL, (void *) filename);
 
     add_helpers(ctx);
@@ -2058,7 +2013,6 @@ int run_test262_harness_test(ThreadLocalStorage *tls, const char *filename,
                 break;
             }
          }
-         /* dump the error if the module returned an error. */
          if (is_module) {
              JSPromiseStateEnum state = JS_PromiseState(ctx, promise);
              if (state == JS_PROMISE_REJECTED) {
@@ -2079,11 +2033,10 @@ int run_test262_harness_test(ThreadLocalStorage *tls, const char *filename,
 clock_t last_clock;
 
 void show_progress(void *unused) {
-    int interval = 1000*1000*1000 / 4; // 250 ms
+    int interval = 1000*1000*1000 / 4;
 
     js_mutex_lock(&progress_mutex);
     while (js_cond_timedwait(&progress_cond, &progress_mutex, interval)) {
-        /* output progress indicator: erase end of line and return to col 0 */
         fprintf(stderr, "%d/%d/%d        \r",
                 atomic_load(&test_failed),
                 atomic_load(&test_count),
@@ -2095,7 +2048,7 @@ void show_progress(void *unused) {
 
 enum { INCLUDE, EXCLUDE, SKIP };
 
-int include_exclude_or_skip(int i) // naming is hard...
+int include_exclude_or_skip(int i)
 {
     if (namelist_find(&exclude_list, test_list.array[i]) >= 0)
         return EXCLUDE;
@@ -2177,11 +2130,9 @@ int main(int argc, char **argv)
     js_mutex_init(&stats_mutex);
 
 #ifndef _WIN32
-    /* Date tests assume California local time */
     setenv("TZ", "America/Los_Angeles", 1);
 #endif
 
-    // minus one to not (over)commit the system completely
     nthreads = cpu_count() - 1;
 
     optind = 1;
@@ -2193,11 +2144,9 @@ int main(int argc, char **argv)
         if (strstr("-c -d -e -x -f -E -T -t", arg))
             optind++;
         if (strstr("-d -f", arg))
-            ignore = "testdir"; // run only the tests from -d or -f
+            ignore = "testdir";
     }
 
-    /* cannot use getopt because we want to pass the command line to
-       the script */
     optind = 1;
     is_dir_list = true;
     while (optind < argc) {
@@ -2293,7 +2242,6 @@ int main(int argc, char **argv)
                 stop_index = atoi(argv[optind++]);
             }
         }
-        // exclude_dir_list has already been sorted by update_exclude_dirs()
         namelist_sort(&test_list);
         namelist_sort(&exclude_list);
         for (i = 0; i < test_list.count; i++) {
@@ -2309,11 +2257,11 @@ int main(int argc, char **argv)
         js_cond_init(&progress_cond);
         js_mutex_init(&progress_mutex);
         if (enable_progress) {
-            js_thread_create(&progress_thread, show_progress, NULL, /*flags*/0);
+            js_thread_create(&progress_thread, show_progress, NULL,  0);
         }
         for (i = 0; i < nthreads; i++) {
             js_thread_create(&threads[i], run_test_dir_list,
-                             (void *)(uintptr_t)i, /*flags*/0);
+                             (void *)(uintptr_t)i,  0);
         }
         for (i = 0; i < nthreads; i++)
             js_thread_join(threads[i]);
@@ -2379,6 +2327,5 @@ int main(int argc, char **argv)
     free(stats_min_filename);
     free(stats_max_filename);
 
-    /* Signal that the error file is out of date. */
     return new_errors || changed_errors || fixed_errors;
 }

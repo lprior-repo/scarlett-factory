@@ -3,7 +3,7 @@
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 #else
 #include <__functions_malloc.h>
 #include <__header_stdlib.h>
@@ -14,7 +14,7 @@ extern "C" {
 
 #include <features.h>
 
-#ifdef __wasilibc_unmodified_upstream /* Use the compiler's definition of NULL */
+#ifdef __wasilibc_unmodified_upstream
 #if __cplusplus >= 201103L
 #define NULL nullptr
 #elif defined(__cplusplus)
@@ -49,7 +49,7 @@ unsigned long long strtoull (const char *__restrict, char **__restrict, int);
 int rand (void);
 void srand (unsigned);
 
-#ifdef __wasilibc_unmodified_upstream /* Use alternate WASI libc headers */
+#ifdef __wasilibc_unmodified_upstream
 void *malloc (size_t);
 void *calloc (size_t, size_t);
 void *realloc (void *, size_t);
@@ -102,7 +102,7 @@ size_t __ctype_get_mb_cur_max(void);
  || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
  || defined(_BSD_SOURCE)
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no wait */
+#ifdef __wasilibc_unmodified_upstream
 #define WNOHANG    1
 #define WUNTRACED  2
 
@@ -117,7 +117,7 @@ size_t __ctype_get_mb_cur_max(void);
 int posix_memalign (void **, size_t, size_t);
 int setenv (const char *, const char *, int);
 int unsetenv (const char *);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 int mkstemp (char *);
 int mkostemp (char *, int);
 char *mkdtemp (char *);
@@ -136,7 +136,7 @@ void srandom (unsigned int);
 char *initstate (unsigned int, char *, size_t);
 char *setstate (char *);
 int putenv (char *);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no pseudo-terminals */
+#ifdef __wasilibc_unmodified_upstream
 int posix_openpt (int);
 int grantpt (int);
 int unlockpt (int);
@@ -158,18 +158,18 @@ void lcong48 (unsigned short [7]);
 
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
 #include <alloca.h>
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 char *mktemp (char *);
 int mkstemps (char *, int);
 int mkostemps (char *, int, int);
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI libc doesn't build the legacy functions */
+#ifdef __wasilibc_unmodified_upstream
 void *valloc (size_t);
 void *memalign(size_t, size_t);
 int getloadavg(double *, int);
 #endif
 int clearenv(void);
-#ifdef __wasilibc_unmodified_upstream /* WASI has no wait */
+#ifdef __wasilibc_unmodified_upstream
 #define WCOREDUMP(s) ((s) & 0x80)
 #define WIFCONTINUED(s) ((s) == 0xffff)
 void *reallocarray (void *, size_t, size_t);
@@ -178,7 +178,7 @@ void qsort_r (void *, size_t, size_t, int (*)(const void *, const void *, void *
 #endif
 
 #ifdef _GNU_SOURCE
-#ifdef __wasilibc_unmodified_upstream /* WASI has no pseudo-terminals */
+#ifdef __wasilibc_unmodified_upstream
 int ptsname_r(int, char *, size_t);
 #endif
 char *ecvt(double, int, int *, int *);
@@ -191,7 +191,7 @@ double strtod_l(const char *__restrict, char **__restrict, struct __locale_struc
 long double strtold_l(const char *__restrict, char **__restrict, struct __locale_struct *);
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no temp directories */
+#ifdef __wasilibc_unmodified_upstream
 #if defined(_LARGEFILE64_SOURCE) || defined(_GNU_SOURCE)
 #define mkstemp64 mkstemp
 #define mkostemp64 mkostemp
@@ -202,7 +202,7 @@ long double strtold_l(const char *__restrict, char **__restrict, struct __locale
 #endif
 #endif
 
-#ifdef __wasilibc_unmodified_upstream /* Declare arc4random functions */
+#ifdef __wasilibc_unmodified_upstream
 #else
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
 #include <stdint.h>

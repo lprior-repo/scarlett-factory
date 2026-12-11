@@ -1,5 +1,3 @@
-//! Expansion of a planner task into the bead markdown description.
-
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
@@ -29,7 +27,6 @@ fn scalar(task: &Value, path: &[&str], fallback: &str) -> String {
     at(task, path).map_or_else(|| fallback.to_owned(), display)
 }
 
-/// A nushell list value: absent/null/empty string are empty, a lone value is a one-item list.
 fn list(value: Option<&Value>) -> Vec<&Value> {
     match value {
         None | Some(Value::Null) => Vec::new(),
@@ -79,7 +76,6 @@ fn field(entry: &Value, name: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("Cannot find column '{name}'"))
 }
 
-/// One block per entry: `- <first label>: <v>` then `  - <label>: <v>` for the rest.
 fn structured(entries: &[&Value], labels: &[(&str, &str)], none: &str) -> Result<String> {
     if entries.is_empty() {
         return Ok(none.to_owned());
@@ -96,7 +92,6 @@ fn structured(entries: &[&Value], labels: &[(&str, &str)], none: &str) -> Result
     Ok(blocks.join("\n"))
 }
 
-/// Single-pass `{{name}}` substitution so inserted text is never re-expanded.
 fn fill(template: &str, values: &[(&str, String)]) -> Result<String> {
     let mut out = String::with_capacity(template.len() * 2);
     let mut rest = template;

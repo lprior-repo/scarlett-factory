@@ -1,8 +1,4 @@
 #![allow(clippy::expect_used)]
-//! A plugin's ref'd interval keeps firing after its load settles, and `clearInterval` from a later callback
-//! stops it, as in Node 24.14.0 (`tests/oracle/generate_node_interval_vectors.mjs`). The case runs in a child
-//! process: the parent's stderr lines are compared with Node's, and the child waits for the timers to finish
-//! after the load returns, as the long-running app does.
 
 use std::fs;
 use std::process::Command;
@@ -137,8 +133,6 @@ fn unref_interval_does_not_keep_loop_alive_matches_node_24_14() {
         .lines()
         .filter(|line| *line == "loaded" || line.starts_with("unref "))
         .collect();
-    // Node 24.14.0 exits once the main module finishes, since the unref'd interval does not hold the loop
-    // open, so its 10 ms tick never runs.
     assert_eq!(
         got,
         ["loaded"],
@@ -148,7 +142,6 @@ fn unref_interval_does_not_keep_loop_alive_matches_node_24_14() {
 
 const TIMER_FAILURE_ENV: &str = "MASTRA_PLUGIN_DRIVER_TIMER_FAILURE";
 
-/// Loads a plugin whose timer runs `source`, which fails, inside the child process.
 fn run_timer_failure(name: &str, source: &str) {
     let dir = std::env::temp_dir().join(format!(
         "mastra-settings-driver-{name}-{}",
@@ -210,8 +203,6 @@ fn timer_failure_child() {
     run_timer_failure(case.to_string_lossy().as_ref(), source);
 }
 
-/// Node 24.14.0 prints an uncaught timer error or unhandled rejection with its `Error: message` and frames;
-/// this host drops the plugin instead of exiting, and reports the same text.
 #[test]
 fn timer_failures_report_error_stack_matches_node_24_14() {
     for (case, message) in [("rejection", "boom-rej"), ("throw", "boom-throw")] {

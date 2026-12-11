@@ -1,7 +1,3 @@
-//! Replays `fixtures/github_event_worker_capture.jsonl` (captured from the installed JS under
-//! Node 20 by calling the real helpers on each input) against the Rust functions in
-//! `github_event_worker`. Every row is an input that the Rust function is called with.
-
 use factory_reconcile::github_event_worker::{
     LeaseGetter, LeaseProvider, PubsubSurface, get_lease_provider, is_factory_ingested_event,
     normalize_settings, parse_event,
@@ -13,7 +9,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/github_event_worker_capture.jsonl");
 
-/// Fixture rows for one JS function, in capture order.
 fn rows(function: &str) -> Result<Vec<Value>, Box<dyn Error>> {
     let mut out = Vec::new();
     for line in FIXTURE.lines().filter(|line| !line.is_empty()) {
@@ -34,8 +29,6 @@ fn field<'a>(row: &'a Value, key: &str) -> Result<&'a Value, Box<dyn Error>> {
         .ok_or_else(|| format!("row {} missing {key}", name_of(row)).into())
 }
 
-/// JS has a single number type, and `JSON.stringify` drops `-0` and `.0`; map every number to
-/// f64 so raw `1.0`/`-0` input text compares equal to the JS-serialized `1`/`0`.
 fn js_value(value: &Value) -> Value {
     match value {
         Value::Number(n) => n.as_f64().map_or(Value::Null, |f| json!(f)),
@@ -101,7 +94,6 @@ fn normalize_settings_matches_js() -> TestResult {
     let rows = rows("normalizeSettings")?;
     assert_eq!(rows.len(), 124, "normalizeSettings rows");
     for row in &rows {
-        // A row without `input` is the JS call with no argument.
         let actual = normalize_settings(row.get("input"));
         assert_js_eq(
             &actual,

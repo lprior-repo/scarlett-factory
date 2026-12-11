@@ -1,7 +1,3 @@
-/*---
-features: [skip-if-tcc]
----*/
-
 import {assert} from "./assert.js"
 
 const rab = new ArrayBuffer(1024, { maxByteLength: 1024 * 1024 });

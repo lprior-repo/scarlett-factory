@@ -1,11 +1,3 @@
-//! Pure port of the Observational Memory config read path: `modelProvider`,
-//! `roleConfig` and `readStoredOMConfig` from `@mastra/factory` `routes/config.js`,
-//! and the `'auto'` resolver from `@mastra/code-sdk/onboarding/packs.js` over the
-//! plain-object auto table of `@mastra/memory`.
-//!
-//! Stored settings columns are typed (model IDs as text, thresholds as numbers), so
-//! the record is read into typed fields rather than arbitrary JSON.
-
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -19,8 +11,6 @@ const MASTRA_GATEWAY_PREFIX: &str = "mastra/";
 const MASTRACODE_CUSTOM_PREFIX: &str = "mastracode/";
 const KIMI_CODING_CREDENTIAL_ID: &str = "kimi-for-coding";
 
-/// Own keys of `Object.prototype`. The auto table is a plain object, so a provider
-/// named after one of these resolves to the inherited member rather than to nothing.
 const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
     "constructor",
     "__defineGetter__",
@@ -36,7 +26,6 @@ const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
     "toLocaleString",
 ];
 
-/// `DEFAULT_OM_MODEL_ID`, read from the environment once as the original does at module load.
 pub fn default_om_model_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| match std::env::var_os("DEFAULT_OM_MODEL_ID") {
@@ -45,7 +34,6 @@ pub fn default_om_model_id() -> &'static str {
     })
 }
 
-/// `String(Object.prototype[key])` for each inherited member.
 fn render_prototype_member(key: &str) -> String {
     match key {
         "constructor" => "function Object() { [native code] }".to_owned(),
@@ -54,7 +42,6 @@ fn render_prototype_member(key: &str) -> String {
     }
 }
 
-/// `{ google: DEFAULT_OM_MODEL_ID, ...AUTO_MODEL_BY_PROVIDER }[provider]`, truthy only.
 fn auto_pick(provider: &str) -> Option<String> {
     let table_entry = match provider {
         "google" => Some(default_om_model_id()),
@@ -72,7 +59,6 @@ fn auto_pick(provider: &str) -> Option<String> {
     }
 }
 
-/// Memory's `resolveAutoModelId` with Mastra Code's Gemini override.
 fn resolve_auto_model_id(main: Option<&str>, google_usable: bool) -> Option<String> {
     if google_usable && let Some(google) = auto_pick("google") {
         return Some(google);
@@ -90,11 +76,9 @@ fn resolve_auto_model_id(main: Option<&str>, google_usable: bool) -> Option<Stri
     })
 }
 
-/// The concrete model `'auto'` previews for a session model, as `resolveAutoOMModelId`.
 pub fn resolve_auto_om_model_id(current: Option<&str>, available: &HashSet<String>) -> String {
     let google_usable = available.contains("google");
     let Some(current) = current.filter(|c| !c.is_empty()) else {
-        // Without a session model Memory picks Gemini or, lacking it, the configured default.
         return default_om_model_id().to_owned();
     };
     let memory = current
@@ -106,7 +90,6 @@ pub fn resolve_auto_om_model_id(current: Option<&str>, available: &HashSet<Strin
     }
 }
 
-/// `modelProvider`: the provider segment after stripping Mastra Code and gateway prefixes.
 pub fn model_provider(model_id: &str) -> &str {
     let stripped = model_id
         .strip_prefix(MASTRACODE_CUSTOM_PREFIX)
@@ -117,7 +100,6 @@ pub fn model_provider(model_id: &str) -> &str {
     stripped.split('/').next().unwrap_or("")
 }
 
-/// `getAuthProviderId`: the credential-table id a catalog provider's credentials are stored under.
 pub fn auth_provider_id(provider: &str) -> &str {
     match provider {
         "mastra" => MASTRA_GATEWAY_PROVIDER,
@@ -127,13 +109,11 @@ pub fn auth_provider_id(provider: &str) -> &str {
     }
 }
 
-/// `Math.round` for a positive finite number: halves round up.
 pub fn js_round(n: f64) -> f64 {
     let floor = n.floor();
     if n - floor >= 0.5 { floor + 1.0 } else { floor }
 }
 
-/// A finite number as JSON, integral values as integers as `JSON.stringify` writes them.
 pub fn js_number(n: f64) -> Value {
     if n.fract() == 0.0 && n.abs() < 9.0e15 {
         json!(n as i64)
@@ -142,7 +122,6 @@ pub fn js_number(n: f64) -> Value {
     }
 }
 
-/// The stored memory-settings row, read into typed fields. `None` is a null or absent column.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct StoredOmRecord {
     pub observer_model_id: Option<String>,
@@ -186,7 +165,6 @@ fn role_config(
     })
 }
 
-/// `readStoredOMConfig`: the observer and reflector role views plus thresholds.
 pub fn read_stored_om_config(
     record: &StoredOmRecord,
     current_model_id: Option<&str>,

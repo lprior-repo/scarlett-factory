@@ -1,4 +1,3 @@
-# Verbatim SQL from work-item-scopes-fixtures.sql. Usage: . sql/work-item-scopes-fixtures.sh; work_item_scopes_fixtures_sql | psql ...
 work_item_scopes_fixtures_sql() {
   cat <<'SQL'
 -- Run after project-storage-fixtures.sql in the disposable lab only.

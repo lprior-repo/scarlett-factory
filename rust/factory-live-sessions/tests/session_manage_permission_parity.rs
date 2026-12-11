@@ -1,10 +1,3 @@
-//! Replays `parity/session_manage_permission.json`, captured from the owner-or-admin gate that the
-//! `POST /web/user-sessions/:sessionId/sandbox/start` route runs in `routes/source-control-sessions.js`
-//! (node 20, `/tmp/permission-capture/capture.mjs`) with fake tenants, sessions and an admin check.
-//!
-//! A scenario matches when the gate's outcome (or the thrown message) and the admin-call list equal
-//! the capture.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
@@ -17,8 +10,6 @@ use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The admin check the capture ran with: `admin` is the answer, and `error` is the thrown message
-/// when the capture's admin check threw.
 struct FakeAdmin {
     admin: String,
     error: Option<String>,

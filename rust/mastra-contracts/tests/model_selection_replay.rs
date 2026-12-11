@@ -4,7 +4,6 @@ use mastra_contracts::model_selection::{
 };
 use serde_json::{Value, json};
 
-// Rust Anything recordings of the installed Factory contract and project domain.
 #[test]
 fn native_model_choices_match_the_shipped_factory() -> Result<(), Box<dyn std::error::Error>> {
     let undefined = json!({"$undefined": true});

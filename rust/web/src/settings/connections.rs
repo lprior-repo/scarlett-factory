@@ -1,5 +1,3 @@
-//! Linear, Jira and Slack connection status, read from the Factory's `/web` status routes.
-
 use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,7 +7,6 @@ use crate::api;
 
 const SLACK_SETUP_URL: &str = "https://factory.mastra.ai/configure/slack#create-your-own-slack-app";
 
-/// Start the Linear OAuth flow by redirecting the browser.
 fn linear_connect() {
     let url = "/auth/linear/connect";
     if let Some(w) = window() {
@@ -17,7 +14,6 @@ fn linear_connect() {
     }
 }
 
-/// Start the Jira platform-integration connection flow.
 async fn jira_connect(mut state: Signal<ConnectionState>) {
     state.set(ConnectionState::Connecting);
     let body = Value::Object(Default::default());
@@ -37,14 +33,12 @@ async fn jira_connect(mut state: Signal<ConnectionState>) {
     }
 }
 
-/// Start the Slack OIDC connection flow.
 fn slack_connect() {
     if let Some(w) = window() {
         w.location().set_href("/connect/slack/oidc/start").ok();
     }
 }
 
-/// Start the GitHub OAuth flow by redirecting the browser.
 fn github_connect() {
     let url = "/auth/github/connect";
     if let Some(w) = window() {
@@ -52,14 +46,12 @@ fn github_connect() {
     }
 }
 
-/// Start the GitHub PAT (personal access token) flow.
 fn github_pat_connect() {
     if let Some(w) = window() {
         w.location().set_href("/web/github/pat").ok();
     }
 }
 
-/// Start the GitLab platform-integration connection flow.
 async fn gitlab_connect(mut state: Signal<ConnectionState>) {
     state.set(ConnectionState::Connecting);
     let body = Value::Object(Default::default());
@@ -116,7 +108,6 @@ struct Account {
     name: Option<String>,
 }
 
-/// What a connection card says: its state line and the account names it lists.
 #[derive(Clone, Debug, PartialEq)]
 struct Card {
     name: &'static str,
@@ -177,7 +168,6 @@ fn jira_card(status: &JiraStatus) -> Card {
     }
 }
 
-/// GitHub installation status.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct GithubStatus {
@@ -186,14 +176,12 @@ struct GithubStatus {
     reason: Option<String>,
 }
 
-/// A GitHub installation.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct Installation {
     account: Option<InstallationAccount>,
 }
 
-/// A GitHub installation account.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct InstallationAccount {
@@ -204,7 +192,6 @@ fn installation_name(installation: &Installation) -> Option<String> {
     installation.account.as_ref()?.login.as_ref().cloned()
 }
 
-/// GitLab installation status.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct GitlabStatus {

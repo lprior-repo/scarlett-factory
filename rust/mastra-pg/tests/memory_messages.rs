@@ -1,7 +1,3 @@
-//! Replays message scenarios captured from the real `@mastra/pg` PostgresStore and compares
-//! every return value, error message and resulting table row (timestamps of `now()` normalized).
-//! Results and expectations are JS value trees, so lone surrogates from astral characters survive.
-
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -29,7 +25,6 @@ const RESET: &str = "DROP TABLE IF EXISTS public.mastra_threads, public.mastra_m
     public.mastra_memory_run_fences, public.memory_messages_3 CASCADE";
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
 
-/// Converts a Rust value to its JS form for `js_obj!`.
 trait IntoJs {
     fn into_js(self) -> JsValue;
 }
@@ -70,7 +65,6 @@ impl<T: IntoJs> IntoJs for Option<T> {
     }
 }
 
-/// Builds a JS object from `"key" => value` pairs, in order.
 macro_rules! js_obj {
     ($($key:literal => $value:expr),* $(,)?) => {
         obj(vec![$(($key, IntoJs::into_js($value))),*])
@@ -111,7 +105,6 @@ async fn message_operations_match_mastra_pg_returns_and_rows()
     Ok(())
 }
 
-/// Runs one fixture op. The outer error is harness failure; the inner one is the store's outcome.
 async fn run_step(pool: &PgPool, op: &Value) -> Result<Result<JsValue, String>, sqlx::Error> {
     let args = &op["args"];
     let outcome = match op["op"].as_str().unwrap_or_default() {
@@ -129,7 +122,6 @@ async fn run_step(pool: &PgPool, op: &Value) -> Result<Result<JsValue, String>, 
         "deleteMessages" => delete_op(pool, args).await.map(|()| JsValue::Null),
         other => return Err(sqlx::Error::Protocol(format!("unknown fixture op {other}"))),
     };
-    // node-pg reports the server message itself, without sqlx's `error returned from database:`.
     Ok(outcome.map_err(|e| match &e {
         MemoryThreadError::Database(sqlx::Error::Database(db)) => db.message().to_owned(),
         _ => e.to_string(),
@@ -291,7 +283,6 @@ fn str_arg<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-/// `saveThread` omits `metadata` when it is null; every other reader includes it.
 fn thread_json(thread: &MemoryThread, omit_null_metadata: bool) -> JsValue {
     let mut out = js_obj! {
         "id" => thread.id.clone(),
@@ -323,7 +314,6 @@ fn saved_json(saved: &SavedMessage) -> JsValue {
     out
 }
 
-/// Listing omits the type when absent (string content) or the default `v2`; others are reported.
 fn list_message_json(m: &MemoryMessage) -> JsValue {
     let mut out = row_json(m);
     if matches!(m.msg_type.as_deref(), None | Some("v2")) {
@@ -360,7 +350,6 @@ fn assert_step(step: &str, got: &Result<JsValue, String>, want: &JsValue) {
     );
 }
 
-/// Rows of every table the scenarios touch, shaped like the capture driver's dump.
 async fn dump_rows(pool: &PgPool) -> Result<JsValue, sqlx::Error> {
     let threads = format!(
         r#"SELECT id, "resourceId", title, metadata::text AS metadata,
@@ -387,7 +376,6 @@ async fn dump_rows(pool: &PgPool) -> Result<JsValue, sqlx::Error> {
     })
 }
 
-/// The capture found no `memory_messages_3` table, so its dump is `null`.
 async fn vector_rows(pool: &PgPool) -> Result<JsValue, sqlx::Error> {
     let exists: Option<String> =
         sqlx::query_scalar("SELECT to_regclass('public.memory_messages_3')::text")
@@ -411,7 +399,6 @@ async fn json_rows(pool: &PgPool, select: &str) -> Result<JsValue, sqlx::Error> 
     Ok(JsValue::from(&rows))
 }
 
-/// Row order is unspecified in SQL; sort each table's rows by their canonical text.
 fn canonical_rows(tables: JsValue) -> JsValue {
     let JsValue::Object(map) = tables else {
         return tables;
@@ -432,9 +419,6 @@ fn canonical_rows(tables: JsValue) -> JsValue {
     )
 }
 
-/// Replaces `now()` timestamps with a marker on both sides, and sorts object keys: the harness
-/// compares objects order-insensitively, as serde's map equality did. A timestamp is `now()`-derived
-/// only when the fixture never supplies it, so every fixed timestamp must match exactly.
 fn normalize(value: JsValue) -> JsValue {
     match value {
         JsValue::Str(units)
@@ -459,7 +443,6 @@ fn is_timestamp_units(units: &[u16]) -> bool {
     units.len() == 24 && is_timestamp(&js_text(units))
 }
 
-/// Every timestamp string the ops fixture supplies, as JS wrote it.
 static FIXED_TIMESTAMPS: LazyLock<HashSet<String>> = LazyLock::new(|| {
     let mut set = HashSet::new();
     let ops: Value = serde_json::from_str(OPS).unwrap_or(Value::Null);
@@ -478,7 +461,6 @@ fn collect_timestamps(value: &Value, set: &mut HashSet<String>) {
     }
 }
 
-/// `YYYY-MM-DDTHH:MM:SS.mmmZ`, the form both JS and the `TS` column format produce.
 fn is_timestamp(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 24
@@ -492,7 +474,6 @@ fn is_timestamp(s: &str) -> bool {
         })
 }
 
-/// A fixture's value under `key`; missing keys read as `null`, as the capture did.
 fn field(value: &JsValue, key: &str) -> JsValue {
     value.get(key).cloned().unwrap_or_default()
 }

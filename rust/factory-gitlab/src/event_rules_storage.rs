@@ -1,9 +1,3 @@
-//! Port of the storage flows in `@mastra/factory`'s `rules/event-rules.js`: routing an event to
-//! a card's routes, committing a label or assignee change, and diffing an observed item.
-//!
-//! The storage backend is the consumer's; it implements [`RuleStorage`].
-//! `Date.parse` is factory-decisions' V8 port (`js_date`), so timestamps match JS's grammar.
-
 use std::fmt::Display;
 
 use factory_decisions::js_date::parse_js_date;
@@ -19,16 +13,13 @@ const OBSERVED_ITEM_KEY: &str = "observedItem";
 const QUEUED_STATUSES: [&str; 3] = ["pending", "retry", "leased"];
 const MAX_ATTEMPTS: usize = 3;
 
-/// What a rule-evaluation commit reported.
 pub enum RuleCommit {
     Committed,
     Replayed,
     Missing,
-    /// The revision moved; reload the card and try again.
     Retry,
 }
 
-/// The storage operations the flows call. Requests are the JS object shapes, as JSON.
 pub trait RuleStorage: Sync {
     type Error: Display + Send;
 
@@ -52,11 +43,9 @@ pub trait RuleStorage: Sync {
         filter: Value,
     ) -> impl Future<Output = Result<Vec<Value>, Self::Error>> + Send;
 
-    /// Whether the error is the revision conflict a stale card sync reports.
     fn is_revision_conflict(&self, error: &Self::Error) -> bool;
 }
 
-/// The result of a commit flow, named as the JS returns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Unchanged,
@@ -84,7 +73,6 @@ fn value_field(value: &Value, key: &str) -> Value {
     value.get(key).cloned().unwrap_or(Value::Null)
 }
 
-/// The card context the routing decision reads.
 pub struct RouteContext<'a> {
     pub item: Option<&'a Value>,
     pub board_event: Option<&'a Value>,
@@ -92,8 +80,6 @@ pub struct RouteContext<'a> {
     pub terminal: bool,
 }
 
-/// Hands an event to the card's routes when no rule decided it, as JS `routeEventDecision`.
-/// Only an existing card is moved; new cards are placed when filed.
 pub async fn route_event_decision<S: RuleStorage>(
     storage: &S,
     context: &RouteContext<'_>,
@@ -124,7 +110,6 @@ pub async fn route_event_decision<S: RuleStorage>(
     Ok(any_status.then_some(decision))
 }
 
-/// A label or assignee change to commit on a card, as JS `commitCardUpdate`'s input.
 pub struct CardUpdate<'a> {
     pub org_id: &'a str,
     pub factory_project_id: &'a str,
@@ -133,11 +118,9 @@ pub struct CardUpdate<'a> {
     pub event: Option<Value>,
     pub from_card_session: bool,
     pub actor: &'a Value,
-    /// The commit time (RFC 3339); `None` uses the clock.
     pub now: Option<String>,
 }
 
-/// Commits a card update's routed decision, retrying on a stale revision (JS `commitCardUpdate`).
 pub async fn commit_card_update<S: RuleStorage>(
     storage: &S,
     update: CardUpdate<'_>,
@@ -181,8 +164,6 @@ pub async fn commit_card_update<S: RuleStorage>(
     Ok(Outcome::Ignored)
 }
 
-/// A polled provider's observed labels and assignees for a card, as JS `commitObservedChange`'s
-/// input.
 pub struct ObservedChange<'a> {
     pub org_id: &'a str,
     pub factory_project_id: &'a str,
@@ -196,7 +177,6 @@ pub struct ObservedChange<'a> {
     pub clock: &'a str,
 }
 
-/// The last sighting a card recorded, as JS `observedItem`.
 struct Seen {
     labels: Vec<String>,
     assignees: Vec<String>,
@@ -219,8 +199,6 @@ fn parse_millis(text: &str) -> Option<i64> {
     parse_js_date(text)
 }
 
-/// JS `item.metadata?.observedItem ?? item.workItem.metadata?.observedItem`: a `null` top-level
-/// value falls through, as `??` does for `null` and `undefined`.
 fn observed_item(item: &Value) -> Option<Seen> {
     let top = item
         .get("metadata")
@@ -244,7 +222,6 @@ fn observed_item(item: &Value) -> Option<Seen> {
     })
 }
 
-/// Whether a sighting is older than the recorded one, or the recorded one again.
 fn is_stale_or_repeat(
     seen: &Seen,
     observed_at: Option<i64>,
@@ -279,9 +256,6 @@ fn observed_metadata(change: &ObservedChange<'_>, assignees: &[String]) -> Value
     Value::Object(out)
 }
 
-/// Diffs an observed item against its last sighting, as JS `commitObservedChange`. The first
-/// sighting only records; a change is routed as `work_item.updated`, or synced as metadata when
-/// the diff yields no update.
 pub async fn commit_observed_change<S: RuleStorage>(
     storage: &S,
     change: ObservedChange<'_>,
@@ -320,7 +294,6 @@ pub async fn commit_observed_change<S: RuleStorage>(
     Ok(Outcome::Ignored)
 }
 
-/// Syncs the observed metadata onto the card. `None` is a revision conflict: reload and retry.
 async fn sync_observed<S: RuleStorage>(
     storage: &S,
     change: &ObservedChange<'_>,
@@ -341,7 +314,6 @@ async fn sync_observed<S: RuleStorage>(
     }
 }
 
-/// Commits the observed change as a routed `work_item.updated` event, with its metadata.
 async fn commit_observed_event<S: RuleStorage>(
     storage: &S,
     change: &ObservedChange<'_>,

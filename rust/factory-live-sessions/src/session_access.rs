@@ -1,11 +1,3 @@
-//! Port of `createSessionAccessGuard` and the pure helpers of `routes/session-access.js`: who may
-//! read, drive or re-model a session, and which resource a memory request is bound to. HTTP framing
-//! (the context, the response object, the `next()` call) stays with the host; the host answers
-//! [`Gate`] and, for the controller-wide active-runs list, calls [`filter_active_runs`].
-//!
-//! Denials answer 404 so ids do not leak existence. A teammate who may see a session but changes its
-//! model or thinking level gets 403, unless the Factory owns the session and they are an org admin.
-
 use std::collections::BTreeSet;
 
 use serde_json::Value;
@@ -21,14 +13,12 @@ pub const ADMIN_ONLY_ERROR: &str =
     "Only an organization admin can change the model of a session the Factory owns";
 pub const OWNER_ONLY_ERROR: &str = "Only the session’s owner can change its model";
 
-/// The signed-in tenant a request runs as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewer {
     pub user_id: String,
     pub org_id: String,
 }
 
-/// The session row fields the guard reads. `visibility` is `"private"` or `"org"`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
     pub org_id: String,
@@ -36,20 +26,15 @@ pub struct SessionRow {
     pub visibility: String,
 }
 
-/// What the guard tells the host to do with the request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gate {
-    /// Call the handler. `resource_context` is the memory resource to bind the request to, and
-    /// `filter_active_runs` says the response must pass through [`filter_active_runs`].
     Next {
         resource_context: Option<String>,
         filter_active_runs: bool,
     },
-    /// Answer with this status and error message without calling the handler.
     Reject { status: u16, error: &'static str },
 }
 
-/// Everything the guard and active-runs filter read from the host.
 pub trait AccessHost {
     fn auth_enabled(&self) -> bool;
     fn ensure_user(&self) -> Result<(), HostError>;
@@ -57,21 +42,15 @@ pub trait AccessHost {
     fn is_organization_admin(&self, org_id: &str) -> Result<bool, HostError>;
     fn session_row(&self, session_id: &str) -> Result<Option<SessionRow>, HostError>;
     fn project_in_org(&self, org_id: &str, project_id: &str) -> Result<bool, HostError>;
-    /// Whether the agent controller is running; without it a session's resource is its own id.
     fn controller_available(&self) -> bool;
-    /// The resource of a session the controller has materialized, `None` when it is not live.
     fn live_resource_id(&self, session_id: &str) -> Result<Option<String>, HostError>;
-    /// The resource of a stored thread, `None` when there is no such thread.
     fn thread_resource_id(&self, thread_id: &str) -> Result<Option<String>, HostError>;
 }
 
-/// Whether a session row is an organization-owned session, from its owner's point of view.
-/// The `userId` prefix marks a session the Factory owns.
 pub fn is_factory_principal_id(user_id: &str) -> bool {
     user_id.starts_with("factory-project:")
 }
 
-/// The UUID shape `UUID_PATTERN` accepts: 8-4-4-4-12 hex digits.
 pub fn is_uuid(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() == 36
@@ -81,7 +60,6 @@ pub fn is_uuid(text: &str) -> bool {
         })
 }
 
-/// Whether the viewer may read or drive a session: same org, and the owner when it is private.
 pub fn can_view_source_control_session(session: &SessionRow, viewer: &Viewer) -> bool {
     if session.org_id != viewer.org_id {
         return false;
@@ -89,14 +67,10 @@ pub fn can_view_source_control_session(session: &SessionRow, viewer: &Viewer) ->
     session.visibility != "private" || session.user_id == viewer.user_id
 }
 
-/// Whether the viewer may read a session's conversation on `resource_id`. A session on its owner's
-/// memory is the owner's alone, whatever its row says.
 pub fn can_read_session_resource(session: &SessionRow, resource_id: &str, viewer: &Viewer) -> bool {
     viewer.user_id == session.user_id || resource_id != session.user_id
 }
 
-/// Whether the viewer may change the model and thinking level of `session`. Its owner may; the
-/// Factory's sessions are changed by an org admin; anyone else may not.
 pub fn can_switch_session_model(
     host: &impl AccessHost,
     session: &SessionRow,
@@ -119,8 +93,6 @@ fn switch_error(session: &SessionRow) -> &'static str {
     }
 }
 
-/// The resource a live or stored session runs on. Without a controller, or for an unknown session,
-/// that is the session's own id.
 fn session_resource_id(host: &impl AccessHost, session_id: &str) -> Result<String, HostError> {
     if !host.controller_available() {
         return Ok(session_id.to_owned());
@@ -133,8 +105,6 @@ fn session_resource_id(host: &impl AccessHost, session_id: &str) -> Result<Strin
         .unwrap_or_else(|| session_id.to_owned()))
 }
 
-/// Whether the viewer may reach a resource: their own user id, a session they may view, or a Factory
-/// project in their organization.
 pub fn can_reach_resource(
     host: &impl AccessHost,
     resource_id: &str,
@@ -173,7 +143,6 @@ fn reject(status: u16, error: &'static str) -> Gate {
     Gate::Reject { status, error }
 }
 
-/// Whether every session id in `ids` is reachable by `viewer`.
 fn all_sessions_reachable(
     host: &impl AccessHost,
     ids: &[String],
@@ -187,7 +156,6 @@ fn all_sessions_reachable(
     Ok(true)
 }
 
-/// Whether every resource id in `ids` is reachable by `viewer`.
 fn all_resources_reachable(
     host: &impl AccessHost,
     ids: &[String],
@@ -201,7 +169,6 @@ fn all_resources_reachable(
     Ok(true)
 }
 
-/// Whether the viewer may change the model of every existing session in `ids`.
 fn may_switch_all(
     host: &impl AccessHost,
     ids: &[String],
@@ -217,7 +184,6 @@ fn may_switch_all(
     Ok(None)
 }
 
-/// The access decision for one request, following the order of the JS guard.
 pub fn guard(host: &impl AccessHost, request: &Request<'_>) -> Result<Gate, HostError> {
     let next = |resource_context, filter_active_runs| Gate::Next {
         resource_context,
@@ -262,18 +228,12 @@ fn is_untargeted(target: &Addressed) -> bool {
     target.session_ids.is_empty() && target.resource_ids.is_empty()
 }
 
-/// The active-runs list after filtering, with the resources whose access check failed. A failed
-/// check hides that resource's runs, and the host logs each failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilteredRuns {
-    /// The body with unreachable runs dropped, `None` when the body stays as it was.
     pub body: Option<Value>,
     pub check_failures: Vec<(String, String)>,
 }
 
-/// First phase of the active-runs check: every resource's session row, in first-seen order. A
-/// resource that is the viewer's own id is reachable without a lookup; one with no session row is
-/// returned for the project phase.
 fn session_phase<'a>(
     host: &impl AccessHost,
     viewer: &Viewer,
@@ -300,7 +260,6 @@ fn session_phase<'a>(
     pending
 }
 
-/// Second phase: whether a resource with no session row is a Factory project in the viewer's org.
 fn project_in_org_reachable(
     host: &impl AccessHost,
     viewer: &Viewer,
@@ -312,7 +271,6 @@ fn project_in_org_reachable(
     host.project_in_org(&viewer.org_id, id)
 }
 
-/// Drops runs on resources `viewer` cannot reach from a successful active-runs response body.
 pub fn filter_active_runs(
     host: &impl AccessHost,
     viewer: &Viewer,

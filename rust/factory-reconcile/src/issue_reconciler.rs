@@ -1,14 +1,3 @@
-//! Port of `@mastra/factory` `dist/integrations/issue-reconciler.js`: one sweep over a provider's
-//! issue-backed cards, writing each card's metadata back from its live issue.
-//!
-//! The sweep reads cards through [`CardSource`], which is the kept-cards cache or uncached storage.
-//! Storage writes, provider intake, policy callbacks, and the clock sit behind traits here. Policy
-//! callbacks report failure as a message, and a failure on one card is counted and the sweep moves
-//! on. A failure to list projects is returned to the caller.
-//!
-//! Metadata is a JSON object map. An absent key stands for the JavaScript `undefined`: policies
-//! return maps that never hold undefined, and a patch uses `None` to clear a stored key.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -19,15 +8,10 @@ use crate::card::Card;
 use crate::kept_cards::{KeptCards, KeptStorage, Project, Scope};
 use crate::time::{DAY_MS, iso_from_ms, parse_iso_ms};
 
-/// Metadata key that records when a card's external issue was last found missing.
 pub const EXTERNAL_SOURCE_MISSING_KEY: &str = "externalSourceMissingAt";
-/// A card marked missing is not looked up again until this long after the mark.
 pub const MISSING_RECHECK_MS: i64 = DAY_MS;
-/// The user every reconciliation write is attributed to.
 pub const DISPATCHER_USER_ID: &str = "factory-rule-dispatcher";
 
-/// Where a sweep reads projects and their cards. `kept` says whether the cards may be stale, in
-/// which case each write re-reads its card from storage first.
 #[async_trait]
 pub trait CardSource: Send + Sync {
     fn kept(&self) -> bool;
@@ -35,7 +19,6 @@ pub trait CardSource: Send + Sync {
     async fn cards(&self, scope: &Scope) -> Result<Arc<Vec<Card>>, String>;
 }
 
-/// `storageCards`: every read goes to storage.
 pub struct StorageCards<S: KeptStorage<Card = Card>> {
     storage: S,
 }
@@ -76,11 +59,9 @@ impl<S: KeptStorage<Card = Card>> CardSource for KeptCards<S> {
     }
 }
 
-/// The work-item reads and writes a sweep makes.
 #[async_trait]
 pub trait WorkItemStore: Send + Sync {
     async fn get(&self, org_id: &str, id: &str) -> Result<Option<Card>, String>;
-    /// Writes `metadata` onto the card. `None` removes that key.
     async fn sync_card(
         &self,
         org_id: &str,
@@ -90,10 +71,8 @@ pub trait WorkItemStore: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// The provider side: where a card's issue is resolved and fetched.
 #[async_trait]
 pub trait IssueIntake: Send + Sync {
-    /// `resolveIntakeDispatch`. `None` means nothing resolves, and the card is marked missing.
     async fn resolve_intake_dispatch(
         &self,
         org_id: &str,
@@ -103,31 +82,24 @@ pub trait IssueIntake: Send + Sync {
         Ok(None)
     }
 
-    /// `getIssue`, given the resolved dispatch with `issueId` set. `None` means the issue is gone.
     async fn get_issue(&self, request: &Value) -> Result<Option<Value>, String>;
 }
 
-/// Decisions that differ per integration.
 #[async_trait]
 pub trait ReconcilePolicy: Send + Sync {
-    /// Whether `card` is one of the sweep's targets.
     fn matches(&self, card: &Card, target: &Value) -> Result<bool, String>;
-    /// The external source to resolve. `None` uses the card's own.
     fn external_source(&self, card: &Card) -> Result<Option<Value>, String> {
         let _ = card;
         Ok(None)
     }
-    /// The issue id to fetch. `None` uses the one the intake resolved.
     fn issue_id(&self, card: &Card) -> Result<Option<Value>, String> {
         let _ = card;
         Ok(None)
     }
     fn is_terminal(&self, card: &Card) -> Result<bool, String>;
-    /// Whether `on_closed` is set. A closed issue is only written through it when it is.
     fn handles_closed(&self) -> bool {
         false
     }
-    /// Metadata for a card whose issue is completed or canceled.
     async fn on_closed(
         &self,
         card: &Card,
@@ -138,7 +110,6 @@ pub trait ReconcilePolicy: Send + Sync {
         let _ = (card, issue, project, resolved);
         Ok(Map::new())
     }
-    /// Metadata for a card whose issue is open.
     async fn metadata(
         &self,
         card: &Card,
@@ -147,12 +118,10 @@ pub trait ReconcilePolicy: Send + Sync {
     ) -> Result<Map<String, Value>, String>;
 }
 
-/// Epoch-millisecond clock.
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
 }
 
-/// One failed card, or one failed project listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileError {
     pub project_id: String,
@@ -160,7 +129,6 @@ pub struct ReconcileError {
     pub error: String,
 }
 
-/// Counts for one sweep.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ReconcileSummary {
     pub projects: usize,
@@ -172,7 +140,6 @@ pub struct ReconcileSummary {
     pub errors: Vec<ReconcileError>,
 }
 
-/// One integration's reconciler.
 pub struct IssueReconciler<C, W, I, P, K> {
     integration_id: String,
     cards: C,
@@ -208,8 +175,6 @@ where
         }
     }
 
-    /// One sweep. `targets` limits it to the cards some target matches; `None` sweeps every issue
-    /// card. An empty target list does nothing.
     pub async fn run(&self, targets: Option<&[Value]>) -> Result<ReconcileSummary, String> {
         let mut summary = ReconcileSummary::default();
         if targets.is_some_and(<[Value]>::is_empty) {
@@ -263,7 +228,6 @@ where
         Ok(())
     }
 
-    /// The issue cards of `project` that some target matches; every issue card when `targets` is `None`.
     fn select_cards<'a>(
         &self,
         project: &Project,
@@ -327,7 +291,6 @@ where
             .await
     }
 
-    /// Whether the card was marked missing recently enough that it is not checked again yet.
     fn missed_recently(&self, missing_text: Option<&str>) -> bool {
         let Some(missing_time) = missing_text.and_then(parse_iso_ms) else {
             return false;
@@ -335,7 +298,6 @@ where
         (0..MISSING_RECHECK_MS).contains(&(self.clock.now_ms() - missing_time))
     }
 
-    /// The intake dispatch the card's external source resolves to; `None` when it no longer resolves.
     async fn resolve_dispatch(
         &self,
         project: &Project,
@@ -356,8 +318,6 @@ where
         Ok(resolved.filter(is_truthy))
     }
 
-    /// The intake request for the card's issue: its resolved dispatch, keyed by the card's issue id
-    /// when it has one, else the dispatch's own.
     fn issue_request(&self, card: &Card, resolved: &Value) -> Result<Value, String> {
         let issue_id = self
             .policy
@@ -376,7 +336,6 @@ where
         Ok(Value::Object(request))
     }
 
-    /// Writes the metadata of a card whose issue is completed or canceled.
     async fn reconcile_closed(
         &self,
         project: &Project,
@@ -403,7 +362,6 @@ where
         Ok(())
     }
 
-    /// Writes the metadata of a card whose issue is open, when it differs from what the card holds.
     async fn reconcile_open(
         &self,
         project: &Project,
@@ -427,8 +385,6 @@ where
         Ok(())
     }
 
-    /// The metadata a write builds on. A kept card may be older than storage, so it is read again.
-    /// `None` when the card is gone.
     async fn stored_metadata(
         &self,
         project: &Project,
@@ -469,7 +425,6 @@ where
     }
 }
 
-/// The metadata a card reads as: its work item's, overlaid by its own, without the missing marker.
 fn card_metadata(card: &Card) -> Map<String, Value> {
     let mut merged = card.work_item_metadata.clone();
     merged.extend(card.metadata.clone());
@@ -477,7 +432,6 @@ fn card_metadata(card: &Card) -> Map<String, Value> {
     merged
 }
 
-/// `{...stored, ...changes}`, with the missing marker cleared when it was set.
 fn write_patch(
     stored: Map<String, Value>,
     changes: Map<String, Value>,
@@ -494,7 +448,6 @@ fn write_patch(
     patch
 }
 
-/// JavaScript truthiness for the values a sweep checks: `null`, `false`, zero, and `""` are falsy.
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -505,15 +458,12 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
-/// `metadataMatches(current, desired)`: every desired key holds a value `same_value` accepts.
 fn metadata_matches(current: &Map<String, Value>, desired: &Map<String, Value>) -> bool {
     desired
         .iter()
         .all(|(key, value)| same_value(current.get(key), value))
 }
 
-/// `sameValue(left, right)`. Arrays match on their string elements as a multiset. Objects match on
-/// key count and each key of `right`. Other values match on equality. `left` may be absent.
 fn same_value(left: Option<&Value>, right: &Value) -> bool {
     match right {
         Value::Array(items) => match left {

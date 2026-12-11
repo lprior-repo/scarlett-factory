@@ -1,9 +1,3 @@
-//! Replays `stream.jsonl`: every captured session event survives SSE framing
-//! and decoding, each scenario's transcript and terminal reason match the
-//! original's, live delivery is tenant-scoped and receives no backlog, the
-//! reconnect policy matches the client, and a run-changing event touches the
-//! project feed.
-
 mod common;
 
 use std::collections::HashMap;
@@ -28,7 +22,6 @@ impl SessionOwners for Owners {
     }
 }
 
-/// The captured records of one scenario and session, in capture order.
 pub fn session_events(records: &[Value], scenario: &str, session: &str) -> Vec<Value> {
     records
         .iter()

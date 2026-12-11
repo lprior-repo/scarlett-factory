@@ -1,8 +1,3 @@
-//! Port of `blender-pipeline-automation/scripts/batch_process.py`: over many files, either
-//! inventory (`report`) or re-export (`convert`) inside one Blender process, or run any ported
-//! subcommand once per `.blend` (`run`). Native code gathers files (folders, `**` globs, paths)
-//! and parses options; Blender receives a literal file list and the import/export statements.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,7 +13,6 @@ use crate::py::{
     Block, Expr, boolean, call, comp, dict, dstar, int, kw, list, name, none, pos, s, tuple,
 };
 
-/// Extensions Blender can import, grouped by the operator that reads them.
 const IMPORTERS: &[(&[&str], &str)] = &[
     (&[".fbx"], "import_scene.fbx"),
     (&[".glb", ".gltf"], "import_scene.gltf"),
@@ -49,7 +43,6 @@ pub enum Target {
 }
 
 impl Target {
-    /// File extension (and name suffix) written for this target.
     fn ext(self) -> &'static str {
         match self {
             Target::Glb => "glb",
@@ -63,7 +56,6 @@ impl Target {
     }
 }
 
-/// A `--set key=value` exporter option: booleans are recognised case-insensitively.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SetVal {
     Bool(bool),
@@ -78,11 +70,9 @@ pub struct Options {
     pub out: Option<String>,
     pub set: Vec<String>,
     pub shard: Option<String>,
-    /// Subcommand and its arguments for `Op::Run`; `--blend <file>` is appended per file.
     pub child: Vec<String>,
 }
 
-/// Parses `key=value` pairs; a value of `true`/`false` in any case becomes a boolean.
 pub fn parse_set(items: &[String]) -> Result<Vec<(String, SetVal)>> {
     items
         .iter()
@@ -100,7 +90,6 @@ pub fn parse_set(items: &[String]) -> Result<Vec<(String, SetVal)>> {
         .collect()
 }
 
-/// Matches one path component against a `*`/`?` wildcard pattern.
 fn wild_match(pat: &[char], text: &[char]) -> bool {
     match pat.split_first() {
         None => text.is_empty(),
@@ -110,7 +99,6 @@ fn wild_match(pat: &[char], text: &[char]) -> bool {
     }
 }
 
-/// Collects files matching `comps` under `base`; `**` matches zero or more directories.
 fn glob_walk(base: &Path, comps: &[&str], out: &mut Vec<PathBuf>) {
     let Some((first, rest)) = comps.split_first() else {
         if base.is_file() {
@@ -144,7 +132,6 @@ fn glob_walk(base: &Path, comps: &[&str], out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Recursively lists every file under `dir`.
 fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -169,7 +156,6 @@ fn is_supported(path: &Path) -> bool {
             .any(|(exts, _)| exts.contains(&ext.as_str()))
 }
 
-/// Expands folders, `**`/`*` globs and plain paths into sorted, supported, unique files.
 pub fn gather(inputs: &[String]) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for raw in inputs {
@@ -189,7 +175,6 @@ pub fn gather(inputs: &[String]) -> Result<Vec<PathBuf>> {
     Ok(set.into_iter().collect())
 }
 
-/// Keeps shard `i` of `n` (`--shard i/n`), taking every n-th file starting at i.
 pub fn apply_shard(files: Vec<PathBuf>, shard: Option<&str>) -> Result<Vec<PathBuf>> {
     let Some(spec) = shard else {
         return Ok(files);
@@ -204,7 +189,6 @@ pub fn apply_shard(files: Vec<PathBuf>, shard: Option<&str>) -> Result<Vec<PathB
     Ok(files.into_iter().skip(i).step_by(n).collect())
 }
 
-/// Exporter keyword arguments; the FBX target keeps its `add_leaf_bones=False` default.
 fn exporter_kwargs(to: Target, set: &[(String, SetVal)]) -> Vec<(Expr, Expr)> {
     let mut items: Vec<(String, Expr)> = Vec::new();
     if to == Target::Fbx {
@@ -254,7 +238,6 @@ fn export_call(to: Target, dst: Expr) -> Expr {
     }
 }
 
-/// `_import(path, ext)`: one guarded call per importer group, then return.
 fn def_import(b: &mut Block) {
     b.def("_import", &["path", "ext"], |d| {
         for (exts, op) in IMPORTERS {
@@ -270,12 +253,10 @@ fn def_import(b: &mut Block) {
     });
 }
 
-/// Dotted `bpy.ops` path for an operator key such as `wm.obj_import`.
 fn op_path(op: &str) -> String {
     format!("bpy.ops.{op}")
 }
 
-/// `_inventory()`: object kinds, triangle count, materials, images, missing image files, actions.
 fn def_inventory(b: &mut Block) {
     b.def("_inventory", &[], |d| {
         d.set("dg", call("bpy.context.evaluated_depsgraph_get", vec![]));
@@ -360,7 +341,6 @@ fn def_inventory(b: &mut Block) {
     });
 }
 
-/// Builds the one-process Blender program for `report` and `convert`.
 pub fn program(o: &Options, files: &[PathBuf], set: &[(String, SetVal)]) -> Block {
     let mut b = Block::new();
     b.import("os");
@@ -503,8 +483,6 @@ pub fn program(o: &Options, files: &[PathBuf], set: &[(String, SetVal)]) -> Bloc
     b
 }
 
-/// Runs the batch. `report` and `convert` share one Blender process; `run` launches this binary
-/// once per `.blend` input (each child is a full Blender run) and streams one JSON line per file.
 pub fn run(o: &Options) -> Result<Value> {
     let set = parse_set(&o.set)?;
     let files = apply_shard(gather(&o.inputs)?, o.shard.as_deref())?;
@@ -519,13 +497,11 @@ pub fn run(o: &Options) -> Result<Value> {
     }
 }
 
-/// `.blend` extension check, case-insensitive (`.BLEND` and `.Blend` are valid inputs).
 fn is_blend(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("blend"))
 }
 
-/// `--op run`: each `.blend` is passed as `--blend <file>` to this binary's `child` subcommand.
 fn run_children(o: &Options, files: &[PathBuf]) -> Result<Value> {
     if o.child.is_empty() {
         bail!("--op run needs a subcommand after `--`, e.g. `-- scene-audit`");

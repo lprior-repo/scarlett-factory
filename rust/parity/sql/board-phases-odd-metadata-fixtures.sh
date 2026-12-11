@@ -1,6 +1,3 @@
-# Verbatim SQL from board-phases-odd-metadata-fixtures.sql. Usage: . sql/board-phases-odd-metadata-fixtures.sh; board_phases_odd_metadata_fixtures_sql | psql ...
-# Legacy `work_items` rows whose unconstrained JSONB metadata holds every JSON value type, in their own
-# project so the starter fixture's counts stay unchanged. Each must still be listed by the original.
 board_phases_odd_metadata_fixtures_sql() {
   cat <<'SQL'
 BEGIN;

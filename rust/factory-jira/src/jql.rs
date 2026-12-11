@@ -1,11 +1,5 @@
-//! Port of `integrations/jira/intake-jql.js`: intake JQL for selected projects,
-//! optionally narrowed by labels. Returns `None` when no usable project remains
-//! so callers skip the request instead of reading the whole site.
-
 use std::collections::HashSet;
 
-/// One project's read scope: `include` is `None` for every issue in the project,
-/// otherwise only issues carrying one of the listed labels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JqlScope {
     pub project_id: String,
@@ -13,7 +7,6 @@ pub struct JqlScope {
     pub exclude: Vec<String>,
 }
 
-/// Unfiltered scopes for plain project ids.
 pub fn unfiltered_scopes(project_ids: &[String]) -> Vec<JqlScope> {
     project_ids
         .iter()
@@ -25,7 +18,6 @@ pub fn unfiltered_scopes(project_ids: &[String]) -> Vec<JqlScope> {
         .collect()
 }
 
-/// Numeric ids pass bare, keys are quoted, and anything outside `[A-Za-z0-9_]` is dropped.
 fn safe_project(project_id: &str) -> Option<String> {
     let id = project_id.trim();
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -38,7 +30,6 @@ fn safe_project(project_id: &str) -> Option<String> {
     }
 }
 
-/// Quote labels for JQL, stripping the characters that could break out of the string.
 fn safe_labels(labels: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut quoted = Vec::new();
@@ -58,8 +49,6 @@ fn safe_labels(labels: &[String]) -> Vec<String> {
     quoted
 }
 
-/// Build the intake JQL for `scopes`, optionally narrowed to issues carrying one
-/// of `labels`. `scopes` of `None` reads every project.
 pub fn build_intake_jql(scopes: Option<&[JqlScope]>, labels: Option<&[String]>) -> Option<String> {
     let mut clauses: Vec<String> = Vec::new();
     if let Some(scopes) = scopes {

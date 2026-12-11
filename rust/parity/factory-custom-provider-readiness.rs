@@ -1,11 +1,3 @@
-//! PostgreSQL readiness and legacy-secret migration for Factory custom providers.
-//!
-//! Mirrors the installed `@mastra/factory` custom-providers `init()` contract:
-//! ensure both collections, then migrate every non-null key/header secret. A
-//! bad secret in either owner collection fails readiness; callers must not
-//! cache that failure as initialized, so a later `init` retries the operation.
-//! PostgreSQL row locks serialize migration with edits and with other inits.
-
 use serde_json::{Value, json};
 
 use super::{
@@ -20,14 +12,12 @@ use thiserror::Error;
 pub const ORG_TABLE: &str = "custom_providers";
 pub const USER_TABLE: &str = "user_custom_providers";
 
-/// Result of decoding a stored value using the configured current key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decoded<T> {
     pub value: T,
     pub needs_reencryption: bool,
 }
 
-/// Small synchronous crypto port; no cipher or async runtime is imposed here.
 pub trait SecretCrypto {
     type Error;
 
@@ -89,8 +79,6 @@ struct StoredSecrets {
     headers: Option<String>,
 }
 
-/// The schema columns and unique indexes are the installed domain's exact two
-/// collection definitions, expressed as PostgreSQL DDL for this adapter.
 pub async fn ensure_schemas(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS custom_providers (
@@ -181,8 +169,6 @@ async fn evolve_columns(
     Ok(())
 }
 
-/// Owner for collection drivers that may outlive a failed/cancelled readiness
-/// request. Call `drain` during orderly shutdown to join all retained drivers.
 #[derive(Default)]
 pub struct ReadinessOwner {
     drivers: tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -206,9 +192,6 @@ impl ReadinessOwner {
     }
 }
 
-/// Schema DDL commits independently; collections then run in source order.
-/// Each row has its own transaction. A failed request receives its collection's
-/// first error promptly while its retained driver drains sibling row writes.
 pub async fn init<C>(
     owner: &ReadinessOwner,
     pool: &PgPool,

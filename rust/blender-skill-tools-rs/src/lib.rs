@@ -1,6 +1,3 @@
-//! Native helpers for the Blender Factory skills. Rust owns arguments, validation and judgement;
-//! the `bpy` work runs inside headless Blender as generated programs (see [`bpy`]).
-
 pub mod addon;
 pub mod bake_action;
 pub mod bind;
@@ -20,7 +17,6 @@ pub mod scatter;
 pub mod stress_poses;
 pub mod terrain;
 
-/// Round to `n` decimal places (for compact report numbers).
 pub fn round_to(x: f64, n: i32) -> f64 {
     let f = 10f64.powi(n);
     (x * f).round() / f

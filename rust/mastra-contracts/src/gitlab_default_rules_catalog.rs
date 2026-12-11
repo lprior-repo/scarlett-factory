@@ -1,28 +1,5 @@
-//! GitLab default rule configuration, without executing rule handlers.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/default-rules.js`
-//! (231–252), with canonical event order from
-//! `@mastra/factory/dist/_types/@internal_factory-contract@0.0.0/dist/rules/types.d.ts`
-//! (37–38). The JS default handlers close over context predicates and decision
-//! helpers; this module keeps handler ids and override state as data only.
-//!
-//! To integrate execution, the consumer must supply the free functions
-//! `issueOpened`, `issueClosed`, `materializeMergeRequest`, `mergeRequestUpdated`,
-//! `mergeRequestCommented`, `mergeRequestMerged`, and `mergeRequestClosed`, plus
-//! the `issueReopened` wrapper (`context.item ? undefined : issueOpened(context)`).
-//! Their predicates/helpers are `actorUsername`, `trustedGitLabActor`,
-//! `createdAfterFactory`, `authoringCard`, `inPullRequestReview`,
-//! `attachedMergeRequest`, `unpickedOutsiderMergeRequest`,
-//! `isEventMergeRequest`, `reviewsThisMergeRequest`, `isPullRequestCard`,
-//! `isOpenPullRequestSource`, `pullRequestSourceNumber`, `pullRequestSources`,
-//! `reviewedPullRequest`, `sourceExternalId`, `trustedPullRequestSource`,
-//! `workingPullRequest`, `unreviewedPullRequestCard`, `closedByRoutes`,
-//! `pullRequestMoveByRoutes`, and `routedOnly`. This module implements none of
-//! those predicates or side-effect-bearing decisions.
-
 use serde_json::Value;
 
-/// Canonical GitLab event order, matching `FACTORY_GITLAB_EVENTS`.
 pub const GITLAB_RULE_EVENTS: [&str; 10] = [
     "issueOpened",
     "issueUpdated",
@@ -36,16 +13,13 @@ pub const GITLAB_RULE_EVENTS: [&str; 10] = [
     "mergeRequestClosed",
 ];
 
-/// Default configuration for one event; `handler_id` is an identity, not executable code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitLabDefaultRule {
     pub event: &'static str,
     pub handler_id: Option<&'static str>,
-    /// Declarative filter identifiers; current defaults express these in handler closures.
     pub filters: &'static [&'static str],
 }
 
-/// The default catalog in canonical event order.
 pub const DEFAULT_GITLAB_RULES: [GitLabDefaultRule; 10] = [
     GitLabDefaultRule {
         event: "issueOpened",
@@ -99,7 +73,6 @@ pub const DEFAULT_GITLAB_RULES: [GitLabDefaultRule; 10] = [
     },
 ];
 
-/// A resolved rule slot, retaining the canonical order and explicit-null overrides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedGitLabRule<'a> {
     pub event: &'static str,
@@ -108,7 +81,6 @@ pub struct ResolvedGitLabRule<'a> {
     pub filters: &'static [&'static str],
 }
 
-/// Configuration error produced while resolving JSON-representable overrides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitLabRuleConfigError {
     pub message: String,
@@ -122,11 +94,6 @@ impl std::fmt::Display for GitLabRuleConfigError {
 
 impl std::error::Error for GitLabRuleConfigError {}
 
-/// Resolves defaults plus JSON-representable overrides without invoking handlers.
-///
-/// Omitted fields retain defaults. Explicit `null` disables a handler and records
-/// that event as explicitly overridden. Function-valued JS overrides cannot cross
-/// the JSON boundary and must be resolved by the integration consumer.
 pub fn resolve_gitlab_rules(
     overrides: Option<&Value>,
 ) -> Result<Vec<ResolvedGitLabRule<'_>>, GitLabRuleConfigError> {

@@ -1,5 +1,3 @@
-//! Replays `parity/session_memory_capture.jsonl`, recorded from the pinned original JS, against the
-//! native session-memory, org-seed, scope, and embedder ports.
 use std::{cell::Cell, error::Error, io};
 
 use mastra_memory::{
@@ -62,7 +60,6 @@ struct SetFailed;
 #[derive(Debug)]
 struct LookupFailed;
 
-/// A session whose state writes are recorded like the fixture's fake session.
 struct MockSession {
     state: Map<String, Value>,
     sets: Vec<Value>,
@@ -108,7 +105,6 @@ enum Lookup {
     Fails,
 }
 
-/// The source-control lookup each hydrate fixture row ran against, in capture order.
 const HYDRATE_LOOKUPS: [Lookup; 11] = [
     Lookup::Org(Some("other")),
     Lookup::Org(Some("org2")),
@@ -205,8 +201,6 @@ fn seed_session_org_matches_original() -> TestResult {
     let mut unguarded_rows = 0;
     for row in rows {
         let args = args(&row)?;
-        // The original's guard for a `state` without `get`/`set` is JS-only; the typed trait cannot
-        // express it (see rust/MAP.md). Only that row has one argument, and it must not throw.
         if args.len() == 1 {
             assert_eq!(row["ok"], json!({"no_throw": true}), "{row}");
             unguarded_rows += 1;
@@ -288,8 +282,6 @@ fn resolve_session_scopes_matches_original() -> TestResult {
     Ok(())
 }
 
-/// The `RouterBuilder` stands in for the core router: its messages are the ones the original
-/// captured from `@mastra/core`'s model router.
 struct CapturedRouter;
 
 impl RouterBuilder for CapturedRouter {
@@ -315,7 +307,6 @@ fn resolve_factory_embedder_matches_original() -> TestResult {
     assert_eq!(rows.len(), 8);
     for row in rows {
         let config = args(&row)?.first().unwrap_or(&Value::Null);
-        // The capture writes a live embedder instance as the placeholder "<object>".
         let embedder = match config.get("embedder") {
             None | Some(Value::Null) => None,
             Some(Value::String(placeholder)) if placeholder == "<object>" => {

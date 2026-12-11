@@ -1,8 +1,3 @@
-//! Drives the public observer-zone path (`observer_zone(None)` then the `en-US` formatters) under each `TZ` value in
-//! `fixtures/process-tz-dist-vectors.json`, which Node produced one process per value. The crate forbids `unsafe`, and
-//! `std::env::set_var` is `unsafe` in edition 2024, so each value runs in a child process with `TZ` set on the child.
-//! The child is this same test binary, run with `OM_TZ_PROBE` set; without it the probe test does nothing.
-
 use mastra_om::observe::observer_datetime::{
     format_observer_date, format_observer_time, observer_zone,
 };

@@ -1,8 +1,3 @@
-//! Video Sequencer edit (port of `blender-video-editing/scripts/vse_edit.py`): movies with their
-//! audio, image sequences and stills in order, crossfades, a title card, a music bed with a
-//! fade-out, rendered to H.264/AAC MP4/MOV/MKV or PNG frames. Builds into its own scene so the
-//! user's 3D scenes stay untouched.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -15,7 +10,6 @@ use crate::py::{
     tuple,
 };
 
-/// Movie and image extensions the sequencer accepts (lower-case, as the Python checks them).
 const MOVIE: [&str; 7] = [".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mxf"];
 const IMAGE: [&str; 9] = [
     ".png", ".jpg", ".jpeg", ".exr", ".tif", ".tiff", ".webp", ".bmp", ".tga",
@@ -38,7 +32,6 @@ pub struct Options {
     pub save: Option<String>,
 }
 
-/// A Python `str` literal, or `None` when absent.
 fn opt_str(v: &Option<String>) -> Expr {
     v.as_deref().map_or_else(none, s)
 }
@@ -47,18 +40,15 @@ fn str_tuple(items: &[&str]) -> Expr {
     tuple(items.iter().map(|x| s(x)).collect())
 }
 
-/// `bpy.path.abspath(e)`.
 fn abspath(e: Expr) -> Expr {
     name("bpy").attr("path").method("abspath", vec![pos(e)])
 }
 
-/// `path.lower().endswith(exts)`, where `exts` is a Python tuple or name.
 fn ends_with(path: Expr, exts: Expr) -> Expr {
     path.method("lower", vec![])
         .method("endswith", vec![pos(exts)])
 }
 
-/// `_frames(path)`: sorted frame files for a folder or a `#` pattern, else None.
 fn def_frames(b: &mut Block) {
     b.def("_frames", &["path"], |d| {
         d.set("p", abspath(name("path")));
@@ -87,7 +77,6 @@ fn def_frames(b: &mut Block) {
     });
 }
 
-/// `_add_clip(sed, path, channel, start, fps, still_seconds)`: one strip, returns `(strip, sound)`.
 fn def_add_clip(b: &mut Block) {
     b.def(
         "_add_clip",
@@ -148,7 +137,6 @@ fn def_add_clip(b: &mut Block) {
                                     ],
                                 ),
                             );
-                            // A movie's audio is a separate strip; files without audio raise.
                             g.try_exc(
                                 "RuntimeError",
                                 "_e",
@@ -226,7 +214,6 @@ fn def_add_clip(b: &mut Block) {
     );
 }
 
-/// `_output(sc, out)`: H.264/AAC MP4/MOV/MKV, else PNG frames. Returns the absolute path.
 fn def_output(b: &mut Block) {
     b.def("_output", &["sc", "out"], |d| {
         d.set("path", abspath(name("out")));
@@ -235,7 +222,6 @@ fn def_output(b: &mut Block) {
         d.if_else(
             ends_with(name("path"), video),
             |f| {
-                // Blender 5.0+: the media type must be set before the file format.
                 f.assign(name("st").attr("media_type"), s("VIDEO"));
                 f.assign(name("st").attr("file_format"), s("FFMPEG"));
                 f.set("ff", name("sc").attr("render").attr("ffmpeg"));
@@ -277,8 +263,6 @@ fn def_output(b: &mut Block) {
     });
 }
 
-/// The run body: scene setup, clips with crossfades, title, music, optional render. Mirrors
-/// `run()` in vse_edit.py, with the parameters bound as module variables.
 fn body(b: &mut Block) {
     let scenes = || name("bpy").attr("data").attr("scenes");
     b.set(
@@ -301,14 +285,12 @@ fn body(b: &mut Block) {
     );
     b.assign(render().attr("resolution_percentage"), int(100));
     b.assign(render().attr("use_sequencer"), boolean(true));
-    // Editorial: footage passes through (AgX would grade it).
     b.assign(
         name("sc").attr("view_settings").attr("view_transform"),
         s("Standard"),
     );
     b.assign(name("sc").attr("view_settings").attr("look"), s("None"));
     b.set("sed", name("sc").method("sequence_editor_create", vec![]));
-    // Removing a clip also removes its crossfade.
     b.for_(
         name("nm"),
         comp(
@@ -378,7 +360,6 @@ fn body(b: &mut Block) {
                         ),
                     );
                     g.if_(name("xf").gt(int(0)), |h| {
-                        // Slide the new clip back to overlap, then fade across the overlap.
                         h.set(
                             "shift",
                             name("prev")
@@ -473,7 +454,6 @@ fn body(b: &mut Block) {
                 ),
             ]),
         );
-        // Lower third.
         f.assign(
             tuple(vec![
                 name("t").attr("location"),
@@ -577,7 +557,6 @@ fn body(b: &mut Block) {
             vec![pos(name("ws")), pos(s("sequencer_scene"))],
         )),
         |f| {
-            // Blender 5.0+: the VSE shows the workspace's sequencer scene.
             f.assign(name("ws").attr("sequencer_scene"), name("sc"));
         },
     );

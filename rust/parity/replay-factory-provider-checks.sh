@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run pinned Factory and a native candidate against one disposable provider oracle.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -84,14 +83,10 @@ start_fixture original
 jq -e --argjson count "$count" '.total == $count and .passed == .total' "$recording/original.json"
 start_fixture native
 
-# Native provider saves read the disconnected cold-catalog profile.
 export SCARLETT_PARITY_COLD_MODEL_CATALOG=yes
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/native.json" || { cat "$recording/native.json"; exit 1; }
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.cases == 0' "$recording/native.json"
 
-# Given a local provider that captures the checks, compare their actual paths,
-# auth, custom headers and JSON payloads. Ignore only transport-generated headers
-# and request order (Factory intentionally runs list and completion together).
 project_requests() {
     jq -sS 'map({method,path,body:(if .body == "" then null else (.body | fromjson) end),
         headers:(.headers | map({key:(.[0]|ascii_downcase),value:.[1]}) | from_entries
@@ -115,8 +110,6 @@ jq -e 'all(.[]; .provider != "provider-check-oracle-failure")
     and any(.[]; .user == "peer" and .check == null and .models == ["peer-model"])' "$recording/native-storage.json"
 printf 'Matched %s provider check requests, outbound payloads and PostgreSQL effects without Node fallback.\n' "$count"
 
-# Hold each response until an unchecked edit has committed. The first edit
-# leaves the tested URL unchanged, so comparing only the URL cannot pass.
 bash "$hooks" reset
 setsid "$native" >"$recording/native-races.log" 2>&1 &
 server=$!
@@ -176,7 +169,6 @@ wait "$probe"
 jq -e '.error == "custom_provider_changed"' "$recording/stale-save.json"
 assert_winner after-stale-save winning-save-edit
 
-# POST check must not shadow DELETE when a provider's ID is "check".
 [[ $(post "$api" create-id-check 2 '{"name":"Check","url":"http://127.0.0.1:43932/success","models":["alpha"]}') == 200 ]]
 jq -e '.provider.id == "check"' "$recording/create-id-check.json"
 [[ $(request DELETE "$api/check" delete-id-check 2) == 200 ]]

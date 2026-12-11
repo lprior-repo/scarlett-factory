@@ -1,6 +1,3 @@
-//! `attachJiraIssueReconciler`: builds the Jira sweep from the reconciler and intake discovery. The
-//! sweep is `None` when there is no runtime or the Jira intake cannot resolve dispatches.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -17,11 +14,9 @@ use crate::host::{ActiveIssues, Bindings, RuleIngest, TerminalPhase};
 use crate::policy::JiraPolicy;
 use crate::sources::{JiraSources, batch_input};
 
-/// Everything the Jira sweep is built from (`context` and `jira` in the JS).
 pub struct JiraAttachDeps<C, W, I, T, K, P, G, B, A, R, RI> {
     pub cards: C,
     pub storage: W,
-    /// `jira.intake`; `None` when it cannot resolve dispatches, which refuses the attach.
     pub intake: Option<I>,
     pub terminal: T,
     pub clock: K,
@@ -33,7 +28,6 @@ pub struct JiraAttachDeps<C, W, I, T, K, P, G, B, A, R, RI> {
     pub rules: RI,
 }
 
-/// The base sweep: one `createIssueReconciler` run over every card (`targets` is `undefined`).
 pub struct BaseSweep<C, W, I, T, K, RI> {
     reconciler: IssueReconciler<C, W, I, JiraPolicy<T, RI>, K>,
 }
@@ -53,7 +47,6 @@ where
     }
 }
 
-/// `ingest` of intake discovery: files each batch through the Jira rules.
 pub struct RulesIngest<RI>(pub Arc<RI>);
 
 #[async_trait]
@@ -69,7 +62,6 @@ impl<RI: RuleIngest> IntakeIngest for RulesIngest<RI> {
     }
 }
 
-/// The Jira sweep, as the JS hands it back: one `run` that does the base sweep, then discovery.
 #[async_trait]
 pub trait AttachedSweep: Send + Sync {
     async fn run(&self) -> Result<DiscoverySummary, String>;
@@ -103,8 +95,6 @@ where
     R: IntakeBindingRules + Send + Sync + 'static,
     RI: RuleIngest,
 {
-    /// `attachJiraIssueReconciler(jira, context)` once the runtime is present: `None` when the Jira
-    /// intake cannot resolve dispatches. A missing runtime is the caller's `None`, before this.
     pub fn attach(self) -> Option<impl AttachedSweep> {
         let intake = self.intake?;
         let rules = Arc::new(self.rules);

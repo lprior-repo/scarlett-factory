@@ -1,9 +1,3 @@
-//! Native ports of Factory's per-session memory and embedder seams, and of the
-//! Knowledge route guards that decide which scopes a caller may read.
-//!
-//! Each module is a literal port of one installed `@mastra/factory` or
-//! `@mastra/code-sdk` source file; see `rust/MAP.md` for open dependencies.
-
 pub mod embedder;
 pub mod js;
 pub mod knowledge_params;

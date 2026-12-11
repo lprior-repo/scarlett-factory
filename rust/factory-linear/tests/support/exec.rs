@@ -1,10 +1,3 @@
-//! A single-threaded executor modelled on Node's event loop, so the replay interleaves the
-//! store, token and GraphQL ports and the coordinator's own awaits as the capture's
-//! `setImmediate` fakes did:
-//! - a task runs until it blocks (the microtask queue is drained after every callback);
-//! - `tick()` is `setImmediate`: it completes in the next round, after the immediates already
-//!   queued, and a round runs only the immediates queued before it started.
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -36,13 +29,11 @@ impl Wake for TaskWaker {
     }
 }
 
-/// One `setImmediate` callback: completes when its round runs.
 struct Immediate {
     done: Cell<bool>,
     waker: RefCell<Option<Waker>>,
 }
 
-/// The event loop.
 pub struct Loop {
     tasks: RefCell<Vec<Task>>,
     ready: Ready,
@@ -58,7 +49,6 @@ impl Loop {
         })
     }
 
-    /// Starts a task and runs it until it first blocks, as calling an async function does.
     pub fn spawn(&self, task: impl Future<Output = ()> + 'static) {
         let id = {
             let mut tasks = self.tasks.borrow_mut();
@@ -95,7 +85,6 @@ impl Loop {
         }
     }
 
-    /// Runs every woken task until none is left to run: the microtask drain.
     pub fn drain(&self) {
         loop {
             let next = self
@@ -110,7 +99,6 @@ impl Loop {
         }
     }
 
-    /// One turn of the loop's immediates: those queued before it, each followed by a drain.
     pub fn round(&self) {
         let batch: Vec<Rc<Immediate>> = self.immediates.borrow_mut().drain(..).collect();
         for immediate in batch {
@@ -122,7 +110,6 @@ impl Loop {
         }
     }
 
-    /// `setImmediate` as a future: ready after the round that runs it.
     pub fn tick(self: &Rc<Self>) -> Tick {
         Tick {
             lp: Rc::clone(self),
@@ -131,8 +118,6 @@ impl Loop {
     }
 }
 
-/// The future `Loop::tick` returns. The immediate is queued when it is first polled, which is
-/// when the awaiting async function reaches it.
 pub struct Tick {
     lp: Rc<Loop>,
     immediate: Option<Rc<Immediate>>,
@@ -162,7 +147,6 @@ impl Future for Tick {
     }
 }
 
-/// A promise gate a scenario's `release` step opens.
 #[derive(Default)]
 pub struct Gate {
     open: Cell<bool>,

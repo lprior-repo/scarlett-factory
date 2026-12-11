@@ -1,7 +1,3 @@
-# Verbatim SQL from work-item-starters-legacy-fixtures.sql. Usage: . sql/work-item-starters-legacy-fixtures.sh; work_item_starters_legacy_fixtures_sql | psql ...
-# The same cases as work-item-starters-fixtures.sh, stored as legacy `work_items` rows (ids d5100000-…)
-# for MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run. The dry-run guard refuses any migrated board row, so
-# this fixture clears factory_board_items; the split fixture reseeds them when it runs again.
 work_item_starters_legacy_fixtures_sql() {
   cat <<'SQL'
 BEGIN;

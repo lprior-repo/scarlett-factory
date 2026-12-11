@@ -1,48 +1,32 @@
-//! Pure equivalents of the platform error helpers in `integrations/platform/platform-connect.js`.
-
 use factory_github::js::js_number_string;
 use std::borrow::Cow;
 
-/// Represents a JavaScript optional numeric property without merging `null` and `undefined`.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum JavaScriptOptionalNumber {
-    /// The property is absent or has value `undefined`.
     Undefined,
-    /// The property is explicitly `null`.
     Null,
-    /// The property has a JavaScript number value.
     Number(f64),
 }
 
-/// Represents the nullable detail string on a `MastraConnectError`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JavaScriptDetail {
-    /// The property is absent or has value `undefined`.
     Undefined,
-    /// The property is explicitly `null`.
     Null,
-    /// The property has a string value, including the empty string.
     Text(String),
 }
 
-/// The fields observed on an actual `MastraConnectError` instance.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MastraConnectError {
-    /// The HTTP status, including distinct `undefined` and `null` states.
     pub status: JavaScriptOptionalNumber,
-    /// The optional error detail, preserving `null` and empty strings.
     pub detail: JavaScriptDetail,
-    /// The `Error.message` value.
     pub message: String,
-    /// The optional retry delay, preserving `undefined` and `null`.
     pub retry_after_ms: JavaScriptOptionalNumber,
 }
 
 impl MastraConnectError {
-    /// Builds a typed representation of a platform Connect error.
     #[must_use]
     pub fn new(
         status: JavaScriptOptionalNumber,
@@ -59,43 +43,28 @@ impl MastraConnectError {
     }
 }
 
-/// A non-`Error` JavaScript value that may have been thrown.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum NonErrorThrownValue {
-    /// A JavaScript `undefined` value.
     Undefined,
-    /// A JavaScript `null` value.
     Null,
-    /// A JavaScript boolean.
     Boolean(bool),
-    /// A JavaScript number.
     Number(f64),
-    /// A JavaScript string.
     String(String),
-    /// A JavaScript bigint in its canonical decimal form.
     BigInt(String),
-    /// A JavaScript symbol description; `None` represents `Symbol()`.
     Symbol(Option<String>),
-    /// A plain object with the standard `Object.prototype.toString` result.
     PlainObject,
-    /// The result of `String(value)` for a runtime-specific object or array.
     StringCoercion(String),
 }
 
-/// The JavaScript error categories relevant to the platform helper functions.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformError {
-    /// A `MastraConnectError` instance, including subclasses.
     Connect(MastraConnectError),
-    /// A regular JavaScript `Error` instance other than `MastraConnectError`.
     Error { message: String },
-    /// A thrown value that is not an `Error` instance.
     Thrown(NonErrorThrownValue),
 }
 
-/// Returns the Connect error's status, or JavaScript `undefined` for other values.
 #[must_use]
 pub fn platform_error_status(error: &PlatformError) -> JavaScriptOptionalNumber {
     match error {
@@ -106,11 +75,6 @@ pub fn platform_error_status(error: &PlatformError) -> JavaScriptOptionalNumber 
     }
 }
 
-/// Returns Connect detail unless it is `null` or `undefined`, otherwise the error message.
-///
-/// Non-error thrown values follow JavaScript's `String(value)` conversion. For objects or arrays
-/// whose conversion depends on their runtime implementation, use `StringCoercion` with the
-/// conversion result captured at the boundary.
 #[must_use]
 pub fn platform_error_message(error: &PlatformError) -> Cow<'_, str> {
     match error {
@@ -123,7 +87,6 @@ pub fn platform_error_message(error: &PlatformError) -> Cow<'_, str> {
     }
 }
 
-/// Returns the fallback delay except for a Connect 429 with a defined retry delay.
 #[must_use]
 pub fn platform_retry_delay_ms(error: &PlatformError, fallback_ms: f64) -> f64 {
     match error {

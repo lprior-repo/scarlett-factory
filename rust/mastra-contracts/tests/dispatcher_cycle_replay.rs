@@ -1,10 +1,3 @@
-//! Replays claim sequences captured from the original `rules/dispatcher.js` (`dispatcher_original.json`,
-//! made by a scripted store with a spied `setTimeout`) against the `Cycle` planner.
-//!
-//! The original only calls a stage that has capacity, so a cycle's claim calls are a subsequence of
-//! `STAGES` in order. A cursor walks that order and resets at each `runSlots` snapshot, which closes a
-//! cycle. Each claim must request the captured limit; each snapshot must match the held slots and caps.
-
 use mastra_contracts::factory_dispatch_cycle::{Cycle, STAGES, Stage};
 use mastra_contracts::factory_dispatch_policy::{
     DEFAULT_MAX_IN_FLIGHT, MAX_INTERACTIVE_IN_FLIGHT, SlotsInUse,
@@ -22,8 +15,6 @@ fn number(value: &Value, key: &str) -> Result<usize, Box<dyn Error>> {
         .ok_or_else(|| format!("missing {key} in {value}").into())
 }
 
-/// Finds the stage this call claims: pending starts is always the first stage, deferred claims take
-/// the next stage with capacity at or after `cursor`.
 fn stage_for_call(
     cycle: &Cycle,
     call: &str,
@@ -64,7 +55,6 @@ fn check_snapshot(cycle: &Cycle, snapshot: &Value, scenario: &str) -> Result<(),
     Ok(())
 }
 
-/// Runs one captured scenario. Returns an error naming the first step that diverges.
 fn replay_scenario(steps: &[Value], scenario: &str) -> Result<(), Box<dyn Error>> {
     let mut cycle = Cycle::new(SlotsInUse::default());
     let mut cursor = 0usize;

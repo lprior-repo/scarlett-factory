@@ -1,5 +1,3 @@
-//! AI SDK v4 usage projection into the pinned Mastra usage model.
-
 use crate::observability_usage::UsageStats;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -9,7 +7,6 @@ pub struct LanguageModelUsageV4 {
     pub total_tokens: Option<f64>,
 }
 
-/// The provider total is intentionally omitted; exporters derive their own.
 pub fn convert_v4_usage(usage: Option<LanguageModelUsageV4>) -> UsageStats {
     usage.map_or_else(UsageStats::default, |usage| UsageStats {
         input_tokens: Some(usage.prompt_tokens),

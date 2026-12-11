@@ -1,7 +1,3 @@
-//! Pure plan for migrating legacy GitLab source identities to canonical host-scoped ids.
-//!
-//! The integration supplies decoded references; this module owns no codec or storage effects.
-
 use std::collections::{HashMap, HashSet};
 
 use mastra_contracts::js_json::write_js_value;
@@ -38,7 +34,6 @@ pub(super) enum SubscriptionAction<'a> {
     Delete,
 }
 
-/// The storage-facing receipt remains distinct from the writes the transaction must apply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MigrationReceipt<'a> {
     pub(super) migrations: Vec<SourceMigration<'a>>,
@@ -49,13 +44,9 @@ pub(super) struct MigrationReceipt<'a> {
 pub(super) struct ReconciliationPlan<'a> {
     pub(super) receipt: MigrationReceipt<'a>,
     pub(super) subscription_writes: Vec<SubscriptionWrite<'a>>,
-    /// Complete replacement config, only when `migrateSourceIds` would update the config row.
     pub(super) config_rewrite: Option<Value>,
 }
 
-/// Build migrations in first-seen order: selected ids, then subscription ids.
-///
-/// `decoded` is populated once for canonical, selected, and bound IDs by the storage adapter.
 pub(super) fn plan_gitlab_identity_reconciliation<'a>(
     canonical_source_ids: &[&'a str],
     selected_source_ids: &[&'a str],

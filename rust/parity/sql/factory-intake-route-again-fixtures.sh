@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-intake-route-again-fixtures.sql. Usage: . sql/factory-intake-route-again-fixtures.sh; factory_intake_route_again_fixtures_sql | psql ...
 factory_intake_route_again_fixtures_sql() {
   cat <<'SQL'
 -- Refusal-only Route again cases for the disposable Factory parity database.

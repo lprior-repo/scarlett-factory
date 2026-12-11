@@ -1,5 +1,3 @@
-//! Rebuild latest step results from the pinned Core workflow journal contract.
-
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +13,6 @@ struct LatestStep<'a> {
     first_seq: u64,
 }
 
-/// A step result patch falls outside the portable JSON contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowStepsError {
     Patch(PatchApplyError),
@@ -37,13 +34,6 @@ impl From<PatchApplyError> for WorkflowStepsError {
     }
 }
 
-/// Return each step's latest result in first-write order, applying later patches.
-///
-/// An empty filter selects no steps; `None` selects all steps. Unpatched results borrow
-/// directly from their journal entries. Replacement steps discard earlier patches.
-///
-/// # Errors
-/// Returns an error when a patch cannot be applied to its JSON result.
 pub fn latest_step_results<'a>(
     entries: &'a [WorkflowRunEntry],
     step_ids: Option<&HashSet<String>>,

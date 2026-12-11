@@ -2,22 +2,12 @@ import * as std from "qjs:std";
 import * as os from "qjs:os";
 import * as bjson from "qjs:bjson";
 
-// See quickjs.h
 const JS_READ_OBJ_BYTECODE = 1 << 0;
 const JS_READ_OBJ_REFERENCE = 1 << 3;
 const JS_WRITE_OBJ_BYTECODE = 1 << 0;
 const JS_WRITE_OBJ_REFERENCE = 1 << 3;
 const JS_WRITE_OBJ_STRIP_SOURCE = 1 << 4;
 
-/**
- * Trailer for standalone binaries. When some code gets bundled with the qjs
- * executable we add a 12 byte trailer. The first 8 bytes are the magic
- * string that helps us understand this is a standalone binary, and the
- * remaining 4 are the offset (before the trailer) where the bundled data
- * is located.
- *
- * The offset is stored as a 32bit little-endian number.
- */
 const Trailer = {
     Magic: 'quickjs2',
     MagicSize: 8,
@@ -34,7 +24,6 @@ function decodeAscii(buf) {
 }
 
 export function compileStandalone(inFile, outFile, targetExe) {
-  // Step 1: compile the source file to bytecode
   const js = std.loadFile(inFile);
 
   if (!js) {
@@ -47,7 +36,6 @@ export function compileStandalone(inFile, outFile, targetExe) {
   });
   const bytecode = new Uint8Array(bjson.write(code, JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_REFERENCE | JS_WRITE_OBJ_STRIP_SOURCE));
 
-  // Step 2: copy the bytecode to the end of the executable and add a marker.
   const exeFileName = targetExe ?? os.exePath() ?? globalThis.argv0;
   const exe = std.loadFile(exeFileName, { binary: true });
 
@@ -64,9 +52,8 @@ export function compileStandalone(inFile, outFile, targetExe) {
 
   const dw = new DataView(newBuffer, exeSize + bytecode.length + Trailer.MagicSize, Trailer.DataSize);
 
-  dw.setUint32(0, bytecode.length, true /* little-endian */);
+  dw.setUint32(0, bytecode.length, true);
 
-  // We use os.open() so we can set the permissions mask.
   const newFd = os.open(outFile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755);
 
   if (newFd < 0) {
@@ -98,14 +85,13 @@ export function runStandalone() {
 
   const magic = new Uint8Array(trailer.buffer, 0, Trailer.MagicSize);
 
-  // Shouldn't happen since qjs.c checks for it.
   if (decodeAscii(magic) !== Trailer.Magic) {
     exe.close();
     throw new Error('corrupted binary, magic mismatch');
   }
 
   const dw = new DataView(trailer.buffer, Trailer.MagicSize, Trailer.DataSize);
-  const bytecodelen = dw.getUint32(0, true /* little-endian */);
+  const bytecodelen = dw.getUint32(0, true);
   const bytecode = new Uint8Array(bytecodelen);
 
   r = exe.seek(-(bytecodelen + Trailer.Size), std.SEEK_END);

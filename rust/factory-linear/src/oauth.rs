@@ -1,13 +1,3 @@
-//! Linear OAuth: authorize URL, code exchange, token refresh, and access-token
-//! freshness. Port of `integrations/linear/integration.js` (`buildAuthorizeUrl`,
-//! `exchangeOAuthCode`, `refreshAccessToken`, `#requestTokens`,
-//! `getFreshAccessToken`, `canPostComments`).
-//!
-//! The JS single-flight map (one refresh per org across concurrent callers) is ported
-//! in [`crate::refresh`]; this module is the synchronous single-caller projection of
-//! the same rules, and shares its form-building and response normalization (see
-//! `rust/MAP.md`).
-
 use serde_json::Value;
 
 use crate::error::LinearError;
@@ -15,20 +5,15 @@ use crate::transport::{HttpBody, HttpRequest, HttpResponse, LinearHttp};
 
 pub const AUTHORIZE_URL: &str = "https://linear.app/oauth/authorize";
 pub const TOKEN_URL: &str = "https://api.linear.app/oauth/token";
-/// Scope requested at authorization time.
 pub const REQUESTED_SCOPE: &str = "read,comments:create";
-/// Tokens expiring within this window count as expired and are refreshed early.
 pub const TOKEN_REFRESH_SKEW_MS: i64 = 60_000;
 
-/// The client credentials and HTTP seam for the token endpoint.
 pub struct OAuthApp<'a> {
     pub http: &'a dyn LinearHttp,
     pub client_id: &'a str,
     pub client_secret: &'a str,
 }
 
-/// The org's stored Linear connection, as the token rules read it.
-/// `expires_at_ms` is absolute epoch milliseconds; `None` never expires.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Connection {
     pub access_token: String,
@@ -37,7 +22,6 @@ pub struct Connection {
     pub scope: Option<String>,
 }
 
-/// A token set as Linear's token endpoint returned it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TokenSet {
     pub access_token: String,
@@ -46,8 +30,6 @@ pub struct TokenSet {
     pub scope: Option<String>,
 }
 
-/// The host's connection storage. `update` mirrors the JS `storage.connections.update`:
-/// `apply` receives the row as it is at write time, so the merge is never based on a stale read.
 pub trait ConnectionStore {
     fn load(&self, org_id: &str) -> Result<Option<Connection>, LinearError>;
     fn update(
@@ -57,8 +39,6 @@ pub trait ConnectionStore {
     ) -> Result<(), LinearError>;
 }
 
-/// `canPostComments`: scopes split on whitespace or commas; `comments:create`, `write`
-/// or `admin` grant posting. A missing scope counts as read-only.
 pub fn can_post_comments(scope: Option<&str>) -> bool {
     let Some(scope) = scope else {
         return false;
@@ -69,7 +49,6 @@ pub fn can_post_comments(scope: Option<&str>) -> bool {
         .any(|s| matches!(s, "comments:create" | "write" | "admin"))
 }
 
-/// `buildAuthorizeUrl`. `prompt=consent` forces the workspace picker on reconnect.
 pub fn build_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> String {
     let pairs = [
         ("client_id", client_id),
@@ -87,7 +66,6 @@ pub fn build_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> 
     format!("{AUTHORIZE_URL}?{query}")
 }
 
-/// `application/x-www-form-urlencoded` encoding, as `URLSearchParams` produces it.
 fn form_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -103,7 +81,6 @@ fn form_encode(value: &str) -> String {
 }
 
 impl OAuthApp<'_> {
-    /// `exchangeOAuthCode`: trade an authorization code for a token set.
     pub fn exchange_code(
         &self,
         code: &str,
@@ -121,7 +98,6 @@ impl OAuthApp<'_> {
         )
     }
 
-    /// `refreshAccessToken`. Linear rotates refresh tokens, so the returned set replaces the stored one.
     pub fn refresh(&self, refresh_token: &str, now_ms: i64) -> Result<TokenSet, LinearError> {
         self.request_tokens(
             &[
@@ -133,7 +109,6 @@ impl OAuthApp<'_> {
         )
     }
 
-    /// `#requestTokens`: form POST with client credentials appended, then the response normalized.
     fn request_tokens(
         &self,
         params: &[(&str, &str)],
@@ -154,8 +129,6 @@ impl OAuthApp<'_> {
     }
 }
 
-/// The token request form: the grant parameters plus the client credentials, in the order
-/// `URLSearchParams({...params, client_id, client_secret})` serializes them.
 pub fn token_form(
     params: &[(&str, &str)],
     client_id: &str,
@@ -170,10 +143,6 @@ pub fn token_form(
     form
 }
 
-/// `#requestTokens` after the `fetch`: a non-2xx status is a token request failure, a 2xx
-/// body without an access token is an error, and the normalized token set carries the expiry
-/// as `now + expires_in * 1000`. Shared by the synchronous [`OAuthApp`] and the asynchronous
-/// refresh coordinator ([`crate::refresh`]), which fetch through different seams.
 pub fn normalize_token_response(
     response: &HttpResponse,
     label: &'static str,
@@ -201,8 +170,6 @@ pub fn normalize_token_response(
     })
 }
 
-/// `#updateTokens`' row merge: the rotated tokens replace the row's tokens, and the
-/// scope is kept when the response carried none (`tokens.scope ?? data.scope`).
 pub fn apply_tokens(connection: Connection, tokens: &TokenSet) -> Connection {
     Connection {
         access_token: tokens.access_token.clone(),
@@ -212,11 +179,6 @@ pub fn apply_tokens(connection: Connection, tokens: &TokenSet) -> Connection {
     }
 }
 
-/// `getFreshAccessToken`. `connection` is the caller's snapshot. An unexpired token is
-/// returned as is. Otherwise the stored row is re-read: if it is still expired, the
-/// refresh runs against the row's refresh token and the rotated set is stored; if another
-/// caller has already refreshed it, that token is returned. A 400/401 from the refresh
-/// endpoint, or a missing row or refresh token, means reauthorization is required.
 pub fn fresh_access_token(
     app: &OAuthApp<'_>,
     store: &dyn ConnectionStore,
@@ -247,12 +209,10 @@ pub fn fresh_access_token(
     Ok(tokens.access_token)
 }
 
-/// A refresh token the JS would treat as present (`!connection.refreshToken` is false).
 pub(crate) fn usable(token: Option<&str>) -> Option<&str> {
     token.filter(|t| !t.is_empty())
 }
 
-/// `expiresAt - skew <= now`. A missing expiry never expires.
 pub(crate) fn is_expiring(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
     expires_at_ms.is_some_and(|expires| expires - TOKEN_REFRESH_SKEW_MS <= now_ms)
 }

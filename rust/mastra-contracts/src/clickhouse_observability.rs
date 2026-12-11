@@ -1,5 +1,3 @@
-//! Pure query helpers for Mastra's ClickHouse observability lists.
-
 use std::{fmt, num::NonZeroU64};
 
 mod filters;
@@ -9,7 +7,6 @@ pub use filters::{
     trace_filters,
 };
 
-/// An unquoted ASCII identifier, never a pre-rendered SQL fragment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Identifier<'a>(&'a str);
 
@@ -76,8 +73,6 @@ pub fn trace_order_by(
     order_by(Identifier(field), direction, alias)
 }
 
-/// The requested text selects an allowlisted column; only validated identifiers enter the SQL.
-/// When no allowed column matches, an omitted default selects `timestamp`.
 pub fn signal_order_by(
     allowed: &[Identifier<'_>],
     requested: Option<&str>,
@@ -92,7 +87,6 @@ pub fn signal_order_by(
     order_by(field, direction, alias)
 }
 
-/// An integer window for ClickHouse `LIMIT` and `OFFSET` parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pagination {
     page: u64,
@@ -101,8 +95,6 @@ pub struct Pagination {
 }
 
 impl Pagination {
-    /// Defaults to page zero and ten results. Negative input is clamped to the original minima.
-    /// Returns an error rather than wrapping an offset that does not fit ClickHouse's `UInt64`.
     pub fn new(page: Option<i64>, per_page: Option<i64>) -> Result<Self, OffsetOverflow> {
         let page = u64::try_from(page.unwrap_or(0)).unwrap_or(0);
         let limit = u64::try_from(per_page.unwrap_or(10))

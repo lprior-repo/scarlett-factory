@@ -1,11 +1,3 @@
-//! `@mastra/pg` observational-memory lifecycle (`dist/index.js:15186-15870`), checked against
-//! rows recorded from the shipped dist by `tests/fixtures/om_lifecycle/generate.mjs`.
-//!
-//! The replay runs the same operations in the same order, with the same clock instants and
-//! inputs, and after every step compares the recorded result and the whole table. The one column
-//! removed before comparing is `lastBufferedAtTimeZ`: the dist's insert never writes it, so it is
-//! the column default `now()` (`schema.sql`), a database clock no replay can reproduce.
-
 use std::{
     error::Error,
     future::Future,
@@ -28,13 +20,11 @@ use mastra_pg::{
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
-/// Builds a URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
 fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
     Ok(format!("postgres://factory@127.0.0.1:{port}/{database}"))
 }
 
-/// The recorded `mastra_observational_memory` schema from `generate.mjs`.
 const SCHEMA: &str = include_str!("fixtures/om_lifecycle/schema.sql");
 const REPLAY: &str = include_str!("fixtures/om_lifecycle/replay.json");
 
@@ -44,7 +34,6 @@ const R1: &str = "om-r1";
 const R2: &str = "om-r2";
 const R3: &str = "om-r3";
 
-/// Fields of a record that the replay compares (`reflection-*` results, as recorded).
 const RECORD_KEYS: [&str; 7] = [
     "id",
     "generationCount",
@@ -57,9 +46,6 @@ const RECORD_KEYS: [&str; 7] = [
 
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
-/// Runs `body` against a fresh database that has the recorded schema, then drops it.
-///
-/// The database is UTC, as in `generate.mjs`, so `createdAtZ` and friends match the recording.
 async fn with_database<F, Fut>(body: F) -> Result<(), Box<dyn Error>>
 where
     F: FnOnce(PgPool) -> Fut,
@@ -185,7 +171,6 @@ async fn set_last_observed_at(pool: &PgPool, id: &str, at: &str) -> Result<(), B
     Ok(())
 }
 
-/// A clock the test advances while a reflection waits on the lookup lock.
 struct AdvancingClock(AtomicI64);
 
 impl OmClock for AdvancingClock {
@@ -223,8 +208,6 @@ fn pick_record_keys(value: &Value) -> Value {
     )
 }
 
-/// Runs one recorded step with the recorded clock instant and the recorded inputs, and returns
-/// the result in the shape `generate.mjs` records it.
 async fn run_step(pool: &PgPool, name: &str, at_ms: i64) -> Result<Value, Box<dyn Error>> {
     let clock = FixedClock(at_ms);
     let ids_m1_m2 = json!(["m1", "m2"]);

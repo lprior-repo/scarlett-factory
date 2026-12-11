@@ -1,5 +1,3 @@
-//! Browser acceptance for Factory and personal model pack settings.
-
 use super::{button, field, json, until, Client, Res, Session, Value};
 
 fn read_model_settings(http: &Client, base: &str, project: &str) -> Res<Value> {
@@ -109,13 +107,11 @@ pub(super) fn verify_personal_packs(
     base: &str,
     project: &str,
 ) -> Res<()> {
-    // Given a Factory with a separate pack list and no saved personal preferences.
     let factory_before = read_model_settings(http, base, project)?;
     s.click(&button("Personal defaults"))?;
     s.wait_text("You have no model packs.")?;
     s.find("//*[@id='personal-defaults']//code[normalize-space(.)='alpha-oracle/omega']")?;
 
-    // When creating packs and switching the personal default, the new head is persisted.
     for (name, model) in [
         ("My fast pack", "alpha-oracle/alpha"),
         ("My deep pack", "alpha-oracle/omega"),
@@ -145,7 +141,6 @@ pub(super) fn verify_personal_packs(
         return Err(format!("Wrong personal default after switching packs: {saved}").into());
     }
 
-    // Then a deep-link reload restores that default and deleting both packs clears it.
     s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
     s.click(&button("Personal defaults"))?;
     s.find(default)?;

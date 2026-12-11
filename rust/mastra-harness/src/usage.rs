@@ -1,8 +1,5 @@
-//! `usage_update` event built from the Responses API `usage` block.
-
 use serde_json::{Value, json};
 
-/// Builds `{type: usage_update, usage, total}` from `response.usage`.
 pub fn usage_update(usage: &Value) -> Value {
     let input = usage
         .get("input_tokens")

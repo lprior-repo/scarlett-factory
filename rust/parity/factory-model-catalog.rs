@@ -1,5 +1,3 @@
-//! Model catalog for local uncredentialed reads, and disconnected session billing policy.
-
 use std::sync::OnceLock;
 
 use axum::Extension;
@@ -71,7 +69,6 @@ async fn native_session_catalog(
     }
 }
 
-/// Requests this native catalog cannot answer are reported as unavailable.
 pub(super) fn unavailable(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::NOT_IMPLEMENTED,
@@ -179,7 +176,6 @@ fn custom_inventory(
     rows: &[InventoryRow],
     key: &SecretKey,
 ) -> Result<impl Iterator<Item = Value>, DecryptError> {
-    // Factory omits all custom entries if a scoped list fails to decrypt.
     let scopes =
         rows.iter()
             .try_fold(IndexMap::<&str, (bool, bool)>::new(), |mut scopes, row| {
@@ -388,7 +384,6 @@ async fn read_models(
             return Vec::new();
         }
     };
-    // Factory decrypts a whole scoped list before exposing any models from it.
     if let Err(error) = providers.iter().try_for_each(|row| {
         check_provider_secrets(key, row.api_key.as_deref(), row.headers.as_deref())
     }) {

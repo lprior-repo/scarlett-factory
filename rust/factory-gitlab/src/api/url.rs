@@ -1,13 +1,9 @@
-//! `GitLabApiClient` base-URL validation, in the original's order and wording.
-
 const INVALID_URL: &str = "GitLabApiClient baseUrl must be an absolute HTTP(S) URL.";
 const NO_CREDENTIALS: &str =
     "GitLabApiClient baseUrl must not include credentials, query, or fragment.";
 const NEEDS_HTTPS: &str =
     "GitLabApiClient baseUrl must use HTTPS unless it targets a loopback host.";
 
-/// Parses with the WHATWG URL parser (the same one `new URL()` uses) and applies
-/// the original's scheme, credential/query/fragment and loopback rules.
 pub(super) fn validate_base_url(base_url: &str) -> Result<(), &'static str> {
     let parsed = ::url::Url::parse(base_url).map_err(|_| INVALID_URL)?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
@@ -36,7 +32,6 @@ pub(super) fn validate_base_url(base_url: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// `localhost`, `::1`, or `127.d{1,3}.d{1,3}.d{1,3}`.
 fn is_loopback(hostname: &str) -> bool {
     if hostname == "localhost" || hostname == "::1" {
         return true;

@@ -1,9 +1,3 @@
-// Records `process.nextTick` ordering from Node 24.14.0 for `nextick_oracle.rs`. Each case is an ES module
-// that leaves its observations in `globalThis.__result`; this script runs it under real Node and stores
-// the JSON that Node prints. Usage (Node 24.14.0):
-//   node generate_node_nextick_vectors.mjs > ../fixtures/node_nextick/vectors.jsonl
-// Every case schedules its work inside a timer callback, so the order depends only on Node's queues and
-// not on the main module's startup race.
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";

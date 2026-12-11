@@ -1,7 +1,3 @@
-//! One controller turn: the user's signal, the streamed assistant steps, tool
-//! rounds, a provider error or an abort, and the rows saved at the end.
-//! Ids, time, tools, approval, cancel and persistence sit behind the traits below.
-
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::sync::atomic::Ordering;
@@ -23,34 +19,27 @@ use crate::thread_history::{ThreadHistory, chat_history};
 
 pub use crate::controller_rows::{AuthenticatedTurn, AuthorId};
 
-/// Draws the next message id.
 pub trait IdSource {
     fn next_id(&mut self) -> String;
 }
 
-/// The turn's clock, as the timestamp string stored on rows and events.
 pub trait Clock {
     fn now(&self) -> String;
 }
 
-/// Runs one tool call. An `Err` ends the turn with that error.
 pub trait ToolRunner {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError>;
 }
 
-/// The user's answer to one tool call's approval request.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApprovalDecision {
     Approved,
     Denied {
         reason: String,
     },
-    /// Released by a host detaching from the thread: the call is neither run
-    /// nor declined, and the run stops without a further event.
     Detached,
 }
 
-/// Decides whether a requested tool call may run.
 pub trait ApprovalGate {
     fn decide(
         &mut self,
@@ -60,18 +49,15 @@ pub trait ApprovalGate {
     ) -> Result<ApprovalDecision, FactoryError>;
 }
 
-/// A finished call: the part it stores and the content its tool message sends.
 struct CallDone {
     stored: Value,
     wire: String,
 }
 
-/// Receives the rows a finished turn stores, in order, in one call.
 pub trait RowSink {
     fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError>;
 }
 
-/// The thread-scoped settings one turn runs under.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnConfig {
     pub model: String,
@@ -80,13 +66,10 @@ pub struct TurnConfig {
     pub thread_id: String,
     pub resource_id: String,
     pub tools: Vec<Value>,
-    /// Provider requests one turn may make (the JS controller's `maxSteps`).
     pub max_steps: usize,
-    /// Runs every tool without asking, as the JS `yolo` session state does.
     pub yolo: bool,
 }
 
-/// The dependencies a turn draws on.
 pub struct TurnDeps<'a> {
     pub provider: &'a dyn ChatProvider,
     pub ids: &'a mut dyn IdSource,
@@ -98,14 +81,12 @@ pub struct TurnDeps<'a> {
     pub sink: &'a mut dyn RowSink,
 }
 
-/// What a turn emitted and stored.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnRecord {
     pub events: Vec<Value>,
     pub rows: Vec<Value>,
 }
 
-/// Runs one turn for the user's `text`.
 pub fn send<'a>(
     config: &'a TurnConfig,
     text: &str,
@@ -152,14 +133,12 @@ fn stream_turn<'a>(
     .run(text, authenticated)
 }
 
-/// A tool call being streamed, keyed by its index in the step.
 struct CallAcc {
     id: String,
     name: String,
     args: String,
 }
 
-/// A call whose arguments have been read in full.
 struct ReadyCall {
     id: String,
     name: String,
@@ -167,7 +146,6 @@ struct ReadyCall {
     args: Value,
 }
 
-/// Whether the loop continues after one streamed step.
 enum Next {
     Tools,
     Finish(&'static str),
@@ -179,15 +157,12 @@ struct Turn<'a, 'sink> {
     deps: TurnDeps<'a>,
     emit: &'sink mut dyn FnMut(Value),
     rows: Vec<Value>,
-    /// The assistant message a yolo turn leaves open across tool steps.
     open: Option<Open>,
 }
 
-/// An assistant message left open across the steps of one response.
 struct Open {
     mid: String,
     parts: Vec<Value>,
-    /// Text and tool parts so far; step starts are not counted.
     live: usize,
 }
 
@@ -251,8 +226,6 @@ impl Turn<'_, '_> {
         assistant_metadata(&self.config.model, &self.config.provider)
     }
 
-    /// Streams one step. Text ends the turn; tool calls run and the loop
-    /// continues; an abort ends the turn with whatever text arrived.
     fn step(
         &mut self,
         chunks: Box<dyn Iterator<Item = Result<Value, FactoryError>>>,
@@ -386,8 +359,6 @@ impl Turn<'_, '_> {
         message: Option<String>,
         text: &str,
     ) -> Result<Next, FactoryError> {
-        // Only streamed text is kept: a call still streaming its arguments
-        // leaves no part behind, and no message end is emitted for it.
         if text.is_empty() {
             return Ok(Next::Finish("aborted"));
         }
@@ -410,9 +381,6 @@ impl Turn<'_, '_> {
         Ok(Next::Finish("aborted"))
     }
 
-    /// Runs each call in order and stores the step. Text streamed before the
-    /// calls shares the message: its start already went out, so each call is
-    /// announced by a part update instead of a message start.
     fn finish_tools(
         &mut self,
         mid: &str,
@@ -471,8 +439,6 @@ impl Turn<'_, '_> {
         Ok(self.rows)
     }
 
-    /// Keeps a yolo turn's message open for its next step; otherwise ends the
-    /// message now, with a response boundary.
     fn store_step(
         &mut self,
         mid: &str,
@@ -507,7 +473,6 @@ impl Turn<'_, '_> {
         ));
     }
 
-    /// Announces a message's start; its only part is an empty text part.
     fn start_message(&mut self, id: &str) {
         let now = self.now();
         let start = assistant_start(
@@ -520,8 +485,6 @@ impl Turn<'_, '_> {
         (self.emit)(json!({"type": "message_start", "message": start}));
     }
 
-    /// The step's message id: the one already in `slot`, else the open
-    /// message's when a step continues it, else a fresh one.
     fn message_for(&mut self, slot: &mut Option<String>) -> String {
         if let Some(mid) = slot {
             return mid.clone();
@@ -534,9 +497,6 @@ impl Turn<'_, '_> {
         mid
     }
 
-    /// Begins a streamed step. In a yolo turn, a step after tool calls
-    /// continues the open message with a step start; provider response ids
-    /// do not split the message.
     fn begin_step(&mut self) {
         if self.open.is_none() {
             return;
@@ -551,7 +511,6 @@ impl Turn<'_, '_> {
         }
     }
 
-    /// Ends the open message, if any, with the parts it has so far.
     fn close_open(&mut self) {
         let Some(open) = self.open.take() else {
             return;
@@ -569,12 +528,10 @@ impl Turn<'_, '_> {
         ));
     }
 
-    /// Takes the open message's parts for the message that ends it.
     fn take_open_parts(&mut self) -> Vec<Value> {
         self.open.take().map(|open| open.parts).unwrap_or_default()
     }
 
-    /// Starts a message whose parts are the step's calls.
     fn start_call_message(&mut self, mid: &str, thread: &str, now: &str, ready: &[ReadyCall]) {
         let parts: Vec<Value> = ready
             .iter()
@@ -584,7 +541,6 @@ impl Turn<'_, '_> {
         (self.emit)(json!({"type": "message_start", "message": start}));
     }
 
-    /// Announces each call as a part of the message already started by text.
     fn announce_calls(&mut self, mid: &str, base: usize, ready: &[ReadyCall]) {
         for (index, call) in ready.iter().enumerate() {
             (self.emit)(json!({
@@ -599,7 +555,6 @@ impl Turn<'_, '_> {
         }
     }
 
-    /// Closes each streamed call and parses its arguments as JSON.
     fn ready_calls(
         &mut self,
         thread: &str,
@@ -626,8 +581,6 @@ impl Turn<'_, '_> {
         Ok(ready)
     }
 
-    /// Runs one call: its start and approval events, then the tool when the
-    /// user approves it, or the declined output when they do not.
     fn run_call(
         &mut self,
         thread: &str,
@@ -670,7 +623,6 @@ impl Turn<'_, '_> {
         }
     }
 
-    /// Runs an approved call, then emits its result part and end event.
     fn run_approved(
         &mut self,
         thread: &str,
@@ -703,8 +655,6 @@ impl Turn<'_, '_> {
         })
     }
 
-    /// Ends a declined call without running its tool: the output part carries
-    /// the reason, and the tool message sends that reason back to the model.
     fn deny_call(
         &mut self,
         thread: &str,
@@ -737,7 +687,6 @@ impl Turn<'_, '_> {
         }
     }
 
-    /// Emits the error event and stores the error row for a non-2xx answer.
     fn provider_error(
         &mut self,
         status: u16,

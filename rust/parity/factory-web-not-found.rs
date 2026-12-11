@@ -1,8 +1,3 @@
-//! Negative routing for the pinned, local Scarlett Factory HTTP surface.
-//!
-//! Only requests known to bypass the original SPA are handled. A known route
-//! (even one not ported yet) is never treated as an unregistered route.
-
 use std::borrow::Cow;
 
 use axum::Extension;
@@ -12,9 +7,6 @@ use axum::response::{IntoResponse, Response};
 
 use super::{Original, ProjectReads, add_cors, original, plain_loopback_request};
 
-// Concrete GET registrations from the pinned Scarlett development bundle's
-// Hono router. The wildcard is the SPA, not a handler for JSON requests here.
-// Paths are relative to /web; parameters occupy one nonempty segment.
 const LOCAL_GET_ROUTES: &[&str] = &[
     "/artifacts/list",
     "/channel-accounts",
@@ -113,8 +105,6 @@ fn is_unregistered_web_get(raw: &str) -> bool {
     let Some(path) = decode_path(tail) else {
         return false;
     };
-    // The URL adapter may resolve dot segments before matching, and the fixture
-    // router's optional integrations can register more routes in these trees.
     if path.split('/').any(|s| matches!(s, "." | ".."))
         || ["/github", "/gitlab", "/source-control"]
             .iter()
@@ -159,7 +149,6 @@ fn decode_path(raw: &str) -> Option<Cow<'_, str>> {
         };
         let value = (*high as char).to_digit(16)? as u8 * 16 + (*low as char).to_digit(16)? as u8;
         match value {
-            // Hono preserves escapes for URI separators and percent itself.
             b';' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b',' | b'#' | b'%' => {
                 decoded.extend_from_slice(&bytes[..3]);
             }

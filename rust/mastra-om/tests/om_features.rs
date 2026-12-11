@@ -1,7 +1,3 @@
-//! Replays `@mastra/memory` dist outputs (`fixtures/om-features-dist-vectors.json`, extracted by
-//! `fixtures/dump-om-features-vectors.mjs`) against the observe-side ports: temporal-gap reminders,
-//! attachment filtering, `<thread-title>` parsing, title resolution, and the observer system prompt.
-
 use mastra_om::observe::attachments::{
     AttachmentFilter, ObserverFilePart, PartKind, parse_observe_attachments,
     resolve_attachment_filter, resolve_mime_type, should_include_attachment,
@@ -39,7 +35,6 @@ fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
         .ok_or_else(|| format!("missing array {key}"))
 }
 
-/// The config string the original's raw value maps to: `undefined` (null here) means all.
 fn raw_config(filter: &Value) -> String {
     match filter {
         Value::Null => "true".to_owned(),
@@ -234,8 +229,6 @@ fn temporal_gap_signals_match_dist() -> TestResult {
             .find(|message| message.id == latest_id)
             .ok_or("latest message")?;
         let expected = array(scenario, "signals")?.first();
-        // Timestamp text comes from `Intl`, which the planner receives injected; the expected text
-        // is that injection, so the test covers the planner's gating and attributes.
         let expected_text = expected
             .and_then(|signal| signal.pointer("/attributes/timestamp"))
             .and_then(Value::as_str)
@@ -350,8 +343,6 @@ fn opt_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// Extractor sets as the dump named them: `observerPrompts` carries each set's extractors, and
-/// `batchRequired` is `withoutRequiredSections(requiredCurrentTask)`.
 fn extractor_set<'a>(vectors: &'a Value, name: &str) -> Result<Vec<PromptExtractor<'a>>, String> {
     if name == "batchRequired" {
         let mut list = extractor_set(vectors, "requiredCurrentTask")?;
@@ -420,7 +411,6 @@ fn assert_parsed(actual: &ParsedObserverOutput, expected: &Value, label: &str) -
         let want_slug = str_field(want, "slug")?;
         let want_error = str_field(want, "error")?;
         assert_eq!(got.slug, want_slug, "failure slug: {label}");
-        // The dist's JSON.parse message is V8 text; serde_json words the same failure differently.
         if !want_error.contains("in JSON at position") {
             assert_eq!(got.error, want_error, "failure error: {label}");
         }
@@ -499,7 +489,6 @@ fn degenerate_detection_matches_dist() -> TestResult {
     Ok(())
 }
 
-/// The fixture writes `undefined` as the string `"<undefined>"`.
 fn undefined_or_value(value: &Value) -> Option<&Value> {
     match value {
         Value::String(text) if text == "<undefined>" => None,
@@ -648,12 +637,10 @@ fn last_observed_message_cursor_nan_time_rules() {
         part_created_at_ms: Vec::new(),
         metadata: Value::Null,
     };
-    // A NaN first message stays latest, so the dist's toISOString throws.
     assert_eq!(
         last_observed_message_cursor(&[message("a", f64::NAN), message("b", 1000.0)]),
         Err(InvalidTimestamp)
     );
-    // A later NaN never replaces a valid latest message.
     assert_eq!(
         last_observed_message_cursor(&[message("a", 1000.0), message("b", f64::NAN)]),
         Ok(Some(ObservedCursor {
@@ -698,7 +685,6 @@ fn timestamp_text_invalid_dates_match_dist() -> TestResult {
         }
     }
     assert_eq!(invalid_vectors, 1);
-    // `TimeClip`: a value beyond ±8.64e15 ms is an invalid Date, whatever the sign.
     assert_eq!(
         format_timestamp_text(8.64e15 + 1.0, &render),
         "Invalid Date"
@@ -707,7 +693,6 @@ fn timestamp_text_invalid_dates_match_dist() -> TestResult {
         format_timestamp_text(-8.64e15 - 1.0, &render),
         "Invalid Date"
     );
-    // In range, the render receives the truncated whole-millisecond value.
     assert_eq!(format_timestamp_text(1.9, &render), "rendered:1");
     Ok(())
 }

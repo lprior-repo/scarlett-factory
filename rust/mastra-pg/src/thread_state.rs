@@ -1,9 +1,3 @@
-//! Per-thread, per-type JSON state in PostgreSQL. Ported from `ThreadStatePG` in `@mastra/pg`
-//! (`storage/domains/thread-state`): one `mastra_thread_state` row per `(threadId, type)`.
-//!
-//! Upsert keeps `createdAt` and refreshes `updatedAt`. A stored JSON `null` reads back as absent,
-//! matching the original `getState`, which returns `undefined` for null values.
-
 use serde_json::Value;
 use sqlx::{PgPool, Row, types::Json};
 use thiserror::Error;
@@ -27,7 +21,6 @@ pub enum ThreadStateError {
     InvalidSchema,
 }
 
-/// Creates the thread-state table in `schema` if it is missing. Safe to call on every start.
 pub async fn initialize_thread_state_in(
     pool: &PgPool,
     schema: &str,
@@ -57,7 +50,6 @@ pub async fn initialize_thread_state_in(
     Ok(())
 }
 
-/// Thread-state reads and writes against one schema's `mastra_thread_state` table.
 #[derive(Clone, Debug)]
 pub struct ThreadStateStore {
     pool: PgPool,
@@ -65,7 +57,6 @@ pub struct ThreadStateStore {
 }
 
 impl ThreadStateStore {
-    /// Binds the store to `schema`. The schema must already be initialized.
     pub fn new(pool: PgPool, schema: &str) -> Result<Self, ThreadStateError> {
         if !valid_schema_name(schema) {
             return Err(ThreadStateError::InvalidSchema);
@@ -76,7 +67,6 @@ impl ThreadStateStore {
         })
     }
 
-    /// Reads the state for `(thread_id, kind)`. Absent rows and stored JSON `null` both return `None`.
     pub async fn get_state(
         &self,
         thread_id: &str,
@@ -96,7 +86,6 @@ impl ThreadStateStore {
         let value = row.try_get::<Option<Json<Value>>, _>("value")?;
         match value.map(|Json(value)| value) {
             None | Some(Value::Null) => Ok(None),
-            // Mirrors the shipped reader, which JSON.parses any string the pg driver returns.
             Some(Value::String(text)) => serde_json::from_str(&text)
                 .map(Some)
                 .map_err(ThreadStateError::ReparseJson),
@@ -104,7 +93,6 @@ impl ThreadStateStore {
         }
     }
 
-    /// Inserts or replaces the state for `(thread_id, kind)`. `createdAt` survives replacement.
     pub async fn set_state(
         &self,
         thread_id: &str,
@@ -127,7 +115,6 @@ impl ThreadStateStore {
         Ok(())
     }
 
-    /// Removes the state for `(thread_id, kind)`. Missing rows are not an error.
     pub async fn delete_state(&self, thread_id: &str, kind: &str) -> Result<(), ThreadStateError> {
         sqlx::query(&format!(
             "DELETE FROM {} WHERE \"threadId\" = $1 AND \"type\" = $2",

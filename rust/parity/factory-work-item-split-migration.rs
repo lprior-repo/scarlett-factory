@@ -1,5 +1,3 @@
-//! Lazy, atomic copy of one legacy work-item card into the split tables.
-
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
@@ -92,13 +90,10 @@ struct SplitCard {
     created_by: Option<String>,
     created_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
-    /// `None` for a card filed now: cards.js:26-36 clears the migration provenance.
     hash: Option<String>,
     source: Option<SourceRow>,
 }
 
-/// Copies the legacy card in the caller's transaction, as `#copyLegacyParent` does.
-/// Pending remains sourced from factory-metrics-storage.rs:251-285.
 pub(super) async fn copy_legacy_card_on(
     connection: &mut PgConnection,
     window: &SplitWindow,
@@ -122,8 +117,6 @@ pub(super) async fn copy_legacy_card_on(
     copy_legacy_row_on(connection, window, &row).await
 }
 
-/// The non-transactional card lookup opens one transaction for all split rows, like
-/// cards.js:143-164 and base.js:1005-1017. A unique race is the original's benign no-op.
 pub(super) async fn copy_legacy_card(
     pool: &PgPool,
     window: &SplitWindow,
@@ -152,9 +145,6 @@ pub(super) async fn copy_legacy_card(
     copy_legacy_row(pool, window, &row).await
 }
 
-/// Copies the legacy card on a connection the caller already holds, in its own transaction:
-/// a unique race is the original's benign no-op. It never acquires from the pool, so a
-/// request holding a connection can copy without a nested acquire.
 pub(super) async fn copy_legacy_card_owned(
     connection: &mut PgConnection,
     window: &SplitWindow,
@@ -178,7 +168,6 @@ pub(super) async fn copy_legacy_card_owned(
     }
 }
 
-/// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
 pub(super) async fn copy_legacy_row(
     pool: &PgPool,
     window: &SplitWindow,
@@ -201,8 +190,6 @@ pub(super) async fn copy_legacy_row(
     }
 }
 
-/// Mirrors split-migration.js:263-291: skip invalid/conflicting rows, preserve caller order,
-/// and write each card's work/source/board rows in the caller's one transaction.
 pub(super) async fn copy_legacy_row_on(
     connection: &mut PgConnection,
     window: &SplitWindow,
@@ -247,14 +234,10 @@ pub(super) async fn copy_legacy_row_on(
     }
 }
 
-/// The copy decision for one legacy row: an already-split card (board item or tombstone), a
-/// malformed projection, or a source owned by another card is skipped (split-migration.js:263-291).
 pub(super) fn plan_card<T>(done: bool, card: Option<T>, source_conflict: bool) -> Option<T> {
     if done || source_conflict { None } else { card }
 }
 
-/// Projection and hash mirror split-migration.js:39-124; malformed legacy rows are skipped as
-/// copyLegacyRows does when splitLegacyWorkItem throws (split-migration.js:269-276).
 fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let id = text(row, "id")?.to_owned();
     let org_id = text(row, "org_id")?.to_owned();
@@ -296,9 +279,6 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     })
 }
 
-/// `toWorkItem(row)` for a legacy row read in dry-run (base.js:175-230) over the split fallback
-/// (cards.js:26-36, split-migration.js:63-124). The fallback's work item has no parent, revision 1,
-/// and its only source carries the row's timestamps and revision 1. Card fields are raw row values.
 pub(super) fn legacy_read_wire(row: &Value) -> Option<Value> {
     let id = text(row, "id")?;
     let card = split_legacy_work_item(row, id)?;
@@ -376,14 +356,10 @@ pub(super) fn legacy_read_wire(row: &Value) -> Option<Value> {
     }))
 }
 
-/// Millisecond ISO-8601 UTC, as JSON.stringify writes a JS Date (pg timestamps arrive as Date).
 fn iso_millis(time: DateTime<Utc>) -> Value {
     Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
-/// Adapter selection and provider facts mirror providers/index.js:11-31, base.js:13-45,
-/// github.js:3-30, gitlab.js:4-34, jira.js:4-14, linear.js:4-22, slack.js:3-12,
-/// and incidentio.js:3-20.
 fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceRow>> {
     let Some(source) = source.filter(|source| !source.is_null()) else {
         return Some(None);
@@ -399,8 +375,6 @@ fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceR
         .unwrap_or_default();
     let url = optional_text(source, "url");
     let provider = integration_id.clone();
-    // workItemProviderAdapter (providers/index.js:27-30) picks the Slack adapter for every
-    // slack-thread source, whatever its integration; `provider` stays the integration id.
     let adapter = if source_type == "slack-thread" {
         "slack"
     } else {
@@ -496,9 +470,6 @@ fn provider_author(provider: &str, metadata: &Value) -> Option<String> {
     }
 }
 
-/// `splitCardMetadata(metadata, providerKeys)` (metadata-keys.js:58-70) for any JSON value. Falsy
-/// values (null, false, 0, "") split to nothing. Truthy values enumerate like `Object.entries`:
-/// an object's keys, an array's indices, a string's characters; true and numbers have none.
 fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, Option<Value>) {
     if is_js_falsy(metadata) {
         return (None, None);
@@ -506,7 +477,6 @@ fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, O
     let mut provider_values = Map::new();
     let mut board_values = Map::new();
     let mut place = |key: String, value: Value| {
-        // JS assigns `board[key] = value`; a `__proto__` key sets a prototype and never an own key.
         if key == "__proto__" {
             return;
         }
@@ -528,8 +498,6 @@ fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, O
             }
         }
         Value::String(text) => {
-            // Object.entries(string) yields UTF-16 code units. A lone surrogate reaches the database
-            // as U+FFFD, the replacement the original's UTF-8 write produces (replay-split-metadata-astral.sh).
             for (index, unit) in text.encode_utf16().enumerate() {
                 let character =
                     char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
@@ -542,7 +510,6 @@ fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, O
     (source, Some(Value::Object(board_values)))
 }
 
-/// JS `!value` for a JSON value.
 fn is_js_falsy(value: &Value) -> bool {
     match value {
         Value::Null => true,
@@ -553,7 +520,6 @@ fn is_js_falsy(value: &Value) -> bool {
     }
 }
 
-/// Provider metadata ownership mirrors metadata-keys.js:14-70 and each adapter's provider keys.
 fn is_provider_key(provider: Option<&str>, key: &str) -> bool {
     let Some(provider) = provider else {
         return false;
@@ -682,8 +648,6 @@ fn string_value(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// cards.js:233-253 files a new card through `splitCardRows` (cards.js:26-36): the same split as
-/// a legacy copy, without migration provenance, in the caller's transaction.
 pub(super) async fn insert_split_card(
     connection: &mut PgConnection,
     row: &Value,
@@ -701,8 +665,6 @@ pub(super) async fn insert_split_card(
     Ok(true)
 }
 
-/// `writeCard(..., false)` uses a lock row and inserts every split row atomically
-/// (split-migration.js:174-193); conflict rows are skipped by copyLegacyRows (263-291).
 async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
     sqlx::query(
         "INSERT INTO factory_work_item_split_locks (id, org_id, factory_project_id) \
@@ -855,7 +817,6 @@ fn legacy_hash(row: &Value) -> Option<String> {
     Some(format!("{:x}", Sha256::digest(canonical.as_bytes())))
 }
 
-/// Recursive stable serialization mirrors base.js:24-30 for the frozen migration projection.
 fn stable_json(value: &Value, output: &mut String) -> Result<(), serde_json::Error> {
     match value {
         Value::Null => output.push_str("null"),
@@ -926,8 +887,6 @@ mod tests {
 
     use super::source_row;
 
-    /// Expected halves come from the shipped `splitCardMetadata` (metadata-keys.js:58-70) run under
-    /// node: `(provider, board)`, with `None` for JS `null`.
     #[test]
     fn split_metadata_matches_js_for_every_json_type() {
         let github = Some("github");
@@ -992,8 +951,6 @@ mod tests {
 
     #[test]
     fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
-        // workItemProviderAdapter (providers/index.js:27-30): slack-thread selects the Slack
-        // adapter, which returns null key and state (providers/slack.js:7-12).
         let source = json!({
             "integrationId": "slack-conn-1",
             "type": "slack-thread",

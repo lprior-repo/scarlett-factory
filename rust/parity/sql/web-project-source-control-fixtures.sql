@@ -1,7 +1,3 @@
--- Disposable-lab fixtures for the project source-control connection and repository routes.
--- Loaded only by capture-web-project-source-control.sh into the network-isolated lab.
--- p1 (local) holds github and gitlab connections; p2 (local) holds no connection;
--- p3 belongs to another organization and must stay invisible to the local tenant.
 BEGIN;
 
 DELETE FROM source_control_session_repositories WHERE id::text LIKE '5c000000-%';
@@ -81,7 +77,6 @@ INSERT INTO factory_project_repositories (
    '5c000000-0000-4000-8000-0000000000b3', NULL, NULL, NULL, 2, true,
    'unbuilt', NULL, '2026-02-02 10:01:01+00', '2026-02-02 10:01:01+00');
 
--- A local session on the GitHub link, referenced by a board item, so deletion retires it.
 INSERT INTO source_control_sessions (
   id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch,
   title, visibility, created_at, updated_at

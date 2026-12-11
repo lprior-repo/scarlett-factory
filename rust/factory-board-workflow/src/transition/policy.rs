@@ -1,14 +1,9 @@
-//! A board's transition policy as the rules call it, its verdict, and how its failures
-//! are reported (`ruleFailure`, `boardTransitionPolicyResultSchema`).
-
 use serde_json::{Map, Value, json};
 
 use super::store::WorkItem;
 
-/// The longest reason a policy may reject with, in UTF-16 code units.
 pub const MAX_POLICY_REASON: usize = 512;
 
-/// What a policy sees of the move it judges.
 pub struct PolicyContext<'a> {
     pub item: &'a WorkItem,
     pub board: &'a str,
@@ -21,27 +16,22 @@ pub struct PolicyContext<'a> {
     pub plans_auto_approved: bool,
 }
 
-/// A policy's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyVerdict {
     Allow,
     Reject { code: String, reason: String },
 }
 
-/// Why a policy produced no verdict: it threw, or it ran past the rule timeout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleFailure {
     Error(String),
     Timeout,
 }
 
-/// A board's transition policy.
 pub trait TransitionPolicy {
     fn evaluate(&self, context: &PolicyContext<'_>) -> Result<PolicyVerdict, RuleFailure>;
 }
 
-/// The zod issue message for a reject reason outside `1..=512` UTF-16 units, as the failure
-/// `Factory rule failed:` carries it. `None` when the reason is valid.
 pub fn reason_failure(reason: &str) -> Option<String> {
     let length = reason.encode_utf16().count();
     let (code, bound, limit, message) = if length > MAX_POLICY_REASON {

@@ -89,7 +89,6 @@ run_inner() {
   sql() {
     psql -h 127.0.0.1 -p $PG_PORT -U factory -d scarlett_rust_parity -X -q -At -F $'\t' -v ON_ERROR_STOP=1 "$@"
   }
-  # Legacy shapes Node's init folds (`intake_settings`) and copies (`intake_source_bindings`).
   seed_legacy() {
     sql <<'SQL'
 CREATE TABLE intake_settings (id UUID PRIMARY KEY, org_id TEXT NOT NULL, user_id TEXT NOT NULL, config JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
@@ -104,8 +103,6 @@ INSERT INTO intake_source_bindings VALUES
   ('66666666-6666-4666-8666-666666666666', 'local', 'linear', 'b', '00000000-0000-4000-8000-000000000002', NULL, '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z');
 SQL
   }
-  # Linked GitHub repositories (alpha is linked to two projects, unlinked is linked to none) and Vanta
-  # orgs with the source to select, plus one org that already selects a GitHub repository.
   seed_linked() {
     sql <<'SQL'
 DELETE FROM intake_data_migrations;
@@ -138,8 +135,6 @@ INSERT INTO intake_org_settings (id, org_id, config, created_at, updated_at) VAL
   ('f6000000-0000-4000-8000-000000000004', 'vanta-off', '{"vanta":{"enabled":false,"sourceIds":null}}', '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00');
 SQL
   }
-  # Ordered, id- and wall-clock-free projection of the intake tables for a byte diff. Every data-migration
-  # marker is included: boot and init write the copy-bindings marker and the GitHub/Vanta addSourcesOnce markers.
   dump_state() {
     local tables="'intake_org_settings','intake_source_subscriptions','intake_data_migrations'"
     if [[ $1 == legacy ]]; then tables+=",'intake_settings','intake_source_bindings'"; fi
@@ -153,10 +148,6 @@ SQL
         -c "SELECT org_id, integration_id, source_id, factory_project_id, coalesce(created_by_user_id, 'NULL'), created_at FROM intake_source_bindings ORDER BY 1, 2, 3, 4"
     fi
   }
-  # Cold database: the baseline with the intake tables dropped (legacy seeded when asked), or, for `linked`,
-  # the baseline's intake schema with its markers cleared and the source-control links and selections seeded.
-  # Both apps start from the identical snapshot; the original's boot init and the native
-  # request-time init must produce the same responses and the same ordered state.
   cold_scenario() {
     local name=$1 mode=$2 seed=${3:-drop} snapshot="$LAB/$1.dump" cold_inputs="$LAB/$1-inputs.jsonl"
     grep -E '"name":"(config-read-no-origin|bindings-read)"' "$inputs" >"$cold_inputs"

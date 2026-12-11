@@ -1,5 +1,3 @@
-//! Writes are scoped to Scarlett's single loopback owner, never a request field.
-
 use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::types::Json;
@@ -174,7 +172,6 @@ async fn insert(
     last_check: Option<&Value>,
 ) -> Result<ProviderRow, SaveError> {
     let encrypted = encrypt(key, draft, draft.connection.resolve(None)?)?;
-    // A create never overwrites a peer, an organization row, or an existing name.
     let sql = if draft.personal {
         concat!(
             "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, last_check, created_at, updated_at) ",
@@ -225,7 +222,6 @@ async fn update(
     previous_id: &str,
     verified: Option<&VerifiedSave>,
 ) -> Result<ProviderRow, SaveError> {
-    // The locked row supplies the prior settings, even when another edit won the race.
     let mut tx = pool.begin().await?;
     let current = lock_row(&mut tx, draft.personal, previous_id).await?;
     if let Some(snapshot) = verified.and_then(|v| v.snapshot.as_ref())

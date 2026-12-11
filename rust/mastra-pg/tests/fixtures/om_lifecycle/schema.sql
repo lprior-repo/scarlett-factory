@@ -1,11 +1,3 @@
---
--- PostgreSQL database dump
---
-
-
--- Dumped from database version 18.6
--- Dumped by pg_dump version 18.6
-
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
@@ -21,10 +13,6 @@ SET row_security = off;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
-
---
--- Name: mastra_observational_memory; Type: TABLE; Schema: public; Owner: -
---
 
 CREATE TABLE public.mastra_observational_memory (
     id text NOT NULL,
@@ -70,23 +58,8 @@ CREATE TABLE public.mastra_observational_memory (
 );
 
 
---
--- Name: mastra_observational_memory mastra_observational_memory_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
 ALTER TABLE ONLY public.mastra_observational_memory
     ADD CONSTRAINT mastra_observational_memory_pkey PRIMARY KEY (id);
 
 
---
--- Name: idx_om_lookup_key; Type: INDEX; Schema: public; Owner: -
---
-
 CREATE INDEX idx_om_lookup_key ON public.mastra_observational_memory USING btree ("lookupKey");
-
-
---
--- PostgreSQL database dump complete
---
-
-

@@ -1,11 +1,3 @@
-//! Postgres implementation of Mastra Factory's private `#ensureIntakeRoutes` bootstrap.
-//!
-//! Seam: embed in the factory parity module and call `ensure(pool, org_id, project_id)` before
-//! route reads/writes. Inputs are the already-authorized text scope. Uses the installed schema:
-//! route/lock/decision `id` columns are UUID; org/project and decision `route_id` are text;
-//! route conditions, events, seeded manifest, and arrival are JSONB; positions/revisions are int4;
-//! timestamps are timestamptz. The transaction lock is scoped by `(org_id, factory_project_id)`.
-
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
@@ -278,9 +270,6 @@ async fn insert_default(
     Ok(())
 }
 
-/// Ensure the project's default intake routes exist without resetting administrator changes.
-/// A complete lock manifest is a read-only fast path. Cold calls serialize per project in a
-/// single transaction; the UPSERT also safely arbitrates the first concurrent lock-row insert.
 pub(super) async fn ensure(pool: &PgPool, org: &str, project: &str) -> Result<(), sqlx::Error> {
     let warm = sqlx::query("SELECT seeded_defaults FROM factory_intake_route_locks WHERE org_id = $1 AND factory_project_id = $2")
         .bind(org).bind(project).fetch_optional(pool).await?;

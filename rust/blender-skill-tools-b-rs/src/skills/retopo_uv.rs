@@ -1,9 +1,3 @@
-//! Retopology and UV tools: a low-poly copy at a triangle budget (`auto-retopo`), texel density
-//! measurement and per-island scaling (`texel-density`), and unwrap + pack (`uv-pack`).
-//!
-//! Flag parsing and the method choice are native Rust; only the branch a run needs is emitted as
-//! Blender-side `bpy`/`bmesh` code. The shared mesh helpers come from `helpers`.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -16,11 +10,8 @@ use crate::py::{
     tuple,
 };
 
-/// Triangle budget of quadriflow's voxel grid: target faces are `tris / 2` (quads).
 const MIN_QUAD_FACES: i64 = 4;
-/// Smallest voxel size the auto remesh will pick.
 const MIN_VOXEL: f64 = 1e-4;
-/// Planar dissolve angle, in degrees.
 const PLANAR_ANGLE_DEG: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -63,28 +54,23 @@ pub struct RetopoOptions {
     pub objects: Vec<String>,
     pub method: Method,
     pub tris: i64,
-    /// Voxel size for quadriflow's pre-remesh; `0` derives it from the target face count.
     pub voxel: f64,
     pub symmetry: bool,
     pub save: Option<String>,
 }
 
-/// `bpy.ops.<group>.<func>(args)`.
 fn op(group: &str, func: &str, args: Vec<Arg>) -> Expr {
     name("bpy").attr("ops").attr(group).method(func, args)
 }
 
-/// `_ctx(ob)`: a temp-override context with `ob` as the only selection.
 fn ctx(ob: &str) -> Expr {
     call("_ctx", vec![pos(name(ob))])
 }
 
-/// `{"FINISHED"}`, the status set returned by a successful operator.
 fn finished() -> Expr {
     call("set", vec![pos(list(vec![s("FINISHED")]))])
 }
 
-/// `_apply_all(ob)`: applies every modifier of `ob` in order (names snapshotted first).
 fn def_apply_all(b: &mut Block) {
     b.def("_apply_all", &["ob"], |d| {
         d.for_(
@@ -108,7 +94,6 @@ fn def_apply_all(b: &mut Block) {
     });
 }
 
-/// The shrinkwrap projection back onto `src`, used by quadriflow and decimate.
 fn shrinkwrap(b: &mut Block) {
     b.set(
         "_sw",
@@ -124,8 +109,6 @@ fn shrinkwrap(b: &mut Block) {
     b.expr(call("_apply_all", vec![pos(name("_low"))]));
 }
 
-/// Quadriflow: voxel remesh, then quadriflow to `_faces`. A failed voxel pass is retried on the
-/// untouched source mesh before the run gives up.
 fn quadriflow(f: &mut Block, o: &RetopoOptions) {
     f.set(
         "_qf",
@@ -212,7 +195,6 @@ fn quadriflow(f: &mut Block, o: &RetopoOptions) {
     });
 }
 
-/// Decimate: collapse to a triangle ratio, then shrinkwrap back onto the source.
 fn decimate(f: &mut Block, o: &RetopoOptions) {
     f.set(
         "_d",
@@ -236,8 +218,6 @@ fn decimate(f: &mut Block, o: &RetopoOptions) {
     f.expr(call("_apply_all", vec![pos(name("_low"))]));
 }
 
-/// Planar: dissolve near-flat areas, delimited by seams, sharp edges, materials and UVs. No
-/// shrinkwrap, since dissolve keeps the surface.
 fn planar(f: &mut Block) {
     f.set(
         "_d",
@@ -265,7 +245,6 @@ fn planar(f: &mut Block) {
     f.expr(call("_apply_all", vec![pos(name("_low"))]));
 }
 
-/// Program for `auto-retopo`. Emits `{"ok", "method", "objects", "next"}` (+ `saved`).
 pub fn retopo_program(o: &RetopoOptions) -> Block {
     let mut b = Block::new();
     b.import("math");
@@ -371,13 +350,10 @@ pub fn run_retopo(o: &RetopoOptions, blend: Option<&Path>) -> Result<Value> {
     blender::execute(retopo_program(o), blend)
 }
 
-/// Fraction of the UV square that `margin_px` pixels occupy at `res`.
 pub fn margin_fraction(margin_px: i64, res: i64) -> f64 {
     margin_px as f64 / res as f64
 }
 
-/// `sum(pts[i].x * pts[i-1].y - pts[i-1].x * pts[i].y for i in range(len(pts)))`: twice the signed
-/// area of the polygon whose vertices are `pts`.
 fn shoelace(pts: &str) -> Expr {
     let at = |k: Expr| name(pts).at(k);
     let prev = || name("i").sub(int(1));
@@ -400,18 +376,15 @@ fn sum_of(e: Expr) -> Expr {
     call("sum", vec![pos(e)])
 }
 
-/// Texel-density options (`texel-density`).
 #[derive(Debug, Clone)]
 pub struct TexelOptions {
     pub objects: Vec<String>,
     pub res: i64,
-    /// Target density in px/m: every island is scaled to it, then repacked without rescaling.
     pub set: Option<f64>,
     pub margin_px: i64,
     pub save: Option<String>,
 }
 
-/// `_uv_area(f, uv)`: absolute area of a face's UV polygon.
 fn def_uv_area(b: &mut Block) {
     b.def("_uv_area", &["f", "uv"], |d| {
         d.set(
@@ -427,7 +400,6 @@ fn def_uv_area(b: &mut Block) {
     });
 }
 
-/// `_islands(bm, uv)`: UV islands as lists of faces, connected through shared UV coordinates.
 fn def_islands(b: &mut Block) {
     b.def("_islands", &["bm", "uv"], |d| {
         d.set("seen", call("set", vec![]));
@@ -488,8 +460,6 @@ fn def_islands(b: &mut Block) {
     });
 }
 
-/// `_measure(ob, res)`: `(mean px/m, [(px/m, face indices)])`, or `(None, None)` without a UV map.
-/// Density is area-weighted: `sqrt(sum uv_area / sum world_area) * res`.
 fn def_measure(b: &mut Block) {
     b.def("_measure", &["ob", "res"], |d| {
         d.set("bm", call("bmesh.new", vec![]));
@@ -559,7 +529,6 @@ fn def_measure(b: &mut Block) {
     });
 }
 
-/// Program for `texel-density`. Emits `{"ok", "res", "objects"}` (+ `saved`).
 pub fn texel_program(o: &TexelOptions) -> Block {
     let mut b = Block::new();
     b.import("math");
@@ -779,14 +748,11 @@ pub fn run_texel(o: &TexelOptions, blend: Option<&Path>) -> Result<Value> {
     blender::execute(texel_program(o), blend)
 }
 
-/// UV-pack options (`uv-pack`).
 #[derive(Debug, Clone)]
 pub struct UvOptions {
     pub objects: Vec<String>,
     pub method: UvMethod,
-    /// Angle limit (degrees) for smart projection and the unwrap fallback.
     pub angle: f64,
-    /// Hard-edge angle (degrees) that marks seams before unwrapping; `0` or `None` skips it.
     pub seams_from_sharp: Option<f64>,
     pub res: i64,
     pub margin_px: i64,
@@ -795,8 +761,6 @@ pub struct UvOptions {
     pub save: Option<String>,
 }
 
-/// `_seams_from_sharp(ob, angle)`: marks hard edges as seams and every boundary edge; returns the
-/// number of hard edges marked.
 fn def_seams_from_sharp(b: &mut Block) {
     b.def("_seams_from_sharp", &["ob", "angle"], |d| {
         d.set("bm", call("bmesh.new", vec![]));
@@ -827,7 +791,6 @@ fn def_seams_from_sharp(b: &mut Block) {
     });
 }
 
-/// `_collapsed_ratio(ob)`: fraction of faces whose UV polygon has ~zero area (a failed unwrap).
 fn def_collapsed_ratio(b: &mut Block) {
     b.def("_collapsed_ratio", &["ob"], |d| {
         d.set(
@@ -869,7 +832,6 @@ fn def_collapsed_ratio(b: &mut Block) {
     });
 }
 
-/// `bpy.ops.uv.smart_project` with the run's angle and margin.
 fn smart_project(o: &UvOptions, margin: f64) -> Expr {
     op(
         "uv",
@@ -887,7 +849,6 @@ fn smart_project(o: &UvOptions, margin: f64) -> Expr {
     )
 }
 
-/// Program for `uv-pack`. Emits `{"ok", "method", "margin_fraction", "objects", "warnings"}`.
 pub fn uv_program(o: &UvOptions) -> Block {
     let mut b = Block::new();
     b.import("math");

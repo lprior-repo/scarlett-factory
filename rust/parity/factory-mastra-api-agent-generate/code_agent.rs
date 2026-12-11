@@ -1,4 +1,3 @@
-//! Code-agent stream error replay (ObservationalMemory thread-id failure).
 use super::request::Turn;
 use super::{STABLE_UUID, native_raw_json};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};

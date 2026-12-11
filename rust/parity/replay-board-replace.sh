@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare saved board edits, no-ops, refusals and their PostgreSQL effects in the isolated lab.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -184,7 +183,6 @@ for kind in create no-op changed detail catalog stale occupied race-success race
 done
 cmp "$root/original/normalized.json" "$root/native-live/normalized.json"
 
-# Shipped PATCH on an untouched factory-seeded Review board replaces it in place (board-writes.js:154-181, 241).
 review_path=$collection/review
 jq -cn '{name:"Review",description:null,expectedRevision:1,phases:[{key:"todo",name:"Todo",kind:"resting"}]}' > "$root/review.json"
 review_seed() {
@@ -223,7 +221,6 @@ for kind in review.body review-row.txt; do
     cmp "$root/original-review/$kind" "$root/native-review/$kind"
 done
 
-# Record non-mutating branches against the final shared fixture and prove they do not change it.
 jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --slurpfile changed "$root/changed.json" '
     def patch($name; $path; $body): {name:$name,method:"PATCH",path:$path,body:$body};
     def target($id): $path|sub($project;$id);

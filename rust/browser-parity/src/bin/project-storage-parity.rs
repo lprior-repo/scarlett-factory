@@ -1,5 +1,3 @@
-//! Record the original on a populated test database, then compare the Rust front door.
-
 use std::error::Error;
 use std::fs::{self, File};
 use std::net::Ipv4Addr;
@@ -454,7 +452,6 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [mode, port, snapshot] if mode == "record" => {
             let port = port.parse()?;
-            // The vendor lazily initializes intake collections before the fixture can insert.
             let client = Client::builder()
                 .no_proxy()
                 .timeout(Duration::from_secs(10))

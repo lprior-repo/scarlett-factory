@@ -1,6 +1,3 @@
-//! Parity with captured original behavior: fixtures in `mastra-workspace/parity/` captured
-//! from the installed `@mastra/factory` dist (see rust/MAP.md).
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
@@ -48,10 +45,8 @@ fn string_map(value: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error>>
         .collect()
 }
 
-/// Process-env inputs for one scenario: explicit root, `MASTRACODE_LOCAL_SANDBOX_ROOT`, host env.
 type ScenarioEnv = (Option<String>, Option<String>, BTreeMap<String, String>);
 
-/// Rebuild each captured scenario with the same inputs the oracle set in `process.env`.
 fn scenario_env(label: &str) -> Result<ScenarioEnv, Box<dyn Error>> {
     let process: BTreeMap<&str, &str> = match label {
         "default-host-env" => BTreeMap::from([

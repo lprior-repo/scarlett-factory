@@ -1,6 +1,3 @@
-//! Stored MCP-client, skill, workflow, and workspace routes.
-//! Storage contracts: installed `@mastra/pg` domains and `@mastra/server` handlers.
-
 use axum::{
     body::to_bytes,
     extract::{Extension, Request},
@@ -734,7 +731,6 @@ async fn mcp_versions(
     err(StatusCode::NOT_FOUND, "Not Found", headers)
 }
 
-// Source branches: stored-mcp-clients.js:22-190; mcp-client-versions.js:1-276.
 async fn mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
@@ -1096,7 +1092,6 @@ async fn update_workspace(
     }
 }
 
-// Source branches: stored-workspaces.js:32-136, 138-193, 195-232.
 async fn delete_workspace(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
     let exists = match sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM mastra_workspaces WHERE id=$1)",
@@ -1146,7 +1141,6 @@ async fn delete_workspace(pool: &PgPool, id: &str, headers: &HeaderMap) -> Respo
     )
 }
 
-// Source branches: stored-workspaces.js:32-136, 138-193, 195-232.
 async fn workspaces(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
@@ -1518,7 +1512,6 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
     }
 }
 
-// Source branches: stored-skills.js:51-151, 153-185, 187-238, 240-~298, delete and publish handlers; favorites: stored-skill-favorites.js.
 async fn delete_skill(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
     let exists = match sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM mastra_skills WHERE id=$1)",
@@ -1982,7 +1975,6 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
     }
 }
 
-// Source branches: stored-skills.js:51-151,153-185,187-238,358-429; stored-skill-favorites.js:39-101; workspace-DFqhWFet.js:11141-11387; workspace-skills-38OY32_b.js:1737-1750.
 async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
@@ -2036,7 +2028,6 @@ async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap) -> Respons
     }
 }
 
-// Source branches: dynamic-workflows-DF9X_oDG.js:213-242, 246-270, 280-314, 321-348.
 async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let path = request.uri().path().to_owned();
     let method = request.method().clone();

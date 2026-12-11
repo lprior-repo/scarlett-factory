@@ -1,20 +1,13 @@
-//! The rule engine of `@mastra/factory`'s factory-contract: `explainRuleGroup`,
-//! `evaluateRuleGroup` and `testsField`. A group is the stored JSON object
-//! `{operator, conditions}`; a member with `conditions` is a nested group, any other member is a
-//! leaf condition `{field, operator, value}`.
-
 use serde_json::{Map, Value};
 
 use crate::board::RuleEvaluator;
 
-/// Whether `facts` satisfy `group`, and the leaf conditions that failed when they do not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Explanation {
     pub matched: bool,
     pub failed: Vec<Value>,
 }
 
-/// The stored rule evaluator: verdicts come from the shipped factory-contract semantics.
 pub struct JsRuleEvaluator;
 
 impl RuleEvaluator for JsRuleEvaluator {
@@ -23,13 +16,10 @@ impl RuleEvaluator for JsRuleEvaluator {
     }
 }
 
-/// `evaluateRuleGroup(group, facts)`: an absent or null group matches everything.
 pub fn evaluate_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> bool {
     explain_rule_group(group, facts).matched
 }
 
-/// `explainRuleGroup(group, facts)`. A group is matched when all members match under `AND`,
-/// and when any member matches under any other operator, as the shipped engine reads it.
 pub fn explain_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> Explanation {
     let Some(group) = group.filter(|group| !group.is_null()) else {
         return Explanation {
@@ -76,7 +66,6 @@ pub fn explain_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> 
     Explanation { matched, failed }
 }
 
-/// `testsField(group, field)`: whether any leaf of `group` names `field`.
 pub fn tests_field(group: Option<&Value>, field: &str) -> bool {
     group.is_some_and(|group| {
         group
@@ -98,7 +87,6 @@ fn is_group(member: &Value) -> bool {
     member.get("conditions").is_some()
 }
 
-/// `currentField`: a stored condition naming a renamed field reads the new name.
 fn current_field(field: &str) -> &str {
     if field == "author.trusted" {
         "item.trusted"
@@ -114,7 +102,6 @@ fn fact<'a>(member: &Value, facts: &'a Map<String, Value>) -> Option<&'a Value> 
         .and_then(|field| facts.get(current_field(field)))
 }
 
-/// The failed leaf, as stored, with the fact it read (`null` when absent).
 fn failed_condition(member: &Value, facts: &Map<String, Value>) -> Value {
     let mut failure = member.as_object().cloned().unwrap_or_default();
     failure.insert(
@@ -124,7 +111,6 @@ fn failed_condition(member: &Value, facts: &Map<String, Value>) -> Value {
     Value::Object(failure)
 }
 
-/// `evaluateCondition`. An unknown operator matches nothing, as the shipped switch does.
 fn evaluate_condition(member: &Value, facts: &Map<String, Value>) -> bool {
     let actual = fact(member, facts);
     let present = actual.is_some_and(|value| match value {
@@ -166,7 +152,6 @@ fn evaluate_condition(member: &Value, facts: &Map<String, Value>) -> bool {
     }
 }
 
-/// `matches(actual, expected)`: a list fact is matched by one of its members.
 fn matches(actual: Option<&Value>, expected: Option<&Value>) -> bool {
     match actual {
         Some(Value::Array(members)) => members.iter().any(|entry| same(Some(entry), expected)),
@@ -174,8 +159,6 @@ fn matches(actual: Option<&Value>, expected: Option<&Value>) -> bool {
     }
 }
 
-/// `same(left, right)`: strings compare trimmed and case-insensitively, numbers by value, and
-/// every other pair by strict identity of the JSON value. An absent side never matches.
 fn same(left: Option<&Value>, right: Option<&Value>) -> bool {
     let (Some(left), Some(right)) = (left, right) else {
         return false;
@@ -190,7 +173,6 @@ fn same(left: Option<&Value>, right: Option<&Value>) -> bool {
     }
 }
 
-/// `contains(actual, expected)`: list membership, or a case-insensitive substring of a string.
 fn contains(actual: Option<&Value>, expected: Option<&Value>) -> bool {
     match actual {
         Some(Value::Array(members)) => members.iter().any(|entry| same(Some(entry), expected)),
@@ -218,7 +200,6 @@ fn compare(
     }
 }
 
-/// JavaScript `String.prototype.trim`: strips the WhiteSpace and LineTerminator code points.
 fn js_trim(value: &str) -> &str {
     value.trim_matches(|character: char| {
         matches!(character,
@@ -229,7 +210,6 @@ fn js_trim(value: &str) -> &str {
     })
 }
 
-/// The rule evaluator backed by the factory-contract semantics.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FactRules;
 

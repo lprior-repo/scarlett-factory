@@ -1,13 +1,3 @@
-//! Drive a Factory feeder against loopback Factory fixtures and a fake `bd`.
-//!
-//! Usage: feeder-worker-replay [--oracle NODE_BIN] ENTRY [SCENARIO [WORKER_ARGS...]]
-//!
-//! - ENTRY is executed directly (native worker binary). With `--oracle NODE_BIN`,
-//!   ENTRY is a TypeScript worker entry run through NODE_BIN instead. Node is
-//!   never used otherwise.
-//! - ENTRY `bd` runs the fake bead tracker: the worker reaches it through PATH.
-//! - Requires SCARLETT_PARITY_FEEDER=yes (run from `rust/parity/run-worker.sh`).
-
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::env;
@@ -26,7 +16,6 @@ type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 const USAGE: &str =
     "usage: feeder-worker-replay [--oracle NODE_BIN] ENTRY [SCENARIO [WORKER_ARGS...]]";
-// Mirrors src/mastra/work-models.ts.
 const WORK_PROJECT: &str = "25f2524e-439f-4a78-b524-c13801228534";
 const LANE_3090_PROJECT: &str = "30903090-439f-4a78-b524-c13801228534";
 const LEGACY_WORK_PROJECT: &str = "21db83eb-7ae8-4284-a973-e454bb48c0ef";
@@ -203,7 +192,6 @@ fn fixtures(scenario: &str) -> Fixtures {
     }
 }
 
-/// Returns the bead id when the external source names a `vb-…` bead.
 fn bead_id(external: Option<&str>) -> Option<&str> {
     let id = external?.strip_prefix("beads:")?;
     let tail = id.strip_prefix("vb-")?;
@@ -727,7 +715,6 @@ fn env_path(key: &str) -> Result<PathBuf> {
     ))
 }
 
-/// Handle commands from the feeder's fixture `bd` executable.
 fn fake_bd(scenario: &str, args: &[String]) -> Result<i32> {
     let tail: Vec<&str> = args.iter().map(String::as_str).collect();
     let (name, op, rest) = match tail.as_slice() {
@@ -796,7 +783,6 @@ fn fake_bd(scenario: &str, args: &[String]) -> Result<i32> {
         } else if op == "close" && rest.get(1) == Some(&"--reason") {
             issue["status"] = json!("closed");
         } else if op == "comments" && rest.first() == Some(&"add") && rest.len() == 3 {
-            // The comment is recorded in the audit file; it does not change readiness.
         } else {
             return Err(format!("unexpected bead command: {}", json!([op, rest])).into());
         }
@@ -912,7 +898,6 @@ impl Lab {
             .stdin(Stdio::inherit())
             .stderr(Stdio::inherit());
         let code = if describe_failure {
-            // Keep the error message but not V8's implementation-specific stack frames.
             let output = command.stdout(Stdio::piped()).output()?;
             let text = String::from_utf8_lossy(&output.stdout);
             let kept: Vec<&str> = text

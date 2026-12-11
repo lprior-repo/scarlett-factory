@@ -1,24 +1,11 @@
-//! Depth-first traversal of pinned Core's validatable serialized workflow graph.
-//!
-//! The accepted JSON shapes cover persisted graph entries and the wider
-//! `ValidatableStepFlowEntry` wire union: single entries, parallel/conditional
-//! children, loop/foreach bodies, and sleep/sleepUntil entries. A workflow leaf's
-//! optional `serializedStepFlow` belongs to that referenced workflow and is not
-//! part of the current graph traversal.
-
 use std::collections::HashSet;
 
 use serde_json::Value;
 
-/// Visit serialized single-step leaves in their depth-first serialized order.
-/// Container metadata and sleep entries are not leaves.
 pub fn for_each_single_step_entry<'a>(entries: &'a [Value], mut visit: impl FnMut(&'a Value)) {
     walk(entries, false, &mut |entry, _path| visit(entry));
 }
 
-/// Visit leaves in depth-first order with Core's dotted graph paths.
-///
-/// Paths are `graph.N`, `graph.N.steps.N`, and `graph.N.step`.
 pub fn for_each_single_step_entry_with_path<'a>(
     entries: &'a [Value],
     mut visit: impl FnMut(&'a Value, &str),
@@ -30,7 +17,6 @@ pub fn for_each_single_step_entry_with_path<'a>(
     });
 }
 
-/// Collect nested workflow ids in first-appearance order, matching JavaScript `Set` iteration.
 #[must_use]
 pub fn collect_nested_workflow_ids(entries: &[Value]) -> Vec<&str> {
     let mut seen = HashSet::new();

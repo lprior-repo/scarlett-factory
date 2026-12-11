@@ -1,8 +1,3 @@
-//! Pure projection for Factory's `/web/config/providers` listing.
-//!
-//! The caller supplies only redacted credential descriptors and catalog facts;
-//! this module never reads auth storage, secrets, or process environment.
-
 #![forbid(unsafe_code)]
 
 use indexmap::IndexMap;

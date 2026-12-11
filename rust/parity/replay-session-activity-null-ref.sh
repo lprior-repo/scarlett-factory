@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Cold local GET /session-activity over a board card whose session reference is null:
-# original 500 oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -68,8 +66,6 @@ start_server() {
   cat -- "$recording/$label.log" >&2
   return 1
 }
-# Given project Q's activity fixtures, where card 12 (empty sessions map) gets a null session
-# reference. When the original serves this GET, Then indexing that null throws on `.branch` and answers 500.
 verify_failure() {
   local label=$1 prefix=$recording/$1 code
   code=$(curl -sS --max-time 10 -D "$prefix.headers" -o "$prefix.json" -w '%{http_code}' "$base:$port$cold")

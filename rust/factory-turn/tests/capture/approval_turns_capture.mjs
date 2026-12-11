@@ -1,11 +1,3 @@
-// Capture driver: runs whole approval turns through the installed @mastra/core
-// AgentController (Node 20) against the shared lab (`lab.mjs`) and prints the turn
-// fixture JSON (`fixtures/approval_turns.json`).
-//
-// Run:
-//   MASTRA_LAB=/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules \
-//     /home/lewis/.local/share/mise/installs/node/20.20.2/bin/node approval_turns_capture.mjs \
-//     > ../fixtures/approval_turns.json
 import { TOOL_CALL_STEP, TEXT_STEP, script, requests, resetIds, resetClock, ids, openSession, sanitize, storedRows, echoTool, INSTRUCTIONS, BASE_URL, LAB } from "./lab.mjs";
 
 const CASES = [
@@ -16,7 +8,6 @@ const CASES = [
 const INPUT = "say hi";
 const RESOURCE_ID = "ctrl";
 
-// The suspended gate answers once its parked row is listed, never on a wall-clock timer.
 async function answerOnceParked(session, answer) {
   for (let i = 0; i < 1000 && session.approval.list().length === 0; i++) {
     await new Promise((r) => setImmediate(r));

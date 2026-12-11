@@ -1,6 +1,3 @@
-//! Split placement relations for the local PATCH route. Public card IDs, not
-//! the underlying work IDs, form the graph.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
@@ -39,8 +36,6 @@ pub(super) async fn begin(
     org: &str,
     project: &str,
 ) -> Result<(OwnedMutexGuard<()>, Transaction<'static, Postgres>), sqlx::Error> {
-    // Acquire the process-local project lock before opening the transaction, so
-    // a waiting relation writer never reads from its predecessor's old snapshot.
     let guard = project_lock(org, project).lock_owned().await;
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
@@ -90,8 +85,6 @@ pub(super) async fn validate(
     .into_iter()
     .collect::<HashMap<_, _>>();
     if !graph.contains_key(parent) && needs_legacy_card(conn, org, parent).await? {
-        // The source attempts a targeted copy by org/card ID before validating
-        // project membership; never convert an uncopied parent to native 400.
         return Ok(Relation::Legacy);
     }
     Ok(match validate_graph(&graph, current, parent) {

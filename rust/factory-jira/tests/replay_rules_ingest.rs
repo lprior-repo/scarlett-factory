@@ -1,9 +1,3 @@
-//! Replays `fixtures/rules_ingest.json` (captured from the installed `integrations/jira/rules.js`
-//! `JiraRules.ingest` against a logging fake store) against `factory_jira::rules_ingest::ingest`.
-//! Every case is checked for the captured result, the captured storage call sequence, and the
-//! captured `commitRuleEvaluation` fields. The store, rule and observed-change seams are fakes that
-//! serve the captured responses; the rule per case is the captured `issueObserved` override.
-
 use std::cell::RefCell;
 
 use factory_jira::issue_ingress::IngressIssue;
@@ -90,7 +84,6 @@ fn outcome_json(outcome: &Outcome) -> Value {
 #[derive(Debug, PartialEq, Eq)]
 struct Failed;
 
-/// Logs each storage call by its JS method name and serves the scripted items and commit statuses.
 struct FakeStore<'a> {
     project_exists: bool,
     items: Vec<SharedItem>,
@@ -143,7 +136,6 @@ impl IngestStore for FakeStore<'_> {
     }
 }
 
-/// The rule per captured case: `None` when no override runs, otherwise the `issueObserved` result.
 #[derive(Clone)]
 enum FakeRule {
     None,
@@ -169,7 +161,6 @@ impl RuleSource for FakeRules {
             FakeRule::Failure(failure) => Some(Err(failure.clone())),
         }
     }
-    /// The original validator rejects `ok` as an unsupported decision type (captured).
     fn validate_decision(&self, decision: &Value, _board: Option<&Value>) -> Result<Value, String> {
         match decision["type"].as_str() {
             Some("ok") => Err("Factory rule decision type is unsupported.".to_owned()),
@@ -197,7 +188,6 @@ impl ObservedChange for FakeObserved<'_> {
     }
 }
 
-/// The captured rule override per case name (the `rules` option in the capture script).
 fn rule_for(name: &str) -> FakeRule {
     match name {
         "rule_ok_decision_committed" => FakeRule::Decision(json!({ "type": "ok" })),
@@ -220,7 +210,6 @@ fn scope_of(doc: &Value) -> (String, String, String) {
     )
 }
 
-/// Outcome of one replayed case: result, call-log methods, and captured call args.
 type RunOutcome = (
     Result<(IngestStatus, usize), IngestError<Failed>>,
     Vec<String>,
@@ -288,7 +277,6 @@ fn run_case(name: &str) -> RunOutcome {
     (out, log.into_inner(), commits)
 }
 
-/// Asserts a case against its captured result, call sequence and commit arguments.
 fn assert_case(name: &str) {
     let case = case_named(name);
     let (out, log, commits) = run_case(name);

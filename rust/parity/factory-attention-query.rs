@@ -1,5 +1,3 @@
-//! Query validation for the Factory attention list. Project resolution happens first.
-
 use super::factory_attention_cursor::{AttentionCursor, AttentionKind, parse_attention_cursor};
 use super::factory_decision_query::bounded_limit;
 use super::factory_js_text::is_whitespace;

@@ -1,7 +1,3 @@
-//! Replays `fixtures/routes.json` (captured from the original Jira route
-//! handlers) against the ported direct and platform route sets, using fakes
-//! that log every collaborator call in the order the original made it.
-
 mod common;
 
 use std::cell::RefCell;
@@ -35,7 +31,6 @@ fn read_error(value: &Value) -> ReadError {
     }
 }
 
-/// `Err` when the spec sets `<error_key>`, else `Ok(value_key)` when present.
 fn fallible<T>(spec: &Value, error_key: &str, ok: impl FnOnce() -> T) -> Result<T, ReadError> {
     if spec[error_key].is_null() {
         Ok(ok())
@@ -241,7 +236,6 @@ fn dispatch(d: &Value) -> Dispatch {
     }
 }
 
-/// The spec's `issue` fixture, or the `issueError`/null outcome of `get_issue`.
 fn issue_outcome(jira: &Value) -> Result<Option<IssueRecord>, ReadError> {
     fallible(jira, "issueError", || {
         jira["issue"].is_object().then(|| issue(&jira["issue"]))
@@ -380,7 +374,6 @@ fn run_platform(case: &Value, log: &Log) -> RouteResult {
     }
 }
 
-/// `takes(sourceId, labels)` for each key, over the spec's bindings and selection.
 fn assert_takes(case: &Value, name: &str) {
     let spec = &case["spec"];
     let factory = text(&spec["query"]["factoryProjectId"]);

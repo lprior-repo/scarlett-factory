@@ -1,11 +1,3 @@
-//! Native whole-table legacy work-item split backfill (split-migration.js backfillLegacyCards,
-//! recordWorkItemSplitComplete) and its marker table (work-item-schema.js:342-358).
-//!
-//! The original copies in `(org, project, created_at, id)` order, bumps each project's board
-//! version once per written page, and records the newest legacy row read before the pass began.
-//! The native pass rescans from the start: already-split rows are no-ops in `copy_legacy_row`, so
-//! the result matches a resumed pass without the `since` cursor.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -35,7 +27,6 @@ const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
     ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at, \
     legacy_id = excluded.legacy_id, completed_at = excluded.completed_at";
 
-/// Decides the split window once at boot from the original's init rule (base.js:905-955).
 pub(crate) async fn begin_split_window(
     pool: &PgPool,
     window: &SplitWindow,
@@ -45,8 +36,6 @@ pub(crate) async fn begin_split_window(
     Ok(())
 }
 
-/// Copies every legacy card still pending, then records the watermark read before the pass.
-/// A no-op once the marker names the newest legacy row.
 pub(crate) async fn backfill_legacy_cards(
     pool: &PgPool,
     window: &SplitWindow,
@@ -103,9 +92,6 @@ pub(crate) async fn backfill_legacy_cards(
     Ok(copied)
 }
 
-/// split-backfill.js `backfillUntilDone`: runs the full backfill until a pass completes, waiting
-/// after each failure (5s, doubling, capped at 300s). Runs after the server listens, like factory.js:760-764.
-/// Returns as soon as `stop` is set, dropping any pass in flight, like the original's abort signal.
 pub(crate) async fn run_split_backfill(
     pool: &PgPool,
     window: &SplitWindow,
@@ -143,9 +129,6 @@ const OPEN_PAGE_SIZE: i64 = 500;
 const PROJECT_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects \
     WHERE org_id = $1 AND id::text = $2)";
 
-/// factory.js:656-675 `migrateOpenLegacyCards`, run before the server listens: copies every
-/// legacy card its project board does not mark terminal (base.js:952-963). Terminal cards wait
-/// for the full backfill. Writes no marker, so the full backfill still runs after it.
 pub(crate) async fn migrate_open_legacy_cards(
     pool: &PgPool,
     window: &SplitWindow,
@@ -202,8 +185,6 @@ pub(crate) async fn migrate_open_legacy_cards(
     Ok(copied)
 }
 
-/// factory.js:656-662: a project the store does not list has no boards, and so does one whose
-/// registry fails to load, which the original's `isTerminal` catches and treats as not terminal.
 async fn load_project_boards(
     pool: &PgPool,
     org: &str,

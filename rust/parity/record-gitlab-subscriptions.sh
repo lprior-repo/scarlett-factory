@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record the original GitLab merge-request subscription-read route against synthetic rows.
 set -euo pipefail
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Usage: %s ISOLATED_LAB RUST_ANYTHING (disposable parity DB only)\n' "${0##*/}"
@@ -64,7 +63,6 @@ start_original() {
     cat "$proof/original.log" >&2
     return 1
 }
-# Sets CASE_RECORDING and CASE_BODY for the recorded case.
 record_case() {
     local name=$1 case_proof=$2 path=$3 method=${4:-GET} inputs
     mkdir -p "$case_proof"
@@ -79,7 +77,6 @@ record_case() {
     CASE_BODY=$(jq -er '.dir' "$case_proof/record.json")/$name.body
 }
 
-# Insert synthetic subscription rows for the happy-path case; target_key is NOT NULL.
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
     -v session="$session" -v thread="$thread" -v resource="$resource" -v project="$project" <<'SQL'
 BEGIN;
@@ -98,12 +95,10 @@ VALUES
 COMMIT;
 SQL
 
-# The original creates its schema on startup. Stop it before the cases read the fixture rows.
 start_original
 stop_group "$app_pid"
 app_pid=
 
-# Happy path: session-scoped subscriptions.
 happy_path="/web/gitlab/subscriptions?sessionId=$session&threadId=$thread"
 record_case subscriptions-session "$proof/happy" "$happy_path"
 happy_recording=$CASE_RECORDING happy_body=$CASE_BODY
@@ -113,14 +108,11 @@ jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullN
 jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullName:"acme/alpha",pullRequestNumber:42,status:"subscribed",updatedAt:"2026-01-01T00:00:00.000Z",url:"https://gitlab.example/acme/alpha/-/merge_requests/42"}]}' \
     "$happy_body" >/dev/null || { echo 'Replayed happy path response differed.' >&2; exit 1; }
 
-# HEAD returns no body and no Content-Length, so the recorded body must be empty.
 record_case subscriptions-head "$proof/head" "$happy_path" HEAD
 head_recording=$CASE_RECORDING head_body=$CASE_BODY
 [[ -f $head_body && ! -s $head_body ]] || { echo 'HEAD subscriptions response carried a body.' >&2; exit 1; }
 "${clean[@]}" "$recorder" app replay "$head_recording"
 
-# Store error: a request-time fault. Boot the original, rename its subscriptions table once it answers,
-# request, then restore it. The original's status and body are the oracle for the native replay.
 store_dir=$proof/store-error
 mkdir "$store_dir"
 printf '%s\n' "$happy_path" >"$store_dir/path"
@@ -133,7 +125,6 @@ app_pid=
 printf '%s\n' "$store_status" >"$store_dir/status"
 [[ $store_status == 500 ]] && jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$store_dir/body" >/dev/null || { echo "Store error response differed: $store_status" >&2; exit 1; }
 
-# Malformed row: a JSON null in data makes the original's projection throw.
 sql -c "UPDATE integration_subscriptions SET data = 'null'::jsonb WHERE id = 'f0000000-0000-4000-8000-000000000001';"
 record_case subscriptions-malformed "$proof/malformed" "$happy_path"
 malformed_recording=$CASE_RECORDING malformed_body=$CASE_BODY

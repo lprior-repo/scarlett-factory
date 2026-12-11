@@ -1,5 +1,3 @@
-//! `<observation-group>` tags ported from `@mastra/memory`'s observational memory
-//! (`src-CHDmfrJu.js` 30882-31041): tag scanning, stripping, and attribute parsing.
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -11,7 +9,6 @@ const OPEN: &str = "<observation-group";
 const CLOSE: &str = "</observation-group>";
 const NESTED_OPEN_LINE: &str = "\n<observation-group";
 
-/// `([\w][\w-]*)="([^"]*)"`. JavaScript's `\w` is ASCII-only, so the classes are spelled out.
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(
         || match Regex::new(r#"([A-Za-z0-9_][A-Za-z0-9_-]*)="([^"]*)""#) {
@@ -20,7 +17,6 @@ static ATTRIBUTE: LazyLock<Regex> =
         },
     );
 
-/// A complete `<observation-group>` as the original parses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationGroup {
     pub id: String,
@@ -46,8 +42,6 @@ struct Scan<'a> {
     incomplete_openings: Vec<Span>,
 }
 
-/// `text[from..to]`, or `""` if the bounds are not char boundaries. Every bound this module
-/// computes is next to an ASCII delimiter, so the fallback is never taken.
 fn slice(text: &str, from: usize, to: usize) -> &str {
     text.get(from..to).unwrap_or("")
 }
@@ -66,7 +60,6 @@ fn scan(observations: &str) -> Scan<'_> {
     let mut incomplete_openings = Vec::new();
     let mut cursor = 0;
     let mut close_floor = 0;
-    // The original starts at -1; 0 behaves the same because the first check is `nested_floor <= open_end`.
     let mut nested_floor = 0;
 
     while cursor < len {
@@ -125,7 +118,6 @@ fn scan(observations: &str) -> Scan<'_> {
     }
 }
 
-/// Copies text up to each unclosed opening tag before `limit`, dropping the tag itself.
 fn drop_incomplete_before(
     observations: &str,
     incomplete: &[Span],
@@ -147,7 +139,6 @@ fn drop_incomplete_before(
     }
 }
 
-/// `replaceObservationGroupTags`: rewrites each complete tag with `replace`, keeping everything else.
 fn replace_tags(observations: &str, replace: impl Fn(&Tag<'_>) -> String) -> String {
     let Scan {
         tags,
@@ -181,7 +172,6 @@ fn replace_tags(observations: &str, replace: impl Fn(&Tag<'_>) -> String) -> Str
     out
 }
 
-/// `replace(/\n{3,}/g, "\n\n")`.
 fn collapse_blank_lines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut newlines = 0usize;
@@ -199,7 +189,6 @@ fn collapse_blank_lines(text: &str) -> String {
     out
 }
 
-/// Attributes in document order; a repeated key keeps its last value, as a JS object assignment does.
 fn parse_attributes(text: &str) -> HashMap<&str, &str> {
     ATTRIBUTE
         .captures_iter(text)
@@ -207,7 +196,6 @@ fn parse_attributes(text: &str) -> HashMap<&str, &str> {
         .collect()
 }
 
-/// `stripObservationGroups`: unwraps every complete group to its trimmed content.
 pub fn strip_observation_groups(observations: &str) -> String {
     if observations.is_empty() {
         return String::new();
@@ -216,7 +204,6 @@ pub fn strip_observation_groups(observations: &str) -> String {
     js::trim(&collapse_blank_lines(&replaced)).to_owned()
 }
 
-/// `parseObservationGroups`: complete groups that carry both `id` and `range`.
 pub fn parse_observation_groups(observations: &str) -> Vec<ObservationGroup> {
     scan(observations)
         .tags
@@ -238,7 +225,6 @@ pub fn parse_observation_groups(observations: &str) -> Vec<ObservationGroup> {
         .collect()
 }
 
-/// `wrapInObservationGroup`. The anchor id is supplied by the caller.
 pub fn wrap_observation_group(
     observations: &str,
     range: &str,

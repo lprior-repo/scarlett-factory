@@ -1,6 +1,3 @@
-// Records the shipped plugin loader's output for rust/parity/plugin-registry-inputs.jsonl.
-// Usage: node plugin-registry-record.mjs <inputs.jsonl> <out.jsonl>
-// Reads only; writes fixtures under a fresh temp root and replaces that root with "<ROOT>".
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -10,7 +7,7 @@ const { loadPlugins } = await import(LOADER);
 const [inputPath, outPath] = process.argv.slice(2);
 const cases = fs.readFileSync(inputPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 const lines = [];
-const PINNED_MTIME = 1767225600.5; // seconds; plugin_oracle.rs pins the same instant.
+const PINNED_MTIME = 1767225600.5;
 for (const testCase of cases) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-oracle-"));
   for (const dir of testCase.dirs ?? []) fs.mkdirSync(path.join(root, dir), { recursive: true });

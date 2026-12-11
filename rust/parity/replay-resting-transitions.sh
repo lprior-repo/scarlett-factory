@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run only after the shipped server has initialized the disposable lab schema.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -147,7 +146,6 @@ race_same_key() {
     local input=$1 first second blocked backend label status
     coproc CARD_GATE { exec psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1; }
     local gate=$CARD_GATE_PID
-    # Both callers read the original revision and miss the receipt before either can write.
     printf "BEGIN; SELECT pg_backend_pid() FROM factory_board_items WHERE id='%s4' FOR UPDATE;\n" "$ids" >&"${CARD_GATE[1]}"
     read -r -t 5 backend <&"${CARD_GATE[0]}"
     [[ $backend =~ ^[0-9]+$ ]]
@@ -178,7 +176,6 @@ race_card_gone() {
     local input=$1 backend blocked
     coproc CARD_GATE { exec psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1; }
     local gate=$CARD_GATE_PID
-    # The caller reads the card before the delete commits, then waits on the row lock until the delete is committed.
     printf "BEGIN; SELECT pg_backend_pid(); DELETE FROM factory_board_items WHERE id='%s7';\n" "$ids" >&"${CARD_GATE[1]}"
     read -r -t 5 backend <&"${CARD_GATE[0]}"
     [[ $backend =~ ^[0-9]+$ ]]
@@ -375,9 +372,7 @@ SQL
     [[ $delta_absent == "1 0 1" ]] || { printf '%s absent-card delta (ingress evaluation audit) %s, expected 1 0 1\n' "$mode" "$delta_absent" >&2; exit 1; }
     sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-8000-000000000098','local','$project','Fixture 8',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
         INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}8','local','$project','71000000-0000-4000-8000-8000-000000000098','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
-    # Board edits bump factory_board_definition_versions.version, the ProjectBoardCache key (storage/domains/boards/base.js:825); a bare phase UPDATE is never seen.
     sql -c "UPDATE factory_board_phases SET next_phases='[]' WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
-    # Direct SQL is seen only after the board cache's 1s recheck (project-boards.js:12); board API writes invalidate it.
     sleep 2
     refused_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
     post disallowed 8 422 "$(body queued 5 9 'disallowed')"
@@ -411,7 +406,6 @@ cmp "$root/original.normalized.json" "$root/native.normalized.json"
 normalize "$root/original.legacy-snapshot.json" >"$root/original.legacy-normalized.json"
 normalize "$root/native.legacy-snapshot.json" >"$root/native.legacy-normalized.json"
 cmp "$root/original.legacy-normalized.json" "$root/native.legacy-normalized.json"
-# An expired claim from before restart can complete. A now-addressable message cannot.
 sql <<SQL
 UPDATE factory_deferred_decisions SET status='leased', lease_owner='old-worker',
     lease_expires_at=now()-interval '1 minute', completed_at=NULL WHERE work_item_id='${ids}1';
@@ -430,8 +424,6 @@ done
 post active-binding 4 501 "$(body queued 6 9 'cannot dismiss a real recipient')"
 stop
 
-# Given that PostgreSQL has paused a real settlement, SIGTERM stops HTTP intake but
-# must allow the transaction to finish once PostgreSQL releases it.
 sql <<SQL
 CREATE FUNCTION parity_pause_stage_settlement() RETURNS trigger LANGUAGE plpgsql AS \$\$
 BEGIN PERFORM pg_advisory_xact_lock(177019325); RETURN NEW; END \$\$;

@@ -11,11 +11,8 @@ pub struct RunOwnershipRecord {
     pub run_id: String,
     pub generation: i64,
     pub owner_id: String,
-    /// Unix epoch milliseconds; `None` means released.
     pub lease_expires_at: Option<i64>,
-    /// Computed against PostgreSQL's clock in the same query as the record.
     pub live: bool,
-    /// Unix epoch milliseconds, updated on claim, renewal, and release.
     pub updated_at: i64,
 }
 
@@ -79,7 +76,6 @@ async fn read_in_transaction(
         .transpose()
 }
 
-/// Claims a run using the PostgreSQL clock and the row lock/generation fence used by Mastra.
 pub async fn claim_run_ownership(
     pool: &PgPool,
     run_id: &str,
@@ -166,7 +162,6 @@ async fn claim_inner(
     Ok(result)
 }
 
-/// Renews only the matching `(runId, generation, ownerId)` fence; expiration alone does not invalidate it.
 pub async fn renew_run_ownership(
     pool: &PgPool,
     run_id: &str,
@@ -204,7 +199,6 @@ pub async fn renew_run_ownership(
     result.map_err(|error| WorkflowOwnerLeaseError::new("renew", run_id, error))
 }
 
-/// Releases only the exact matching generation and owner, retaining the ownership record.
 pub async fn release_run_ownership(
     pool: &PgPool,
     run_id: &str,
@@ -225,7 +219,6 @@ pub async fn release_run_ownership(
         .map_err(|error| WorkflowOwnerLeaseError::new("release", run_id, error))
 }
 
-/// Reads an ownership record, evaluating lease liveness with PostgreSQL's clock.
 pub async fn get_run_ownership(
     pool: &PgPool,
     run_id: &str,
@@ -241,7 +234,6 @@ pub async fn get_run_ownership(
         .map_err(|error| WorkflowOwnerLeaseError::new("get", run_id, error))
 }
 
-/// Reads all existing records for the requested run IDs in one PostgreSQL query.
 pub async fn get_run_ownerships(
     pool: &PgPool,
     run_ids: &[String],

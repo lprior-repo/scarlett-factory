@@ -1,5 +1,3 @@
-//! `DEFAULTS`, viewport presets and other constants of `onboarding/settings.ts`.
-
 use serde_json::{Value, json};
 
 use crate::js::Obj;
@@ -18,7 +16,6 @@ pub const BROWSER_PROVIDERS: [&str; 2] = ["stagehand", "agent-browser"];
 pub const STAGEHAND_ENVS: [&str; 2] = ["LOCAL", "BROWSERBASE"];
 pub const THINKING_LEVEL_VALUES: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 
-/// Named viewport presets offered by `/browser set viewport`, as `(name, width, height)`.
 pub const VIEWPORT_PRESETS: [(&str, i64, i64); 5] = [
     ("desktop", 1280, 720),
     ("desktop-hd", 1920, 1080),
@@ -27,7 +24,6 @@ pub const VIEWPORT_PRESETS: [(&str, i64, i64); 5] = [
     ("mobile", 390, 844),
 ];
 
-/// `defaultVoiceEngine()`: on-device recognizer on macOS, cloud elsewhere.
 pub fn default_voice_engine() -> &'static str {
     if cfg!(target_os = "macos") {
         "macos-native"
@@ -36,7 +32,6 @@ pub fn default_voice_engine() -> &'static str {
     }
 }
 
-/// `STORAGE_DEFAULTS`.
 pub fn storage_defaults() -> Obj {
     let mut o = Obj::new();
     o.insert("backend".into(), json!("libsql"));
@@ -49,7 +44,6 @@ fn viewport_desktop() -> Value {
     json!({ "width": 1280, "height": 720 })
 }
 
-/// A fresh copy of `DEFAULTS` (`structuredClone(DEFAULTS)`), key order as in the TS literal.
 pub fn defaults() -> Obj {
     let mut o = Obj::new();
     o.insert(
@@ -150,7 +144,6 @@ pub fn defaults() -> Obj {
     o
 }
 
-/// `DEFAULTS[section]` as an object (empty when absent or not an object).
 pub fn default_section(section: &str) -> Obj {
     match defaults().remove(section) {
         Some(Value::Object(map)) => map,
@@ -158,7 +151,6 @@ pub fn default_section(section: &str) -> Obj {
     }
 }
 
-/// `DEFAULTS[section][key]`, `null` when absent.
 pub fn default_value(section: &str, key: &str) -> Value {
     default_section(section).remove(key).unwrap_or(Value::Null)
 }

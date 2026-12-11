@@ -1,10 +1,3 @@
-//! Replays settle and wake steps captured from the original `rules/dispatcher.js` `#track` handler
-//! (`dispatcher_pool_original.json`, a real loop from `dist` with gated effects) against `Cycle`.
-//!
-//! A settle releases its pool's slot. Every pool but background then wakes the loop, which runs one
-//! cycle: each deferred claim must request the captured limit, and once the claims are walked no
-//! later stage may still have capacity. A background settle must leave the loop idle.
-
 use mastra_contracts::factory_dispatch_cycle::{Cycle, Pool, STAGES};
 use mastra_contracts::factory_dispatch_policy::SlotsInUse;
 use serde_json::Value;
@@ -30,7 +23,6 @@ fn pool_named(name: &str) -> Result<Pool, Box<dyn Error>> {
     }
 }
 
-/// Walks one cycle's deferred claims in stage order, checking each limit and recording its rows.
 fn run_cycle(cycle: &mut Cycle, claims: &[Value], scenario: &str) -> Result<(), Box<dyn Error>> {
     let mut cursor = 1usize;
     for claim in claims {

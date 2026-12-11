@@ -1,17 +1,11 @@
-// Loads the native module built by `rust-anything build`.
 const native = require('./review_approval_rs.node')
 module.exports = native
 
-// The binary wire (see rust-anything's `wire.rs`): arguments are written into `wIn`, results read
-// from `wOut`; both are registered with the native module once.
 let wIn = new Uint8Array(1 << 16), wOut = new Uint8Array(1 << 16)
-// Its own ArrayBuffer: Bun (JavaScriptCore) may relocate a small typed array whose `.buffer`
-// nobody read, and Rust then reads a length of 0 and reports `wire data ended early`.
 const wLen = new Uint32Array(new ArrayBuffer(8))
 let iv = new DataView(wIn.buffer), ov = new DataView(wOut.buffer), at = 0, p = 0
 native.rustAnythingWireInit(wIn, wOut, wLen)
 const regrow = () => native.rustAnythingWireInit(wIn, wOut, wLen)
-// Runs a wire function; a result larger than `wOut` is fetched once `wOut` has grown.
 const wireCall = fn => {
   if (wLen[1] !== 1) regrow()
   wLen[0] = at
@@ -76,7 +70,6 @@ const wDyn = v => {
 const rU8 = () => ov.getUint8(p++)
 const rU32 = () => { const v = ov.getUint32(p, true); p += 4; return v }
 const rF64 = () => { const v = ov.getFloat64(p, true); p += 8; return v }
-// ignoreBOM: a leading U+FEFF is part of the string, not a byte-order mark.
 const utf16 = new TextDecoder('utf-16le', { ignoreBOM: true })
 const rUnits = (wellFormed) => {
   const n = rU32()
@@ -89,7 +82,6 @@ const rUnits = (wellFormed) => {
   p += 2 * n
   return s
 }
-// Tag 1: a string from Rust (well-formed); 4: raw code units, lone surrogates included.
 const rStr = () => rUnits(rU8() === 1)
 const rDyn = () => {
   switch (rU8()) {
@@ -108,7 +100,6 @@ const put = (o, k, v) => {
   else o[k] = v
 }
 
-// `approvesCurrentHead`: binary wire; the JSON version handles inputs of other shapes.
 {
 const json = module.exports.approvesCurrentHead
 const call = native.approvesCurrentHeadWire

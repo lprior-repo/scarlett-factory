@@ -47,7 +47,6 @@ struct PendingField {
     merge: bool,
 }
 
-/// Translate one JSON filter; `None` represents JavaScript `undefined`.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

@@ -1,34 +1,20 @@
-//! The per-project feed: the publish side (`touchFeed`, `announceMove`), the
-//! SSE frames a subscriber writes, and the access gate of
-//! `routes/feed-events.js`. The HTTP framing and the 25 s keepalive timer
-//! belong to the edge; this module supplies the frame text and the interval.
-
 use serde_json::{Value, json};
 
 use crate::broker::{Broker, BrokerError, Subscription};
 use crate::event::Event;
 use crate::topic::{FEED_MOVE_EVENT, FEED_TOUCHED_EVENT, Scope, feed_topic};
 
-/// Proxies drop an idle stream, and writes cannot detect a dead peer
-/// (`FEED_KEEPALIVE_MS`). The edge ticks at this interval.
 pub const FEED_KEEPALIVE_MS: u64 = 25_000;
 
-/// The comment frame written on open and on every keepalive tick.
 pub const PING_FRAME: &str = ": ping\n\n";
 
-/// The console line the original logs when a feed touch fails to publish.
 pub const TOUCH_WARNING: &str = "[Factory] Failed to publish a feed touch";
-/// The console line the original logs when a move's answer fails to publish.
 pub const MOVE_WARNING: &str = "[Factory] Failed to publish a move's answer";
 
-/// `touchFeed`: one frame for the whole project. Publish errors are returned
-/// so the caller can log `TOUCH_WARNING`; they never fail the write.
 pub fn touch_feed(broker: &dyn Broker, scope: &Scope) -> Result<(), BrokerError> {
     publish(broker, scope, FEED_TOUCHED_EVENT, json!({}))
 }
 
-/// `announceMove`: tells the project's open boards how a move ended. The
-/// move is published as the event's data verbatim.
 pub fn announce_move(
     broker: &dyn Broker,
     scope: &Scope,
@@ -53,14 +39,11 @@ fn publish(
     )
 }
 
-/// The tenant the request resolved to. `org_id` is `None` when the tenant has
-/// no organization and `Some("")` is treated the same way, as in the original.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantContext {
     pub org_id: Option<String>,
 }
 
-/// Why the stream request is refused. Each maps to one HTTP status and body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateError {
     Unauthorized,
@@ -77,7 +60,6 @@ impl GateError {
         }
     }
 
-    /// The JSON body the original sends (`c.json(...)`), without a trailing newline.
     pub fn body(self) -> String {
         let value = match self {
             GateError::Unauthorized => json!({ "error": "unauthorized" }),
@@ -91,14 +73,10 @@ impl GateError {
     }
 }
 
-/// Whether the stored project exists for this org. The storage slice owns
-/// the store; `ensureReady` is the caller's concern.
 pub trait ProjectLookup {
     fn project_exists(&self, org_id: &str, project_id: &str) -> bool;
 }
 
-/// The access gate, in the original's order: tenant, organization, project id
-/// shape (case-insensitive UUID, not normalized), then existence in the org.
 pub fn gate(
     tenant: Option<&TenantContext>,
     project_id: &str,
@@ -119,7 +97,6 @@ pub fn gate(
     })
 }
 
-/// `UUID_RE`: `8-4-4-4-12` hex digits, either case, nothing else.
 pub fn is_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
@@ -129,29 +106,22 @@ pub fn is_uuid(value: &str) -> bool {
         })
 }
 
-/// One open stream on a project's feed. Dropping it unsubscribes, which is
-/// the original's `finally` (unsubscribe on abort).
 pub struct FeedStream {
     subscription: Subscription,
 }
 
 impl FeedStream {
-    /// Subscribes from the latest point. Backlog is never replayed, so a
-    /// reconnecting client starts empty whatever it sent for `Last-Event-ID`.
     pub fn open(broker: &dyn Broker, scope: &Scope) -> Result<Self, BrokerError> {
         let subscription =
             broker.subscribe(&feed_topic(&scope.org_id, &scope.factory_project_id))?;
         Ok(Self { subscription })
     }
 
-    /// SSE text for every event waiting, in publish order.
     pub fn drain(&self) -> String {
         self.subscription.drain().iter().map(frame_for).collect()
     }
 }
 
-/// The SSE frame for one feed event. A move carries its data (`null` and
-/// absent both become `{}`); every other event type is a bare `feed` frame.
 pub fn frame_for(event: &Event) -> String {
     if event.event_type == FEED_MOVE_EVENT {
         let data = match &event.data {

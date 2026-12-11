@@ -1,5 +1,3 @@
-//! Summary of Factory connection checks; callers supply already resolved statuses.
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionStatus {
     Connected,
@@ -10,7 +8,6 @@ pub enum ConnectionStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntegrationStatus<'a> {
     pub id: &'a str,
-    /// `None` means the integration does not expose a check.
     pub status: Option<ConnectionStatus>,
 }
 
@@ -26,7 +23,6 @@ fn display_name(id: &str) -> &str {
     }
 }
 
-/// Retains input order within each status group. Omits unreported integrations.
 pub fn describe_integrations(integrations: &[IntegrationStatus<'_>]) -> Option<String> {
     use ConnectionStatus::{Available, Connected, Unknown};
 

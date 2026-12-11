@@ -177,10 +177,6 @@ use rig_core::completion::message::{
 };
 use rig_core::streaming::{Item, PartKind, StreamEvent};
 
-/// A `factory_turn::controller_chat::ChatProvider` over rig-core's OpenAI
-/// chat wire: rig builds the request from the engine's messages and tool
-/// schemas, streams it, and the turn loop receives synthesized
-/// chat-completion chunks.
 pub struct RigChatProvider {
     base_url: String,
     api_key: String,

@@ -1,4 +1,3 @@
-# Verbatim SQL from model-catalog-session-fixtures.sql. Usage: . sql/model-catalog-session-fixtures.sh; model_catalog_session_fixtures_sql | psql ...
 model_catalog_session_fixtures_sql() {
   cat <<'SQL'
 -- Applied only after the catalog recorder checks its disposable loopback database.

@@ -1,9 +1,5 @@
-/*
- * PI computation in Javascript using the BigInt type
- */
 "use strict";
 
-/* return floor(log2(a)) for a > 0 and 0 for a = 0 */
 function floor_log2(a)
 {
     var k_max, a1, k, i;
@@ -23,13 +19,11 @@ function floor_log2(a)
     return k;
 }
 
-/* return ceil(log2(a)) for a > 0 */
 function ceil_log2(a)
 {
     return floor_log2(a - 1n) + 1n;
 }
 
-/* return floor(sqrt(a)) (not efficient but simple) */
 function int_sqrt(a)
 {
     var l, u, s;
@@ -37,7 +31,6 @@ function int_sqrt(a)
         return a;
     l = ceil_log2(a);
     u = 1n << ((l + 1n) / 2n);
-    /* u >= floor(sqrt(a)) */
     for(;;) {
         s = u;
         u = ((a / s) + s) / 2n;
@@ -47,15 +40,13 @@ function int_sqrt(a)
     return s;
 }
 
-/* return pi * 2**prec */
 function calc_pi(prec) {
     const CHUD_A = 13591409n;
     const CHUD_B = 545140134n;
     const CHUD_C = 640320n;
-    const CHUD_C3 = 10939058860032000n; /* C^3/24 */
-    const CHUD_BITS_PER_TERM = 47.11041313821584202247; /* log2(C/12)*3 */
+    const CHUD_C3 = 10939058860032000n;
+    const CHUD_BITS_PER_TERM = 47.11041313821584202247;
 
-    /* return [P, Q, G] */
     function chud_bs(a, b, need_G) {
         var c, P, Q, G, P1, Q1, G1, P2, Q2, G2;
         if (a == (b - 1n)) {
@@ -79,7 +70,6 @@ function calc_pi(prec) {
     }
 
     var n, P, Q, G;
-    /* number of serie terms */
     n = BigInt(Math.ceil(Number(prec) / CHUD_BITS_PER_TERM)) + 10n;
     [P, Q, G] = chud_bs(0n, n, false);
     Q = (CHUD_C / 12n) * (Q << prec) / (P + Q * CHUD_A);
@@ -95,8 +85,6 @@ function main(args) {
     }
     n_digits = args[0] | 0;
 
-    /* we add more bits to reduce the probability of bad rounding for
-      the last digits */
     n_bits = BigInt(Math.ceil(n_digits * Math.log2(10))) + 32n;
     r = calc_pi(n_bits);
     r = ((10n ** BigInt(n_digits)) * r) >> n_bits;
@@ -111,7 +99,6 @@ if (typeof scriptArgs != "undefined") {
 } else if (typeof arguments != "undefined") {
     args = arguments;
 } else {
-    /* default: 1000 digits */
     args=[1000];
 }
 

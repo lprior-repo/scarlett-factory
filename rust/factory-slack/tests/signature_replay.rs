@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_signature.jsonl`, captured from the original JS
-//! `verifySlackRequest` (`@mastra/slack/dist/index.js`). Capture method:
-//! `tests/capture/signature.mjs`.
 
 use factory_slack::signature::{SignatureRefusal, verify_request, verify_slack_request};
 use serde_json::Value;

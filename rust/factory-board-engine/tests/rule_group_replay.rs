@@ -1,7 +1,3 @@
-//! Replays `rust/parity/dispatcher-oracle/route-event.mjs` output, captured by executing the
-//! shipped factory-contract rule engine, against `rule_group`. Every case must agree on the
-//! verdict and, when it fails, on the failed leaves.
-
 use std::error::Error;
 
 use factory_board_engine::rule_group::{evaluate_rule_group, explain_rule_group, tests_field};

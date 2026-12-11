@@ -1,11 +1,3 @@
-// Golden vectors for `ObservationStrategy.persist` head-retry (@mastra/memory dist src-CHDmfrJu.js:34521,
-// commitActiveObservationsToHead :34075, getLineageHead :33652), generated from the dist.
-//
-// Declarations are extracted verbatim with acorn (transitive closure of the roots) and evaluated. The
-// prototype is used via Object.create(S) so dist methods resolve with the right `this`. Storage is a
-// scripted in-memory fake: each scenario fixes the head record(s) read per call and the outcome of each
-// commitActiveObservations call, so every branch of the retry loop is exercised deterministically.
-//   TZ=UTC node rust/mastra-om/tests/fixtures/dump-persist-head-retry.mjs <dist src-CHDmfrJu.js> > vectors.json
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createRequire, isBuiltin } from "node:module";
@@ -55,7 +47,6 @@ while (queue.length) {
 }
 const ordered = [...included.keys()].sort((a, b) => a.start - b.start);
 const closure = ordered.map((n) => src.slice(n.start, n.end)).join("\n");
-// Imports the closure uses (e.g. @mastra/core/memory thread-metadata helpers) come from the real packages.
 const importedNames = new Map();
 for (const node of ast.body)
   if (node.type === "ImportDeclaration")
@@ -102,7 +93,6 @@ const OBSERVER_RESULT = {
   threadTitle: "Queue triage",
 };
 
-// Head record shape read by getLineageHead / commitActiveObservationsToHead.
 function record(over = {}) {
   return {
     id: "gen-1",
@@ -116,9 +106,6 @@ function record(over = {}) {
   };
 }
 
-// Each scenario: `heads` is the ordered list returned by getObservationalMemory (last repeats), `history`
-// the generation history, `commits` the ordered commitActiveObservations outcomes ("applied" or a
-// {applied:false,reason} record), `thread` the getThreadById result, and `origin` the strategy's record.
 function scenario(name, s) {
   return { name, ...s };
 }

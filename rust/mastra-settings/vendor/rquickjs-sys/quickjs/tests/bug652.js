@@ -1,4 +1,4 @@
 import { assert } from "./assert.js"
 const ref = new WeakRef({})
-const val = ref.deref() // should not throw
+const val = ref.deref()
 assert(val, undefined)

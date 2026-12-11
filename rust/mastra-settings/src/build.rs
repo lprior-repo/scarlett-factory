@@ -1,6 +1,3 @@
-//! Section normalisation shared by `loadSettings` and `migrateFromAuth` (settings.js:567-752).
-//! Builds the object literal in the same key order as the JS source so saved output matches.
-
 use serde_json::Value;
 
 use crate::defaults::{default_section, storage_defaults};
@@ -25,7 +22,6 @@ const FACTORY_KEYS: [&str; 12] = [
     "branch",
 ];
 
-/// `value ?? {}` for fields JS guards with `&& typeof === "object"` (arrays included).
 fn object_or_empty(v: Option<&Value>) -> Value {
     match v {
         Some(v) if js::is_object_like(Some(v)) => v.clone(),
@@ -33,7 +29,6 @@ fn object_or_empty(v: Option<&Value>) -> Value {
     }
 }
 
-/// `parseFactoryConnectionSettings`: all twelve keys must be non-empty strings.
 fn parse_factory(raw: Option<&Value>) -> Value {
     let Some(Value::Object(obj)) = raw else {
         return Value::Null;
@@ -56,7 +51,6 @@ fn parse_factory(raw: Option<&Value>) -> Value {
     Value::Object(parsed)
 }
 
-/// `loadExperimentalAgentSetting`: returns `(selection, invalidValuePath)`.
 fn experimental_agent(raw: Option<&Value>, settings_path: &str) -> (Value, Option<String>) {
     match raw {
         None | Some(Value::Null) => (Value::Null, None),
@@ -65,10 +59,6 @@ fn experimental_agent(raw: Option<&Value>, settings_path: &str) -> (Value, Optio
     }
 }
 
-/// Builds the settings document from a parsed root.
-///
-/// `keep_unknown` mirrors `...raw` at the top of `loadSettings`; `migrateFromAuth` omits it.
-/// Returns the document and the invalid `experimentalAgent` path, if any.
 pub(crate) fn build_doc(
     raw: &Value,
     settings_path: &str,

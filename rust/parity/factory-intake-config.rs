@@ -1,31 +1,8 @@
-//! Native read of `GET /web/intake/config` (installed `routes/intake.js`, GET handler).
-//!
-//! Vendor path: `node_modules/@mastra/factory/dist/routes/intake.js` (handler after
-//! `intake.ensureReady()`), `storage/domains/intake/base.js` `getConfig` (stored row or
-//! `DEFAULT_INTAKE_CONFIG = {}`, then one entry per registered integration id in registration
-//! order, defaulting to `{ enabled: false, sourceIds: null }`).
-//!
-//! Tenant resolution (401/403) is the caller's job; this module only takes a resolved org id.
-//!
-//! Fail-closed rules: every case below returns `Ok(None)` so the Node original answers.
-//! - `intake_ready` is false: the caller has not run `ensure_intake_ready`, whose side effects
-//!   (such as legacy folding) this read depends on.
-//! - The stored `config` is not a JSON object or null.
-//! - A registered integration id is an Object.prototype name (`saved[id]` would read the
-//!   inherited member) or all digits (JS orders those keys first).
-//! - A returned selection contains an all-digit key (JS reorders it), a number that is not an
-//!   integer within ±(2^53 - 1) (JS reformats or rounds it), or any float.
-//!
-//! Stored selections are returned verbatim, as the vendor does. `config::text` is used so
-//! PostgreSQL's `jsonb` key order and text are the ones `pg` hands to `JSON.parse`.
-//! Requires `serde_json` with `preserve_order`.
-
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 const CONFIG_SQL: &str = "SELECT config::text FROM intake_org_settings WHERE org_id = $1";
 
-/// `Object.prototype` members that `saved[id]` would read through the prototype chain.
 const OBJECT_PROTOTYPE_NAMES: [&str; 12] = [
     "__proto__",
     "constructor",
@@ -43,10 +20,6 @@ const OBJECT_PROTOTYPE_NAMES: [&str; 12] = [
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// `GET /web/intake/config` for an already-resolved organization.
-///
-/// `Ok(None)` means "defer to the Node original". Read-only, so deferring after a database
-/// error is also safe.
 pub(super) async fn get_config(
     pool: &PgPool,
     org_id: &str,
@@ -60,12 +33,9 @@ pub(super) async fn get_config(
         .bind(org_id)
         .fetch_optional(pool)
         .await?;
-    // No row, or a row whose config is SQL NULL, both read as the default `{}`.
     let stored = stored.flatten();
     Ok(config_for(stored.as_deref(), integration_ids))
 }
-/// Merge submitted, already-validated integration selections into the organization config.
-/// Mirrors `IntakeStorage.mergeConfig` (storage/domains/intake/base.js:386-392).
 pub(super) async fn merge_config(
     pool: &PgPool,
     org_id: &str,
@@ -106,7 +76,6 @@ pub(super) async fn merge_config(
     Ok(())
 }
 
-/// Pure projection of the stored `config` text onto the registered integration ids.
 fn config_for(stored: Option<&str>, integration_ids: &[&str]) -> Option<Value> {
     let saved = match stored {
         None => Map::new(),
@@ -122,7 +91,6 @@ fn config_for(stored: Option<&str>, integration_ids: &[&str]) -> Option<Value> {
         if OBJECT_PROTOTYPE_NAMES.contains(&id) || is_all_digits(id) {
             return None;
         }
-        // `saved[id] ?? default`: a stored null reads as absent.
         let selection = match saved.get(id) {
             None | Some(Value::Null) => json!({ "enabled": false, "sourceIds": null }),
             Some(value) => {
@@ -132,19 +100,15 @@ fn config_for(stored: Option<&str>, integration_ids: &[&str]) -> Option<Value> {
                 value.clone()
             }
         };
-        // Duplicate ids keep the first position and take the last value, as `Object.fromEntries`.
         out.insert(id.to_owned(), selection);
     }
     Some(Value::Object(out))
 }
 
-/// JS orders all-digit keys ascending before string keys. Rejecting every all-digit key is
-/// stricter than the exact array-index range, and therefore safe.
 fn is_all_digits(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// True when `serde_json` and `JSON.parse` + `JSON.stringify` agree on every byte of `value`.
 fn is_native_safe(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(_) | Value::String(_) => true,

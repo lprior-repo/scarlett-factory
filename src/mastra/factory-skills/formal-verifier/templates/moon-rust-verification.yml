@@ -1,6 +1,3 @@
-# Example Moon task configuration for a Rust verification gauntlet.
-# Place this in a project-level moon.yml or adapt into .moon/tasks/rust.yml.
-
 language: rust
 layer: library
 

@@ -1,11 +1,3 @@
-// Classic script run once per plugin evaluation. Transcribes `loadPluginRecord` from
-// `@mastra/code-sdk/dist/plugins/loader.js` from `importPluginModule` onward. Native code resolves
-// the entry path, checks it is a readable `.ts` file, and lists the asset directories first, then
-// calls `__scarlettLoadPlugin` with those results; `import()` runs the module through the native
-// module loader.
-
-// ES modules have no CommonJS scope. QuickJS reports these names as undeclared, so map its text
-// to the wording Node's ESM loader uses. `typeof` on them stays "undefined", as in Node.
 const esmScopeMessages = {
 	__dirname: "__dirname is not defined in ES module scope",
 	__filename: "__filename is not defined in ES module scope",
@@ -112,8 +104,6 @@ async function resolvePluginSignalProviders(plugin, context) {
 	return entries;
 }
 
-// The SDK first checks `instanceof SignalProvider`, which only a copy of `@mastra/core` can
-// satisfy. Every instance of that class has these members, so the structural check decides alone.
 function isPluginSignalProvider(value) {
 	if (!value || typeof value !== "object") return false;
 	const candidate = value;

@@ -3,11 +3,6 @@
     clippy::expect_used,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_subagent_pin.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: the subagent pinning tail of
-//! `createChannelSessionStartHook`). Each case records the ordered
-//! `subagents.model.set`, `thread.setSetting` and `thread.getSetting` calls.
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,7 +14,6 @@ use serde_json::{Value, json};
 
 const FIXTURES: &str = include_str!("fixtures/slack_subagent_pin.jsonl");
 
-/// The session and thread calls the hook makes, in order.
 struct Session {
     refuse: Vec<String>,
     pinned: HashMap<String, String>,
@@ -76,8 +70,6 @@ fn session_for(input: &Value) -> Session {
     }
 }
 
-/// The hook's selected model in the hydrated branch: the captured fixtures run
-/// with no hydrated model, so the hook falls back to `session.model.get()`.
 const HYDRATED_MODEL: &str = "m-default";
 
 #[test]

@@ -1,19 +1,9 @@
-//! Pure projection of the GitLab instance host for a parsed webhook.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`,
-//! `gitlabWebhookHost` (19–29).
-
 use serde_json::Value;
 use url::Url;
 
 use crate::gitlab_subscription_key::normalize_subscription_host;
 use crate::gitlab_url::host;
 
-/// Derives the delivery host from the project URL and optional instance header.
-///
-/// The project URL is authoritative when present: an invalid URL or a mismatch
-/// with the normalized header yields `None`. If no non-empty project URL is
-/// available, the normalized header is used on its own.
 pub fn gitlab_webhook_host(parsed: &Value) -> Option<String> {
     let parsed = parsed.as_object()?;
     let declared_host = parsed

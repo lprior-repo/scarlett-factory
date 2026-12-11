@@ -32,7 +32,6 @@ pub struct WorkflowRunSummary {
     pub resource_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    /// Present only for journal-backed runs.
     pub storage_version: Option<u8>,
 }
 
@@ -204,7 +203,6 @@ fn build_query(
     )
 }
 
-/// Lists only summary projections; v2 journal entries and full workflow state are never queried.
 pub async fn list_workflow_run_summaries(
     pool: &PgPool,
     filter: WorkflowRunSummaryFilter<'_>,

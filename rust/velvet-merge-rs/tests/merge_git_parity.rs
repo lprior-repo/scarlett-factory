@@ -1,9 +1,3 @@
-//! Effect parity of `velvet-merge merge --once` for the git/gh/gate paths, against output
-//! recorded from the original `scripts/velvet-merge.ts` (see `tests/fixtures/git_scenarios.json`
-//! for provenance). A single shell stub stands in for git, gh, jj and moon, so no real
-//! repository, GitHub or gate is touched; the test compares every tool invocation (with its
-//! working directory), the persisted state file, stdout and the exit status.
-
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -35,7 +29,6 @@ fn approved_card() -> Value {
     })
 }
 
-/// Serves the approved card for the first lane project and an empty board for the second.
 fn serve_factory() -> Result<String, std::io::Error> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
@@ -118,7 +111,6 @@ fn scratch_home(tag: &str) -> Result<PathBuf, std::io::Error> {
     Ok(home)
 }
 
-/// Strips the ISO timestamp the worker prefixes to a log line.
 fn without_timestamp(line: &str) -> &str {
     match line.split_once(' ') {
         Some((stamp, rest))
@@ -137,8 +129,6 @@ fn lines_of(text: &str, home: &str) -> Vec<String> {
     text.lines().map(|line| line.replace(home, "~")).collect()
 }
 
-/// `git rev-parse --show-toplevel` and `jj root` run concurrently in the original, so their
-/// log order is a race; both orders are normalized to git first.
 fn order_concurrent_pair(calls: &mut [String]) {
     for index in 0..calls.len().saturating_sub(1) {
         if calls[index].starts_with("jj ")

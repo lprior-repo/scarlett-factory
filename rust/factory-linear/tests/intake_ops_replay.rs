@@ -1,7 +1,3 @@
-//! Replays captured single-issue intake scenarios (`get_issue_*`,
-//! `create_comment_*`, `update_issue_*`) from `tests/fixtures/linear-intake-ops.json`
-//! through `factory_linear::issue_ops`. Each request is checked against the recording.
-
 mod common;
 
 use common::*;
@@ -10,7 +6,6 @@ use factory_linear::issue_ops::{
 };
 use serde_json::Value;
 
-/// `None` (a missing issue) replays as the recorded `null` value.
 fn or_null(value: Option<Value>) -> Value {
     value.unwrap_or(Value::Null)
 }

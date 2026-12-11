@@ -1,15 +1,3 @@
-// Generates factory-mastra-listing.json: the exact responses of the shipped
-// app's registry-listing workflow tools (list-available-tools,
-// list-available-workflows, list-available-classifiers), captured by calling
-// the original tool implementations against a live Mastra instance booted from
-// the shipped app on a throwaway PostgreSQL cluster.
-//
-//   node rust/parity/generate-mastra-listing.mjs --lab <lab-dir>          # write
-//   node rust/parity/generate-mastra-listing.mjs --lab <lab-dir> --check  # fail on drift
-//
-// <lab-dir> is an installed copy of the shipped app (node_modules included).
-// Key order is preserved exactly as the original produces it.
-
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -44,8 +32,6 @@ function run(command, commandArgs) {
   return result.stdout;
 }
 
-// Same environment the parity oracle boots the original with (env -i), so the
-// registry matches the one the oracle records.
 function bootEnv(path, home, databaseUrl) {
   return {
     PATH: path,

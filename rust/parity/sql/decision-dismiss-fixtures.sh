@@ -1,4 +1,3 @@
-# Verbatim SQL from decision-dismiss-fixtures.sql. Usage: . sql/decision-dismiss-fixtures.sh; decision_dismiss_fixtures_sql | psql ...
 decision_dismiss_fixtures_sql() {
   cat <<'SQL'
 -- Scope: dedicated dismissal cases in the warmed disposable project storage lab.

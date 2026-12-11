@@ -1,7 +1,3 @@
-//! Replays the `attachments` groups of the dist vectors (`fixtures/observer-format-dist-vectors.json`,
-//! extracted by `fixtures/dump-observer-format-vectors.mjs`) against `format_attachment_placeholder`
-//! and `extract_tool_result_attachments`.
-
 use mastra_om::observe::attachments::{AttachmentFilter, PartKind};
 use mastra_om::observe::observer_attachments::{
     AttachmentCounter, ObserverInputAttachment, ToolResultAttachment,
@@ -48,8 +44,6 @@ fn counter_from(value: &Value) -> Result<AttachmentCounter, String> {
     })
 }
 
-/// A dist attachment part (`type: "image"` with `image`, or `type: "file"` with `data`) as the
-/// placeholder formatter sees it.
 fn part_attachment(part: &Value) -> Result<ToolResultAttachment, String> {
     let (kind, asset) = match text(part, "type")? {
         "image" => (PartKind::Image, text(part, "image")?),
@@ -83,7 +77,6 @@ fn filter_from(value: &Value) -> Result<AttachmentFilter, String> {
     }
 }
 
-/// The dist attachment shape: absent optional keys are omitted, as `JSON.stringify` does.
 fn input_json(attachment: &ObserverInputAttachment) -> Value {
     let value = match attachment {
         ObserverInputAttachment::Image { image, mime_type } => {

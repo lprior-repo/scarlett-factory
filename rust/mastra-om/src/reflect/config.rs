@@ -1,18 +1,8 @@
-//! Resolved reflection config. Port of the `reflection` block that `@mastra/memory` builds from
-//! the Memory `observationalMemory` option (`dist/src-CHDmfrJu.js:41576-41640`) and resolves with
-//! the threshold helpers in `mastra_memory::om::thresholds`.
-//!
-//! The values Scarlett's Factory sets come from the runtime dump in
-//! `tests/fixtures/scarlett-factory-om-config.json`. That dump is the contract: `ReflectConfig`
-//! for the Factory reflection block must equal it.
-
 use mastra_memory::om::thresholds::{
     Threshold, get_max_threshold, resolve_activation_ratio, resolve_block_after,
     resolve_retention_floor,
 };
 
-/// The reflection block as Scarlett's Factory configures it: `observationTokens: 40000`,
-/// `bufferActivation: 0.5`, `blockAfter: 1.1`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReflectionOptions {
     pub observation_tokens: Threshold,
@@ -20,21 +10,14 @@ pub struct ReflectionOptions {
     pub block_after: f64,
 }
 
-/// `ReflectConfig` resolved against the observation threshold. Field names follow the dist's
-/// resolved reflection options.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReflectConfig {
-    /// Maximum tokens of the observation log, `getMaxThreshold(observationTokens)`.
     pub observation_threshold: f64,
-    /// Ratio in `[0, 1]` at which buffered reflection activates.
     pub activation_ratio: f64,
-    /// Tokens kept after a reflection, `resolveRetentionFloor`.
     pub retention_floor: f64,
-    /// Blocking threshold, `resolveBlockAfter`. `None` only when `block_after` is absent.
     pub block_after_tokens: Option<f64>,
 }
 
-/// Resolves the reflection block exactly as the dist does, from the raw options.
 pub fn resolve_reflect_config(options: ReflectionOptions) -> ReflectConfig {
     let observation_threshold = get_max_threshold(options.observation_tokens);
     ReflectConfig {
@@ -51,8 +34,6 @@ pub fn resolve_reflect_config(options: ReflectionOptions) -> ReflectConfig {
     }
 }
 
-/// Scarlett Factory's reflection options, from `src/mastra/index.ts` as resolved in the runtime
-/// dump (`reflection.observationTokens`, `reflection.bufferActivation`, `reflection.blockAfter`).
 pub const FACTORY_REFLECTION: ReflectionOptions = ReflectionOptions {
     observation_tokens: Threshold::Fixed(40_000.0),
     buffer_activation: 0.5,
@@ -65,7 +46,6 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    /// The reflection block from the committed runtime dump of the original.
     fn dumped_reflection_block() -> Result<serde_json::Value, serde_json::Error> {
         let dump: serde_json::Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/scarlett-factory-om-config.json"

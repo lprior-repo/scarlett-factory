@@ -1,15 +1,3 @@
-//! Python-compatible `repr` of strings and lists, so report text matches the original scripts.
-//!
-//! Follows CPython's `unicode_repr`: a string containing `'` but no `"` is quoted with `"`;
-//! otherwise `'` is used and escaped. Backslash, the chosen quote, `\t`, `\n`, `\r` and
-//! non-printable characters are escaped as `\\`, `\'`/`\"`, `\t`, `\n`, `\r`, `\xhh`, `\uhhhh`
-//! or `\Uhhhhhhhh`.
-//!
-//! Printability is approximated without the full Unicode general-category table: C0/C1 controls,
-//! non-space whitespace (Zs/Zl/Zp), common format characters (Cf), and private-use planes
-//! (Co) are escaped. Unassigned code points (Cn) are not detected and are emitted verbatim.
-
-/// Python `repr(str)` for one string.
 pub fn str_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -36,7 +24,6 @@ pub fn str_repr(s: &str) -> String {
     out
 }
 
-/// Python list-of-str repr: `['a', 'b']`.
 pub fn list_repr(items: &[String]) -> String {
     let parts: Vec<String> = items.iter().map(|i| str_repr(i)).collect();
     format!("[{}]", parts.join(", "))
@@ -53,7 +40,6 @@ fn push_escape(out: &mut String, c: char) {
     }
 }
 
-/// Approximation of CPython's `str.isprintable` per character (space is printable).
 fn is_printable(c: char) -> bool {
     if c == ' ' {
         return true;
@@ -63,15 +49,15 @@ fn is_printable(c: char) -> bool {
     }
     !matches!(
         c as u32,
-        0x00AD                  // soft hyphen (Cf)
-        | 0x061C | 0x180E       // Arabic letter mark, Mongolian vowel separator (Cf)
-        | 0x200B..=0x200F       // zero-width space, joiners, LRM/RLM (Cf)
-        | 0x202A..=0x202E       // bidi embeddings and overrides (Cf)
-        | 0x2060..=0x206F       // word joiner, invisible operators (Cf)
-        | 0xFEFF                // BOM / zero-width no-break space (Cf)
-        | 0xFFF9..=0xFFFB       // interlinear annotation marks (Cf)
-        | 0xE000..=0xF8FF       // private use (Co)
-        | 0xF0000..=0x10FFFD // supplementary private use (Co)
+        0x00AD
+        | 0x061C | 0x180E
+        | 0x200B..=0x200F
+        | 0x202A..=0x202E
+        | 0x2060..=0x206F
+        | 0xFEFF
+        | 0xFFF9..=0xFFFB
+        | 0xE000..=0xF8FF
+        | 0xF0000..=0x10FFFD
     )
 }
 

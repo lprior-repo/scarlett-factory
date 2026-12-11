@@ -1,18 +1,6 @@
-//! Google Gemini JSON Schema reference compatibility.
-//!
-//! Behavior is pinned to `packages/schema-compat/src/provider-compats/google.ts`:
-//! `inlineRefsAndDropDefinitions` (188–206), `resolveRefs` (208–242), and
-//! `resolveRef` (244–258), upstream revision
-//! `f342fd8c07f68339b254d15efa4ce91028efb116`.
-
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-/// Inlines Google-supported local schema references, then removes definition maps.
-///
-/// Like the source, `definitions` takes precedence over `$defs`; only `#`,
-/// `#/definitions/<key>`, and `#/$defs/<key>` are resolved. Missing or currently
-/// visiting refs become `{ "type": "object" }`, retaining any sibling fields.
 pub fn inline_refs_and_drop_definitions(schema: &mut Value) {
     if !contains_ref(schema) {
         return;

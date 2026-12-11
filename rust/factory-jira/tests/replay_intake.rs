@@ -1,6 +1,3 @@
-//! Replays `fixtures/intake.json` (captured from the installed
-//! `integrations/platform/jira/intake.js`) against the pure intake helpers.
-
 use factory_jira::intake::{
     IssueRef, PageCursor, SourceId, StateType, TransitionTarget, current_status_matches,
     decode_issue_reference, decode_source_id, encode_issue_reference, encode_page_cursor,
@@ -42,7 +39,6 @@ fn codecs_match_js_capture() {
             project_id: "10000".to_owned(),
         })
     );
-    // Refusal: no prefix, or a non-JSON payload, does not decode.
     assert_eq!(decode_source_id("eyJjb25uZWN0aW9uSWQiOiJjb25uLWEifQ"), None);
     assert_eq!(decode_source_id("jira-project:bm90IGpzb24"), None);
 
@@ -102,7 +98,6 @@ fn dispatch_resolves_issue_references_only() {
     assert_eq!(dispatch.source_id.as_deref(), Some(SOURCE));
     assert_eq!(dispatch.issue_id, "ENG-1");
 
-    // Refusal: only `issue` sources dispatch, and an undecodable reference does not.
     assert!(resolve_intake_dispatch("project", &external_id).is_none());
     assert!(resolve_intake_dispatch("issue", "not-a-reference").is_none());
 }
@@ -139,14 +134,12 @@ fn transitions_resolve_the_completed_state() {
     );
     assert_eq!(completed.map(|t| text(&t["id"])), Some("31".to_owned()));
 
-    // Canceled matches a done-category transition whose name contains "cancel".
     let canceled = resolve_transition(
         &transitions,
         &TransitionTarget::ByStateType(StateType::Canceled),
     );
     assert_eq!(canceled.map(|t| text(&t["id"])), Some("41".to_owned()));
 
-    // Refusal: no transition reaches an unknown name.
     assert!(
         resolve_transition(
             &transitions,
@@ -168,7 +161,6 @@ fn group_sources_locale_order_matches_js_capture() {
         "the capture must record at least one page"
     );
 
-    // The scopes exactly as the real `listActiveIssues` receives them.
     let mut scopes = Vec::new();
     for scope in case["setup"]["scopes"]
         .as_array()
@@ -195,23 +187,18 @@ fn group_sources_locale_order_matches_js_capture() {
     assert_eq!(groups.len(), pages.len(), "one group per captured page");
 
     for (index, page) in pages.iter().enumerate() {
-        // The page order is the locale group order the real run served.
         assert_eq!(
             groups[index].connection_id,
             text(&page["connection_id"]),
             "group order is locale order"
         );
 
-        // The real run's JQL for the group is exactly the port's JQL over the
-        // grouped scopes: this pins scope order, dedup and first-scope-wins.
         assert_eq!(
             build_intake_jql(Some(&groups[index].scopes), None),
             Some(text(&page["jql"])),
             "the captured JQL pins the grouped scope order"
         );
 
-        // An issue without `fields.project` falls back to the group's first
-        // scope, so the captured fallback source id pins the first project.
         let fallback = decode_source_id(&text(&page["fallback_source_id"]));
         assert_eq!(
             fallback.as_ref().map(|source| source.project_id.as_str()),
@@ -222,7 +209,6 @@ fn group_sources_locale_order_matches_js_capture() {
             "the fallback project is the group's first scope"
         );
 
-        // The cursor chain resumes group k+1 until the last page.
         let next = &page["next_cursor"];
         if next.is_null() {
             assert_eq!(index + 1, groups.len(), "the last page ends the chain");

@@ -4,11 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_gate.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js` `gateDispatch`, with a recording
-//! `requestContext`). Capture method: rust/MAP.md ("factory-slack").
-//! Compared: whether the sender stamp is set (`senderStamp` in the JS
-//! `requestContextSets`) and the home flag (`gate.home`).
 use std::cell::RefCell;
 
 use factory_slack::connect::{ProjectDirectory, SetDefaultFactory, StoreError};
@@ -54,7 +49,6 @@ impl ReplyThread for Thread {
         Ok(())
     }
 
-    /// The caller always posts ephemerals with `fallbackToDM: true`.
     fn post_ephemeral_card(
         &self,
         author_user_id: &str,

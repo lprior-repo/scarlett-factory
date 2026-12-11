@@ -1,5 +1,3 @@
-//! Bulk receipt writes for persisted decisions in the disposable Factory front door.
-
 #![forbid(unsafe_code)]
 
 use axum::Extension;
@@ -30,7 +28,6 @@ const STATUS_KINDS: [(&str, AttentionKind); 2] = [
     ("proposed", AttentionKind::AutomationProposed),
 ];
 
-// Qualify the keyset columns: PostgreSQL can also name the CASE projection `updated_at`.
 const PAGE: &str = "SELECT d.id::text, CASE WHEN d.status = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END, \
     CASE WHEN d.status = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END \
     FROM factory_deferred_decisions AS d WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
@@ -38,9 +35,6 @@ const PAGE: &str = "SELECT d.id::text, CASE WHEN d.status = 'failed' THEN COALES
         + $5::int * INTERVAL '1 millisecond') AT TIME ZONE 'UTC', $6::uuid)) \
     ORDER BY d.updated_at DESC, d.id DESC LIMIT $7";
 
-// One statement per vendor write batch. Lock the current decisions before checking status and
-// occurrence; the receipt unique key serializes competing inserts. Never replace read_at or
-// clear an archive on an existing archived receipt.
 const MARK: &str = "WITH current AS (\
     SELECT d.id::text AS source_id, requested.occurrence \
     FROM unnest($6::text[], $7::bigint[]) AS requested(source_id, occurrence) \
@@ -62,7 +56,6 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // attention.js:172-175 returns 404 when the project cannot be resolved.
     let Ok(Path(project)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -70,7 +63,6 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    // attention.js:174-175 maps an invalid `before` cursor to a 400 invalid_cursor response.
     let Some(query) = query_pairs(&request) else {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -93,15 +85,12 @@ pub(super) async fn handle(
             json!({"error":"invalid_cursor"}),
             request.headers(),
         ),
-        // attention.js:177-196 runs ensureReady before marking receipts; missing native
-        // receipt storage is an internal storage failure, never a replayable mutation.
         Ok(BulkReply::StorageUnavailable) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Internal Server Error"}),
             request.headers(),
         ),
         Err(error) => {
-            // A later batch may fail after earlier work committed. Never proxy or retry the request.
             eprintln!("Native attention read-all error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -134,8 +123,6 @@ async fn mark_all(
     let Ok(before) = parse_attention_cursor(raw_before) else {
         return Ok(BulkReply::InvalidCursor);
     };
-    // attention.js:177-195 reads the parked provider from live sessions. The native
-    // runtime has no parked sessions, so this persisted path handles the other providers.
     if !storage_ready(&mut conn).await? {
         return Ok(BulkReply::StorageUnavailable);
     }

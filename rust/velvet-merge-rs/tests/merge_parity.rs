@@ -1,8 +1,3 @@
-//! Effect parity of `velvet-merge merge --once` against output recorded from the
-//! original `scripts/velvet-merge.ts` (see `tests/fixtures/scenarios.json`).
-//! Only the read-only work-item polling path is exercised; scenarios that would
-//! reach git/gh are deliberately excluded so the test never touches real repositories.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::Command;
@@ -95,7 +90,6 @@ fn tempfile_dir() -> Result<std::path::PathBuf, std::io::Error> {
     Ok(dir)
 }
 
-/// Drops the leading ISO timestamp the worker prefixes to every log line.
 fn without_timestamp(line: &str) -> &str {
     line.split_once(' ').map_or(line, |(_, rest)| rest)
 }
@@ -150,8 +144,6 @@ fn http_503_fails_the_pass_with_the_original_message() -> TestResult {
     check("http_503", true)
 }
 
-/// Request sequence, exit status and the `pass failed:` prefix match the original; the
-/// V8 `SyntaxError` wording is a known divergence recorded in the fixture.
 #[test]
 fn malformed_json_fails_the_pass() -> TestResult {
     check("malformed_json", false)

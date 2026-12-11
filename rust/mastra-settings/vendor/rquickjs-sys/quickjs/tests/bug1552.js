@@ -1,8 +1,3 @@
-// `set Iterator.prototype.constructor` must implement
-// SetterThatIgnoresPrototypeProperties(%Iterator.prototype%, "constructor", v):
-// it operates on `this` (the receiver), not on the value being assigned.
-// https://tc39.es/ecma262/#sec-set-iterator.prototype.constructor
-// https://tc39.es/ecma262/#sec-SetterThatIgnoresPrototypeProperties
 import { assert, assertThrows } from "./assert.js";
 
 const desc = Object.getOwnPropertyDescriptor(Iterator.prototype, "constructor");
@@ -37,7 +32,6 @@ assert(Iterator.prototype.constructor, Iterator);
 {
     const o = {};
     assert(set.call(o, 0), undefined);
-    // The value `v` need not be an object; a fresh data property is created.
     const d = Object.getOwnPropertyDescriptor(o, "constructor");
     assert(d.value, 0);
     assert(d.writable, true);
@@ -59,7 +53,7 @@ assert(Iterator.prototype.constructor, Iterator);
         value: 1, writable: false, enumerable: true, configurable: true,
     });
     assertThrows(TypeError, () => set.call(o, 2));
-    assert(o.constructor, 1); // unchanged
+    assert(o.constructor, 1);
 }
 
 {

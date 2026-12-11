@@ -1,4 +1,3 @@
-// https://github.com/quickjs-ng/quickjs/issues/1693
 import { assert, assertThrows } from "./assert.js";
 
 class NextGetterError extends Error {}

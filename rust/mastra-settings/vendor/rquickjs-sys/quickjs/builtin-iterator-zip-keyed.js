@@ -46,29 +46,18 @@
             for (let i = 0; i < count; i++) {
                 let del = true
                 let key = keys[i]
-                // test262 goes out of its way to destroy performance here:
-                // we must only add enumerable properties but because evil
-                // getters can flip the visibility of subsequent properties,
-                // we have to first collect *all* properties, enumerable and
-                // non-enumerable, then check each one when we add it to the
-                // final list
-                // TODO(bnoordhuis) optimize by introducing some kind of
-                // mutation observer; mutation is the uncommon case
                 if (hasOwnEnumProperty(iterables, key)) {
                     let iter = iterables[key]
                     if (iter !== undefined) {
                         check(iter, "bad iterator")
                         let method = iter[Symbol·iterator]
-                        if (method) iter = call(iter, method) // iterable -> iterator
+                        if (method) iter = call(iter, method)
                         iters[i] = iter
                         nexts[i] = iter.next
                         del = false
                     }
                 }
                 if (del) {
-                    // splice out property; the assumption here is that the
-                    // vast majority of objects don't have non-enumerable
-                    // properties, or properties whose value is undefined
                     for (let j = i+1; j < count; j++) keys[j-1] = keys[j]
                     count--
                     i--
@@ -85,23 +74,19 @@
             closeall(iters, count)
             throw e
         }
-        // note: uses plain numbers for |state|, using
-        // constants grows the bytecode by about 200 bytes
-        let state = 0 // new, suspend, execute, complete
+        let state = 0
         let alive = count
         return {
             __proto__: IteratorHelper,
-            // TODO(bnoordhuis) shows up as "at next (<null>:0:1)" in stack
-            // traces when iterator throws, should be "at next (native)"
             next() {
                 switch (state) {
-                case 0: // new
-                case 1: // suspend
-                    state = 2 // execute
+                case 0:
+                case 1:
+                    state = 2
                     break
-                case 2: // execute
+                case 2:
                     throw new TypeError("running zipper")
-                case 3: // complete
+                case 3:
                     return {value:undefined, done:true}
                 default:
                     throw new InternalError("bug")
@@ -126,8 +111,6 @@
                         closeall(iters, count)
                         throw e
                     }
-                    // order of .done and .value property
-                    // access is observable and matters
                     if (!result.done) {
                         if (mode === "strict" && dones > 0) {
                             closeall(iters, count)
@@ -144,11 +127,11 @@
                     case "shortest":
                         let ex = closeall(iters, count)
                         if (ex) throw ex
-                        state = 3 // complete
+                        state = 3
                         return {value:undefined, done:true}
                     case "longest":
                         if (alive < 1) {
-                            state = 3 // complete
+                            state = 3
                             return {value:undefined, done:true}
                         }
                         results[key] = pads[i]
@@ -162,31 +145,30 @@
                     }
                 }
                 if (values === 0) {
-                    state = 3 // complete
+                    state = 3
                     return {value:undefined, done:true}
                 }
-                state = 1 // suspend
+                state = 1
                 return {value:results, done:false}
             },
             return() {
                 switch (state) {
-                case 0: // new
-                    state = 3 // complete
+                case 0:
+                    state = 3
                     break
-                case 1: // suspend
-                    state = 2 // execute
+                case 1:
+                    state = 2
                     break
-                case 2: // execute
+                case 2:
                     throw new TypeError("running zipper")
-                case 3: // complete
+                case 3:
                     return {value:undefined, done:true}
                 default:
                     throw new InternalError(`bug: state=${state}`)
                 }
-                // TODO skip when already closed because of earlier exception
                 let ex = closeall(iters, count)
                 if (ex) throw ex
-                state = 3 // complete
+                state = 3
                 return {value:undefined, done:true}
             },
         }

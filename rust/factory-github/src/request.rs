@@ -1,12 +1,9 @@
-//! Request ingress: header normalization, HMAC signature verification, and JSON body parsing.
-
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Map, Value};
 use sha2::Sha256;
 
 use crate::js::js_trim;
 
-/// Event types the webhook dispatches. Anything else is acknowledged as ignored.
 pub const SUPPORTED_EVENTS: [&str; 6] = [
     "issues",
     "issue_comment",
@@ -16,7 +13,6 @@ pub const SUPPORTED_EVENTS: [&str; 6] = [
     "push",
 ];
 
-/// Raw delivery headers, as read from the request.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DeliveryHeaders<'a> {
     pub event: Option<&'a str>,
@@ -24,7 +20,6 @@ pub struct DeliveryHeaders<'a> {
     pub signature: Option<&'a str>,
 }
 
-/// A delivery whose headers, signature, and JSON body were accepted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedWebhook {
     pub event: String,
@@ -32,14 +27,12 @@ pub struct ParsedWebhook {
     pub payload: Map<String, Value>,
 }
 
-/// A terminal HTTP response produced before dispatch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rejection {
     pub status: u16,
     pub body: Value,
 }
 
-/// Trimmed header value, or `None` when absent or blank.
 fn normalize_header(value: Option<&str>) -> Option<&str> {
     value.map(js_trim).filter(|trimmed| !trimmed.is_empty())
 }
@@ -51,7 +44,6 @@ fn rejection(status: u16, error: &str, message: &str) -> Rejection {
     }
 }
 
-/// Decodes a lowercase or uppercase hex string into bytes; `None` on any non-hex digit.
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return None;
@@ -66,8 +58,6 @@ fn decode_hex(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Mirrors the original `verifySignature`: a `sha256=` prefix, exactly 64 hex
-/// digits, and a constant-time HMAC-SHA256 comparison over the decoded body text.
 fn verify_signature(body_text: &str, signature: &str, secret: &str) -> bool {
     let Some(signature_hex) = signature.strip_prefix("sha256=") else {
         return false;
@@ -85,10 +75,6 @@ fn verify_signature(body_text: &str, signature: &str, secret: &str) -> bool {
     mac.verify_slice(&received).is_ok()
 }
 
-/// Validates a delivery exactly as the original `parseGithubWebhook` does.
-///
-/// `secret` is the configured webhook secret; an empty secret is unconfigured.
-/// `raw_body` is the request body bytes, decoded to text lossily like `Request.text()`.
 pub fn parse(
     secret: Option<&str>,
     headers: DeliveryHeaders<'_>,
@@ -136,12 +122,10 @@ pub fn parse(
     })
 }
 
-/// Whether the webhook dispatches this event type (other events are acknowledged as ignored).
 pub fn is_supported_event(event: &str) -> bool {
     SUPPORTED_EVENTS.contains(&event)
 }
 
-/// Body for a successfully accepted delivery.
 pub fn acknowledged(ignored: bool) -> Value {
     if ignored {
         serde_json::json!({ "ok": true, "ignored": true })

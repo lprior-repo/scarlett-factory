@@ -1,6 +1,3 @@
-//! Decision list query: status filter, page size and keyset cursor (`routes/contracts.js`
-//! `decisionQuerySchema`, `routes/decision-wire.js` `encodeDecisionCursor`).
-
 use crate::js_compat::{base64url_lenient, js_trim, js_trim_start};
 use crate::js_date::{parse_js_date, to_iso_string};
 use base64::Engine as _;
@@ -21,23 +18,19 @@ const STATUSES: [&str; 8] = [
 const DEFAULT_LIMIT: u32 = 25;
 const MAX_LIMIT: u32 = 50;
 
-/// Keyset position: the last decision of the previous page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
     pub millis: i64,
     pub id: String,
 }
 
-/// A parsed, validated decision list query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecisionQuery {
-    /// `None` means every status. Order is first-seen, deduplicated.
     pub statuses: Option<Vec<&'static str>>,
     pub limit: u32,
     pub before: Option<Cursor>,
 }
 
-/// The raw query-string values, before parsing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawDecisionQuery {
     pub statuses: Option<String>,
@@ -48,8 +41,6 @@ pub struct RawDecisionQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidCursor;
 
-/// Parses a raw query. Only an undecodable cursor is an error; unknown statuses are dropped and a
-/// bad limit falls back to the default, as the JS schema does.
 pub fn parse_decision_query(raw: &RawDecisionQuery) -> Result<DecisionQuery, InvalidCursor> {
     Ok(DecisionQuery {
         statuses: parse_statuses(raw.statuses.as_deref()),
@@ -72,7 +63,6 @@ fn parse_statuses(value: Option<&str>) -> Option<Vec<&'static str>> {
     (!statuses.is_empty()).then_some(statuses)
 }
 
-/// `Number.parseInt(value, 10)` semantics for the prefix, clamped to `1..=MAX_LIMIT`.
 fn parse_limit(value: Option<&str>) -> u32 {
     let Some(value) = value.filter(|v| !v.is_empty()) else {
         return DEFAULT_LIMIT;
@@ -115,7 +105,6 @@ fn parse_cursor(value: Option<&str>) -> Result<Option<Cursor>, InvalidCursor> {
     }))
 }
 
-/// The `UUID_PATTERN` contract: 8-4-4-4-12 hex digits.
 pub fn is_uuid(value: &str) -> bool {
     let groups: Vec<&str> = value.split('-').collect();
     let lengths = [8, 4, 4, 4, 12];
@@ -126,14 +115,12 @@ pub fn is_uuid(value: &str) -> bool {
             .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// `encodeDecisionCursor`: base64url (no padding) of `[createdAt ISO, id]`.
 pub fn encode_decision_cursor(created_at: DateTime<Utc>, id: &str) -> String {
     let iso = created_at.to_rfc3339_opts(SecondsFormat::Millis, true);
     URL_SAFE_NO_PAD.encode(json!([iso, id]).to_string())
 }
 
 impl DecisionQuery {
-    /// The parsed query as the JS schema's output object.
     pub fn to_json(&self) -> Value {
         let mut object = serde_json::Map::new();
         if let Some(statuses) = &self.statuses {

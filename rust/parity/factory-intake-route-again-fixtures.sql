@@ -1,4 +1,3 @@
--- Refusal-only Route again cases for the disposable Factory parity database.
 BEGIN;
 DELETE FROM factory_intake_decisions WHERE id::text LIKE 'e3180001-%';
 INSERT INTO factory_intake_decisions (

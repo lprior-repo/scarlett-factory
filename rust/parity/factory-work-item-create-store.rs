@@ -1,5 +1,3 @@
-//! Persist a Work card, then commit its governed Intake entry.
-
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
@@ -46,7 +44,6 @@ pub(super) async fn file_work_card(
             if error.as_database_error().and_then(|db| db.constraint())
                 == Some(IDENTITY_CONSTRAINT) =>
         {
-            // The original retries the whole upsert when another request inserts its source first.
             file_once(pool, window, org, user, project, &mut input).await
         }
         result => result,
@@ -62,8 +59,6 @@ async fn file_once(
     input: &mut Map<String, Value>,
 ) -> Result<Placement, Error> {
     let issue = input.get("externalSource").and_then(Issue::parse);
-    // Joined origin metadata wins even when the origin's value is null. Only source-less
-    // cards allocate a number.
     let numbered = if issue.is_none() {
         let (id, highest): (String, f64) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, COALESCE(max(CASE WHEN jsonb_typeof(n.value) = 'number' \
@@ -119,8 +114,6 @@ async fn file_once(
         match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
-                // The shipped parent lookup copies lazily in the caller transaction
-                // (base.js:1020-1025; cards.js:143-164; split-migration.js:263-291).
                 copy_legacy_card_on(&mut tx, window, org, parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await?
                 {
@@ -156,7 +149,6 @@ async fn file_once(
             .await?;
     }
     let metadata = input.shift_remove("metadata");
-    // base.js:2980 `stampSessions(input.sessions ?? {}, userId)`: any JSON value spreads, nullish is empty.
     let sessions = match input.shift_remove("sessions") {
         None | Some(Value::Null) => Value::Object(Map::new()),
         Some(value) => value,
@@ -209,8 +201,6 @@ fn take_object(value: Option<Value>) -> Map<String, Value> {
     }
 }
 
-/// Entry to the already-selected resting phase records a receipt and evaluation
-/// without moving the card or creating any dispatchable decisions.
 pub(super) async fn enter_work_intake(
     pool: &PgPool,
     org: &str,
@@ -262,7 +252,6 @@ mod tests {
 
     const PROJECT: &str = "fixture-project";
 
-    /// A fresh disposable database; `None` when the opt-in environment is absent.
     async fn open(tag: &str) -> Result<Option<(PgPool, PgConnection, String)>, Box<dyn Error>> {
         let Ok(database_url) = std::env::var("DATABASE_URL") else {
             eprintln!(
@@ -303,7 +292,6 @@ mod tests {
         }
     }
 
-    /// Files one card from `input` and returns the stored `sessions` value.
     async fn filed_sessions(pool: &PgPool, input: Value) -> Result<Value, Box<dyn Error>> {
         let Placement::Written(Filing::New(id)) = file_work_card(
             pool,
@@ -328,7 +316,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_absent_are_stored_as_an_empty_object() -> Result<(), Box<dyn Error>> {
-        // base.js:2980 `stampSessions(input.sessions ?? {}, userId)`.
         let Some((pool, admin, name)) = open("create_sessions_absent").await? else {
             return Ok(());
         };
@@ -341,7 +328,6 @@ mod tests {
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_null_and_non_object_scalars_are_stored_as_empty() -> Result<(), Box<dyn Error>>
     {
-        // Object.entries(null ?? {}) and Object.entries(5) both yield no entries.
         let Some((pool, admin, name)) = open("create_sessions_scalars").await? else {
             return Ok(());
         };
@@ -356,7 +342,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_object_entries_are_stamped_with_the_filer() -> Result<(), Box<dyn Error>> {
-        // base.js:324 `[r, {...s, startedBy}]` for each entry.
         let Some((pool, admin, name)) = open("create_sessions_object").await? else {
             return Ok(());
         };
@@ -375,7 +360,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_string_spreads_its_characters_as_entries() -> Result<(), Box<dyn Error>> {
-        // Object.entries("ab") is [["0","a"],["1","b"]]; each character spreads to {"0": char}.
         let Some((pool, admin, name)) = open("create_sessions_string").await? else {
             return Ok(());
         };
@@ -393,7 +377,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_with_non_bmp_text_fail_and_write_no_card() -> Result<(), Box<dyn Error>> {
-        // The emoji spreads into lone surrogates that jsonb rejects, so the whole filing rolls back.
         let Some((pool, admin, name)) = open("create_sessions_surrogate").await? else {
             return Ok(());
         };

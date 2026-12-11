@@ -1,7 +1,3 @@
-//! Stamps each assistant reply with the credential that answered it. Port of
-//! `session/reply-credential-processor.js` (`runCredential` and
-//! `FactoryReplyCredentialProcessor.processOutputStep`).
-
 use serde_json::{Value, json};
 
 use crate::FactoryError;
@@ -9,17 +5,12 @@ use crate::ports::{CredentialAuthority, CredentialScope, CredentialStore};
 use crate::provider_ids::{credential_label, get_auth_provider_id, normalize_legacy_provider_id};
 use crate::request::RequestContext;
 
-/// The credential a request's calls to a provider ran on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunCredential {
     pub label: String,
-    /// The tenant's user id, for a personal (user-scope) credential only.
     pub owner_id: Option<String>,
 }
 
-/// `runCredential`: the credential behind `provider` (`anthropic`,
-/// `openai.responses`) for this request, or `None` when there is no tenant,
-/// no store, no stored credential, or no label for it.
 pub fn run_credential(
     authority: &impl CredentialAuthority,
     ctx: &RequestContext<'_>,
@@ -42,9 +33,6 @@ pub fn run_credential(
     Ok(Some(RunCredential { label, owner_id }))
 }
 
-/// `processOutputStep`: for each assistant message with a provider and no
-/// credential label yet, stamp `metadata.credentialLabel` and, for a personal
-/// credential, `metadata.credentialOwnerId`. A label already present is kept.
 pub fn stamp_reply_credentials(
     authority: &impl CredentialAuthority,
     ctx: &RequestContext<'_>,

@@ -1,5 +1,3 @@
-//! Native `/web/gitlab/projects` for the isolated direct GitLab connection.
-
 #[path = "factory-gitlab-project-list-result.rs"]
 mod list;
 
@@ -123,7 +121,6 @@ pub(super) async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, S
             .append_pair("per_page", "100");
         let (status, body) = gitlab.request(url).await.map_err(fetch_failure)?;
         if status == StatusCode::CONFLICT {
-            // A 409 discards all pages from this connection, including prior successful pages.
             return Ok(Projects::default());
         }
         if !status.is_success() {

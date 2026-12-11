@@ -1,5 +1,3 @@
-//! Exact route-registration view captured from Scarlett's shipped Hono app.
-
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -52,8 +50,6 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
             return welcome_html(request.headers());
         }
-        // `/mcp` is the original's MCP handler path. With MCP disabled, Hono has no route there:
-        // GET/HEAD fall through to the welcome page and every other method is a 404.
         if mcp_path(request.uri().path()) {
             return match *request.method() {
                 Method::GET | Method::HEAD => welcome_html(request.headers()),
@@ -66,8 +62,6 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
 }
 
 fn welcome_html(request_headers: &HeaderMap) -> Response {
-    // Exact deployer welcomeHtml output, with only its default API-prefix interpolations.
-    // Source: node_modules/@mastra/deployer/dist/server/index.js:4453-4868.
     let html = include_str!("factory-welcome-template.html");
     let mut response = (
         StatusCode::OK,
@@ -105,7 +99,6 @@ pub(super) fn should_serve_vite_html_fallback(
     vite_html_fallback(method, path, request_headers, true)
 }
 
-/// With MCP disabled the original registers no `/mcp` route, so its HTML navigations get the UI shell.
 pub(super) fn should_serve_vite_html_fallback_mcp_disabled(
     method: &Method,
     path: &str,
@@ -184,7 +177,6 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
 
 fn path_matches(template: &str, path: &str) -> bool {
     let mut template_segments = template.split('/').peekable();
-    // Hono matches decoded path segments; a segment that does not decode stays raw.
     let mut path_segments = path
         .split('/')
         .map(|segment| {
@@ -196,7 +188,6 @@ fn path_matches(template: &str, path: &str) -> bool {
         match (t, p) {
             (None, None) => return true,
             (Some("*"), _) => return true,
-            // Parameterized segments must match non-empty values
             (Some(segment), Some(value)) if segment.starts_with(':') && !value.is_empty() => {}
             (Some(segment), Some(value)) if segment == value => {}
             (Some(segment), None) if segment.starts_with(':') && segment.ends_with('?') => {}

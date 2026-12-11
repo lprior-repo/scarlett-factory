@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 
 const VECTORS: &str = include_str!("fixtures/plan-rejection-abort-vectors.json");
 
-/// Runs one dist vector; the output is `{"abort": reason | null}`.
 fn run_vector(input: &Value) -> Value {
     let messages = input["messages"].as_array().map_or(&[][..], Vec::as_slice);
     let abort = plan_rejection_abort(messages, input.get("stepNumber"));

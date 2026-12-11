@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Legacy (dry-run) intake order read/write and reroute preview over the frozen work_items table.
-# Run against a freshly created disposable database (dry-run refuses split board items).
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)

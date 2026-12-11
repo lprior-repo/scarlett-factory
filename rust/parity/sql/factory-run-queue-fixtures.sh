@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-run-queue-fixtures.sql. Usage: . sql/factory-run-queue-fixtures.sh; factory_run_queue_fixtures_sql | psql ...
 factory_run_queue_fixtures_sql() {
   cat <<'SQL'
 -- Run only in the disposable Factory lab after loading project-storage-fixtures.sql.

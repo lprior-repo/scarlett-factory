@@ -1,6 +1,3 @@
-//! Replays `fixtures/session_subscriptions.json`, captured from the original
-//! `session-subscriptions.js` against recording ports (see `rust/MAP.md`,
-//! "factory-gitlab capture method").
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
@@ -24,9 +21,7 @@ use serde_json::{Map, Value, json};
 const FIXTURE: &str = include_str!("fixtures/session_subscriptions.json");
 const IDENTITY_FIXTURE: &str = include_str!("fixtures/session_subscription_identity.json");
 
-/// Port calls as `(method, args)`, in the order the original issued them.
 type CallLog = Vec<(String, Vec<Value>)>;
-/// Observed outcome: a JSON value (`Ok(Value::Null)` is `undefined`), or an error message.
 type Reply = Result<Value, String>;
 type Ports<'a> = SubscriptionPorts<'a, Fake<'a>, Fake<'a>, Fake<'a>>;
 
@@ -158,8 +153,6 @@ struct PullRequestJson {
     url: String,
 }
 
-/// A stored row as the fixture records it. The fixture keeps only the `data`
-/// keys the original's test read, so `data` stays partial here.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RowJson {
@@ -174,9 +167,6 @@ struct RowJson {
 }
 
 impl RowJson {
-    /// Builds the stored row. The module reads only the key fields filtered on
-    /// below; `data` fields the fixture omits are never read, so they take
-    /// inert defaults.
     fn subscription(&self) -> Subscription {
         let text = |key: &str| {
             self.data
@@ -210,8 +200,6 @@ impl RowJson {
     }
 }
 
-/// Recording ports over one world. Every call is logged before its failure
-/// check, as the original's recorder does, so the log includes failed calls.
 struct Fake<'a> {
     world: &'a WorldJson,
     log: &'a RefCell<CallLog>,
@@ -391,8 +379,6 @@ impl SubscriptionStore for Fake<'_> {
     }
 }
 
-/// Builds the request context the caller supplies: identity fields pass
-/// through as-is, and an absent session has no identity or controller.
 fn session_request(session: Option<&SessionJson>) -> SessionRequest {
     let Some(session) = session else {
         return SessionRequest {
@@ -420,7 +406,6 @@ fn session_request(session: Option<&SessionJson>) -> SessionRequest {
     }
 }
 
-/// Serializes a port result. `None` serializes to `null`, the `undefined` outcome.
 fn value_reply<T: Serialize, E: Display>(result: SessionResult<T, E>) -> Reply {
     match result {
         Ok(value) => serde_json::to_value(value).map_err(|e| e.to_string()),
@@ -428,8 +413,6 @@ fn value_reply<T: Serialize, E: Display>(result: SessionResult<T, E>) -> Reply {
     }
 }
 
-/// The tool envelope. A rejection is `{ error: true }`; zod's message text is
-/// an open dependency and is not compared.
 fn tool_reply<E: Display>(result: SessionResult<ToolCall<ToolOutput>, E>) -> Reply {
     match result {
         Ok(ToolCall::Rejected) => Ok(json!({ "error": true })),
@@ -441,7 +424,6 @@ fn tool_reply<E: Display>(result: SessionResult<ToolCall<ToolOutput>, E>) -> Rep
     }
 }
 
-/// The `{ kind, value | message }` wrapper the original's `outcome` helper adds.
 fn outcome_json(reply: Reply) -> Value {
     match reply {
         Ok(value) => json!({ "kind": "value", "value": value }),
@@ -469,8 +451,6 @@ fn source_of(value: &Value) -> Result<SubscriptionSource, Box<dyn Error>> {
     }
 }
 
-/// The `createGitLabSubscriptionTools` result: keys and descriptions when the
-/// tools are offered, and each tool's outcome when executed.
 fn tools_value(case: &Case, request: &SessionRequest, ports: &Ports<'_>) -> Value {
     if !subscription_tools_offered(request) {
         return json!({ "keys": [], "descriptions": {}, "subscribe": null, "unsubscribe": null });
@@ -493,7 +473,6 @@ fn tools_value(case: &Case, request: &SessionRequest, ports: &Ports<'_>) -> Valu
     })
 }
 
-/// Dispatches one case to the module function it exercises.
 fn dispatch(
     case: &Case,
     request: &SessionRequest,
@@ -536,7 +515,6 @@ fn dispatch(
     Ok(reply)
 }
 
-/// Runs one case against a fresh world and returns the outcome and port calls.
 fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
     let log = RefCell::new(CallLog::new());
     let fake = Fake {
@@ -553,8 +531,6 @@ fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
     Ok((reply, log.into_inner()))
 }
 
-/// Replaces a rejection envelope with `{ error: true }` at every depth, so only
-/// the marker is compared.
 fn normalize(value: &Value) -> Value {
     match value {
         Value::Object(map) if map.get("error") == Some(&Value::Bool(true)) => {

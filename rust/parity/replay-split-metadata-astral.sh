@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Compare the original and native work-item split backfill on legacy cards whose jsonb metadata is a
-# string. Splitting a string is per UTF-16 code unit in the original (metadata-keys.js splitCardMetadata
-# uses Object.entries), so an astral character becomes two lone surrogate keys. The control case has
-# BMP text only. Each case runs in a fresh database, boots the server, waits for the database to settle,
-# reads the board endpoints, and compares the status, body, and normalized database state.
 set -euo pipefail
 if (($# != 3)); then
     printf 'usage: %s LAB RECORDER CANDIDATE\n' "${0##*/}" >&2
@@ -32,7 +27,6 @@ reset_database() {
         -c "CREATE DATABASE scarlett_rust_parity TEMPLATE scarlett_rust_parity_template"
 }
 
-# One legacy card, no split marker, metadata is the jsonb string given as $1 (a valid JSON literal).
 seed_card() {
     sql -v metadata="$1" <<'SQL'
 BEGIN;
@@ -57,7 +51,6 @@ COMMIT;
 SQL
 }
 
-# Rows are read unsorted, timestamps are masked, and each uuid is numbered by first appearance.
 canonical_rows() {
     perl -e '
         my $uuid = qr/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
@@ -116,8 +109,6 @@ call() {
     curl -sS --max-time 8 -X "$method" -A "scarlett-split-metadata/$label" -o "$root/$mode.$label.body" \
         -w '%{http_code}\n' "$base$path" >"$root/$mode.$label.status"
 }
-# Polls until the normalized dump holds still for five polls (bounded at 30 seconds). A dump that
-# never settles fails the replay rather than comparing a moving target.
 wait_settled() {
     local previous= current= same=0
     for ((attempt=0; attempt<150; attempt++)); do

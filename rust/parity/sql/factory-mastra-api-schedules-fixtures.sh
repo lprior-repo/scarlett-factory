@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-mastra-api-schedules-fixtures.sql. Usage: . sql/factory-mastra-api-schedules-fixtures.sh; factory_mastra_api_schedules_fixtures_sql | psql ...
 factory_mastra_api_schedules_fixtures_sql() {
   cat <<'SQL'
 INSERT INTO "mastra_schedules" (

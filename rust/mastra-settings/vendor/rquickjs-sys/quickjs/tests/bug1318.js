@@ -1,9 +1,5 @@
 import * as std from "qjs:std";
-// https://github.com/quickjs-ng/quickjs/issues/1318
-// Heap use-after-free when FinalizationRegistry is part of a reference cycle.
-// Run under ASAN.
 
-// Test 1: held value is the FR itself (original PoC pattern)
 {
     let target = {};
     let fr = new FinalizationRegistry(function() {});
@@ -15,7 +11,6 @@ import * as std from "qjs:std";
     std.gc();
 }
 
-// Test 2: callback is part of the cycle
 {
     let target = {};
     let cb = function() {};
@@ -30,7 +25,6 @@ import * as std from "qjs:std";
     std.gc();
 }
 
-// Test 3: simplified real-world pattern (from issue comment)
 {
     class Registry {
         #fr = new FinalizationRegistry(v => {});

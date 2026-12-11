@@ -8,7 +8,6 @@ fn vectors() -> Result<Value, String> {
     serde_json::from_str(VECTORS).map_err(|error| error.to_string())
 }
 
-/// `key` names the JS object; the dist keys its sets on that object, not on `id`.
 #[derive(Clone, Copy)]
 enum Op {
     Add(u64, &'static str, &'static str),

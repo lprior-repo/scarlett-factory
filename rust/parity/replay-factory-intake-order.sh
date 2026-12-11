@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside a warmed Factory lab's loopback-only namespace.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -58,7 +57,6 @@ reset_held_out() {
 }
 
 snapshot_local_state() {
-    # Startup preloads foreign projects in the original; this GET is scoped to local.
     psql "$DATABASE_URL" -XAt -F $'\t' -v ON_ERROR_STOP=1 <<'SQL'
 SELECT 'board', to_jsonb(b) - 'id' - 'created_at' - 'updated_at' FROM factory_boards b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id, board_key;
 SELECT 'phase', to_jsonb(b) - 'id' FROM factory_board_phases b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id, board_key, position, phase_key;
@@ -78,7 +76,6 @@ SQL
 if [[ ${4:---intake} = --catalog ]]; then
     reset_catalog() {
         reset_held_out
-        # The held-out fixture also owns project 009; remove it before the catalog project is inserted.
         psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 DELETE FROM factory_work_item_sources WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000009';
@@ -183,7 +180,6 @@ reset_route_list() {
 inputs=$source_dir/factory-intake-route-list-inputs.jsonl
 recording=$proof/route-list-cold
 reset_route_list
-# Independent boots allocate fresh route IDs and audit timestamps.
 record --normalize uuids --normalize timestamps
 snapshot_local_state > "$recording/original-state.tsv"
 reset_route_list

@@ -1,4 +1,3 @@
-# Verbatim SQL from work-item-cursor-fixtures.sql. Usage: . sql/work-item-cursor-fixtures.sh; work_item_cursor_fixtures_sql | psql ...
 work_item_cursor_fixtures_sql() {
   cat <<'SQL'
 -- Repeatable cursor seed for the isolated work-item replay.

@@ -1,4 +1,3 @@
-//! Shared response helpers for generate and stream results.
 use super::native_json;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;

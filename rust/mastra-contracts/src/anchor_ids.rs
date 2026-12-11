@@ -1,10 +1,5 @@
 #![forbid(unsafe_code)]
 
-//! Pure native port of Mastra's ephemeral observational-memory anchor helpers.
-//!
-//! Pinned source: `packages/memory/src/processors/observational-memory/anchor-ids.ts`
-//! at Mastra revision `f342fd8c07f68339b254d15efa4ce91028efb116`.
-/// Return the anchor ID at byte zero of a line, if the ID is well formed.
 #[must_use]
 pub fn parse_anchor_id(line: &str) -> Option<&str> {
     anchor_id_end(line)?;
@@ -12,7 +7,6 @@ pub fn parse_anchor_id(line: &str) -> Option<&str> {
     line.get(1..close)
 }
 
-/// Add ephemeral ordinal anchors to observation lines.
 #[must_use]
 pub fn inject_anchor_ids(observations: &str) -> String {
     if observations.is_empty() {
@@ -75,7 +69,6 @@ pub fn inject_anchor_ids(observations: &str) -> String {
     }
 }
 
-/// Remove valid ephemeral anchor prefixes while preserving line breaks and indentation.
 #[must_use]
 pub fn strip_ephemeral_anchor_ids(observations: &str) -> String {
     if observations.is_empty() {

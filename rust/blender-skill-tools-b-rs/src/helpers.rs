@@ -1,6 +1,3 @@
-//! Blender-side definitions shared by every emitted program (the former `_bpyx` module).
-//! Only helpers that a ported skill actually calls are emitted.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -9,7 +6,6 @@ use crate::py::{
     Block, Expr, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple,
 };
 
-/// Definitions every program starts with: `_emit`, which prints the single marked JSON line.
 pub fn prelude() -> Block {
     let mut b = Block::new();
     b.def("_emit", &["d"], |d| {
@@ -32,7 +28,6 @@ pub fn prelude() -> Block {
     b
 }
 
-/// Leaves edit/sculpt/pose modes; most data-API work needs OBJECT mode.
 pub fn object_mode(b: &mut Block) {
     let active = name("bpy")
         .attr("context")
@@ -53,8 +48,6 @@ pub fn object_mode(b: &mut Block) {
     );
 }
 
-/// Binds `var` to the objects of `types` named in `names`; with no names, the selected ones, else
-/// all visible ones. Mirrors `_bpyx.objects`. Unknown names raise `KeyError`.
 pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]) {
     let type_cond = (!types.is_empty()).then(|| {
         name("o")
@@ -124,7 +117,6 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
     }
 }
 
-/// `_mesh_tris(ob, evaluated)`: triangle count, evaluated (with modifiers) or raw mesh data.
 pub fn def_mesh_tris(b: &mut Block) {
     b.def("_mesh_tris", &["ob", "evaluated"], |d| {
         d.if_else(
@@ -157,7 +149,6 @@ pub fn def_mesh_tris(b: &mut Block) {
     });
 }
 
-/// `bpy.ops.wm.save_as_mainfile` to `path` (resolved like `_bpyx.cli` does).
 pub fn save_blend(b: &mut Block, path: &str) {
     b.expr(name("bpy").attr("ops").attr("wm").method(
         "save_as_mainfile",
@@ -168,8 +159,6 @@ pub fn save_blend(b: &mut Block, path: &str) {
     ));
 }
 
-/// Host-side `bpy.path.abspath`: a leading `//` is relative to the loaded .blend's folder
-/// (the working directory when no .blend is loaded); any other path is returned unchanged.
 pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
     let Some(rest) = raw.strip_prefix("//") else {
         return Ok(PathBuf::from(raw));
@@ -184,7 +173,6 @@ pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
     Ok(base.join(rest))
 }
 
-/// `_ctx(ob)`: a temp-override context with `ob` as the only selection.
 pub fn def_ctx(b: &mut Block) {
     b.def("_ctx", &["ob"], |d| {
         d.ret(name("bpy").attr("context").method(
@@ -199,12 +187,10 @@ pub fn def_ctx(b: &mut Block) {
     });
 }
 
-/// `next(iter(seq), None)`: the first item of `seq`, else None.
 pub fn first_or_none(seq: Expr) -> Expr {
     call("next", vec![pos(call("iter", vec![pos(seq)])), pos(none())])
 }
 
-/// `_select_only(objs)`: selects exactly the list `objs` (name of a Python list), first one active.
 pub fn select_only(b: &mut Block, objs: &str) {
     b.for_(
         name("_o"),

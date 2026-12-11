@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the seven pinned GitLab project recordings against the native candidate.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -56,7 +55,6 @@ printf 'GitLab project native evidence: %s\n' "$work"
 mkdir -p -- "$work/home" "$work/tmp" "$work/bin"
 fixture_log=$work/fixture.jsonl
 : >"$fixture_log"
-# This is the only PATH given to app replay: tools are whitelisted and Node/npm are absent.
 for tool in curl; do
     tool_path=$(command -v "$tool")
     ln -s -- "$tool_path" "$work/bin/$tool"

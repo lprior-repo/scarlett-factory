@@ -1,7 +1,3 @@
-//! Native ES module loading for plugin entries. Resolution follows Node's ESM rules for what
-//! plugins use: `path` or `node:path`, relative files that must exist exactly, and bare packages found by
-//! walking `node_modules` with `exports`, `main`, or `index.js`. `.ts` sources are erased by oxc.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -24,11 +20,9 @@ const EVENTS_SPECIFIER: &str = "node:events";
 const ASYNC_HOOKS_SPECIFIER: &str = "node:async_hooks";
 const TIMERS_SPECIFIER: &str = "node:timers";
 const TIMERS_PROMISES_SPECIFIER: &str = "node:timers/promises";
-/// Declared by `start_plugin` to reach `runNodeTick` and `runNodeClose`; its `scarlett-internal:` name passes the resolver.
 const TIMER_BRIDGE_NAME: &str = "scarlett-internal:timer-bridge";
 const TIMER_BRIDGE_SOURCE: &str =
     "export { runNodeClose, runNodeTick } from \"scarlett-internal:node-loader\";\n";
-/// Named exports of `node:async_hooks` in Node 24.14.0: its ES namespace keys besides `default`.
 const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
     "AsyncLocalStorage",
     "AsyncResource",
@@ -38,7 +32,6 @@ const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
     "executionAsyncResource",
     "triggerAsyncId",
 ];
-/// Named exports of `node:events` in Node 24.14.0: its ES namespace keys besides `default`.
 const EVENTS_EXPORTS: [&str; 15] = [
     "EventEmitter",
     "EventEmitterAsyncResource",
@@ -56,7 +49,6 @@ const EVENTS_EXPORTS: [&str; 15] = [
     "setMaxListeners",
     "usingDomains",
 ];
-/// Named exports of `node:timers` in Node 24.14.0: its ES namespace keys besides `default`.
 const TIMERS_EXPORTS: [&str; 7] = [
     "clearImmediate",
     "clearInterval",
@@ -66,11 +58,8 @@ const TIMERS_EXPORTS: [&str; 7] = [
     "setInterval",
     "setTimeout",
 ];
-/// Named exports of `node:timers/promises` in Node 24.14.0: its ES namespace keys besides `default`.
 const TIMERS_PROMISES_EXPORTS: [&str; 4] =
     ["scheduler", "setImmediate", "setInterval", "setTimeout"];
-/// Built-in modules Node 24.14.0 resolves without a scheme: `module.builtinModules` minus its
-/// literal `node:` entries. Each is also importable as `node:<name>`.
 const BUILTIN_MODULES: [&str; 68] = [
     "_http_agent",
     "_http_client",
@@ -141,16 +130,12 @@ const BUILTIN_MODULES: [&str; 68] = [
     "worker_threads",
     "zlib",
 ];
-/// Built-ins Node 24.14.0 resolves only with the `node:` scheme.
 const SCHEME_ONLY_BUILTINS: [&str; 4] = ["sea", "sqlite", "test", "test/reporters"];
 const PATH_SOURCE: &str = include_str!("plugin_path.js");
 const LOADER_SOURCE: &str = include_str!("plugin_loader.js");
-/// Conditions a package `exports` or `imports` target may match, in object key order.
 const CONDITIONS: [&str; 4] = ["node", "import", "module-sync", "default"];
-/// Extensions Node probes for legacy `main` and subpath hints.
 const MODULE_EXTENSIONS: [&str; 3] = ["js", "json", "node"];
 
-/// Facade for a vendored Node built-in: `module.exports` as `default`, plus one named export per key.
 fn node_facade_source(id: &str, names: &[&str]) -> String {
     let mut source = format!(
         "import {{ loadNodeBuiltin }} from \"{LOADER_MODULE}\";\nconst builtin = loadNodeBuiltin(\"{id}\");\nexport default builtin;\n"
@@ -171,7 +156,6 @@ impl Resolver for NodeResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        // Internal modules are imported only by the Node facades, never by plugin files.
         if name.starts_with(INTERNAL_PREFIX)
             && (base.starts_with("node:") || base.starts_with(INTERNAL_PREFIX))
         {
@@ -229,7 +213,6 @@ impl Loader for NodeLoader {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
         }
         if name.starts_with("node:") {
-            // Node loads this built-in; the native runtime has no implementation for it.
             return Err(Exception::throw_message(
                 ctx,
                 &format!("Built-in module {name} is not provided by the native plugin runtime"),
@@ -258,7 +241,6 @@ fn is_typescript(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "ts")
 }
 
-/// Directory that relative and bare specifiers in `base` resolve against.
 fn base_dir(base: &str) -> PathBuf {
     Path::new(base)
         .parent()
@@ -270,8 +252,6 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Node's ESM resolution for the specifier forms plugins use. `base` is the importing module's
-/// file path. Returns the module name the loader receives: `node:path` or a `file:` href.
 pub fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
     if let Some(builtin) = name.strip_prefix("node:") {
         return if is_builtin(builtin, true) {
@@ -298,13 +278,10 @@ pub fn resolve_specifier(base: &str, name: &str) -> Result<String, String> {
     resolve_package(base, name)
 }
 
-/// Whether Node 24.14.0 resolves `name` as a built-in. `scheme` is true for the `node:`-prefixed form,
-/// which also covers the scheme-only built-ins.
 fn is_builtin(name: &str, scheme: bool) -> bool {
     BUILTIN_MODULES.contains(&name) || (scheme && SCHEME_ONLY_BUILTINS.contains(&name))
 }
 
-/// An existing file, as its `file:` href. Directories and missing paths are errors.
 fn resolve_file(base: &str, target: &Path) -> Result<String, String> {
     let target = normalize(target);
     if target.is_dir() {
@@ -323,7 +300,6 @@ fn resolve_file(base: &str, target: &Path) -> Result<String, String> {
     }
 }
 
-/// Splits `@scope/pkg/sub` or `pkg/sub` into the package name and the `/sub` remainder.
 fn split_package(name: &str) -> (&str, &str) {
     let name_end = if name.starts_with('@') {
         name.match_indices('/')
@@ -350,7 +326,6 @@ fn resolve_package(base: &str, name: &str) -> Result<String, String> {
     ))
 }
 
-/// `#specifier` resolution against the nearest enclosing `package.json`'s `imports` map.
 fn resolve_imports(base: &str, name: &str) -> Result<String, String> {
     let Some((package_dir, manifest)) = nearest_manifest(&base_dir(base))? else {
         return Err(format!(
@@ -391,7 +366,6 @@ fn read_manifest(path: &Path) -> Result<Option<Value>, String> {
     }
 }
 
-/// A package target: `./` paths inside the package directory, or a bare package name.
 fn resolve_target(
     package_dir: &Path,
     manifest_path: &Path,
@@ -405,8 +379,6 @@ fn resolve_target(
     }
 }
 
-/// First usable target in an `exports`/`imports` value: a string, an array tried in order, or a
-/// condition object in key order. `capture` replaces each `*` of a pattern key's target.
 fn pick_target(value: &Value, capture: Option<&str>) -> Option<String> {
     match value {
         Value::String(target) => Some(match capture {
@@ -424,7 +396,6 @@ fn pick_target(value: &Value, capture: Option<&str>) -> Option<String> {
     }
 }
 
-/// The target for `key`: an exact key, else the longest `prefix*suffix` pattern that matches.
 fn match_key(map: &Map<String, Value>, key: &str) -> Option<String> {
     if let Some(value) = map.get(key) {
         return pick_target(value, None);
@@ -501,8 +472,6 @@ fn resolve_in_package(
     )
 }
 
-/// A subpath of a package without `exports`: the file itself, with a hint when only the
-/// extension was left off.
 fn resolve_subpath(
     package: &str,
     package_dir: &Path,
@@ -524,8 +493,6 @@ fn resolve_subpath(
     ))
 }
 
-/// Node's legacy `main` probe: `main` itself, then with each extension, then as a directory's
-/// `index`, then the package's `index.{js,json,node}`.
 fn legacy_main(package_dir: &Path, main: Option<&str>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(main) = main {
@@ -547,16 +514,10 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// Runs `loader.js`'s post-import steps for one plugin entry on the plugin driver, which keeps the
-/// plugin's runtime alive for the app's lifetime. `input_json` is the object `plugin_loader.js` reads;
-/// the returned text is its JSON result, once the load settles.
 pub fn load_plugin(input_json: &str) -> Result<String, String> {
     plugin_driver::load(input_json.to_owned())
 }
 
-/// A plugin's runtime after its entry was started: the `load` promise, Node's `runNodeTick`, and `runNodeClose`,
-/// which drains the tick queue and microtasks as Node's callback scope does.
-/// Fields drop in declaration order, so the persistent values go before the context they belong to.
 pub(crate) struct PluginRuntime {
     pub(crate) run_tick: Persistent<Function<'static>>,
     pub(crate) close: Persistent<Function<'static>>,
@@ -565,8 +526,6 @@ pub(crate) struct PluginRuntime {
     pub(crate) _runtime: Runtime,
 }
 
-/// Creates the plugin's runtime and evaluates its entry through the loader, leaving the load
-/// promise pending.
 pub(crate) fn start_plugin(input_json: &str) -> Result<PluginRuntime, String> {
     let runtime = Runtime::new().map_err(|err| err.to_string())?;
     runtime.set_loader(NodeResolver, NodeLoader);
@@ -599,7 +558,6 @@ pub(crate) fn start_plugin(input_json: &str) -> Result<PluginRuntime, String> {
     })
 }
 
-/// The loader's `runNodeTick` and `runNodeClose`, reached through the bridge module.
 fn node_bridge<'js>(ctx: &Ctx<'js>) -> Result<(Function<'js>, Function<'js>), String> {
     let bridge = Module::declare(ctx.clone(), TIMER_BRIDGE_NAME, TIMER_BRIDGE_SOURCE)
         .map_err(|err| describe(ctx, err))?;
@@ -617,7 +575,6 @@ fn node_bridge<'js>(ctx: &Ctx<'js>) -> Result<(Function<'js>, Function<'js>), St
     Ok((run_tick, close))
 }
 
-/// Text of a pending JavaScript exception, or the Rust error when none is pending.
 pub(crate) fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if !matches!(err, rquickjs::Error::Exception) {
         return err.to_string();
@@ -625,7 +582,6 @@ pub(crate) fn describe(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     describe_thrown(ctx.catch())
 }
 
-/// Like `describe`, but a thrown error reports its JavaScript stack, as Node prints an uncaught exception.
 pub(crate) fn describe_stack(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if !matches!(err, rquickjs::Error::Exception) {
         return err.to_string();
@@ -637,7 +593,6 @@ pub(crate) fn describe_stack(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     let Ok(stack) = object.get::<_, String>("stack") else {
         return describe_thrown(thrown);
     };
-    // QuickJS's `stack` lists only frames; V8 leads with `name: message`, which Node prints.
     let name = object
         .get::<_, String>("name")
         .unwrap_or_else(|_| "Error".to_owned());

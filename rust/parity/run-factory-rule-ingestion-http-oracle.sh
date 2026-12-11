@@ -55,7 +55,6 @@ run_inner() {
         if [[ -n $created && -z $first_route_id ]]; then first_route_id=$created
         elif [[ -n $created && -z $second_route_id ]]; then second_route_id=$created; fi
       fi
-      # Track the first route's latest revision from any response that carries it.
       revision=$(jq -r --arg id "$first_route_id" 'if .intakeRoute.id == $id then (.intakeRoute.revision // empty) else empty end' "$LAB/body" 2>/dev/null || true)
       if [[ -n $revision ]]; then first_route_revision=$revision; fi
       jq -nSc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
@@ -72,7 +71,6 @@ run_inner() {
         -c "SELECT $table.* FROM $table ORDER BY $table.factory_project_id, $table.$order;" > "$file"
     fi
   }
-  # Generated ids and timestamps differ per run; number ids by first appearance and mask timestamps.
   normalize() {
     awk '{
       out = ""; line = $0
@@ -87,7 +85,6 @@ run_inner() {
     }' "$1"
   }
   for scenario in default; do
-    # Run migrations by starting and stopping the original app briefly
     echo "$scenario: running migrations" >&2
     start_app original "$scenario"
     stop_app
@@ -116,8 +113,6 @@ run_inner() {
       replay > "$LAB/$kind-$scenario.jsonl" 2>&1
       stop_app
       dump_rows "factory_intake_routes" "factory_project_id = 'a1000000-0000-4000-8000-000000000001'" "$LAB/$kind-routes.sql" position
-      # Reset the seeded-defaults manifest with the routes: a lock row left behind would
-      # (correctly) stop the next app from re-seeding defaults it believes the user deleted.
       psql -q -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
         -c "DELETE FROM factory_intake_routes WHERE factory_project_id IN ('a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002');" \
         -c "DELETE FROM factory_intake_route_locks WHERE factory_project_id IN ('a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002');"

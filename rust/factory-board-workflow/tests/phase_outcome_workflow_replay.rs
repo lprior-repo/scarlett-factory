@@ -1,5 +1,3 @@
-//! Replays accepted and refused run-ended phase outcomes captured from the installed JS engine.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 

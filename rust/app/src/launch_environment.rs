@@ -1,19 +1,13 @@
-//! The launch environment: the process environment plus the dotenv files the original's dev command loads at boot.
-
 use std::collections::HashMap;
 use std::env;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Read by the original's dev command, in this order; a later file overrides an earlier one.
 const DOTENV_FILES: [&str; 3] = [".env", ".env.local", ".env.development"];
 
 static LOADED: OnceLock<HashMap<String, String>> = OnceLock::new();
 
-/// Reads the dotenv files once, at boot. The original keeps its loaded configuration in memory, so
-/// later edits do not change what this process serves. An existing file that cannot be read is a
-/// startup failure, as the original's dev command also fails.
 pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
     let root = if repo_root.is_absolute() {
         repo_root
@@ -30,7 +24,6 @@ pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
         .map_err(|_| io::Error::other("the launch environment is already loaded"))
 }
 
-/// The process environment wins over the dotenv files, as the original's inherited keys do.
 pub(crate) fn var(name: &str) -> Option<String> {
     env::var_os(name)
         .map(|value| value.to_string_lossy().into_owned())
@@ -53,8 +46,6 @@ fn read_files(root: &Path) -> io::Result<HashMap<String, String>> {
     Ok(values)
 }
 
-/// Parses one dotenv file with dotenv 17 semantics: `export` prefixes, `:` or `=` separators,
-/// comments, quoted values that may span lines, and a later duplicate key overriding an earlier one.
 fn parse_into(values: &mut HashMap<String, String>, source: &str) {
     let text = source.replace("\r\n", "\n").replace('\r', "\n");
     let bytes = text.as_bytes();
@@ -116,7 +107,6 @@ fn match_at(text: &str, start: usize) -> Option<Entry> {
     })
 }
 
-/// `export` followed by whitespace, returning where the key starts.
 fn export_prefix(text: &str, index: usize) -> Option<usize> {
     let rest = text.get(index..)?.strip_prefix("export")?;
     let after = text.len().checked_sub(rest.len())?;
@@ -124,7 +114,6 @@ fn export_prefix(text: &str, index: usize) -> Option<usize> {
     (next > after).then_some(next)
 }
 
-/// A quoted value and the end of its line, when only a comment or whitespace follows the closing quote.
 fn quoted_value(text: &str, value_start: usize) -> Option<(&str, usize)> {
     let bytes = text.as_bytes();
     let open = skip_whitespace(text, value_start);
@@ -140,8 +129,6 @@ fn quoted_value(text: &str, value_start: usize) -> Option<(&str, usize)> {
     Some((&text[open..=body_end], line_end(bytes, close + 1)))
 }
 
-/// The closing quote; like the original's pattern, an escaped quote at the very end gives way to a
-/// literal backslash before the closing quote.
 fn closing_quote(bytes: &[u8], open: usize, quote: u8) -> Option<(usize, usize)> {
     let mut index = open + 1;
     let mut last_escape = None;
@@ -173,7 +160,6 @@ fn unquoted_value(text: &str, value_start: usize) -> (&str, usize) {
     (raw, line_end(bytes, stop))
 }
 
-/// Trims, strips one matching pair of quotes, and expands escapes in double-quoted values.
 fn finish_value(raw: &str) -> String {
     let trimmed = raw.trim_matches(is_dotenv_whitespace);
     let double = trimmed.starts_with('"');
@@ -228,7 +214,6 @@ fn skip_matching(text: &str, from: usize, predicate: impl FnMut(char) -> bool) -
     }
 }
 
-/// The whitespace set used by JavaScript's regular expressions and String.trim.
 fn is_dotenv_whitespace(character: char) -> bool {
     matches!(
         character,

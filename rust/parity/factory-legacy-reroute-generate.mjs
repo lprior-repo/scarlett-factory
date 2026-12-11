@@ -1,5 +1,3 @@
-// Records the shipped legacy dry-run move path (WorkItemsStorage + moveCardToBoard) against a
-// fresh Postgres database. Run inside the isolated replay lab: LAB, DATABASE_URL, PARITY_DIR set.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -53,7 +51,6 @@ async function snapshot() {
   return rows;
 }
 
-// Full rows, so the replay can restore the exact starting state (NOT NULL columns outside COLUMNS included).
 async function fullRows() {
   const { rows } = await client.query("SELECT * FROM work_items ORDER BY id");
   return rows;
@@ -67,7 +64,6 @@ async function applyPre(id, pre) {
   await client.query(`UPDATE work_items SET ${sets} WHERE id = $1`, [id, ...values]);
 }
 
-// Spy on the shipped update() to capture the exact expectations moveCardToBoard hands it.
 const realUpdate = workItems.update.bind(workItems);
 let updateCall = null;
 workItems.update = async (args) => {
@@ -95,7 +91,6 @@ const CASES = [
   { name: "review-alias-redundant-review-board", row: 4, pre: { board: "review" }, target: "backlog" },
 ];
 
-// Stored boards the scenarios move cards between; `work` comes from the shipped registry.
 const storedBoard = (id) =>
   compileBoardDefinition({
     id,
@@ -115,7 +110,6 @@ for (const spec of CASES) {
   const id = ids[spec.row];
   await applyPre(id, spec.pre ?? {});
   const item = await workItems.get({ orgId: seed.rows[spec.row - 1].org_id, id });
-  // Split-only: the card is read, but its legacy work_items row is gone before the move writes.
   if (spec.dropLegacy) await client.query("DELETE FROM work_items WHERE id = $1", [id]);
   const preRows = await fullRows();
   if (spec.concurrent) await client.query(spec.concurrent.sql, [id]);
@@ -148,10 +142,8 @@ for (const spec of CASES) {
 
 await client.end();
 await backend.close?.();
-// Schema of the shipped lab database, for the Rust replay (factory-legacy-reroute-store.rs).
 const schemaUrl = new URL(adminUrl);
 schemaUrl.pathname = `/${genName}`;
-// pg_dump's psql meta lines (\restrict, \unrestrict) are not SQL; sqlx cannot run them.
 const schemaDump = execFileSync("pg_dump", ["-s", "--no-owner", "--no-privileges", "--dbname", schemaUrl.toString()], { encoding: "utf8" });
 writeFileSync(
   join(process.env.OUT_DIR, "factory-legacy-reroute-schema.sql"),

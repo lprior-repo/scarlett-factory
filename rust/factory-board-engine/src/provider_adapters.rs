@@ -3,8 +3,6 @@
 #![allow(clippy::redundant_else)]
 #![allow(clippy::needless_borrow)]
 #![allow(clippy::redundant_closure)]
-//! Per-provider adapters (`work-items/providers/*.ts`): normalize a work item's
-//! key, state, author, and repository from its source and card metadata.
 
 use serde_json::{Map, Value};
 
@@ -222,7 +220,6 @@ impl ProviderAdapter for GitlabAdapter {
     ) -> Option<String> {
         if source_type == "pull-request" {
             if let Some(url) = url {
-                // Parse URL: https://host/project/-/merge_requests/N
                 if let Some(after_host) = url
                     .strip_prefix("https://")
                     .or_else(|| url.strip_prefix("http://"))
@@ -258,7 +255,6 @@ impl ProviderAdapter for GitlabAdapter {
             return Some(identifier);
         }
         if let Some(url) = url {
-            // Parse URL: https://host/project/-/issues/N
             if let Some(after_host) = url
                 .strip_prefix("https://")
                 .or_else(|| url.strip_prefix("http://"))
@@ -269,7 +265,6 @@ impl ProviderAdapter for GitlabAdapter {
                     if (parts[i] == "-" && parts[i + 1] == "issues")
                         || (parts[i] == "-" && parts[i + 1] == "work_items")
                     {
-                        // Found GitLab issue URL pattern: .../-/issues/N
                         let project = parts[1..i]
                             .iter()
                             .copied()
@@ -433,7 +428,6 @@ pub fn adapter_for(provider: &str, source_type: &str) -> Box<dyn ProviderAdapter
     }
 }
 
-/// Slack threads have no key or state.
 pub struct SlackAdapter;
 
 impl ProviderAdapter for SlackAdapter {
@@ -469,7 +463,6 @@ impl ProviderAdapter for SlackAdapter {
     }
 }
 
-/// Custom adapter for unknown providers.
 pub struct CustomAdapter;
 
 impl ProviderAdapter for CustomAdapter {
@@ -505,7 +498,6 @@ impl ProviderAdapter for CustomAdapter {
     }
 }
 
-/// incident.io issues (`INC-7`).
 pub struct IncidentioAdapter;
 
 impl ProviderAdapter for IncidentioAdapter {

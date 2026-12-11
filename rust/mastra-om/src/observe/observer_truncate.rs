@@ -1,7 +1,3 @@
-//! Length limits for observer text, ported from `@mastra/memory` dist (`maybeTruncate`,
-//! `truncateStringByTokens`, `formatToolResultForObserver`, `toolErrorTextToString`).
-//! Character limits count UTF-16 code units, as JavaScript does; a limit never splits a pair.
-
 use std::borrow::Cow;
 
 use mastra_memory::om::message::stringify_tool_result;
@@ -13,7 +9,6 @@ use super::js_text::{safe_slice_units, utf16_len};
 const DEFAULT_TOOL_RESULT_TOKENS: u64 = 5_000;
 const PREFIX_CHUNK_MIN_LENGTH: usize = 256;
 
-/// `maybeTruncate`: a missing or zero limit keeps the text whole.
 pub fn maybe_truncate(text: &str, max_len: Option<usize>) -> Cow<'_, str> {
     let total = utf16_len(text);
     match max_len {
@@ -28,14 +23,9 @@ pub fn maybe_truncate(text: &str, max_len: Option<usize>) -> Cow<'_, str> {
     }
 }
 
-/// `createPrefixTokenCounter`: `count(end, suffix)` equals `estimate(text[..end] + suffix)`, but
-/// the text is cut once at whitespace that follows an ASCII alphanumeric. Those positions are token
-/// boundaries, so each query rescans only the chunk it ends in.
 struct PrefixCounter<'a> {
     text: &'a str,
-    /// Byte offsets of the cut points, starting at 0.
     cuts: Vec<usize>,
-    /// Estimated tokens of `text[..cuts[i]]`.
     tokens_before: Vec<i64>,
 }
 
@@ -69,7 +59,6 @@ impl<'a> PrefixCounter<'a> {
         }
     }
 
-    /// `countPrefixTokens(end, suffix)`, with `end` a byte offset on a character boundary.
     fn count(&self, end: usize, suffix: &str) -> i64 {
         let index = self.cuts.partition_point(|&cut| cut <= end) - 1;
         let tail = format!("{}{suffix}", &self.text[self.cuts[index]..end]);
@@ -77,8 +66,6 @@ impl<'a> PrefixCounter<'a> {
     }
 }
 
-/// `truncateStringByTokens`: the longest prefix whose estimated token count, plus a
-/// `[truncated ~N tokens]` marker, fits in `max_tokens`. A zero budget yields nothing.
 pub fn truncate_string_by_tokens(text: &str, max_tokens: u64) -> Cow<'_, str> {
     if text.is_empty() || max_tokens == 0 {
         return Cow::Borrowed("");
@@ -115,13 +102,11 @@ pub fn truncate_string_by_tokens(text: &str, max_tokens: u64) -> Cow<'_, str> {
     Cow::Owned(format!("{}{suffix}", &text[..visible_end]))
 }
 
-/// `formatToolResultForObserver`: the stringified tool result, cut to `max_tokens` (default 5000).
 pub fn format_tool_result_for_observer(value: &Value, max_tokens: Option<u64>) -> String {
     let text = stringify_tool_result(value);
     truncate_string_by_tokens(&text, max_tokens.unwrap_or(DEFAULT_TOOL_RESULT_TOKENS)).into_owned()
 }
 
-/// `toolErrorTextToString`: an absent or null error text is empty; anything else is stringified.
 pub fn tool_error_text_to_string(error_text: Option<&Value>) -> String {
     match error_text {
         None | Some(Value::Null) => String::new(),

@@ -1,10 +1,3 @@
-//! Replays `fixtures/controller_turn.json` through `HttpChatProvider` over a real
-//! loopback HTTP socket. A stub server serves each captured case's scripted
-//! step as the original SSE stub did (`data:` lines, then `data: [DONE]`) or as
-//! the captured non-2xx answer. The request the adapter sends must match the
-//! capture exactly: path, bearer authorization and JSON body. The chunks it
-//! yields must equal the captured chunks, and a refusal must come back whole.
-
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -35,7 +28,6 @@ fn expected_request(body: Value) -> Seen {
     }
 }
 
-/// What the stub saw for one request.
 #[derive(Debug, PartialEq)]
 struct Seen {
     path: String,
@@ -43,7 +35,6 @@ struct Seen {
     body: Value,
 }
 
-/// One scripted answer: status line, content type, extra header lines and payload.
 struct Reply {
     status_line: &'static str,
     content_type: &'static str,
@@ -62,7 +53,6 @@ impl Reply {
     }
 }
 
-/// Answers one connection per scripted reply, in order, recording each request.
 fn serve_script(
     listener: TcpListener,
     replies: Vec<Reply>,
@@ -121,7 +111,6 @@ fn answer(stream: std::net::TcpStream, reply: &Reply) -> Result<Seen, std::io::E
     })
 }
 
-/// Serves one request with `payload` under `status_line`.
 fn serve_once(
     listener: TcpListener,
     status_line: &'static str,
@@ -261,7 +250,6 @@ fn returns_captured_refusal_whole() -> TestResult {
     Ok(())
 }
 
-/// Each captured request is one JSON object: the body it posted, then the answer.
 fn captured_requests(name: &str) -> Result<Vec<Value>, Box<dyn Error>> {
     let fixture: Value = serde_json::from_str(RETRY_FIXTURE)?;
     let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
@@ -275,7 +263,6 @@ fn captured_requests(name: &str) -> Result<Vec<Value>, Box<dyn Error>> {
         .ok_or("requests is not an array")?)
 }
 
-/// The captured answer for one request: a status or a stream of chunks.
 fn captured_reply(request: &Value) -> Result<Reply, Box<dyn Error>> {
     let status = request["status"]
         .as_u64()
@@ -374,8 +361,6 @@ fn returns_last_503_after_two_retries() -> TestResult {
     Ok(())
 }
 
-/// Sends headers and one event, then holds the connection open until `release`
-/// is dropped, so the client's next read blocks on the network.
 fn serve_stalled(
     listener: TcpListener,
     release: std::sync::mpsc::Receiver<()>,

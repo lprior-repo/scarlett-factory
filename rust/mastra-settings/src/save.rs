@@ -1,6 +1,3 @@
-//! `saveSettings` (settings.js:887-920): merges signals with the on-disk copy, then writes
-//! the document atomically.
-
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -14,8 +11,6 @@ use crate::js::{self, Obj};
 use crate::model::{Settings, SettingsError, signal_settings_equal};
 use crate::parse;
 
-/// `getSignalSettingsForSave`: when `signals` is unchanged since load but the file's signals
-/// changed on disk, keep the on-disk signals. Read or parse failures keep the in-memory copy.
 fn signals_for_save(settings: &Settings, path: &Path) -> Obj {
     let own = settings
         .doc
@@ -44,8 +39,6 @@ fn signals_for_save(settings: &Settings, path: &Path) -> Obj {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// `writeFileAtomically`: writes a uniquely named temp file beside `path`, then renames it over
-/// `path`. An existing file keeps its permission bits; a new file gets mode 0600.
 pub(crate) fn write_file_atomically(path: &Path, content: &str) -> Result<(), SettingsError> {
     let mode = fs::metadata(path)
         .map(|m| m.mode() & 0o777)
@@ -74,8 +67,6 @@ fn write_then_rename(
     Ok(())
 }
 
-/// `saveSettings`: creates the parent directory, merges signals, snapshots them as loaded,
-/// and writes the document as 2-space pretty JSON.
 pub fn save_settings(settings: &mut Settings, path: &Path) -> Result<(), SettingsError> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
         && !dir.exists()

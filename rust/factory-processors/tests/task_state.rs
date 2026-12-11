@@ -27,7 +27,6 @@ fn signal_json(signal: &TaskSignal) -> Value {
     })
 }
 
-/// Runs one oracle vector. A JS TypeError from the dist maps to `{"error": "TypeError"}`.
 fn run_vector(input: &Value) -> Value {
     let deltas = input
         .get("deltas")
@@ -84,7 +83,6 @@ fn input_phase_fails_closed_on_non_empty_messages() {
 
 #[test]
 fn cache_key_counts_utf16_units_not_bytes() -> Result<(), String> {
-    // U+1F600 is 2 UTF-16 units and 4 UTF-8 bytes.
     assert_eq!(
         length_prefixed(Some(&json!("\u{1F600}"))).map_err(|error| error.0.to_owned())?,
         "2:\u{1F600}"

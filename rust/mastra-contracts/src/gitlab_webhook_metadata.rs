@@ -1,14 +1,5 @@
-//! Pure projection of parsed GitLab webhook metadata.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`,
-//! `normalizeGitLabWebhookMetadata` (109–126).
-
 use serde_json::{Map, Value};
 
-/// Projects the metadata fields used by Factory from a parsed webhook.
-///
-/// Missing JavaScript `undefined` properties are omitted from the JSON value;
-/// explicit `null` is retained for `event`, and optional metadata is omitted.
 pub fn normalize_gitlab_webhook_metadata(parsed: &Value) -> Value {
     let payload = parsed.get("payload");
     let project = payload

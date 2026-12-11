@@ -1,6 +1,3 @@
-//! Factory's model-pack selection, with thread metadata and the current model
-//! supplied by the addressed session controller.
-
 use serde_json::Value;
 
 use super::factory_projects::PackSet;

@@ -1,6 +1,3 @@
-//! The version-control operations, ported from `version-control.js`. Each keeps the JS order of
-//! context resolution, storage reads, and validation, so the recorded side effects match.
-
 use serde_json::{Map, Value, json};
 
 use super::inputs::{
@@ -18,12 +15,8 @@ use super::{
 };
 use crate::api::GitLabClientError;
 
-/// GitLab's merge-request page size; a full page means another page may exist.
 const MERGE_REQUEST_PAGE_SIZE: usize = 30;
 
-/// Port of the JS state mapping: `open` and `closed` are aliases, `null` or absent means `opened`,
-/// and any other value is forwarded to GitLab unchanged. `closed` also keeps only closed or merged
-/// requests from the page.
 fn gitlab_state(state: Option<&str>) -> &str {
     match state {
         None => "opened",
@@ -42,7 +35,6 @@ fn merge_request_array(value: Option<Value>) -> Result<Vec<Value>, VcError> {
     }
 }
 
-/// Port of the installation metadata spread: the stored metadata, then `connection` and `host`.
 fn installation_metadata(
     metadata: Option<&Map<String, Value>>,
     connection: Value,
@@ -67,7 +59,6 @@ fn repository_upsert(
     })
 }
 
-/// Version-control operations over injected context resolution and storage.
 pub struct VersionControl<'a> {
     contexts: &'a dyn VersionControlContexts,
     store: &'a dyn VersionControlStore,
@@ -81,7 +72,6 @@ impl<'a> VersionControl<'a> {
         Self { contexts, store }
     }
 
-    /// Port of `listPullRequests`.
     pub fn list_pull_requests(&self, input: &ListPullRequestsInput) -> Result<Value, VcError> {
         let context = self.contexts.context_for(&input.connection, None)?;
         let page = page_cursor(input.cursor.as_ref())?;
@@ -108,7 +98,6 @@ impl<'a> VersionControl<'a> {
         Ok(json!({ "pullRequests": pull_requests, "nextCursor": next_cursor }))
     }
 
-    /// Port of `getPullRequest`: a GitLab 404 is a missing pull request, reported as null.
     pub fn get_pull_request(&self, input: &GetPullRequestInput) -> Result<Value, VcError> {
         let context = self.contexts.context_for(&input.connection, None)?;
         let iid = require_positive_id(&input.pull_request_id, "merge request")?;
@@ -120,7 +109,6 @@ impl<'a> VersionControl<'a> {
         }
     }
 
-    /// Port of `registerInstallation`.
     pub fn register_installation(
         &self,
         input: &RegisterInstallationInput,
@@ -158,8 +146,6 @@ impl<'a> VersionControl<'a> {
         })
     }
 
-    /// Port of `registerRepositories`: every slug is normalized before any write. The upserts
-    /// all start (as `Promise.all` does), and the first failure is the one reported.
     pub fn register_repositories(
         &self,
         input: &RegisterRepositoriesInput,
@@ -179,7 +165,6 @@ impl<'a> VersionControl<'a> {
         Ok(Value::Array(values))
     }
 
-    /// Port of `getRepositoryTarget`.
     pub fn get_repository_target(&self, input: &RepositoryRef) -> Result<Value, VcError> {
         let (repository, installation) = self.load(input)?;
         let context = self.stored_context(&installation)?;
@@ -189,7 +174,6 @@ impl<'a> VersionControl<'a> {
         }))
     }
 
-    /// Port of `getRepositoryAccess`. The token is minted before the web base URL is checked.
     pub fn get_repository_access(&self, input: &RepositoryRef) -> Result<Value, VcError> {
         let (repository, installation) = self.load(input)?;
         let context = self.stored_context(&installation)?;

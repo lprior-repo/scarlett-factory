@@ -108,7 +108,6 @@ struct ProjectResponse {
 struct ConnectionResponse {
     connection: CreatedConnection,
 }
-/// The original only reads `id` from a created connection (no runtime validation of the rest).
 #[derive(Deserialize)]
 struct CreatedConnection {
     id: String,

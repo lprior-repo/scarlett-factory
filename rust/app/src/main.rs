@@ -1,5 +1,3 @@
-//! Executable entry point for the disposable Rust Anything experiment only.
-
 mod catalog_environment;
 mod health_mode;
 mod launch_environment;
@@ -34,7 +32,6 @@ use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
-/// Test-only trust root for the GitHub API client (the lab's fixture certificate).
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
         return Ok(None);
@@ -106,9 +103,6 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     }
 }
 
-/// Mirrors `surface.js` registering `sessionRepository` only with a source-control
-/// registration. A parity fixture (`SCARLETT_PARITY_SOURCE_CONTROL`) supplies those
-/// registrations itself; otherwise they come from the real configuration.
 fn session_repository_registered(config: &environment::SourceControlConfig) -> bool {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL") {
         Err(std::env::VarError::NotPresent) => config.github.is_some() || config.gitlab.is_some(),
@@ -116,9 +110,6 @@ fn session_repository_registered(config: &environment::SourceControlConfig) -> b
     }
 }
 
-/// Builds the source-control configuration once from the real environment.
-/// Mirrors `src/mastra/index.ts` `sourceControlIntegrations()`; a `requiredEnv`
-/// failure stops startup.
 fn build_source_control_config() -> Result<environment::SourceControlConfig, String> {
     environment::build_source_control_config(
         launch_environment::var,
@@ -210,7 +201,6 @@ async fn serve_ui(
     }
 }
 
-// ECMAScript `String.prototype.trim`: Unicode White_Space minus U+0085, plus U+FEFF.
 fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
@@ -239,7 +229,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
-    // The Factory always includes the GitHub session partition, even without a GitHub token.
     let cold_session_integrations: Option<&'static [&'static str]> =
         (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref() == Ok("yes")).then(|| {
             if integrations.contains(&"gitlab") {
@@ -267,7 +256,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
-    // Node defaults to split mode; dry-run keeps legacy rows and refuses any migrated board cards (base.js:905-922).
     if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
@@ -346,7 +334,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let (pool, window, stop) = (pool.clone(), split_window.clone(), stop.subscribe());
             tokio::spawn(async move { units::run_split_backfill(&pool, &window, stop).await })
         });
-    // A signal stops HTTP intake and prevents the worker from taking another claim.
     let signal = async {
         shutdown_signal().await;
         stop.send_replace(true);
@@ -460,7 +447,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("route-again", route_again),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
     );
-    // factory.js:1885 aborts the backfill and :1891 awaits it; here `stop` (set above) ends it, with no timeout as in the original.
     if let Some(backfill) = backfill {
         drop(backfill.await);
     }
@@ -503,8 +489,6 @@ async fn drain_dispatch_worker(
         Ok(Err(error)) => Err(std::io::Error::other(error)),
         Err(_) => {
             worker.abort();
-            // A claim and settlement share a transaction. Dropping it before commit
-            // rolls back the interrupted attempt; the durable message is still recoverable.
             if let Err(error) = worker.await
                 && !error.is_cancelled()
             {

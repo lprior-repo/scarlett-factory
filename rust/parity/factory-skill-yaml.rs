@@ -1,6 +1,3 @@
-//! YAML decoding for Factory skills, matching @mastra/core's validateSkillContent
-//! path through yaml.parse (`workspace-skills-38OY32_b.js:1488-1534,1737-1750`).
-
 use saphyr::{Scalar, Yaml, YamlLoader};
 use saphyr_parser::{Event, Parser, Span, SpannedEventReceiver};
 use serde_json::{Map, Number, Value};
@@ -8,7 +5,6 @@ use serde_json::{Map, Number, Value};
 #[derive(Default)]
 struct Document<'a> {
     loader: YamlLoader<'a, Yaml<'a>>,
-    // A mapping tracks whether its next child is a key; a sequence has no keys.
     collections: Vec<Option<bool>>,
     keys: usize,
     unsupported: bool,
@@ -64,7 +60,6 @@ pub(super) fn decode(yaml: &str) -> Option<Value> {
         [value] => convert(value, &mut keys)?,
         _ => return None,
     };
-    // The loader overwrites duplicate mapping entries. JavaScript rejects them.
     (keys == 0).then_some(value)
 }
 

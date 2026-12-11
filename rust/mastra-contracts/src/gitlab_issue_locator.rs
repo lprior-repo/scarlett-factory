@@ -1,16 +1,9 @@
-//! Native port of GitLab's `parseIssueLocator` and `parsePositiveInteger`.
-//!
-//! The parser prefers the shorthand `group/project#iid`, even when that text
-//! could also be interpreted as a URL.
-
 use url::Url;
 
 use crate::gitlab_url;
 
-/// A project-qualified issue parsed without looking up a GitLab installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueLocator {
-    /// `None` for shorthand; a URL with no host retains `Some("")`.
     pub host: Option<String>,
     pub project_path: String,
     pub issue_iid: u64,
@@ -24,8 +17,6 @@ fn parse_positive_integer(value: &str) -> Option<u64> {
     (parsed > 0 && parsed <= 9_007_199_254_740_991).then_some(parsed)
 }
 
-/// Parses a GitLab issue locator using the pinned Factory's shorthand-first
-/// behavior. Shorthand locators have no host; URL locators preserve `URL.host`.
 pub fn parse_issue_locator(value: &str) -> Option<IssueLocator> {
     if let Some((project, iid)) = value.rsplit_once('#')
         && !iid.is_empty()

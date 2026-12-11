@@ -1,27 +1,20 @@
-//! Port of the kickoff leg of `#dispatchPendingStart` (dispatcher.js:2590-2630) and of `awaitNotification`
-//! with `requireDelivery = true` (dispatcher.js:354-372).
-
 use crate::StartError;
 use crate::run_watch::{self, RunWatch};
 use crate::session::{KickoffSignal, RunHost, SendError, SignalAccepted, SignalAction};
 use mastra_contracts::factory_dispatch_errors::FailureCode;
 
-/// `factory-kickoff:<kickoffKey>`: the first send's dedupe key.
 pub fn initial_dedupe_key(kickoff_key: &str) -> String {
     format!("factory-kickoff:{kickoff_key}")
 }
 
-/// `factory-kickoff:<kickoffKey>:retry:<attempts>:<generation>`: the key of each redelivery.
 pub fn retry_dedupe_key(kickoff_key: &str, attempts: i64, generation: u32) -> String {
     format!("factory-kickoff:{kickoff_key}:retry:{attempts}:{generation}")
 }
 
-/// `factory-kickoff:<kickoffKey>:<attempts>`: the run-start id `recordRunStart` writes.
 pub fn kickoff_run_id(kickoff_key: &str, attempts: i64) -> String {
     format!("factory-kickoff:{kickoff_key}:{attempts}")
 }
 
-/// The pending-start record fields the kickoff reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KickoffRecord {
     pub id: String,
@@ -34,7 +27,6 @@ fn delivery_failed(message: impl Into<String>) -> StartError {
     StartError::failed(FailureCode::NotificationDeliveryFailed, message)
 }
 
-/// `awaitNotification(send, true)`: classify one send's outcome.
 pub async fn classify_delivery<H: RunHost>(
     host: &mut H,
     sent: Result<Option<SignalAccepted>, SendError>,
@@ -87,10 +79,6 @@ async fn send_kickoff<H: RunHost>(
     classify_delivery(host, sent).await
 }
 
-/// The kickoff leg of dispatcher.js:2590-2656: `sendKickoff` and the redelivery loop, then
-/// `#recordRunStart` through `record_start`, then the run's settle. An outer error is a kickoff-phase
-/// failure, which the dispatcher does not report; the inner result is the run's own verdict, which
-/// the dispatcher reports when it is terminal. The caller closes the watch.
 pub async fn run_kickoff<H, S>(
     host: &mut H,
     watch: &mut RunWatch,
@@ -108,8 +96,6 @@ where
     Ok(run_watch::settle(host, watch, request_context).await)
 }
 
-/// The send-and-redeliver loop: while the agent accepts a `deliver`, wait for the run to end, stop
-/// if a client asked to, re-arm, and resend under a retry key.
 async fn redeliver<H: RunHost>(
     host: &mut H,
     watch: &mut RunWatch,

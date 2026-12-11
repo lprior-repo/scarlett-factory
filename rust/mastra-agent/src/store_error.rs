@@ -1,5 +1,3 @@
-//! Error reported by a Factory storage port, with the original class name and message.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError {
     pub name: String,

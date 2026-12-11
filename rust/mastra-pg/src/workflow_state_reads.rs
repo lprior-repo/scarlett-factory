@@ -1,5 +1,3 @@
-//! Read-only PostgreSQL snapshots of storage-v2 workflow state.
-
 use std::{borrow::Cow, collections::HashSet};
 
 use mastra_contracts::{
@@ -52,12 +50,6 @@ impl<'a> From<StateRef> for RunVersion<'a> {
     }
 }
 
-/// Load the latest or inclusive historical state from a coherent read-only snapshot.
-/// An absent run returns `None`. An absent referenced parent leaves an empty base.
-/// `None` for `keys` retains all state, while `Some(&[])` selects no keys.
-///
-/// # Errors
-/// Returns database failures, malformed journal data, or cycles in state-base references.
 pub async fn load_workflow_run_state(
     pool: &PgPool,
     workflow_name: &str,
@@ -92,7 +84,6 @@ pub(crate) async fn begin_read_snapshot(
     Ok(tx)
 }
 
-/// Resolve the precise committed or draft version inside the caller's transaction.
 pub(crate) async fn load_referenced_state(
     tx: &mut Transaction<'_, Postgres>,
     reference: &StateRef,
@@ -154,8 +145,6 @@ pub(crate) fn js_truthy(state: &Value) -> bool {
         || state.as_f64() == Some(0.0))
 }
 
-// The aggregate is correlated to the run row: absence differs from an empty journal.
-// Keep root patches and drafts whole; their effects cannot be selected by a top-level path.
 const STATE_AT_SQL: &str = r#"
 SELECT (
     SELECT COALESCE(jsonb_agg(jsonb_build_object(

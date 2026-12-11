@@ -1,17 +1,14 @@
-/* Worker code for test_worker.js */
 import * as os from "qjs:os";
 
 var parent = os.Worker.parent;
 
 function handle_msg(e) {
     var ev = e.data;
-    //          print("child_recv", JSON.stringify(ev));
     switch(ev.type) {
     case "abort":
         parent.postMessage({ type: "done" });
         break;
     case "sab":
-        /* modify the SharedArrayBuffer */
         ev.buf[2] = 10;
         parent.postMessage({ type: "sab_done", buf: ev.buf });
         break;

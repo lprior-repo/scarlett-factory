@@ -1,5 +1,3 @@
-//! Parent-aware terminal recovery for stored nested workflow runs.
-
 use std::{collections::HashMap, sync::Arc};
 
 use mastra_contracts::workflow_recovery::{
@@ -45,10 +43,6 @@ pub enum NestedRunRecoveryError {
 type ParentDecision = Result<NestedRunRecoveryAction, Arc<WorkflowHeaderStatusError>>;
 type ParentDecisions = HashMap<String, HashMap<String, ParentDecision>>;
 
-/// Recover listed children in order, returning one result per candidate. Restart and skip
-/// leave storage unchanged. A failed lookup is shared by siblings, not retried or treated
-/// as a missing parent, and never prevents recovery of an unrelated child.
-/// Both parent status and child writes use the adapter's `public` schema.
 pub async fn recover_nested_runs(
     pool: &PgPool,
     storage_version: Option<WorkflowStorageVersion>,

@@ -140,7 +140,6 @@ enum PartView<'a> {
     },
 }
 
-/// A value of one sidebar control, spelled as the Factory route spells it.
 trait FilterChoice: Copy + PartialEq + 'static {
     const ALL: &'static [Self];
     fn wire(self) -> &'static str;
@@ -273,7 +272,6 @@ impl FilterChoice for StatusFilter {
     }
 }
 
-/// The sidebar's filter state; the default sends the unfiltered request.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct SessionQuery {
     sort: SortKey,
@@ -282,7 +280,6 @@ struct SessionQuery {
     status: StatusFilter,
 }
 
-/// One session-rows request: a response only applies to the request it answers.
 #[derive(Clone, Debug, PartialEq)]
 struct SessionRequest {
     project_id: String,
@@ -391,8 +388,6 @@ fn or_label<'a>(value: Option<&'a str>, fallback: &'a str) -> &'a str {
     }
 }
 
-/// Factory workspace threads address the workspace by session id; user
-/// sessions have no workspace, so their session id doubles as the thread id.
 fn transcript_session<'a>(workspace_id: Option<&'a str>, thread_id: &'a str) -> &'a str {
     match workspace_id {
         Some(workspace_id) => workspace_id,
@@ -531,8 +526,6 @@ fn message_element(message: &Message) -> Option<Element> {
     })
 }
 
-/// Loaded transcript window: `messages` is chronological (oldest first),
-/// `next_page` is the next older page to request, `None` once exhausted.
 struct Feed {
     messages: Vec<Message>,
     next_page: Option<u32>,
@@ -552,8 +545,6 @@ impl Feed {
         feed
     }
 
-    /// Pages arrive newest-first; prepend them oldest-first, skipping IDs
-    /// already shown (the thread can grow between page requests).
     fn prepend(&mut self, response: MessagesResponse, page: u32) {
         let more = response.has_more == Some(true);
         let mut older: Vec<Message> = {
@@ -675,8 +666,6 @@ async fn load_page(
     api::get::<MessagesResponse>(&messages_url(session_id, thread_id, page)).await
 }
 
-/// Requests the next older page. Ignored when a page is already loading or
-/// the thread is exhausted; responses from a previous thread are discarded.
 fn load_older(
     mut feed: Signal<Option<Result<Feed, String>>>,
     generation: Signal<u64>,

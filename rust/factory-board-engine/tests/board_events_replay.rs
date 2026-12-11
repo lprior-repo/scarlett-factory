@@ -1,7 +1,3 @@
-//! Replays the factory-contract board-event helpers captured from the original (node 20).
-//! Each captured row names its function; inputs are parsed into the typed Rust inputs and the
-//! result is compared with the captured expectation as exact JSON.
-
 use std::error::Error;
 
 use factory_board_engine::board_events::{

@@ -1,10 +1,3 @@
-//! Replays `fixtures/messages_http.json` through `HttpMessagesProvider` and
-//! `run_turn` over a real loopback socket. A stub server answers each captured
-//! case's script in order, with its scripted status, headers and JSON body. The
-//! requests the adapter sends must equal the captured wire requests (path,
-//! headers without transport-volatile ones, and body), and the turn outcome must
-//! match every captured outcome field the turn reports.
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -34,7 +27,6 @@ const VOLATILE: [&str; 8] = [
     "sec-fetch-mode",
 ];
 
-/// One scripted answer.
 struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
@@ -58,9 +50,6 @@ fn reply_from(step: &Value) -> Result<Reply, Box<dyn Error>> {
     })
 }
 
-/// Answers connections in order. Like the capture stub, a request past the end
-/// of the script gets the last step again. Once `stop` is set, the server
-/// drains connections already waiting and stops, so an extra request is recorded.
 fn serve(
     listener: TcpListener,
     replies: Vec<Reply>,
@@ -89,7 +78,6 @@ fn serve(
     })
 }
 
-/// Reads one request and writes `reply`, returning what the stub saw.
 fn answer(stream: TcpStream, reply: &Reply) -> Result<Value, std::io::Error> {
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();

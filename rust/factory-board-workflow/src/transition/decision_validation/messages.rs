@@ -1,5 +1,3 @@
-//! The `sendMessage`, `notify` and `dismissStaleReviews` decision shapes.
-
 use serde_json::{Map, Value};
 
 use super::fields::{

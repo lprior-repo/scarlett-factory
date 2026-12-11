@@ -28,7 +28,6 @@ pub fn JS_MKPTR(tag: i32, ptr: *mut c_void) -> JSValue {
     ((tag as u64) << 32) | (ptr as usize as u64)
 }
 
-/* quiet NaN encoding */
 const JS_FLOAT64_TAG_ADDEND: i32 = 0x7ff80000 - JS_TAG_FIRST + 1;
 
 #[cfg(test)]
@@ -51,7 +50,6 @@ pub unsafe fn JS_VALUE_GET_FLOAT64(v: JSValue) -> f64 {
 
 pub const JS_NAN: JSValue =
     (0x7ff8000000000000i64 - ((JS_FLOAT64_TAG_ADDEND as i64) << 32)) as JSValue;
-//((0x7ff80000 - JS_FLOAT64_TAG_ADDEND) as u64) << 32
 
 #[cfg(test)]
 #[test]
@@ -67,7 +65,6 @@ pub fn __JS_NewFloat64(d: f64) -> JSValue {
     }
     let u = U { d };
     unsafe {
-        /* normalize NaN */
         if (u.v & 0x7fffffffffffffff) > 0x7ff0000000000000 {
             JS_NAN
         } else {

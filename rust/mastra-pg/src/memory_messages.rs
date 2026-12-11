@@ -1,5 +1,3 @@
-//! Mastra memory message rows: shared projection, content encoding and thread activity stamps.
-
 use indexmap::IndexMap;
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 
@@ -7,17 +5,12 @@ use crate::js_json::parse_js;
 use crate::js_value::{JsStr, JsValue, js_str, js_stringify, js_text};
 use crate::memory_threads::{MESSAGES, MemoryThreadError, THREADS, not_found};
 
-/// Shared projection; `createdAt` prefers the timezone column, as Mastra's reader does.
 pub(crate) const MESSAGE_COLUMNS: &str = r#"id, thread_id, content, role, type, "resourceId",
     to_char(COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at"#;
 
-/// Timestamp key for date-range filters, as Mastra's date filter reads it.
 pub(crate) const ORDER_KEY: &str = r#"COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt")"#;
-/// Ordering key of list and include windows: Mastra orders by the raw `createdAt` column.
 pub(crate) const RAW_CREATED_AT: &str = r#""createdAt""#;
 
-/// A stored message; `content` is the parsed stored document (the base for merges).
-/// List outputs go through [`listed`], which applies Mastra's message-list view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryMessage {
     pub id: String,
@@ -42,9 +35,6 @@ pub(crate) fn message_from_row(row: &PgRow) -> Result<MemoryMessage, MemoryThrea
     })
 }
 
-/// Mastra's message-list view (`MessageList` on parsed rows): content that is not a `format: 2`
-/// object is rebuilt — strings as the v2 text document, other values as an empty v2 document —
-/// and a rebuilt row loses its `type`. Stored `format: 2` objects keep their stored `type`.
 pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
     let is_v2 = matches!(message.content.get("format"), Some(JsValue::Number(n)) if n.as_f64() == Some(2.0));
     if !is_v2 {
@@ -57,8 +47,6 @@ pub(crate) fn listed(mut message: MemoryMessage) -> MemoryMessage {
     message
 }
 
-/// Stored content is JSON text; a string input is kept as its own text, as Mastra does.
-/// Code units that are not valid text (lone surrogates) are written as U+FFFD, as Node does.
 pub(crate) fn content_text(content: &JsValue) -> String {
     match content {
         JsValue::Str(units) => js_text(units),
@@ -66,13 +54,10 @@ pub(crate) fn content_text(content: &JsValue) -> String {
     }
 }
 
-/// Parses stored or string content into the JSON document a reader sees; text that is not
-/// JSON (legacy plaintext rows) is returned as a string, as Mastra does.
 pub(crate) fn parse_content(text: &str) -> JsValue {
     parse_js(text).unwrap_or_else(|| JsValue::string(text))
 }
 
-/// Echo form of an input content: string content is parsed and viewed as v2, objects pass through.
 pub(crate) fn content_value(content: &JsValue) -> JsValue {
     match content {
         JsValue::Str(units) => v2_view(parse_content(&js_text(units))),
@@ -80,7 +65,6 @@ pub(crate) fn content_value(content: &JsValue) -> JsValue {
     }
 }
 
-/// Mastra's message-list view of string content: the v2 document wrapping the text.
 pub(crate) fn v2_view(value: JsValue) -> JsValue {
     match value {
         JsValue::Str(text) => v2_document(Some(text)),
@@ -88,7 +72,6 @@ pub(crate) fn v2_view(value: JsValue) -> JsValue {
     }
 }
 
-/// The v2 message document: `format: 2`, one text part and `content` when text is given.
 fn v2_document(text: Option<JsStr>) -> JsValue {
     let mut doc = IndexMap::new();
     doc.insert(js_str("format"), JsValue::Number(2.into()));
@@ -107,7 +90,6 @@ fn v2_document(text: Option<JsStr>) -> JsValue {
     JsValue::Object(doc)
 }
 
-/// Stamps `updatedAt` to now on each listed thread; duplicate ids are harmless.
 pub(crate) async fn bump_threads(
     tx: &mut Transaction<'_, Postgres>,
     thread_ids: &[String],
@@ -123,7 +105,6 @@ pub(crate) async fn bump_threads(
     Ok(())
 }
 
-/// Fails with `NotFound` unless the thread row exists.
 pub(crate) async fn assert_thread_exists(
     tx: &mut Transaction<'_, Postgres>,
     thread_id: &str,
@@ -140,7 +121,6 @@ pub(crate) async fn assert_thread_exists(
     }
 }
 
-/// Reads one message by id inside the transaction, locking the row for update.
 pub(crate) async fn lock_message(
     tx: &mut Transaction<'_, Postgres>,
     id: &str,
@@ -150,7 +130,6 @@ pub(crate) async fn lock_message(
     row.as_ref().map(message_from_row).transpose()
 }
 
-/// Sorted, duplicate-free thread ids for one `updatedAt` stamp.
 pub(crate) fn distinct_threads(mut threads: Vec<String>) -> Vec<String> {
     threads.sort();
     threads.dedup();

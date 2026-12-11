@@ -1,5 +1,3 @@
-//! Async Rig transport: lifecycle inside a runtime, and incremental streaming.
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::Duration;

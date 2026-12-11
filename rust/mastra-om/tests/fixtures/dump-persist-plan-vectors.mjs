@@ -1,8 +1,3 @@
-// Golden vectors for the thread-metadata plan of `ObservationStrategy.persist` (@mastra/memory dist
-// src-CHDmfrJu.js:34521). The helpers it calls are extracted verbatim from the dist with acorn (the
-// transitive closure of the declarations named in ROOTS), evaluated, and run. The persist body itself
-// (the title, metadata and cursor composition) is mirrored in planPersist below, line for line.
-//   TZ=UTC node rust/mastra-om/tests/fixtures/dump-persist-plan-vectors.mjs <dist src-CHDmfrJu.js>
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -11,7 +6,6 @@ if (!distPath || !corePath) throw new Error("usage: node dump-persist-plan-vecto
 const require = createRequire(distPath);
 const acorn = require("acorn");
 
-// name -> { node, src }; the OM helpers are imported by the memory dist from /core/memory.
 const decls = new Map();
 for (const file of [distPath, corePath]) {
   const text = readFileSync(file, "utf8");
@@ -44,7 +38,7 @@ function refs(node) {
   return names;
 }
 
-const included = new Map(); // node -> src text
+const included = new Map();
 const queue = [...ROOTS];
 const seen = new Set();
 while (queue.length) {
@@ -62,8 +56,6 @@ const f = new Function(
     `\nreturn { resolveThreadTitleUpdate, buildThreadMetadataFromExtractedValues, getThreadOMMetadata, setThreadOMMetadata, getLastObservedMessageCursor };`,
 )();
 
-// Mirror of `ObservationStrategy.prototype.persist` (dist 34548-34566), from the thread read onward.
-// Returns the patch the dist hands to `storage.patchThread`; `title` is undefined when it is kept.
 function planPersist(thread, processed, extractors, messages) {
   const newTitle = f.resolveThreadTitleUpdate(thread, processed.threadTitle);
   const shouldUpdateThreadTitle = newTitle !== void 0;

@@ -1,7 +1,6 @@
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Translates the JSON shape used by the Weaviate filter builder adapter.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else { return Ok(None) };
     if filter.is_null() || filter.as_object().is_some_and(Map::is_empty) {

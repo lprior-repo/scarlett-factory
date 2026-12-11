@@ -16,6 +16,5 @@ src/mastra/public/
 test-pg-data/
 .pglab/
 
-# Python bytecode caches
 __pycache__/
 *.pyc

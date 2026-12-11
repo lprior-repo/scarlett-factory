@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare local project creation refusals, HTTP projections, seeded Work, and stored identities.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -45,8 +44,6 @@ stop_server() {
 }
 trap stop_server EXIT
 
-# These invalid payloads exercise the source schema boundary; unknown keys are intentionally
-# excluded because Zod's project-create object strips them rather than rejecting them.
 jq -cn --arg over_name "$(printf '%201s' '' | tr ' ' x)" --arg over_description "$(printf '%2001s' '' | tr ' ' x)" '
   def post($name;$body): {name:$name,method:"POST",path:"/web/factory/projects",headers:{"Content-Type":"application/json"},body:$body};
   post("malformed-json";"{") ,
@@ -107,7 +104,6 @@ exercise() {
     id=$(jq -er '.project.id | select(test("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))' "$dir/$label.create")
     jq -e '.project.createdBy == "local" and .project.orgId == "local" and
         .project.createdAt == .project.updatedAt and .project.buildPushDebounceMinutes == 30' "$dir/$label.create" >/dev/null
-    # Snapshot immediately after POST; a catalog read could seed a missing board itself.
     pg -c "SELECT jsonb_build_object(
       'projectId',p.id::text,
       'project',to_jsonb(p)-ARRAY['id','created_at','updated_at'],

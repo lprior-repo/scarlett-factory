@@ -1,15 +1,3 @@
-//! Drive a merge worker against a bare local remote, fake `gh` and `moon`
-//! commands, and a loopback Factory fixture.
-//!
-//! Usage: merge-worker-replay [--oracle NODE_BIN] ENTRY [SCENARIO [WORKER_ARGS...]]
-//!
-//! - ENTRY is executed directly (native worker binary). With `--oracle NODE_BIN`,
-//!   ENTRY is a JavaScript worker script run through NODE_BIN instead. Node is
-//!   never used otherwise.
-//! - Every invocation owns a fresh temporary HOME, remote and Factory stub.
-//! - Requires SCARLETT_PARITY_LOCAL_GIT=yes and a network namespace whose only
-//!   interface is loopback (run from `rust/parity/run-worker.sh` under bwrap).
-
 use std::env;
 use std::error::Error;
 use std::fs::{self, OpenOptions};

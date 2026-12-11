@@ -1,12 +1,8 @@
-//! Observer transcript formatting, ported from `@mastra/memory` dist (`formatObserverLines`,
-//! `createObserverToolFormattingState`). Message and part values are borrowed from the caller.
-
 use std::collections::{HashMap, HashSet};
 
 use mastra_memory::om::message::OmMessage;
 use serde_json::Value;
 
-/// One rendered transcript line. `date` and `time` are already formatted for the thread's time zone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserverLine<'a> {
     pub date: Option<&'a str>,
@@ -16,7 +12,6 @@ pub struct ObserverLine<'a> {
     pub always_show_time: bool,
 }
 
-/// Date and time of the last rendered line, carried across messages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObserverLineContext {
     pub previous_date: Option<String>,
@@ -46,8 +41,6 @@ fn part_line(
     }
 }
 
-/// Renders lines as `formatObserverLines` does: a `date:` heading whenever the date changes, and
-/// a `(time)` label whenever the time changes (or on every line flagged `always_show_time`).
 pub fn format_observer_lines(
     lines: &[ObserverLine<'_>],
     context: &ObserverLineContext,
@@ -83,8 +76,6 @@ pub fn format_observer_lines(
     )
 }
 
-/// Identity of a `toolCallId` as a JS `Map` key: a missing id (`undefined`) is distinct from
-/// `null`, and every other JSON value keys by its canonical serialization.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ToolCallKey(Option<String>);
 
@@ -94,20 +85,15 @@ impl ToolCallKey {
     }
 }
 
-/// The invocation whose `toolName` and `args` describe an exchange's call.
 #[derive(Clone, Copy, Debug)]
 pub enum ToolSignature<'a> {
-    /// A call-like invocation at `(message, part)`.
     Call {
         loc: (usize, usize),
         invocation: &'a Value,
     },
-    /// The exchange's terminal invocation (used when no call-like invocation exists, or when the
-    /// terminal carries `args`).
     Terminal,
 }
 
-/// The terminal invocation (`result`, `output-error` or `output-denied`) of an exchange.
 #[derive(Clone, Copy, Debug)]
 pub struct ToolTerminal<'a> {
     pub loc: (usize, usize),
@@ -122,11 +108,9 @@ pub struct ToolExchange<'a> {
     pub terminal: Option<ToolTerminal<'a>>,
 }
 
-/// Exchange table and per-run emission state of `createObserverToolFormattingState`.
 #[derive(Debug)]
 pub struct ObserverToolFormatting<'a> {
     pub exchanges: HashMap<ToolCallKey, ToolExchange<'a>>,
-    /// Occurrence number of every tool-invocation part, keyed by `(message, part)`.
     pub occurrences: HashMap<(usize, usize), usize>,
     pub emitted_calls: HashSet<ToolCallKey>,
     pub emitted_outcomes: HashSet<ToolCallKey>,
@@ -143,7 +127,6 @@ fn is_terminal(state: Option<&str>) -> bool {
     matches!(state, Some("result" | "output-error" | "output-denied"))
 }
 
-/// Builds the exchange table as `createObserverToolFormattingState` does.
 pub fn create_tool_formatting_state(messages: &[OmMessage]) -> ObserverToolFormatting<'_> {
     let mut exchanges: HashMap<ToolCallKey, ToolExchange<'_>> = HashMap::new();
     let mut occurrences = HashMap::new();

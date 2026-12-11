@@ -1,11 +1,3 @@
-//! Port of `integrations/slack/connect-route.js`: the Slack OIDC account-link
-//! flow and the `/web/channel-accounts` routes.
-//!
-//! A link is only written by the OIDC callback, where Slack asserts the
-//! `(team, user)` pair in the id_token. Storage, tenant signing, the auth
-//! session, project lookups, and the token HTTP call are narrow traits; their
-//! implementations belong to the accounts, auth, projects, and HTTP slices.
-
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -17,23 +9,18 @@ use crate::links::encode_uri_component;
 const SLACK_AUTHORIZE_URL: &str = "https://slack.com/openid/connect/authorize";
 const SLACK_TOKEN_URL: &str = "https://slack.com/api/openid.connect.token";
 const OIDC_CALLBACK_PATH: &str = "/connect/slack/oidc/callback";
-/// Passed to the token endpoint transport; past it the exchange counts as failed.
 pub const SLACK_TOKEN_TIMEOUT_MS: u64 = 10_000;
-/// Matches the signer's own `state` lifetime; past it `verify` rejects anyway.
 const STATE_REPLAY_WINDOW_MS: f64 = 600_000.0;
 
-/// A failure inside a narrow dependency (storage, transport, auth).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError(pub String);
 
-/// The authenticated web user, as `auth.tenant(c)` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tenant {
     pub user_id: String,
     pub org_id: Option<String>,
 }
 
-/// A decoded `state` from the signer: who started the flow, and for which factory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedState {
     pub user_id: String,
@@ -42,7 +29,6 @@ pub struct VerifiedState {
     pub factory_project_id: Option<String>,
 }
 
-/// One account link as the store returns it. `linked_at` is already ISO-8601.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountLink {
     pub platform: String,
@@ -54,7 +40,6 @@ pub struct AccountLink {
     pub linked_at: String,
 }
 
-/// `saveAccountLink` input. Optional fields are omitted when `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveAccountLink {
     pub platform: String,
@@ -66,7 +51,6 @@ pub struct SaveAccountLink {
     pub external_user_name: Option<String>,
 }
 
-/// `setDefaultFactory` input. A `Value::Null` factory id clears the default; identifiers are kept as the request sent them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetDefaultFactory {
     pub user_id: String,
@@ -76,7 +60,6 @@ pub struct SetDefaultFactory {
     pub factory_project_id: Value,
 }
 
-/// `deleteAccountLinkForUser` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteAccountLink {
     pub user_id: String,
@@ -85,7 +68,6 @@ pub struct DeleteAccountLink {
     pub external_user_id: Value,
 }
 
-/// The `oidc` deployment config. Trailing slashes are stripped at use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcConfig {
     pub client_id: String,
@@ -94,27 +76,22 @@ pub struct OidcConfig {
     pub ui_origin: Option<String>,
 }
 
-/// The response of the token endpoint call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TokenHttpResponse {
     pub ok: bool,
-    /// `None` when the body is not JSON.
     pub json: Option<Value>,
 }
 
-/// The web request's auth session (`auth.ensureUser` / `auth.tenant`).
 pub trait RequestAuth {
     fn ensure_user(&self) -> Result<(), StoreError>;
     fn tenant(&self) -> Option<Tenant>;
 }
 
-/// Signs and verifies the OIDC `state`. `sign` is `(orgId, userId, { factoryProjectId })`.
 pub trait TenantStateSigner {
     fn sign(&self, org_id: &str, user_id: &str, factory_project_id: Option<&str>) -> String;
     fn verify(&self, state: Option<&str>) -> Option<VerifiedState>;
 }
 
-/// The account-link table.
 pub trait AccountLinkStore {
     fn save_account_link(&self, link: &SaveAccountLink) -> Result<AccountLink, StoreError>;
     fn set_default_factory(&self, update: &SetDefaultFactory) -> Result<bool, StoreError>;
@@ -122,15 +99,11 @@ pub trait AccountLinkStore {
     fn delete_account_link_for_user(&self, link: &DeleteAccountLink) -> Result<bool, StoreError>;
 }
 
-/// The factory directory, scoped to an org.
 pub trait ProjectDirectory {
     fn get(&self, org_id: &str, id: &Value) -> Result<bool, StoreError>;
-    /// The ids of every factory in the org.
     fn list_ids(&self, org_id: &str) -> Result<Vec<String>, StoreError>;
 }
 
-/// The form-encoded POST to Slack's token endpoint. `Err` is a transport failure
-/// or timeout; the caller treats it like a non-OK response.
 pub trait TokenEndpoint {
     fn post_form(
         &self,
@@ -147,7 +120,6 @@ pub enum Method {
     Delete,
 }
 
-/// A parsed request. `body` is `None` when the JSON body is absent or invalid.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'r> {
     pub method: Method,
@@ -156,14 +128,12 @@ pub struct Request<'r> {
     pub body: Option<&'r Value>,
 }
 
-/// What a route answers with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     Redirect(String),
     Json { status: u16, body: Value },
 }
 
-/// The connect routes. `consumed_nonces` lives as long as this value.
 pub struct SlackConnect<'a> {
     auth: &'a dyn RequestAuth,
     accounts: &'a dyn AccountLinkStore,
@@ -194,7 +164,6 @@ impl<'a> SlackConnect<'a> {
         }
     }
 
-    /// Answers a connect route, or `None` for a path this module does not own.
     pub fn handle(
         &mut self,
         request: &Request<'_>,
@@ -300,8 +269,6 @@ impl<'a> SlackConnect<'a> {
         self.finish_oidc_connect(&state, &claims, team_id, slack_user_id)
     }
 
-    /// Saves the verified account link, primes the default factory, and
-    /// redirects to the connections page (JS success path).
     fn finish_oidc_connect(
         &self,
         state: &VerifiedState,
@@ -321,8 +288,6 @@ impl<'a> SlackConnect<'a> {
         })?;
 
         if let (Some(projects), Some(org)) = (self.projects, org_id) {
-            // JS swallows failures here: the link is already saved and the
-            // default factory is a convenience.
             let _ = default_factory_on_connect(
                 self.accounts,
                 projects,
@@ -351,9 +316,6 @@ impl<'a> SlackConnect<'a> {
         )))
     }
 
-    /// Exchanges the authorization code and returns the ID token's claims when
-    /// the exchange succeeds and the token is trusted (issuer, audience,
-    /// unexpired). `None` is the JS error redirect.
     fn exchange_id_token_claims(
         &self,
         oidc: &OidcConfig,
@@ -367,7 +329,6 @@ impl<'a> SlackConnect<'a> {
             ("code", code),
             ("redirect_uri", redirect_uri.as_str()),
         ];
-        // JS `.catch(() => null)`: a transport failure counts as a refused exchange.
         let response = self
             .tokens
             .post_form(SLACK_TOKEN_URL, &form, SLACK_TOKEN_TIMEOUT_MS)
@@ -380,7 +341,6 @@ impl<'a> SlackConnect<'a> {
             _ => None,
         }?;
         let claims = decode_jwt_payload(&id_token)?;
-        // JS: `typeof exp === "number" ? exp * 1e3 : null`; an overflowing literal is Infinity.
         let expires_at_ms = match claims.get("exp") {
             Some(Value::Number(exp)) => exp.to_string().parse::<f64>().ok().map(|exp| exp * 1000.0),
             _ => None,
@@ -450,7 +410,6 @@ impl<'a> SlackConnect<'a> {
                 "platform, externalTeamId, externalUserId and factoryProjectId (nullable) are required",
             ));
         };
-        // `factoryProjectId` must be present (`undefined` is refused); `null` clears the default.
         let Some(factory_project_id) = body.and_then(|body| body.get("factoryProjectId")).cloned()
         else {
             return Ok(bad_request(
@@ -480,8 +439,6 @@ impl<'a> SlackConnect<'a> {
     }
 }
 
-/// Connect-time default: keep a default that still exists; otherwise adopt the
-/// org's only factory. Mirrors the JS `try` block, which the caller swallows.
 fn default_factory_on_connect(
     accounts: &dyn AccountLinkStore,
     projects: &dyn ProjectDirectory,
@@ -525,7 +482,6 @@ fn trim_one_trailing_slash(raw: &str) -> &str {
     raw.strip_suffix('/').unwrap_or(raw)
 }
 
-/// Drops expired nonces, then records `nonce`; `false` when it was already used.
 fn consume_nonce(seen: &mut HashMap<String, f64>, nonce: &str, now_ms: f64) -> bool {
     seen.retain(|_, expires_at| *expires_at > now_ms);
     if seen.contains_key(nonce) {
@@ -540,7 +496,6 @@ fn account_json(link: &AccountLink) -> Value {
     out.insert("platform".to_owned(), json!(link.platform));
     out.insert("externalTeamId".to_owned(), json!(link.external_team_id));
     out.insert("externalUserId".to_owned(), json!(link.external_user_id));
-    // JS omits `undefined` here, but keeps `null` for the default.
     if let Some(name) = &link.external_team_name {
         out.insert("externalTeamName".to_owned(), json!(name));
     }
@@ -569,7 +524,6 @@ fn bad_request(message: &str) -> Reply {
     }
 }
 
-/// A body field kept as sent when JS truthiness accepts it; falsy values are refused.
 fn truthy_field(body: Option<&Value>, key: &str) -> Option<Value> {
     body?
         .get(key)
@@ -581,7 +535,6 @@ fn claim_str<'c>(claims: &'c Map<String, Value>, key: &str) -> Option<&'c str> {
     claims.get(key).and_then(Value::as_str)
 }
 
-/// JS truthiness for a JSON value.
 fn is_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
@@ -592,8 +545,6 @@ fn is_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// `decodeJwtPayload`: the payload segment without verifying the signature. The
-/// caller checks `iss`, `aud`, and `exp`. Returns `None` unless it is a JSON object.
 fn decode_jwt_payload(jwt: &str) -> Option<Map<String, Value>> {
     let payload = jwt
         .split('.')
@@ -606,8 +557,6 @@ fn decode_jwt_payload(jwt: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// Node's lenient base64/base64url decoding: both alphabets are accepted, other
-/// characters are skipped, and decoding stops at the first `=`.
 fn decode_base64_lenient(input: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buffer: u32 = 0;
@@ -633,7 +582,6 @@ fn decode_base64_lenient(input: &str) -> Vec<u8> {
     out
 }
 
-/// `URLSearchParams` serialization: space becomes `+`, unreserved bytes stay.
 fn form_encode(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()

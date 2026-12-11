@@ -1,7 +1,3 @@
-//! The native tool catalog matches the original's tools for every agent it
-//! registers: names, ids, descriptions, approval flags, input JSON Schemas and
-//! their order, as recorded from the shipped original.
-
 use std::error::Error;
 
 use factory_turn::agent_catalog::{CODE_AGENT, Entry, WORKFLOW_BUILDER};
@@ -22,7 +18,6 @@ fn row_from_native(entry: &Entry) -> Result<Row, Box<dyn Error>> {
     ))
 }
 
-/// The original's tools for one agent, in the order it registers them.
 fn original_rows(agent: &str) -> Result<Vec<Row>, Box<dyn Error>> {
     let registry: Value = serde_json::from_str(REGISTRY)?;
     let tools = registry["agents"][agent]["tools"]
@@ -31,8 +26,6 @@ fn original_rows(agent: &str) -> Result<Vec<Row>, Box<dyn Error>> {
     tools
         .iter()
         .map(|(name, tool)| {
-            // The registry stores the Mastra-serialized schema as a JSON string
-            // whose `json` member is the JSON Schema the provider receives.
             let wrapper: Value = serde_json::from_str(
                 tool["inputSchema"]
                     .as_str()

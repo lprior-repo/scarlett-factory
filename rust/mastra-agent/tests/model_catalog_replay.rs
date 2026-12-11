@@ -4,12 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/model_catalog.json`, captured from the original JS: the real
-//! `buildProviderAccess` and `buildModelCatalog` from the installed
-//! `@mastra/factory/dist/routes/config.js` (with the code-sdk `withCodexFastModels`), run
-//! under Node 20 on stub controllers. Reads outside the module (controller models, local
-//! auth store, gateway key, reasoning capabilities, custom providers) are recorded as
-//! input. Capture method: rust/MAP.md ("model catalog").
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -111,7 +105,6 @@ impl CatalogPorts for World {
         Ok(self.models.clone())
     }
     fn gateway_models(&self) -> Result<Vec<GatewayModel>, CatalogError> {
-        // Every captured tenant case lists a `mastra` model or is not reached.
         Err(CatalogError("gateway fetch not captured".to_owned()))
     }
     fn stored_credential(&self, provider_id: &str) -> Option<StoredCredential> {

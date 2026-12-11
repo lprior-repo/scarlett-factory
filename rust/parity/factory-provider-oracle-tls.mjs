@@ -1,5 +1,3 @@
-// Runs only in the oracle's private namespace. The real SDK endpoint and TLS
-// validation stay intact; no test routing code is linked into the Rust app.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createServer } from 'node:https';

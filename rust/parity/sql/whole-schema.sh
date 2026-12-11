@@ -1,4 +1,3 @@
-# Verbatim SQL from whole-schema.sql. Usage: . sql/whole-schema.sh; whole_schema_sql | psql ...
 whole_schema_sql() {
   cat <<'SQL'
 -- Fresh schema composed from pinned source-family fragments. Order: base Mastra/factory, board, project/run, work-item, intake/integration/source-control, provider/model, spans/function/trigger.

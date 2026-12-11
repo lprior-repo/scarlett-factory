@@ -1,5 +1,3 @@
-//! Validate the shipped strict intake rule edits and drafts before loading stored rules.
-
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
@@ -512,7 +510,6 @@ fn revision(value: Option<&Value>, issues: &mut Issues) -> Option<i64> {
         issues.add(KEY, "Too small: expected number to be >=1", false);
         return None;
     }
-    // Safe integral JS doubles are exact in i64.
     #[allow(clippy::cast_possible_truncation)]
     Some(number as i64)
 }
@@ -650,7 +647,6 @@ fn js_string(value: &Value) -> String {
     }
 }
 
-/// Shared request/storage check; a partial edit must also validate its merged events and predicate.
 pub(super) fn events_problem<S: AsRef<str>>(on: &[S], when: Option<&Value>) -> Option<String> {
     if on.is_empty() {
         return Some("`on` must name at least one event.".to_owned());
@@ -744,7 +740,6 @@ fn group(value: &Value, depth: usize, path: &str, issues: &mut Issues) {
                     leaf(value, &path, issues);
                     continue;
                 }
-                // The leaf/group union forwards only the sole branch with continuable issues.
                 let mut leaf_issues = Issues::default();
                 leaf(value, &path, &mut leaf_issues);
                 if leaf_issues.messages.is_empty() {

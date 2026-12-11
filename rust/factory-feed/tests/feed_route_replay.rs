@@ -1,7 +1,3 @@
-//! Replays `feed_route.jsonl`: the access gate's statuses and bodies, the SSE
-//! frames a subscriber receives in publish order, scoping, keepalive pings,
-//! unsubscribe on disconnect, and no backlog on reconnect.
-
 mod common;
 
 use std::error::Error;
@@ -20,7 +16,6 @@ const ORG: &str = "org-a";
 const PROJECT: &str = "0f8b1c2e-3d4a-4b5c-8d6e-7f8091a2b3c4";
 const PROJECT_B: &str = "11111111-2222-4333-8444-555555555555";
 
-/// The capture's project store: two rows, both in `org-a`.
 struct Store;
 
 impl ProjectLookup for Store {
@@ -29,8 +24,6 @@ impl ProjectLookup for Store {
     }
 }
 
-/// The capture's tenant header: `none` has no tenant, `noorg` a tenant
-/// without an organization, `emptyorg` an empty organization id.
 fn tenant_for(header: &str) -> Option<TenantContext> {
     match header {
         "none" => None,
@@ -60,9 +53,6 @@ struct Conn {
     stream: Option<FeedStream>,
 }
 
-/// Runs one recorded case and returns what the capture recorded, in the
-/// same shape: per-connection status and text, listener counts, and the
-/// keepalive interval delays of streams that opened.
 fn run_case(record: &Value, broker: &MemoryBroker) -> Result<Value, Box<dyn Error>> {
     let mut run = CaseRun::default();
     let steps = record
@@ -172,7 +162,6 @@ fn publish_step(step: &Value, broker: &MemoryBroker) -> TestResult {
     Ok(())
 }
 
-/// The recorded outcome of a case, projected to the fields the replay produces.
 fn expected_outcome(record: &Value) -> Result<Value, Box<dyn Error>> {
     let mut streams = serde_json::Map::new();
     if let Some(recorded) = record.get("streams").and_then(Value::as_object) {

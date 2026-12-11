@@ -1,5 +1,3 @@
-//! V8-style diagnostics for JavaScript `JSON.parse` failures.
-
 use crate::utf16_json_error_position::{Utf16JsonErrorPosition, utf16_json_error_position};
 
 #[derive(Clone, Copy)]
@@ -46,7 +44,6 @@ struct Parser<'a> {
     frames: Vec<Frame>,
 }
 
-/// Formats a native V8 `JSON.parse` syntax diagnostic, or returns `None` for valid JSON.
 pub fn json_parse_error(source: &str) -> Option<String> {
     let parser = Parser {
         source,

@@ -1,5 +1,3 @@
-//! Rule decisions: the durable effects rules queued, with approval, retry and dismissal.
-
 use dioxus::prelude::*;
 use js_sys::Date;
 use serde::Deserialize;
@@ -27,7 +25,6 @@ const GROUPS: [Group; 5] = [
 ];
 
 impl Group {
-    /// An unknown or missing `group` shows every effect.
     pub(super) fn parse(value: Option<&str>) -> Self {
         GROUPS
             .into_iter()
@@ -154,7 +151,6 @@ fn empty_message(group: Group) -> (&'static str, String) {
     }
 }
 
-/// The loaded decisions for the current filter, shared with the fetches that fill it.
 #[derive(Clone, Copy)]
 struct Feed {
     pages: Signal<Vec<Decision>>,
@@ -162,12 +158,10 @@ struct Feed {
     loaded: Signal<bool>,
     loading: Signal<bool>,
     failure: Signal<Option<String>>,
-    /// Bumped on every reset; a response from an older generation is dropped.
     generation: Signal<u64>,
 }
 
 impl Feed {
-    /// Loads the first page (replacing what is shown) or the page after the cursor.
     fn fetch(self, project_id: String, group: Group, reset: bool) {
         let Self {
             mut pages,
@@ -251,7 +245,6 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
                 acting.set(Some((decision_id.clone(), act.verb())));
                 let result =
                     api::post_bare::<Value>(&action_url(&project_id, &decision_id, act)).await;
-                // A feed that was reset meanwhile (navigation) shows nothing from the old view.
                 if *generation.peek() == issued {
                     match result {
                         Ok(_) => load(true),

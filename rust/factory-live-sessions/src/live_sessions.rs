@@ -1,39 +1,20 @@
-//! Port of `session/live-sessions.js`: the registry of sessions this process has
-//! materialized, with each one's parked tool and running state.
-//!
-//! Membership comes from the host's create/delete notifications. Whether a session is
-//! running or parked is read from the session itself, never tracked here. Only the
-//! moment each suspension arrived is kept, since the session does not date them.
-
 use std::collections::HashMap;
 
-/// A session event, reduced to what the registry reacts to. The host maps the
-/// session's raw event stream onto these variants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveEvent {
-    ToolSuspended {
-        tool_call_id: String,
-    },
-    ToolSuspensionCancelled {
-        tool_call_id: String,
-    },
-    /// `suspended` is `reason === "suspended"`; any other reason ends the run.
-    AgentEnd {
-        suspended: bool,
-    },
-    /// `agent_start`, `thread_changed`, `thread_created` or `thread_deleted`.
+    ToolSuspended { tool_call_id: String },
+    ToolSuspensionCancelled { tool_call_id: String },
+    AgentEnd { suspended: bool },
     RunMayHaveChanged,
     Other,
 }
 
-/// One suspension a session is holding open, in the session's own order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSuspension {
     pub tool_call_id: String,
     pub tool_name: String,
 }
 
-/// The read surface of a materialized session that the registry needs.
 pub trait LiveSession {
     fn id(&self) -> &str;
     fn is_running(&self) -> bool;
@@ -60,14 +41,12 @@ impl<S: LiveSession + ?Sized> LiveSession for std::sync::Arc<S> {
     }
 }
 
-/// The tool a session is parked on: the oldest pending suspension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
     pub tool_name: String,
     pub suspended_at: u64,
 }
 
-/// A parked session of one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkedSession {
     pub session_id: String,
@@ -81,8 +60,6 @@ struct Tracked<S> {
     generation: u64,
 }
 
-/// Tracked sessions in the order they were first tracked, which `session_on_thread`
-/// relies on when two sessions share a thread.
 pub struct LiveSessions<S> {
     entries: Vec<(String, Tracked<S>)>,
     last_park_stamp: u64,
@@ -104,7 +81,6 @@ impl<S: LiveSession> LiveSessions<S> {
         Self::default()
     }
 
-    /// Track a session created at `now_ms`. Tracking an id already held replaces it in place.
     pub fn track(&mut self, session: S, now_ms: u64) {
         let id = session.id().to_owned();
         let generation = self.next_generation;
@@ -121,27 +97,21 @@ impl<S: LiveSession> LiveSessions<S> {
         }
     }
 
-    /// The tracked session by id, or `None` when no live session has that id.
     pub fn session(&self, session_id: &str) -> Option<&S> {
         let index = self.position(session_id)?;
         Some(&self.entries[index].1.session)
     }
 
-    /// The tracked session, for the host to drive. Its reads go through the registry.
     pub fn session_mut(&mut self, session_id: &str) -> Option<&mut S> {
         let index = self.position(session_id)?;
         Some(&mut self.entries[index].1.session)
     }
 
-    /// The generation of the tracked session under this id. A deletion captures it before it
-    /// awaits, so that it removes only the session it started with.
     pub fn generation(&self, session_id: &str) -> Option<u64> {
         let index = self.position(session_id)?;
         Some(self.entries[index].1.generation)
     }
 
-    /// Stop tracking the session if it still has this generation, and return it. A session
-    /// tracked over the same id since then stays.
     pub fn untrack_generation(&mut self, session_id: &str, generation: u64) -> Option<S> {
         let index = self.position(session_id)?;
         if self.entries[index].1.generation != generation {
@@ -150,14 +120,11 @@ impl<S: LiveSession> LiveSessions<S> {
         Some(self.entries.remove(index).1.session)
     }
 
-    /// Stop tracking a deleted session and return it.
     pub fn untrack(&mut self, session_id: &str) -> Option<S> {
         let index = self.position(session_id)?;
         Some(self.entries.remove(index).1.session)
     }
 
-    /// Apply one session event and report whether run listeners should re-read.
-    /// Events for untracked sessions are ignored.
     pub fn on_event(&mut self, session_id: &str, event: &LiveEvent, now_ms: u64) -> bool {
         let Some(index) = self.position(session_id) else {
             return false;
@@ -182,13 +149,11 @@ impl<S: LiveSession> LiveSessions<S> {
         true
     }
 
-    /// Whether the session has an agent run in flight right now.
     pub fn is_running(&self, session_id: &str) -> bool {
         self.get(session_id)
             .is_some_and(|tracked| tracked.session.is_running())
     }
 
-    /// The session on this thread now: a run always lies on its session's current thread.
     pub fn session_on_thread(&self, thread_id: &str) -> Option<&str> {
         self.entries
             .iter()
@@ -196,8 +161,6 @@ impl<S: LiveSession> LiveSessions<S> {
             .map(|(id, _)| id.as_str())
     }
 
-    /// The tool the session is parked on, oldest first, or `None` when no answer is owed.
-    /// A suspension without a recorded moment is dated to when the session was tracked.
     pub fn parked(&self, session_id: &str) -> Option<Parked> {
         let tracked = self.get(session_id)?;
         let mut oldest: Option<Parked> = None;
@@ -220,7 +183,6 @@ impl<S: LiveSession> LiveSessions<S> {
         oldest
     }
 
-    /// Every parked session of a project, in tracking order.
     pub fn parked_in(&self, project_id: &str) -> Vec<ParkedSession> {
         self.entries
             .iter()
@@ -234,7 +196,6 @@ impl<S: LiveSession> LiveSessions<S> {
             .collect()
     }
 
-    /// Strictly increasing per registry: two suspensions in one millisecond must not share a stamp.
     fn next_park_stamp(&mut self, now_ms: u64) -> u64 {
         self.last_park_stamp = now_ms.max(self.last_park_stamp + 1);
         self.last_park_stamp

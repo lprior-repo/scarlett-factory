@@ -1,8 +1,3 @@
-//! Replays `fixtures/reply_credential.json`, captured from `runCredential` and
-//! `FactoryReplyCredentialProcessor.processOutputStep` in
-//! `reply-credential-processor.js`. The scenario inputs below mirror the capture
-//! script; the fixture holds the outputs, which must match exactly.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::rc::Rc;
@@ -21,7 +16,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/reply_credential.json");
 const EFFECT_FIXTURE: &str = include_str!("fixtures/reply_credential_effects.json");
 
-/// The credential table the capture used, keyed by tenant scope and id.
 struct Table {
     scope: &'static str,
 }
@@ -39,8 +33,6 @@ impl CredentialStore for Table {
     }
 }
 
-/// The authority under test: the authenticated user (or a fixed resolved
-/// tenant), and whether a credential store provider is registered.
 struct Authority {
     provider: bool,
     resolved: Option<Tenant>,
@@ -131,7 +123,6 @@ fn user_value() -> Value {
     json!({"id": "u1", "organizationId": "org_1"})
 }
 
-/// The authority and request user the capture ran each `runCredential` case under.
 fn credential_scenario(name: &str) -> Option<(Authority, Option<Value>)> {
     let authenticated = Authority {
         provider: true,
@@ -164,7 +155,6 @@ fn credential_scenario(name: &str) -> Option<(Authority, Option<Value>)> {
     }
 }
 
-/// The JSON shape the capture wrote for a `runCredential` result.
 fn run_credential_json(credential: &RunCredential) -> Value {
     let mut out = json!({"label": credential.label});
     if let Some(owner) = &credential.owner_id {

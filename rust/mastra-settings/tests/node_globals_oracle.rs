@@ -1,7 +1,4 @@
 #![allow(clippy::expect_used)]
-//! Global property descriptors as Node 24.14.0 reports them. The plugin entry reads each descriptor in
-//! `globalThis` and reports the shape through its `instructions` field; the text must equal Node's output,
-//! recorded by running the same probe under `node` 24.14.0.
 
 use std::fs;
 use std::process;

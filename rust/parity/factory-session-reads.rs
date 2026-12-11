@@ -1,6 +1,3 @@
-//! Read-only pages of persisted Factory session messages. The caller must
-//! authenticate the local principal and ensure no in-memory sessions are active.
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -9,8 +6,6 @@ use super::factory_projects::is_uuid;
 
 const LOCAL: &str = "local";
 
-/// Largest integer JavaScript represents exactly; the original's pagination arithmetic is
-/// double-precision, so larger page numbers or sizes are left to it.
 pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(sqlx::FromRow)]
@@ -48,9 +43,6 @@ pub(super) struct Query {
     pub(super) per_page: PerPage,
 }
 
-// `source_control_sessions` joined through its project repository to a connection on one of the
-// configured integrations; the original's `getBySessionId` resolves the session the same way,
-// and `session_id` is unique so at most one row matches.
 const SESSION_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
     FROM source_control_sessions s \
     JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
@@ -112,14 +104,11 @@ pub(super) async fn guarded_session_resource_with_live(
     Ok(Some(resource))
 }
 
-/// The original's `canViewSourceControlSession`: same organization, and the owner when private.
 fn can_view(session: &Session) -> bool {
     session.org_id == LOCAL
         && (session.visibility.as_deref() != Some("private") || session.user_id == LOCAL)
 }
 
-/// The guard's `canReachResource`: the viewer's own user id, a session viewable by the viewer,
-/// or a Factory project of the viewer's organization.
 pub(super) async fn reaches_resource(
     pool: &PgPool,
     resource: &str,
@@ -169,7 +158,6 @@ pub(super) fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Va
         "threadId": row.thread_id,
         "resourceId": row.resource_id,
     });
-    // The row parser keeps a type only when it is set and is not the v2 marker.
     if let Some(kind) = row
         .kind
         .as_deref()

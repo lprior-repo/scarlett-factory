@@ -13,7 +13,6 @@ run_inner() {
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
-    # A server left on the port would answer /health and let the replay hit the wrong app.
     if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then
       printf 'Port 4127 is already served before starting %s\n' "$kind" >&2
       return 1
@@ -24,7 +23,6 @@ run_inner() {
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      # The prompt's Common binaries line is resolved from PATH per process in both runtimes; SCARLETT_PARITY_NATIVE_ONLY still forbids delegation.
       setsid env -i PATH="$PATH" HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \

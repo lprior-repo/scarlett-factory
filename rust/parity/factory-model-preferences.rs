@@ -1,7 +1,3 @@
-//! Native local-personal model defaults and model-pack routes.
-//! Session model switches return the original unloaded-session conflict (`model-pack-routes.js:221-226`).
-//! The successful controller-owned switch and thread-metadata write path (`model-pack-routes.js:232-249`) remains bounded on the controller/sandbox runtime port.
-
 use axum::{
     Extension,
     body::{HttpBody, to_bytes},
@@ -25,7 +21,6 @@ use super::{
 const BODY_LIMIT: usize = 4_718_592;
 const DEFAULTS_UNAVAILABLE: &str =
     "Default model storage is unavailable — the app database is not configured or failed to start.";
-// Shipped `storage/domains/model-defaults/base.js:6-31`.
 const USER_DEFAULT_MODELS: CollectionSchema = CollectionSchema {
     name: "user_default_models",
     columns: &[
@@ -45,11 +40,8 @@ const USER_DEFAULT_MODELS: CollectionSchema = CollectionSchema {
     }],
     indexes: &[],
 };
-// The original's insert supplies a random UUID primary key (pg dist/index.js:30267).
 const UPSERT_DEFAULTS: &str = "INSERT INTO user_default_models (id, org_id, user_id, model_id, thinking_level, model_packs, default_model_pack_id, updated_at) VALUES (gen_random_uuid(), 'local', 'local', $1, $2, $3, $4, now()) ON CONFLICT (org_id, user_id) DO UPDATE SET model_id = EXCLUDED.model_id, thinking_level = EXCLUDED.thinking_level, model_packs = EXCLUDED.model_packs, default_model_pack_id = EXCLUDED.default_model_pack_id, updated_at = EXCLUDED.updated_at";
 
-/// Single-flight: concurrent first requests share one DDL run; a failure is not
-/// cached, so a later request retries.
 #[derive(Default)]
 pub(super) struct Readiness(OnceCell<()>);
 
@@ -203,10 +195,6 @@ async fn set_session_model(pool: &PgPool, request: Request) -> Response {
             headers,
         );
     }
-    // LocalFactoryAuth fixes the user id at "local" (local-auth.js:3-6), and
-    // credential-policy.js:17-18,27 accepts that resource without a source session.
-    // Unresolvable owners throw in credential-policy.js:38; config.js:704-705
-    // maps that policy failure to this 403.
     if value["resourceId"].as_str() != Some("local") {
         return native_json(
             StatusCode::FORBIDDEN,
@@ -214,17 +202,13 @@ async fn set_session_model(pool: &PgPool, request: Request) -> Response {
             headers,
         );
     }
-    // A model choice is always a target (model-pack-routes.js:48-54); without
-    // an active controller thread the original returns 409 (lines 221-231).
     if value["selection"]["kind"] == "model" {
         return session_not_running(headers);
     }
-    // resolveRoutedModelDefaults.js:34-45 reads this user's persisted model packs.
     let record = match load(pool, "local", "local").await {
         Ok(record) => record,
         Err(error) => return storage_error(error, headers),
     };
-    // For a missing pack target the original returns 404 (model-pack-routes.js:216-219).
     if !session_pack_exists(record, &value["selection"]) {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -238,7 +222,6 @@ async fn set_session_model(pool: &PgPool, request: Request) -> Response {
     session_not_running(headers)
 }
 
-// LocalFactoryAuth.isLocalRequest accepts loopback hostnames (`local-auth.js:8-27`).
 fn session_model_host(request: &Request) -> bool {
     if let Some(authority) = request.uri().authority() {
         return session_model_loopback_host(authority.host());

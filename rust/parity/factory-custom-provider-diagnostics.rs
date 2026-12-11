@@ -1,5 +1,3 @@
-//! Response parsing and secret-safe diagnostics for local custom-provider checks.
-
 use super::draft::{Header, js_trim, js_whitespace};
 use serde_json::Value;
 
@@ -194,7 +192,6 @@ fn take_utf16(text: &str, limit: usize) -> (&str, bool) {
     (&text[..end], end < text.len())
 }
 
-// A prefix table keeps the suffix comparison linear for repeated long secrets.
 fn trailing_prefix_bytes(text: &str, secret: &str) -> usize {
     let length = secret.len().saturating_sub(1).min(text.len());
     let Some(pattern) = secret.as_bytes().get(..length).filter(|s| !s.is_empty()) else {

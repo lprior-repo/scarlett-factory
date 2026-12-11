@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the disposable lab. Records the original Platform connect-tools answer for no credentials,
-# a secret key without a project id, and one configured Factory per Platform fixture mode (loopback
-# Platform stub on 44207, selected by the x-mastra-project-id header). Each configured recording replays
-# natively: the zero-connection mode is answered by the native path; error, listed, and catalog-failure
-# modes are checked for an identical answer whichever path serves them.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -67,9 +62,6 @@ curl --noproxy '*' -fsS --max-time 2 "$platform_stub_url/health" >/dev/null || {
     exit 1
 }
 
-# Runs COMMAND with the Platform variables set to exactly the given values; an empty value unsets
-# the variable so the Factory sees no credentials, no project, or no integrations URL. PORT pins
-# the Factory to this slice's port block.
 with_platform_env() {
     local secret=$1 project=$2 base_url=$3
     shift 3
@@ -81,7 +73,6 @@ with_platform_env() {
     env "${vars[@]}" "$@"
 }
 
-# record DIR SECRET PROJECT BASE_URL INPUTS
 record() {
     local dir=$1 secret=$2 project=$3 base_url=$4 inputs_file=$5
     mkdir -- "$dir"
@@ -90,7 +81,6 @@ record() {
         env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
-# Recording A: no credentials. Recording B: a secret key without a project id.
 record "$recording/no-credentials" "" "" "" "$inputs"
 record "$recording/no-project-id" "test-platform-secret" "" "" "$inputs"
 
@@ -114,10 +104,6 @@ with_platform_env "test-platform-secret" "" "" "$recorder" app replay "$recordin
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' \
     "$recording/no-project-id.json"
 
-# Each configured mode: record the original against the stub, then replay the candidate native-only with
-# Node off PATH against the same recording. Every mode must reproduce all cases with no fallback to the
-# original; the fallback list is printed for the record.
-# The Platform path the Factory calls is the same for every mode; only the stub's answer differs.
 for mode in platform-fixture-project platform-fixture-listed platform-fixture-catalog-fail \
     platform-fixture-unauthorized platform-fixture-forbidden platform-fixture-conflict \
     platform-fixture-server-error platform-fixture-unsupported platform-fixture-bad-json \
@@ -141,7 +127,6 @@ for mode in platform-fixture-project platform-fixture-listed platform-fixture-ca
     jq -e --argjson count "$configured_count" '.total == $count and .passed == .total' "$dir.json"
     printf '%s fallback: ' "$mode"
     jq -c '.fallback.names' "$dir.json"
-    # The candidate makes the authenticated list request itself in every mode.
     jq -se --arg project "$mode" 'any(.[]; .method == "GET" and .path == ("/v2/projects/" + $project + "/connections")
                                   and .authorization_present == true)' \
         < <(tail -n "+$((replay_start + 1))" "$stub_log") >/dev/null || {

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare shipped PUT /web/user-sessions/:sessionId/title responses and storage effects.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -70,7 +69,6 @@ make_inputs() {
   add wrong-org parity-title-other-org '{"title":"Denied"}'
   add missing-session parity-title-unknown '{"title":"Denied"}'
   add no-conversation parity-title-no-thread '{"title":"Denied"}'
-  # Escape C1 control characters explicitly so they survive recorder transport.
   add unicode-whitespace-and-astral "$main" \
     "$(printf '{"title":" \\uFEFFA\\u0085B\\u00a0 C\\t%s"}' "$(printf '😀%.0s' {1..82})")"
   add eighty-astral "$wide" "$(jq -cn --arg title "$(printf '😀%.0s' {1..82})" '{title:$title}')"
@@ -162,7 +160,6 @@ grep -Fxq 'status = 500' "$http/late-session-row-failure.toml"
 wrapper=$root/native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
-# Replay all calls against a fresh copy of the original fixture, then compare durable effects.
 load_fixture
 report=$root/replay.json
 "$recorder" app replay "$root" --build "$wrapper" --json >"$report" || { cat -- "$report"; exit 1; }

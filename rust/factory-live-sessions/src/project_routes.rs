@@ -1,12 +1,3 @@
-//! Port of the project create and delete routes of `routes/projects.js` (`ProjectRoutes`): the
-//! tenant gate, the create body contract and the one-time additional-project warning, the board
-//! seed, and the delete walk over each source-control integration (connections, repository
-//! session retirement, connection removal), then the intake release and the build-schedule drop.
-//!
-//! HTTP framing stays with the host. The host supplies the request's tenant, path id and parsed
-//! JSON body, and it executes the store, integration, retirement and schedule calls behind
-//! [`ProjectHost`]. A host error returned from a call is the JS throw: the route surfaces it.
-
 use serde_json::{Value, json};
 
 use crate::session_sandbox_start::HostError;
@@ -20,7 +11,6 @@ const MAX_DESCRIPTION: usize = 2000;
 const MAX_MODEL_ID: usize = 256;
 const MODEL_SCOPES: [&str; 3] = ["factory", "user", "hybrid"];
 
-/// Who the request acts for, as the auth host resolves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tenant {
     Anonymous,
@@ -28,7 +18,6 @@ pub enum Tenant {
     Member { org_id: String, user_id: String },
 }
 
-/// The validated body of `POST /web/factory/projects`, as `createProjectBodySchema` parses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateInput {
     pub name: String,
@@ -37,30 +26,24 @@ pub struct CreateInput {
     pub model_scope: Option<String>,
 }
 
-/// A created project: its id, and the record the store returned for the response.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     pub id: String,
     pub value: Value,
 }
 
-/// A route answer. `body` is `None` for an empty response (the 204 of a delete).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Response {
     pub status: u16,
     pub body: Option<Value>,
 }
 
-/// A schedule delete failure. `NotFound` is the `SCHEDULES_NOT_FOUND` error, which is expected
-/// once a project's schedule is gone and so is not reported.
 #[derive(Debug)]
 pub enum ScheduleError {
     NotFound,
     Other(HostError),
 }
 
-/// The calls the project routes make. Store and integration calls return `HostError` when they
-/// throw. `warn` receives each `console.warn` with the error message it carried, if any.
 pub trait ProjectHost {
     fn project_count(&self, org_id: &str) -> Result<usize, HostError>;
     fn create_project(
@@ -103,14 +86,12 @@ pub trait ProjectHost {
         org_id: &str,
         connection_id: &str,
     ) -> Result<(), HostError>;
-    /// Whether an intake release applies to the delete. The intake is readied before the answer.
     fn intake_present(&self) -> Result<bool, HostError>;
     fn delete_project(&self, org_id: &str, id: &str, release: bool) -> Result<(), HostError>;
     fn schedule_available(&self) -> bool;
     fn delete_schedule(&self, schedule_id: &str) -> Result<(), ScheduleError>;
 }
 
-/// The project routes' process-wide state: whether the additional-project warning has been shown.
 #[derive(Debug, Default)]
 pub struct ProjectRoutes {
     additional_warned: bool,
@@ -121,7 +102,6 @@ impl ProjectRoutes {
         Self::default()
     }
 
-    /// `POST /web/factory/projects`.
     pub fn create(
         &mut self,
         host: &impl ProjectHost,
@@ -154,7 +134,6 @@ impl ProjectRoutes {
         }
     }
 
-    /// `DELETE /web/factory/projects/:id`.
     pub fn delete(
         &self,
         host: &impl ProjectHost,
@@ -199,8 +178,6 @@ impl ProjectRoutes {
     }
 }
 
-/// Deletes one integration's connections of the project. `Some(409)` when a connection's repository
-/// has sessions that cannot be retired; the walk stops there, as the JS `return` does.
 fn delete_integration(
     host: &impl ProjectHost,
     integration: &str,
@@ -218,8 +195,6 @@ fn delete_integration(
     Ok(None)
 }
 
-/// `retireProjectRepositorySessions`: true once the repository has no sessions left, or its
-/// sessions were retired. False when it has sessions and no retirement coordinator is configured.
 fn retire_repository(
     host: &impl ProjectHost,
     integration: &str,
@@ -236,7 +211,6 @@ fn retire_repository(
     Ok(true)
 }
 
-/// `#resolveTenant`: the org and user of a member, or the 401 / 403 answer.
 fn scope(tenant: &Tenant) -> Result<(&str, &str), Response> {
     match tenant {
         Tenant::Anonymous => Err(error_response(401, "unauthorized")),
@@ -266,7 +240,6 @@ fn json_response(status: u16, body: Value) -> Response {
     }
 }
 
-/// `uuidSchema` over the path id: the canonical 8-4-4-4-12 hex shape, either case.
 fn is_uuid(id: &str) -> bool {
     let groups: Vec<&str> = id.split('-').collect();
     let lengths = [8, 4, 4, 4, 12];
@@ -277,9 +250,6 @@ fn is_uuid(id: &str) -> bool {
             .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// `createProjectBodySchema`: `name` and `defaultModelId` are required strings when present,
-/// `description` is nullable and blank clears it, and `modelScope` is one of the enum values.
-/// Unknown keys are stripped, as zod does.
 fn parse_create(value: &Value) -> Option<CreateInput> {
     let object = value.as_object()?;
     let name = required_text(object.get("name"), MAX_NAME)?;
@@ -294,14 +264,11 @@ fn parse_create(value: &Value) -> Option<CreateInput> {
     })
 }
 
-/// `z.string().trim().min(1).max(max)`: the trimmed text, non-empty and within `max` UTF-16 units.
 fn required_text(value: Option<&Value>, max: usize) -> Option<String> {
     let trimmed = js_trim(value?.as_str()?);
     (!trimmed.is_empty() && utf16_len(trimmed) <= max).then(|| trimmed.to_owned())
 }
 
-/// `nullableTrimmed(max)` with an optional default of null: absent or null is `None`, blank is
-/// `None`, and anything else is the trimmed text. `None` outside the Option means invalid.
 fn nullable_text(value: Option<&Value>, max: usize) -> Option<Option<String>> {
     match value {
         None | Some(Value::Null) => Some(None),
@@ -331,8 +298,6 @@ fn optional_scope(value: Option<&Value>) -> Option<Option<String>> {
     }
 }
 
-/// `/^[^\s/]+\/\S(?:.*\S)?$/`: a provider with no whitespace, a slash, then a model that starts and
-/// ends on a non-space character and has no line terminator in between.
 fn is_model_id(value: &str) -> bool {
     let Some((provider, model)) = value.split_once('/') else {
         return false;
@@ -352,7 +317,6 @@ fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-/// The characters JavaScript's `\s` and `String.prototype.trim` strip.
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -371,7 +335,6 @@ fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_space)
 }
 
-/// The length JavaScript reports for a string: UTF-16 code units.
 fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }

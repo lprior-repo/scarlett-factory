@@ -1,4 +1,3 @@
-# Verbatim SQL from project-delete-fixtures.sql. Usage: . sql/project-delete-fixtures.sh; project_delete_fixtures_sql | psql ...
 project_delete_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for the project delete replay. Run only through replay-project-delete.sh.
@@ -102,7 +101,6 @@ COMMIT;
 SQL
 }
 
-# Session and board rows for the with-sessions replay. Loaded only after project_delete_fixtures_sql.
 project_delete_session_fixtures_sql() {
   cat <<'SQL'
 BEGIN;

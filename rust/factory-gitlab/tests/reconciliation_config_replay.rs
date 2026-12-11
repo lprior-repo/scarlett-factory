@@ -1,6 +1,3 @@
-//! Replays `gitlabReconciliationInterval` cases captured from the original JS
-//! (`dist/integrations/gitlab/reconciliation-config.js`) with a `process.env` fixture per case.
-
 use std::collections::HashMap;
 
 use factory_gitlab::reconciliation_config::gitlab_reconciliation_interval;

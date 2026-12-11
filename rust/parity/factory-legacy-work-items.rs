@@ -26,7 +26,6 @@ const LIST: &str = "WHERE w.org_id = $1 AND w.factory_project_id = $2 \
 const CHILDREN: &str = "WHERE w.org_id = $1 AND w.factory_project_id = $2 \
     AND w.parent_work_item_id = $3 ORDER BY w.created_at DESC, w.id DESC LIMIT $4";
 
-/// Shape of `externalSourceKey` in base.js: the workspace segment is present only when non-empty.
 pub(super) struct ExternalSource<'a> {
     pub(super) integration_id: &'a str,
     pub(super) source_type: &'a str,
@@ -45,7 +44,6 @@ pub(super) fn source_key(source: &ExternalSource<'_>) -> String {
     )
 }
 
-/// The item whose parent and children `list_linked` resolves.
 pub(super) struct LinkedItem<'a> {
     pub(super) org_id: &'a str,
     pub(super) factory_project_id: &'a str,
@@ -127,7 +125,6 @@ pub(super) async fn get_by_project_source(
     one(row)
 }
 
-/// Resolves only when exactly one card carries the key; an ambiguous match is no match.
 pub(super) async fn get_by_source(
     pool: &PgPool,
     source: &ExternalSource<'_>,
@@ -186,7 +183,6 @@ pub(super) async fn list<'c>(
     many(rows)
 }
 
-/// The parent (when linked) and up to `limit` children, newest first, as base.js `listLinked`.
 pub(super) async fn list_linked(
     pool: &PgPool,
     item: &LinkedItem<'_>,
@@ -238,7 +234,6 @@ mod replay {
     const SEED: &str = include_str!("factory-legacy-work-items-seed.json");
     const CASES: &str = include_str!("factory-legacy-work-items-cases.json");
 
-    /// The `work_items` table as the shipped storage creates it (pg_dump of the dry-run lab).
     const SCHEMA: &[&str] = &[
         "CREATE TABLE work_items (
             id uuid NOT NULL, org_id text NOT NULL, factory_project_id text NOT NULL,

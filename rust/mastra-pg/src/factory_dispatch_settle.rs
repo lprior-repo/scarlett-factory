@@ -1,8 +1,3 @@
-//! `#dispatchDecision` of `rules/dispatcher.js` against the decision store: one claimed decision
-//! is approved, prepared, executed under its lease, completed, or settled as superseded,
-//! postponed or failed. Board, session and Linear effects sit behind `DecisionEffects`; the store
-//! writes sit behind `DecisionStore`, with the PostgreSQL implementation at the bottom.
-
 use crate::factory_dispatch_cycle::ClaimedDecision;
 use crate::factory_dispatch_lease_renewal::{LeaseError, LeaseFailure, with_lease};
 use crate::factory_dispatch_leases::{
@@ -16,18 +11,14 @@ use serde_json::Value;
 use sqlx::PgPool;
 use std::fmt::Display;
 
-/// What the dispatcher needs to run one claimed decision: who claimed it, the clock, and the lease.
 #[derive(Clone, Copy)]
 pub struct DispatchAttempt<'a> {
     pub owner_id: &'a str,
-    /// The cycle's `now`, which anchors backoff and postponement.
     pub cycle_now_ms: i64,
-    /// Read once per persistence operation: each JS write takes its own `new Date()`.
     pub clock: &'a dyn WriteClock,
     pub lease_ms: i64,
 }
 
-/// The wall clock a persistence operation is stamped with, read when that operation is issued.
 pub trait WriteClock: Sync {
     fn now_ms(&self) -> i64;
 }
@@ -38,14 +29,12 @@ impl<F: Fn() -> i64 + Sync> WriteClock for F {
     }
 }
 
-/// Whether the decision may run now or must wait for a person's approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {
     Execute,
     NeedsApproval,
 }
 
-/// How one claimed decision ended.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Completed,
@@ -53,15 +42,12 @@ pub enum Outcome {
     Settled(Settled),
 }
 
-/// A settle write that could not be applied, or a failure text that could not be sanitized.
 #[derive(Debug)]
 pub enum SettleError<E> {
     Store(E),
     Sanitize(String),
 }
 
-/// The decision-row writes `#dispatchDecision` performs. Each returns whether the row was still
-/// leased by this claimant; a `false` settles to the lease-lost message.
 pub trait DecisionStore {
     type Error: Display + Send;
 
@@ -99,20 +85,15 @@ pub trait DecisionStore {
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
 
-/// The collaborators whose behaviour decides an attempt: board rules and effects.
 pub trait DecisionEffects {
-    /// Board-driven approval gate, consulted when the decision is not already approved and is not
-    /// an untrusted pull-request event.
     fn admit(
         &self,
         row: &DeferredDecisionRow,
     ) -> impl Future<Output = Result<Admission, AttemptError>> + Send;
-    /// Work done before the lease is taken, such as superseding earlier proposals.
     fn prepare(
         &self,
         row: &DeferredDecisionRow,
     ) -> impl Future<Output = Result<(), AttemptError>> + Send;
-    /// The effect itself, run while the lease is renewed.
     fn execute(
         &self,
         row: &DeferredDecisionRow,
@@ -133,8 +114,6 @@ fn decision_type(decision: &Value) -> Option<&str> {
     decision.get("type").and_then(Value::as_str)
 }
 
-/// The approval rule that needs no board state: an invoke or message driven by an untrusted pull
-/// request event waits for approval unless it was already approved.
 fn untrusted_pull_request_event(row: &DeferredDecisionRow) -> bool {
     matches!(
         decision_type(&row.decision),
@@ -214,7 +193,6 @@ async fn run_attempt<S: DecisionStore, E: DecisionEffects>(
     }
 }
 
-/// Writes the settle for an attempt that did not complete, returning what was written.
 async fn settle<S: DecisionStore>(
     store: &S,
     row: &DeferredDecisionRow,
@@ -252,7 +230,6 @@ async fn settle<S: DecisionStore>(
     Ok(settled)
 }
 
-/// Runs one claimed decision to its end and writes the outcome.
 pub async fn dispatch_decision<S: DecisionStore, E: DecisionEffects>(
     store: &S,
     effects: &E,
@@ -275,7 +252,6 @@ pub async fn dispatch_decision<S: DecisionStore, E: DecisionEffects>(
     }
 }
 
-/// Runs a decision claimed into a slot and gives the slot back once it has settled, however it ended.
 pub async fn dispatch_claimed<S: DecisionStore, E: DecisionEffects>(
     store: &S,
     effects: &E,
@@ -288,7 +264,6 @@ pub async fn dispatch_claimed<S: DecisionStore, E: DecisionEffects>(
     outcome
 }
 
-/// The PostgreSQL decision store: each write is the lease-guarded statement in `factory_dispatch_leases`.
 #[derive(Clone, Copy, Debug)]
 pub struct PgDecisionStore<'a> {
     pub pool: &'a PgPool,

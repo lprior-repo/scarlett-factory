@@ -1,6 +1,3 @@
-//! Spec mining: turn a project's own promises (README commands, `--help`, doc tests, debt markers)
-//! into permanent `done_when` checks.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -33,7 +30,6 @@ impl Lang {
     }
 }
 
-/// Project language from its manifest files.
 pub fn detect_lang(dir: &str) -> Lang {
     let has = |name: &str| Path::new(dir).join(name).exists();
     if has("Cargo.toml") {
@@ -49,7 +45,6 @@ pub fn detect_lang(dir: &str) -> Lang {
     }
 }
 
-/// Runnable commands from fenced shell blocks: one command per non-comment line, `$ `/`> ` prompts stripped.
 pub fn readme_commands(content: &str) -> Vec<String> {
     let mut commands = Vec::new();
     let mut in_block = false;
@@ -85,7 +80,6 @@ pub fn readme_commands(content: &str) -> Vec<String> {
     commands
 }
 
-/// Subcommand names listed under a `Commands:` style heading of `--help` output.
 pub fn help_subcommands(help: &str) -> Vec<String> {
     let heading = Regex::new(r"^(commands|subcommands|available commands)").ok();
     let mut found = Vec::new();
@@ -119,7 +113,6 @@ struct Miner<'a> {
 }
 
 impl Miner<'_> {
-    /// Lock one check at the task's current generation.
     fn lock(&mut self, cmd: &str, dimension: &str, severity: &str) -> Result<()> {
         update_task(self.task_id, |task| {
             let generation = int_of(task, "generation");
@@ -259,7 +252,6 @@ fn mine_doctests(miner: &mut Miner<'_>, quoted: &str, lang: Lang) -> Result<()> 
     Ok(())
 }
 
-/// TODO/FIXME/HACK/XXX markers in any language become one OBSERVATION-level check.
 fn mine_debt(miner: &mut Miner<'_>, quoted: &str) -> Result<()> {
     let found = shell(&format!(
         "cd {quoted} && grep -rn 'TODO\\|FIXME\\|HACK\\|XXX' --include='*.rs' --include='*.py' --include='*.gleam' --include='*.ts' --include='*.js' src/ lib/ . 2>/dev/null | head -50"

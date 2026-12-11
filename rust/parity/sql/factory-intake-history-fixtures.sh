@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-intake-history-fixtures.sql. Usage: . sql/factory-intake-history-fixtures.sh; factory_intake_history_fixtures_sql | psql ...
 factory_intake_history_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic intake history in the disposable Factory parity database.

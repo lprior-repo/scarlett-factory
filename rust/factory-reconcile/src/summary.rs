@@ -1,21 +1,10 @@
-//! `startup-summary.js`: the one-line "which integrations are connected" intake summary.
-//!
-//! The JavaScript fans out `hasActiveConnections()` across every integration with `Promise.all`
-//! and then groups the results. The async fan-out belongs to the caller; this module takes the
-//! already-resolved probe outcomes, in integration order.
-
-/// Outcome of one integration's `hasActiveConnections` probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
-    /// The integration does not implement `hasActiveConnections`; it is skipped.
     Absent,
-    /// The probe resolved with a connection flag.
     Resolved(bool),
-    /// The probe rejected; the integration is listed as `status unknown`.
     Rejected,
 }
 
-/// Display name for a provider id; unknown ids are shown verbatim.
 pub fn display_name(id: &str) -> &str {
     match id {
         "github" => "GitHub",
@@ -28,7 +17,6 @@ pub fn display_name(id: &str) -> &str {
     }
 }
 
-/// `describeIntegrations`: `None` when no integration reports a status.
 pub fn describe_integrations(integrations: &[(&str, Probe)]) -> Option<String> {
     let mut connected = Vec::new();
     let mut available = Vec::new();

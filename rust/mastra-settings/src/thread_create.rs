@@ -1,10 +1,5 @@
-//! Request normalization for thread creation (`create_thread` in
-//! `rust/parity/factory-mastra-api-memory.rs`). The upsert itself stays in the storage layer;
-//! this module decides which resource, thread id, title and metadata the upsert receives.
-
 use serde_json::Value;
 
-/// Normalized input for the `mastra_threads` upsert.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateThreadInput {
     pub resource_id: String,
@@ -13,12 +8,9 @@ pub struct CreateThreadInput {
     pub metadata: Value,
 }
 
-/// The request carried no usable `resourceId` in the body or the query string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingResourceId;
 
-/// `resourceId` from the body wins when it is a JSON string; otherwise the query value is used.
-/// A non-string body value falls through to the query, matching `json_string(..).or_else(..)`.
 pub fn normalize_create_thread(
     body: &Value,
     query_resource_id: Option<&str>,

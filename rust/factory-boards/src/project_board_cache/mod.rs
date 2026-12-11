@@ -1,8 +1,3 @@
-//! `ProjectBoardCache` of `dist/boards/project-boards.js`: the per-project board cache.
-//!
-//! The ports it depends on are traits ([`BoardStorage`], [`Projects`], [`ProjectSkills`]); the
-//! tests replay journals captured from the real JS class against them.
-
 mod cache;
 mod compile;
 mod flight;

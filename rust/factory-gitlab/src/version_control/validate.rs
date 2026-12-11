@@ -1,6 +1,3 @@
-//! Input checks ported from `version-control.js`: cursors, ids, connections, hosts, slugs, web base
-//! URLs, and the same-instance guard. Each returns the JS-visible error as a `VcError`.
-
 use serde_json::{Value, json};
 use url::Url;
 
@@ -13,8 +10,6 @@ fn bad_request(message: &str) -> VcError {
     VcError::with_status(400, message)
 }
 
-/// Port of `parsePositiveInteger`: the JS `String(value)` must be ASCII digits forming a safe
-/// integer greater than zero. Numbers are accepted when they are whole, as `RegExp.test` coerces.
 pub fn positive_integer(value: &Value) -> Option<u64> {
     let parsed = match value {
         Value::String(text) => {
@@ -28,7 +23,6 @@ pub fn positive_integer(value: &Value) -> Option<u64> {
             if float.fract() != 0.0 || float < 0.0 {
                 return None;
             }
-            // Saturating cast; anything past the safe range is rejected below.
             float as u64
         }
         _ => return None,
@@ -36,7 +30,6 @@ pub fn positive_integer(value: &Value) -> Option<u64> {
     (parsed > 0 && parsed <= MAX_SAFE_INTEGER).then_some(parsed)
 }
 
-/// Port of `parsePositiveCursor`. Absent means page 1. Any positive safe integer is accepted, as in JS.
 pub fn page_cursor(cursor: Option<&Value>) -> Result<i64, VcError> {
     let Some(cursor) = cursor else {
         return Ok(1);
@@ -46,14 +39,12 @@ pub fn page_cursor(cursor: Option<&Value>) -> Result<i64, VcError> {
         .ok_or_else(|| bad_request("GitLab cursor must be a positive page number."))
 }
 
-/// Port of `requirePositiveId`; the returned id is a safe integer, so it fits `i64`.
 pub fn require_positive_id(value: &Value, resource: &str) -> Result<i64, VcError> {
     positive_integer(value)
         .and_then(|id| i64::try_from(id).ok())
         .ok_or_else(|| bad_request(&format!("GitLab {resource} id must be a positive integer.")))
 }
 
-/// Port of `parseConnection`. Returns the normalized connection, dropping unknown keys.
 pub fn parse_connection(value: Option<&Value>) -> Option<Value> {
     let connection = value?.as_object()?;
     match connection.get("type").and_then(Value::as_str) {
@@ -73,7 +64,6 @@ pub fn parse_connection(value: Option<&Value>) -> Option<Value> {
     }
 }
 
-/// Host and port as the WHATWG `URL.host` reports them (default ports omitted).
 fn host_and_port(url: &Url) -> Option<String> {
     let host = url.host_str()?;
     Some(match url.port() {
@@ -82,7 +72,6 @@ fn host_and_port(url: &Url) -> Option<String> {
     })
 }
 
-/// Port of `normalizeHost`: the trimmed host must parse back to itself as an https authority.
 pub fn normalize_host(value: &str) -> Result<String, VcError> {
     let host = js_trim(value);
     let invalid = || bad_request("GitLab host is invalid.");
@@ -96,7 +85,6 @@ pub fn normalize_host(value: &str) -> Result<String, VcError> {
     Ok(host.to_string())
 }
 
-/// Port of `normalizeSlug`: strips surrounding slashes; every segment is a safe path component.
 pub fn normalize_slug(value: &str) -> Result<String, VcError> {
     let slug = value.trim_matches('/');
     let safe_segment = |segment: &str| {
@@ -113,7 +101,6 @@ pub fn normalize_slug(value: &str) -> Result<String, VcError> {
     Ok(slug.to_string())
 }
 
-/// `127.x.x.x` with one to three digits per octet (the JS regex, verbatim in shape).
 fn is_loopback_v4(host: &str) -> bool {
     let octets: Vec<&str> = host.split('.').collect();
     octets.len() == 4
@@ -127,7 +114,6 @@ fn is_loopback(host: &str) -> bool {
     host == "localhost" || host == "[::1]" || is_loopback_v4(host)
 }
 
-/// Port of `webBaseUrl`: the origin the clone URL is built on.
 pub fn web_base_url(host: &str, web_base_url: Option<&str>) -> Result<String, VcError> {
     let host = normalize_host(host)?;
     let Some(raw) = web_base_url.filter(|raw| !raw.is_empty()) else {
@@ -156,8 +142,6 @@ pub fn web_base_url(host: &str, web_base_url: Option<&str>) -> Result<String, Vc
     ))
 }
 
-/// Port of `assertSameInstance`: a repository linked on one host cannot be reached through a
-/// connection that now points at another. A non-string linked host is not checked.
 pub fn assert_same_instance(
     linked_host: Option<&str>,
     connection_host: &str,

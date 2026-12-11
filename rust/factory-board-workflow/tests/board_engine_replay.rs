@@ -1,7 +1,3 @@
-//! Replays journals captured from the original board engine (`workflow-engine.js`).
-//! The transition service, board lookup, and run store are fakes fed with the
-//! captured answers; the run state and `describe` outputs come from this crate.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -29,7 +25,6 @@ impl Boards for Board0 {
     }
 }
 
-/// Answers each move with the result the original service returned.
 struct Recorded(RefCell<Vec<Result<Value, String>>>);
 impl Transitions for Recorded {
     fn transition(&self, _request: &MoveRequest) -> Result<Value, String> {
@@ -53,7 +48,6 @@ impl RunStore for Store {
     }
 }
 
-/// No captured scenario applies a phase outcome, so any call here is a failure.
 struct NoOutcomes;
 impl PhaseOutcomes for NoOutcomes {
     fn apply(&self, _: &RunEnd, _: &dyn OutcomeBoardEngine) -> Result<bool, String> {
@@ -61,8 +55,6 @@ impl PhaseOutcomes for NoOutcomes {
     }
 }
 
-/// The captured scenarios never reach the auto-start check (no autonomous
-/// non-human move into a working phase), so any call here is a failure.
 struct NoAutoStart;
 impl AutoStart for NoAutoStart {
     fn starts_in_auto_phase(&self, _: &Board, _: &Value, _: &Value) -> Result<bool, String> {
@@ -163,7 +155,6 @@ fn request_of(call: &Value) -> Result<MoveRequest, String> {
         cause: arg.get("cause").and_then(Value::as_str).map(str::to_owned),
     })
 }
-/// Applies a journal entry's change to the card's stored work item.
 fn apply_entry(items: &Items, card_id: &str, entry: &Value) {
     let stages = entry.get("stages").cloned();
     let revision = entry.get("revision").cloned();
@@ -184,7 +175,6 @@ fn apply_entry(items: &Items, card_id: &str, entry: &Value) {
     }
 }
 
-/// Runs an entry's call on the engine and checks the answer against the captured result.
 fn run_call(engine: &Engine<'_>, name: &str, entry: &Value) -> Result<(), String> {
     let op = entry.get("op").and_then(Value::as_str).unwrap_or("");
     let expected_result = entry.get("result").cloned().unwrap_or(Value::Null);
@@ -227,7 +217,6 @@ fn run_call(engine: &Engine<'_>, name: &str, entry: &Value) -> Result<(), String
     Ok(())
 }
 
-/// Checks the card's described state and stored run against the entry's captured values.
 fn check_entry(
     engine: &Engine<'_>,
     store: &Store,

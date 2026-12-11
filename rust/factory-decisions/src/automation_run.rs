@@ -1,9 +1,3 @@
-//! Automation-run ingress (`routes/automation-runs.js`): body contract, seat check, rule-evaluation
-//! commit, replay-collision check, audit trail and status mapping.
-//!
-//! Work-item lookup, board definitions and the rule-evaluation commit sit behind
-//! [`AutomationRunStore`] and [`BoardSeats`]; see `rust/MAP.md` § factory-decisions.
-
 use serde_json::{Map, Value, json};
 
 use crate::js_compat::{js_string_len, js_trim};
@@ -20,7 +14,6 @@ const MAX_ROLE_LEN: usize = 32;
 const MAX_SKILL_LEN: usize = 128;
 const MAX_ARGUMENTS_LEN: usize = 4096;
 
-/// A validated `automationRunStartBodySchema` body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunRequest {
     pub request_id: String,
@@ -30,7 +23,6 @@ pub struct RunRequest {
     pub arguments: Option<String>,
 }
 
-/// The `invokeSkill` rule decision the ingress commits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvokeSkill {
     pub idempotency_key: String,
@@ -39,7 +31,6 @@ pub struct InvokeSkill {
     pub arguments: Option<String>,
 }
 
-/// The work item the ingress acts on. `board_id` is `boardForWorkItem(item)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkItemRef {
     pub id: String,
@@ -47,7 +38,6 @@ pub struct WorkItemRef {
     pub board_id: String,
 }
 
-/// Input to `commitRuleEvaluation` for one `invokeSkill` decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitInput {
     pub work_item_id: String,
@@ -56,7 +46,6 @@ pub struct CommitInput {
     pub decision: InvokeSkill,
 }
 
-/// What `commitRuleEvaluation` reports. `Replayed` and `Committed` carry the stored result object.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommitOutcome {
     Missing,
@@ -65,22 +54,16 @@ pub enum CommitOutcome {
     Replayed(Value),
 }
 
-/// Work-item reads and the rule-evaluation commit.
 pub trait AutomationRunStore {
-    /// `workItems.getForProject`: `None` when the item is missing or belongs to another factory.
     fn work_item(&self, work_item_id: &str) -> Result<Option<WorkItemRef>, String>;
     fn commit_rule_evaluation(&self, input: &CommitInput) -> Result<CommitOutcome, String>;
 }
 
-/// Board seat facts, from the board definitions. `None` means the board is unknown.
 pub trait BoardSeats {
-    /// `workLaneForRole(board, role) !== undefined`.
     fn has_work_lane(&self, board_id: &str, role: &str) -> Option<bool>;
-    /// `runner.context` of every phase whose kind is `working`.
     fn working_contexts(&self, board_id: &str) -> Option<Vec<String>>;
 }
 
-/// The `factory.run.*` audit event (`#writeAudit`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunAuditEvent {
     pub idempotency_key: String,
@@ -94,14 +77,12 @@ pub trait RunAuditSink {
     fn record(&self, event: RunAuditEvent) -> Result<(), String>;
 }
 
-/// An HTTP response: status code and JSON body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunResponse {
     pub status: u16,
     pub body: Value,
 }
 
-/// Validates the body against `automationRunStartBodySchema` (strict: unknown keys reject).
 pub fn parse_run_body(body: &Value) -> Option<RunRequest> {
     let object = body.as_object()?;
     if object
@@ -122,7 +103,6 @@ pub fn parse_run_body(body: &Value) -> Option<RunRequest> {
     })
 }
 
-/// `z.string().trim().min(1).max(max)`; zod counts code points.
 fn non_empty_trimmed(value: &Value, max: usize) -> Option<String> {
     let trimmed = js_trim(value.as_str()?);
     let length = js_string_len(trimmed);
@@ -134,8 +114,6 @@ fn trimmed_uuid(value: &Value) -> Option<String> {
     is_uuid(trimmed).then(|| trimmed.to_owned())
 }
 
-/// `z.number().int().min(1)`: JSON integers, including `2.0`, are accepted. Zod's `int` is a safe
-/// integer, so values above `Number.MAX_SAFE_INTEGER` (2^53 - 1) are rejected.
 fn expected_revision(value: &Value) -> Option<u64> {
     const MAX_SAFE: u64 = 9_007_199_254_740_991;
     if let Some(whole) = value.as_u64() {
@@ -146,8 +124,6 @@ fn expected_revision(value: &Value) -> Option<u64> {
     in_range.then_some(float as u64)
 }
 
-/// `boardSeatsRole`: a run for `role` is seated when the board has a work lane for it or a working
-/// phase runs in its context. Unknown boards seat nobody.
 pub fn board_seats_role(seats: &impl BoardSeats, board_id: &str, role: &str) -> bool {
     let Some(contexts) = seats.working_contexts(board_id) else {
         return false;
@@ -155,8 +131,6 @@ pub fn board_seats_role(seats: &impl BoardSeats, board_id: &str, role: &str) -> 
     seats.has_work_lane(board_id, role) == Some(true) || contexts.iter().any(|c| c == role)
 }
 
-/// `replayMatchesRequest`: whether a replayed evaluation's stored `invokeSkill` describes the same
-/// operation as the current request.
 pub fn replay_matches_request(result: &Value, item_id: &str, request: &InvokeSkill) -> bool {
     let stored_item = result.get("itemId").filter(|v| !v.is_null());
     if stored_item.is_some_and(|v| v.as_str() != Some(item_id)) {
@@ -180,9 +154,6 @@ pub fn replay_matches_request(result: &Value, item_id: &str, request: &InvokeSki
         && stored_arguments_match(prior.get("arguments"), request.arguments.as_deref())
 }
 
-/// `(prior.arguments ?? undefined) === (request.arguments ?? undefined)`: a stored null or absent value
-/// matches only an absent request; any other stored value matches only an equal string, so a number,
-/// boolean, object, or empty string is a collision, never a match.
 fn stored_arguments_match(stored: Option<&Value>, request: Option<&str>) -> bool {
     match (stored.filter(|value| !value.is_null()), request) {
         (None, None) => true,
@@ -191,14 +162,12 @@ fn stored_arguments_match(stored: Option<&Value>, request: Option<&str>) -> bool
     }
 }
 
-/// Inputs for one `POST .../work-items/:workItemId/automation-runs` call.
 pub struct RunContext<'a, S, B, A> {
     pub store: &'a S,
     pub seats: &'a B,
     pub audit: &'a A,
 }
 
-/// Handles one ingress call. `body` is `None` when the request body is not valid JSON.
 pub fn handle_automation_run<S, B, A>(
     context: &RunContext<'_, S, B, A>,
     work_item_id: &str,
@@ -237,8 +206,6 @@ where
     settle(context.audit, &request, &item, &decision, commit)
 }
 
-/// Maps a commit outcome to the response and records the audit events, as the route does after
-/// `commitRuleEvaluation`.
 fn settle<A: RunAuditSink>(
     audit: &A,
     request: &RunRequest,
@@ -298,7 +265,6 @@ fn settle<A: RunAuditSink>(
     })
 }
 
-/// `result.status ?? "accepted"`. A non-string status never equals `"accepted"`.
 fn result_status(result: &Value) -> String {
     match result.get("status") {
         None | Some(Value::Null) => "accepted".to_owned(),

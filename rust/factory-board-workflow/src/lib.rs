@@ -1,8 +1,3 @@
-//! Port of the factory board workflow engine: a card's run state, driven by
-//! move requests answered by the transition service. Work-item storage, the
-//! transition service, board lookup, run storage, and auto-start sit behind
-//! the traits in `ports`.
-
 mod board;
 mod engine;
 mod phase_outcome;

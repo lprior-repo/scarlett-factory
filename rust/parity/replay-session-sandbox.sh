@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Compare the original's sandbox recreate answers for local and foreign sessions, and prove the
-# native-only candidate answers the same without delegating. Sandbox start stays with the original.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -54,7 +52,6 @@ load_fixtures() {
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-title-fixtures.sql"
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-mutation-fixtures.sql"
-  # A private session owned by another user is answered 404 before any admin check.
   pg <<'SQL' >/dev/null
 INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at)
 SELECT gen_random_uuid(), 'parity-title-org-other', project_repository_id, factory_project_id, org_id, user_id, 'fixture/org-other', base_branch, title, 'org', created_at, updated_at
@@ -63,7 +60,6 @@ AND NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id = 'parity
 UPDATE source_control_sessions SET visibility = 'private' WHERE session_id = 'parity-title-other-user';
 SQL
 }
-# Every row that names the local session, in any table, with clocks masked.
 mention_state() {
   local sql
   sql=$(pg <<'SQL'

@@ -1,10 +1,3 @@
-//! `review-shots`: multi-angle Workbench renders tiled into one contact sheet (solid, random
-//! colours to spot detached parts, wire for topology, material colours). Blender renders and
-//! tiles the views; Rust owns the view and mode validation, output path and the grid layout.
-//!
-//! Residual: the render and sheet tiling (`BODY`) are Blender-side Python, because the renderer
-//! and image buffers exist only in `bpy`. It is not a native port.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -13,7 +6,6 @@ use std::path::Path;
 use crate::bpy;
 use crate::runner::run_program;
 
-/// View names accepted by `--views`, in the order the original script listed them.
 pub const VIEWS: [&str; 7] = [
     "front",
     "back",
@@ -27,19 +19,14 @@ pub const MODES: [&str; 4] = ["solid", "random", "wire", "material"];
 
 #[derive(Debug, Clone, Args)]
 pub struct ReviewArgs {
-    /// Objects to render (default: selected, else all visible meshes and curves).
     #[arg(long, num_args = 1..)]
     pub objects: Vec<String>,
-    /// Output PNG (default: review_sheet.png beside the .blend). Views are written as `<stem>_<view>.png`.
     #[arg(long, default_value = "")]
     pub out: String,
-    /// Views to render, in sheet order.
     #[arg(long, num_args = 1.., default_values_t = ["front".to_string(), "right".to_string(), "top".to_string(), "three_quarter".to_string()], value_parser = VIEWS)]
     pub views: Vec<String>,
-    /// Colouring: solid, random (one colour per object/part), wire (topology), material.
     #[arg(long, default_value = "solid", value_parser = MODES)]
     pub mode: String,
-    /// Square render size in pixels per view.
     #[arg(long, default_value_t = 512)]
     pub res: u32,
 }
@@ -53,8 +40,6 @@ impl ReviewArgs {
     }
 }
 
-/// Sheet grid for `n` views: one row up to three views, then 2 columns for four, else 3.
-/// Returns `(cols, rows)`.
 pub fn grid(n: usize) -> (usize, usize) {
     let cols = match n {
         0..=3 => n.max(1),
@@ -64,7 +49,6 @@ pub fn grid(n: usize) -> (usize, usize) {
     (cols, n.div_ceil(cols).max(1))
 }
 
-/// Resolve `--out` the way Blender resolves `//` paths, so a relative `.blend` path works.
 fn out_path(args: &ReviewArgs, blend: Option<&Path>) -> Result<String> {
     if args.out.is_empty() {
         return Ok(String::new());
@@ -90,7 +74,6 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &ReviewArgs
     Ok(facts)
 }
 
-/// Blender-side render. Emits the sheet path and the per-view PNG paths.
 const BODY: &str = r##"
 import math
 import os

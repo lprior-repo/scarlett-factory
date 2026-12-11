@@ -1,8 +1,3 @@
-//! Effect parity of `velvet-feeder feed --once` against output recorded from the original
-//! `scripts/velvet-factory.ts` (see `tests/fixtures/feed_scenarios.json` for provenance).
-//! The worker runs against a loopback Factory fixture with a stub `bd` first on PATH and a
-//! throwaway HOME, so it never touches real Beads, Dolt or repositories.
-
 #[macro_use]
 extern crate serde_json;
 
@@ -130,8 +125,6 @@ fn claims_and_dispatches_one_ready_bead_to_planning() -> TestResult {
     check("one_ready_bead", READY_BEAD)
 }
 
-/// Applies the recorded scenario input (cards, decisions, retry refusal) for scenarios that
-/// need Factory state beyond the default empty board.
 fn configure_scenario(server: &factory_fixture::FixtureServer, name: &str) -> TestResult {
     let text = match name {
         "retry" => include_str!("scenarios/retry.json"),

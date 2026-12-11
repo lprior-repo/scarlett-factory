@@ -1,15 +1,3 @@
-//! Project-scope read of the Factory skill catalog behind `GET /web/factory/skills?projectId=`:
-//! the project's stored edits and created skills overlaid on the original SKILL.md records.
-//! Reference: the shipped `@mastra/factory` `routes/skills.js` (`handleFactorySkillsList`),
-//! `skills/catalog.js` (`listFactorySkills`, `originalSkillInfo`, `createdSkillInfo`,
-//! `parseSkillMarkdown`, `hashSkillContent`), `storage/domains/skill-overrides/base.js`, and
-//! `parseFrontmatter` / `validateSkillContent` from `@mastra/core`.
-//!
-//! Caller contract, outside this module: authenticate the request, resolve the organization,
-//! reject a malformed `projectId` with 400, check the project exists (404 `Project not found`),
-//! compute `canEdit`, and discover the original records on the skill mount (code > folder >
-//! bundled). Decoder errors that need the original parser's diagnostics are delegated.
-
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
@@ -19,7 +7,6 @@ use sqlx::PgPool;
 
 use super::factory_attention_cursor::iso_millis;
 
-/// `FACTORY_SKILL_NAMES`: the built-in skills the pipeline invokes at each stage.
 const FACTORY_SKILL_NAMES: [&str; 9] = [
     "configure-factory-rules",
     "factory-build",
@@ -32,8 +19,6 @@ const FACTORY_SKILL_NAMES: [&str; 9] = [
     "factory-triage",
 ];
 
-/// Frontmatter keys `validateSkillMetadata` reads beyond `name` and `description`, in the
-/// order `extractSkillFrontmatter` lists them.
 const EXTRA_KEYS: [&str; 4] = ["license", "compatibility", "user-invocable", "metadata"];
 
 const NAME_MAX: usize = 64;
@@ -43,7 +28,6 @@ const LIST_SQL: &str = "SELECT skill_name, content, base_hash, kind, updated_by,
     updated_at::timestamptz AS updated_at FROM factory_skill_overrides \
     WHERE org_id = $1 AND factory_project_id = $2 ORDER BY skill_name ASC";
 
-/// Decodes YAML frontmatter; `None` means the original parser is required.
 type YamlDecoder<'a> = &'a dyn Fn(&str) -> Option<Value>;
 
 #[derive(Debug, thiserror::Error)]
@@ -55,14 +39,12 @@ enum FrontmatterError {
     Unsupported,
 }
 
-/// The `kind` column: `created` rows are skills the project authored; any other value is an edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Created,
     Edit,
 }
 
-/// One `factory_skill_overrides` row, as `toRecord` maps it.
 #[derive(Clone, Debug)]
 pub(super) struct OverrideRow {
     pub(super) skill_name: String,
@@ -83,7 +65,6 @@ struct OverrideSql {
     updated_at: DateTime<Utc>,
 }
 
-/// Where an original SKILL.md was found. Code skills win over folder skills, which win over bundled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Origin {
     Code,
@@ -101,7 +82,6 @@ impl Origin {
     }
 }
 
-/// An original SKILL.md already resolved to its winning source by the caller.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Original<'a> {
     pub(super) name: &'a str,
@@ -109,8 +89,6 @@ pub(super) struct Original<'a> {
     pub(super) origin: Origin,
 }
 
-/// `parseSkillMarkdown`'s result. `frontmatter` holds the defined extra metadata fields, and
-/// `error` is set when validation failed.
 #[derive(Debug, PartialEq)]
 pub(super) struct Doc {
     description: String,
@@ -132,7 +110,6 @@ impl Doc {
     }
 }
 
-/// The project's override rows, ordered by skill name as the storage domain lists them.
 pub(super) async fn list_overrides(
     pool: &PgPool,
     org_id: &str,
@@ -160,8 +137,6 @@ pub(super) async fn list_overrides(
         .collect())
 }
 
-/// `listFactorySkills`: created skills no original shadows, plus every original with its edit
-/// applied, sorted by name in UTF-16 code-unit order. Edits of names with no original are dropped.
 pub(super) fn catalog(
     originals: &[Original<'_>],
     overrides: &[OverrideRow],
@@ -194,7 +169,6 @@ pub(super) fn catalog(
     Ok(skills.into_iter().map(|(_, entry)| entry).collect())
 }
 
-/// The response body: `canEdit` is present only on the project-scoped read.
 pub(super) fn response(skills: Vec<Value>, can_edit: Option<bool>) -> Value {
     match can_edit {
         Some(can_edit) => json!({ "skills": skills, "canEdit": can_edit }),
@@ -202,15 +176,12 @@ pub(super) fn response(skills: Vec<Value>, can_edit: Option<bool>) -> Value {
     }
 }
 
-/// `createdSkillInfo`.
 fn created_info(row: &OverrideRow, yaml: YamlDecoder<'_>) -> Result<Value, UnsupportedFrontmatter> {
     let mut entry = skill_entry(&row.skill_name, &row.content, None, yaml)?;
     entry.insert("created".to_owned(), stamp(&row.updated_by, row.updated_at));
     Ok(Value::Object(entry))
 }
 
-/// `originalSkillInfo`: the edit's text replaces the original's when one exists, and
-/// `originalChanged` records whether the original moved since the edit was saved.
 fn original_info(
     name: &str,
     original: &Original<'_>,
@@ -256,7 +227,6 @@ pub(super) fn stamp(actor: &str, updated_at: DateTime<Utc>) -> Value {
     })
 }
 
-/// `hashSkillContent`: lowercase hex SHA-256 of the raw SKILL.md text.
 pub(super) fn content_hash(raw: &str) -> String {
     format!("{:x}", Sha256::digest(raw.as_bytes()))
 }
@@ -278,7 +248,6 @@ pub(super) fn validate_skill_markdown(
     }
 }
 
-/// `parseSkillMarkdown` through `validateSkillContent`, for the file named `name`.
 fn parse_skill_markdown(
     name: &str,
     raw: &str,
@@ -314,8 +283,6 @@ fn parse_skill_markdown(
     })
 }
 
-/// `parseFrontmatter`: the decoded mapping and the body after the closing fence. `Err` is
-/// frontmatter that cannot be decoded. Text without an opening fence has an empty mapping.
 fn read_frontmatter<'a>(
     raw: &'a str,
     yaml: YamlDecoder<'_>,
@@ -367,7 +334,6 @@ fn read_frontmatter<'a>(
     Ok((parse_block(block, &language, yaml)?, content))
 }
 
-/// `parseBlock`: comment-only blocks are empty, and the language tag picks the decoder.
 fn parse_block(
     block: &str,
     language: &str,
@@ -404,7 +370,6 @@ fn parse_block(
     }
 }
 
-/// `stripFrontmatter`: drop `^---\r?\n[\s\S]*?\r?\n---\r?\n?` and trim the rest.
 fn strip_frontmatter(raw: &str) -> String {
     let body = frontmatter_end(raw).map_or(raw, |end| &raw[end..]);
     js_trim(body).to_owned()
@@ -443,7 +408,6 @@ fn frontmatter_end(raw: &str) -> Option<usize> {
     Some(end)
 }
 
-/// `validateSkillMetadata` errors, in the shipped order, for `name`.
 fn validate_metadata(name: &str, data: &Map<String, Value>) -> Vec<String> {
     let mut errors = Vec::new();
     name_errors(data.get("name"), &mut errors);
@@ -537,7 +501,6 @@ fn description_errors(value: Option<&Value>, errors: &mut Vec<String>) {
     }
 }
 
-/// `typeof` of a JSON-decoded value. Arrays and `null` are `object`, and a missing key is `undefined`.
 fn js_typeof(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -552,12 +515,10 @@ fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// JavaScript `String.prototype.trim`: WhiteSpace and LineTerminator, including U+FEFF but not U+0085.
 fn js_trim(raw: &str) -> &str {
     raw.trim_matches(|c: char| c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
-/// `block.replace(/\r(?=\n|$)/g, "")`.
 fn strip_cr_before_lf(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -576,7 +537,6 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    /// The JSON-language path needs no YAML decoder; any YAML use fails the test.
     fn no_yaml(_: &str) -> Option<Value> {
         None
     }

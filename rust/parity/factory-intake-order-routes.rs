@@ -1,5 +1,3 @@
-//! Scarlett's local Factory intake order and reroute.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -62,7 +60,6 @@ pub(super) async fn handle(
         Ok((status, body)) => native_json(status, body, request.headers()),
         Err(error) => {
             eprintln!("Native intake order read error: {error}");
-            // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
             write_error("intake order read", error, request.headers())
         }
     }
@@ -103,7 +100,6 @@ pub(super) async fn reroute(
         }
         Err(error) => {
             eprintln!("Native intake reroute preview error: {error}");
-            // intake-routes.js:294-315 rethrows plan/read failures to the server's 500 handler.
             write_error("reroute preview", error, request.headers())
         }
     }
@@ -139,7 +135,6 @@ async fn apply_reroute(
     let boards = snapshot.compile();
     let mut moved = 0;
     let mut route_ids = IndexSet::new();
-    // Dry-run keeps the legacy `work_items` table as the card store (relocate.js moveCardToBoard).
     let dry_run = split_pending(pool, LOCAL, project).await?;
     for item in &plan.moves {
         route_ids.insert(item.route.as_str());
@@ -303,8 +298,6 @@ fn not_found() -> Value {
     json!({"error":"Project not found"})
 }
 
-/// True only in dry-run split mode, where the legacy `work_items` table is the card store.
-/// Reroute apply picks the legacy move on it; route-again still delegates on it.
 pub(super) async fn split_pending(
     _pool: &PgPool,
     _org: &str,

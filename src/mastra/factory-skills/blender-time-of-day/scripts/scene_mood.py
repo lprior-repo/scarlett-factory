@@ -20,14 +20,12 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(__file__))
-import _bpyx as bx  # noqa: E402
+import _bpyx as bx
 
 PREFIX, COLL, WORLD, GRADE = "ENV_", "ENV_Mood", "ENV_World", "ENV_Grade"
-K_SKY = 0.0285  # sky model -> scene units: noon sun ~4 W/m2, grey card ~0.18 at exposure 0
+K_SKY = 0.0285
 LUM = (0.2126, 0.7152, 0.0722)
 
-# Measured in Blender 5.2.2 (Multiple Scattering, altitude 100 m, default densities):
-# elevation deg -> horizontal sky irradiance RGB (sun disc off), direct-normal sun irradiance RGB.
 SKY_TABLE = [
     (-12, (0.00052, 0.00434, 0.02001), (0, 0, 0)),
     (-9, (0.00134, 0.01087, 0.05), (0, 0, 0)),
@@ -48,13 +46,11 @@ SKY_TABLE = [
     (90, (9.00377, 15.70996, 27.99332), (163.7695, 142.0494, 114.3969)),
 ]
 
-# time: sun elevation (None = night), target grey-card brightness relative to noon
 TIMES = {
     "noon": (60, 1.0), "morning": (20, 1.0), "afternoon": (35, 1.0), "golden": (6, 0.85),
     "sunrise": (1, 0.7), "sunset": (1, 0.7), "blue_hour": (-4, 0.35),
     "night": (None, 0.2), "moonless": (None, 0.1),
 }
-# mood: defaults (explicit arguments win)
 MOODS = {
     "none": {},
     "cyberpunk": dict(time="moonless", fog_visibility=150, fog_height=10, fog_color=(0.85, 0.8, 1.0),
@@ -130,7 +126,7 @@ def _light(col, name, kind, energy, color, direction=None, loc=None, target=None
     for k, v in kw.items():
         setattr(ld, k, v)
     ob = bpy.data.objects.new(PREFIX + "Mood_" + name, ld)
-    if direction is not None:  # sun: local -Z points away from the light direction
+    if direction is not None:
         ob.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
     if loc is not None:
         ob.location = loc
@@ -189,7 +185,7 @@ def _world(p, mult):
     if p["elevation"] is not None and p["elevation"] > -12:
         sky = nt.nodes.new("ShaderNodeTexSky")
         bx.set_enum(sky, "sky_type", "MULTIPLE_SCATTERING")
-        sky.sun_disc = False  # the sun lamp is the sun (sharp shadows in both engines)
+        sky.sun_disc = False
         sky.sun_elevation = math.radians(p["elevation"])
         sky.sun_rotation = math.radians(p["heading"])
         sky_h, _ = _lerp_table(p["elevation"])
@@ -201,7 +197,7 @@ def _world(p, mult):
         nt.links.new(color, bg.inputs["Color"])
         bg.inputs["Strength"].default_value = K_SKY * mult
         ambient = K_SKY * mult * lum(sky_h)
-    else:  # night dome: zenith -> horizon glow, stars for camera rays only
+    else:
         zen = tuple(c * mult for c in (0.0040, 0.0065, 0.0140))
         tc = nt.nodes.new("ShaderNodeTexCoord")
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
@@ -224,7 +220,7 @@ def _world(p, mult):
             dome = _mix_rgb(nt, star, dome, (2.5, 2.6, 3.0))
         nt.links.new(dome, bg.inputs["Color"])
         ambient = math.pi * lum(zen) * (1 + 0.5 * p["city_glow"])
-    if p["fog_visibility"]:  # camera sees the far background through fog
+    if p["fog_visibility"]:
         lp = nt.nodes.new("ShaderNodeLightPath")
         far = 1 - math.exp(-3.912 / p["fog_visibility"] * p["fog_far"])
         fac = _math(nt, "MULTIPLY", lp.outputs["Is Camera Ray"], far)
@@ -254,7 +250,7 @@ def _transmittance(p, lo, hi, top, el):
         depth = sigma * h * (math.exp(-(z - lo.z) / h) - math.exp(-(top - lo.z) / h))
     else:
         depth = sigma * max(top - z, 0.0)
-    return max(math.exp(-depth / s), 1 / 16)  # meter at most 4 EV up: fog should still read dense
+    return max(math.exp(-depth / s), 1 / 16)
 
 
 def _fog(p, col, lo, a, b):
@@ -277,7 +273,7 @@ def _fog(p, col, lo, a, b):
     if p.get("absorption"):
         vol.inputs["Absorption Color"].default_value = (*p["absorption"], 1)
     nt.links.new(vol.outputs[0], out.inputs["Volume"])
-    if p["fog_height"]:  # exponential height falloff above the ground
+    if p["fog_height"]:
         geo = nt.nodes.new("ShaderNodeNewGeometry")
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
         nt.links.new(geo.outputs["Position"], sep.inputs[0])
@@ -362,7 +358,7 @@ def run(time=None, mood="none", elevation=None, heading=None, overcast=0.0, fog_
     lo, hi = _scene_bounds()
     center = (lo + hi) / 2
     extent = max((hi - lo).length, 1.0)
-    if p["heading"] is None:  # side/back light reads form; front light flattens
+    if p["heading"] is None:
         yaw = 0.0
         if cam:
             f = cam.matrix_world.to_quaternion() @ Vector((0, 0, -1))
@@ -374,7 +370,6 @@ def run(time=None, mood="none", elevation=None, heading=None, overcast=0.0, fog_
     res = {"ok": True, "time": p["time"], "mood": mood, "heading": round(p["heading"], 1)}
     warnings = []
 
-    # key light (sun / moon) in sky-model units, before the brightness multiplier
     key_dir, key_e, key_rgb = None, 0.0, (1, 1, 1)
     if not night and p["elevation"] > 0:
         _, dni = _lerp_table(p["elevation"])
@@ -385,17 +380,16 @@ def run(time=None, mood="none", elevation=None, heading=None, overcast=0.0, fog_
     elif night and p["time"] == "night":
         key_dir = _sun_dir(p["moon_elevation"], (p["heading"] + 40) % 360)
         key_e = 0.3
-        key_rgb = p["moon_color"] or (0.72, 0.82, 1.0)  # moonlight reads cool (Purkinje shift)
+        key_rgb = p["moon_color"] or (0.72, 0.82, 1.0)
         sun_angle = math.radians(0.52)
     if p["overcast"] > 0 and not night:
         sky_h, dni = _lerp_table(p["elevation"])
         glob = (lum(sky_h) + lum(dni) * max(math.sin(math.radians(p["elevation"])), 0)) * 0.3
         p["overcast_rgb"] = tuple(c * glob / math.pi for c in (0.95, 0.98, 1.04))
-    # balance: grey card under the key + ambient should read at `brightness` x 0.18
     amb0 = _world(p, 1.0)
     fa, fb = _fog_box(lo, hi, cam)
     e_key = 0.0
-    if key_dir is not None:  # meter between a ground plane and a wall facing the key
+    if key_dir is not None:
         a = math.asin(key_dir.z)
         e_key = key_e * (math.sin(a) + math.cos(a)) / 2
         e_key *= _transmittance(p, lo, hi, fb.z, math.degrees(a))
@@ -408,9 +402,9 @@ def run(time=None, mood="none", elevation=None, heading=None, overcast=0.0, fog_
                angle=sun_angle)
         res["key"] = {"light": PREFIX + "Mood_" + ("Moon" if night else "Sun"), "strength": round(key_e * mult, 4),
                       "color": bx.r(list(key_rgb), 3), "elevation": round(math.degrees(math.asin(key_dir.z)), 1)}
-    if p["accents"]:  # neon rim pair: magenta / cyan from opposite sides
+    if p["accents"]:
         d = extent * 0.6
-        e_target = p["brightness"] * math.pi * 4  # accents out-shine the ambient
+        e_target = p["brightness"] * math.pi * 4
         for nm, side, rgb in (("NeonA", -1, (1.0, 0.1, 0.6)), ("NeonB", 1, (0.1, 0.8, 1.0))):
             loc = center + Vector((side * d, d * 0.3, extent * 0.25))
             _light(col, nm, "AREA", e_target * math.pi * d * d, rgb, loc=loc, target=center,
@@ -435,7 +429,6 @@ def run(time=None, mood="none", elevation=None, heading=None, overcast=0.0, fog_
         ee.volumetric_end = max(ee.volumetric_end, size)
         sc.cycles.volume_bounces = max(sc.cycles.volume_bounces, 1)
     if grade and (p["bloom"] or p["saturation"] != 1.0 or p["white_point"] != 6500):
-        # bloom threshold is scene-linear (before the view exposure): keep it at display white
         res["grade"] = _grade(p, 2 ** -ev if use_exposure else 1.0)
     if night and p["time"] == "moonless" and not p["accents"]:
         warnings.append("moonless: add practical lights (street/window/neon) as the key")

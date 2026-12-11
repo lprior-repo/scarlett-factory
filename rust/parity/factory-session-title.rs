@@ -1,5 +1,3 @@
-//! Manual naming for persisted source-control sessions. Live naming stays with the controller.
-
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Path, Request, State, rejection::PathRejection};
@@ -31,8 +29,6 @@ const OWNED_SESSION: &str = "SELECT s.factory_project_id, s.branch, s.origin_ses
     WHERE s.session_id = $1 AND c.integration_id = ANY($2) AND s.org_id = $3 AND s.user_id = $3 \
     FOR UPDATE OF s";
 
-// The PostgreSQL memory store merges object metadata and replaces other JSON types.
-// A single UPDATE merges against the locked row, including concurrent metadata edits.
 const PIN_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
     metadata = (CASE WHEN jsonb_typeof(metadata::jsonb) = 'object' THEN metadata::jsonb
                     ELSE '{}'::jsonb END) || '{"titlePinned":true}'::jsonb,
@@ -96,7 +92,6 @@ async fn rename(
     title: &str,
     integrations: &[&str],
 ) -> Result<Rename, sqlx::Error> {
-    // The row lock serializes renames by session without holding a second pool connection.
     let mut tx = pool.begin().await?;
     let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
         .bind(session_id)
@@ -122,7 +117,6 @@ async fn rename(
         return Err(sqlx::Error::RowNotFound);
     }
 
-    // Mastra pins the thread first. A failure writing the sidebar title does not undo it.
     let mut sidebar = tx.begin().await?;
     let outcome = sqlx::query(RENAME_SESSION)
         .bind(session_id)
@@ -182,7 +176,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(id)) = path else {
-        // source-control-sessions.js:697-700 returns this missing session as 404.
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Session not found"}),

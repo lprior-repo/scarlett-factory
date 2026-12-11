@@ -1,10 +1,3 @@
-//! Headless-safe sculpt preparation and procedural "sculpt" ops (port of
-//! `blender-sculpting/scripts/sculpt_ops.py`). Sculpt Mode crashes in `-b`, so every op is
-//! object-level: voxel remesh, mirror, Multires subdivision, displacement, smoothing, apply.
-//!
-//! Ops are parsed up front (`remesh=0.02`, `symmetrize=+X`, ...), so an unknown op or a bad value
-//! fails before Blender starts. Each object then gets the ops in the order given.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -16,7 +9,6 @@ use crate::py::{
     Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary,
 };
 
-/// Mirror axis for `symmetrize=`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     PosX,
@@ -52,26 +44,17 @@ impl Axis {
     }
 }
 
-/// One parsed `key=value` op.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// Voxel remesh at this voxel size (m); fuses parts, uniform topology.
     Remesh(f64),
-    /// Mirror one side onto the other.
     Symmetrize(Axis),
-    /// Add (or reuse) Multires and Catmull-Clark subdivide this many times.
     Multires(i64),
-    /// Push the surface along its normals by this distance (m).
     Inflate(f64),
-    /// Cloud-noise displacement: strength (m) and noise scale.
     Detail { strength: f64, scale: f64 },
-    /// Volume-preserving Laplacian smooth with this many iterations.
     Smooth(i64),
-    /// Apply every modifier except Multires.
     Apply,
 }
 
-/// A parsed op with its original spelling (echoed back in the result).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Op {
     pub raw: String,
@@ -91,7 +74,6 @@ fn parse_int(v: &str, op: &str) -> Result<i64> {
 }
 
 impl Op {
-    /// Parses `key[=value]`, the same forms `sculpt_ops.py` accepted.
     pub fn parse(raw: &str) -> Result<Self> {
         let (key, v) = raw.split_once('=').unwrap_or((raw, ""));
         let kind = match key {
@@ -121,30 +103,25 @@ impl Op {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Mesh objects; empty means selected, else visible meshes.
     pub objects: Vec<String>,
     pub ops: Vec<Op>,
     pub save: Option<String>,
 }
 
-/// `bpy.ops.<group>.<func>(args)`.
 fn op(group: &str, func: &str, args: Vec<crate::py::Arg>) -> Expr {
     name("bpy").attr("ops").attr(group).method(func, args)
 }
 
-/// `_ctx(<ob>)`: the temp override for `ob`.
 fn ctx(ob: &str) -> Expr {
     call("_ctx", vec![pos(name(ob))])
 }
 
-/// `ob.modifiers.new(<label>, <kind>)` on the current object `_ob`.
 fn new_modifier(label: &str, kind: &str) -> Expr {
     name("_ob")
         .attr("modifiers")
         .method("new", vec![pos(s(label)), pos(s(kind))])
 }
 
-/// `_apply(ob, keep_multires)`: applies each modifier in turn; names are snapshotted first.
 fn def_apply(b: &mut Block) {
     b.def("_apply", &["ob", "keep_multires"], |d| {
         d.set(
@@ -172,7 +149,6 @@ fn def_apply(b: &mut Block) {
     });
 }
 
-/// Emits one op against the current object `_ob`.
 fn emit_op(g: &mut Block, kind: &Kind) {
     match *kind {
         Kind::Remesh(size) => {
@@ -264,8 +240,6 @@ fn emit_op(g: &mut Block, kind: &Kind) {
     }
 }
 
-/// Blender program. Emits `{"ok", "objects": {name: {ops, base_faces, evaluated_tris,
-/// multires_levels, stack}}, "saved"?}`.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     helpers::def_mesh_tris(&mut b);

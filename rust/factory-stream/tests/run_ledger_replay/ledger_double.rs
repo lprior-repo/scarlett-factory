@@ -1,8 +1,3 @@
-//! In-memory open-run ledger, audit sink, thread settings and clock, mirroring
-//! the fake `openRuns`, `audit`, `session.thread` and `Date.now` of the capture
-//! harness (`/tmp/stream-capture/ledger.mjs`). Every port call is recorded as
-//! `{call, args, result}` or `{call, args, error}`, the fixture's shape.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -48,7 +43,6 @@ impl World {
     }
 }
 
-/// Shared handle to one world; cloned into each port the audit holds.
 #[derive(Clone, Default)]
 pub struct Handle(Rc<RefCell<World>>);
 
@@ -83,7 +77,6 @@ impl Handle {
         self.0.borrow_mut().fail_heartbeat = true;
     }
 
-    /// Seed an open row as the ledger holds it before the scenario starts.
     fn seed_row_inner(&self, run: Run, ended: Option<(&str, i64)>) {
         let mut world = self.0.borrow_mut();
         let id = run.kickoff_id().to_owned();
@@ -101,7 +94,6 @@ impl Handle {
         ));
     }
 
-    /// Mark a seeded row as ended after the session starts (the ended-elsewhere case).
     fn end_row_inner(&self, kickoff: &str, reason: &str, ended_at: i64) {
         if let Some(row) = self.0.borrow_mut().row_mut(kickoff) {
             row.end = Some(RunEnd {
@@ -352,7 +344,6 @@ fn view_of(row: &Row) -> RowView {
     }
 }
 
-/// Reads back a view the double just produced; its shape is fixed by `RowView::to_json`.
 fn view_from(value: &Value) -> RowView {
     let run = value["run"].as_object().cloned().unwrap_or_default();
     let end = value.get("end").map(|end| RunEnd {

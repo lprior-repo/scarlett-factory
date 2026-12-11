@@ -1,9 +1,5 @@
-//! JavaScript string and number semantics the validator depends on: `trim`, UTF-16 lengths,
-//! `Number#toString` and the length of `JSON.stringify` output.
-
 use serde_json::Value;
 
-/// Whitespace and line terminators as seen by `String#trim` and the regex `\s`.
 pub(super) fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -26,7 +22,6 @@ pub(super) fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-/// `Number#toString` for a finite number, following ECMAScript's `Number::toString`.
 pub(super) fn js_number(x: f64) -> String {
     if x == 0.0 {
         return "0".to_owned();
@@ -64,7 +59,6 @@ fn layout_digits(digits: &str, n: i32) -> String {
     }
 }
 
-/// Length in UTF-16 units of `JSON.stringify(value)`.
 pub(super) fn json_text_len(value: &Value) -> usize {
     match value {
         Value::Null => 4,

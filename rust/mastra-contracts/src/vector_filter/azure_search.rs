@@ -2,7 +2,6 @@ use serde_json::Value;
 
 const MATCH_NONE: &str = "(id eq '__mastra_none__' and id ne '__mastra_none__')";
 
-/// Translate a JSON-representable Azure AI Search filter using the original OData rules.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

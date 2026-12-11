@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Replay the pinned GitLab merge-request-read recordings and store-error oracle against the native candidate.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -137,7 +136,6 @@ done
 [[ $count == 6 ]] || { printf 'Expected 6 merge-request cases, got %s.\n' "$count" >&2; exit 1; }
 [[ -s $fixture_log ]] || { printf 'Native merge-request replay made no loopback GitLab requests.\n' >&2; exit 1; }
 
-# Store error: hide the connections table on the candidate, request, and restore it.
 store_path=$(cat "$store_dir/path")
 expected_store_status=$(cat "$store_dir/status")
 mapfile -d '' -t store_words < <(app_env "http://127.0.0.1:43935/mrs/success")

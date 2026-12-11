@@ -1,15 +1,11 @@
-//! Locating and launching headless Blender (replaces run_in_blender.py).
-
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Marker prefixing the single JSON result line a Blender-side program prints.
 pub const MARK: &str = "@@JSON@@";
 
-/// `(major, minor)` of the first `N.M` in a path, `(0, 0)` when absent.
 pub fn version_key(s: &str) -> (u32, u32) {
     let b = s.as_bytes();
     let mut i = 0;
@@ -38,7 +34,6 @@ pub fn version_key(s: &str) -> (u32, u32) {
     (0, 0)
 }
 
-/// Blender executable: `$BLENDER_EXE`, then `PATH`, then the newest `blender*` install under `roots`.
 pub fn find_blender_in(
     env_exe: Option<&str>,
     path_var: Option<&str>,
@@ -76,7 +71,6 @@ pub fn find_blender_in(
         .max_by_key(|p| version_key(&p.to_string_lossy()))
 }
 
-/// Standard install roots probed after `PATH`.
 pub fn default_roots() -> Vec<PathBuf> {
     let mut roots = vec![PathBuf::from("/opt"), PathBuf::from("/usr/share")];
     if let Some(home) = std::env::var_os("HOME") {
@@ -86,7 +80,6 @@ pub fn default_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Locate Blender or fail with the variable to set.
 pub fn locate() -> Result<PathBuf> {
     let env_exe = std::env::var("BLENDER_EXE").ok();
     let path = std::env::var("PATH").ok();
@@ -94,7 +87,6 @@ pub fn locate() -> Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("Blender not found; set BLENDER_EXE"))
 }
 
-/// Blender command line for one headless run. Arguments travel inside `program`, so no temp files.
 pub fn argv(blend: Option<&Path>, user_prefs: bool, program: &str) -> Vec<String> {
     let mut a = vec!["-b".to_string()];
     if let Some(b) = blend {
@@ -110,14 +102,12 @@ pub fn argv(blend: Option<&Path>, user_prefs: bool, program: &str) -> Vec<String
     a
 }
 
-/// One-line expression that decodes and executes `program` inside Blender.
 pub fn bootstrap(program: &str) -> String {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(program);
     format!("exec(__import__('base64').b64decode('{b64}').decode())")
 }
 
-/// JSON lines Blender printed with the marker, in order.
 pub fn marked_lines(stdout: &str) -> Vec<&str> {
     stdout
         .lines()
@@ -135,10 +125,8 @@ fn log_tail(stderr: &str, stdout: &str) -> String {
     lines[lines.len().saturating_sub(15)..].join("\n")
 }
 
-/// Set by `--print-program`: `run_program` prints the Blender-side program instead of launching Blender.
 pub static PRINT_PROGRAM: AtomicBool = AtomicBool::new(false);
 
-/// Marker returned after a program was printed; the CLI treats it as success.
 #[derive(Debug)]
 pub struct ProgramPrinted;
 
@@ -150,7 +138,6 @@ impl std::fmt::Display for ProgramPrinted {
 
 impl std::error::Error for ProgramPrinted {}
 
-/// Run a generated program; returns the JSON it emitted (last marked line).
 pub fn run_program(
     exe: &Path,
     blend: Option<&Path>,
@@ -177,7 +164,6 @@ pub fn run_program(
     )
 }
 
-/// Run a raw Python expression; returns stdout minus Blender's startup banner.
 pub fn run_expr(exe: &Path, blend: Option<&Path>, user_prefs: bool, code: &str) -> Result<String> {
     let mut a = vec!["-b".to_string()];
     if let Some(b) = blend {

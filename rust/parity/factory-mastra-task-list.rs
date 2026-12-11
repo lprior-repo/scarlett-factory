@@ -1,11 +1,6 @@
-//! Task-list state and tool answers: `@mastra/core/dist/state-processor-B9kxpM53.js:145`
-//! (message), `:236-292` (formatters), `:293-404` (in-progress rules, mutation queue inputs),
-//! `:410-590` (tool bodies). Storage lives in `factory-mastra-task-store.rs`.
-
 use super::factory_mastra_task_ids::assign_task_ids;
 use serde_json::{Value, json};
 
-/// `threadState` `type` under which the task list is stored (`TASK_STATE_TYPE`, `:144`).
 pub(super) const TASK_STATE_TYPE: &str = "task";
 
 const ONLY_ONE_IN_PROGRESS: &str = "Only one task can be in_progress at a time.";
@@ -38,7 +33,6 @@ impl Status {
     }
 }
 
-/// A stored task, `{id, content, status, activeForm}` as the original writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Task {
     pub(super) id: String,
@@ -57,7 +51,6 @@ impl Task {
         })
     }
 
-    /// Reads one stored task; `None` for a shape the original never writes.
     pub(super) fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
             id: value.get("id")?.as_str()?.to_owned(),
@@ -68,7 +61,6 @@ impl Task {
     }
 }
 
-/// One item of a `task_write` call; `id` is optional.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TaskInput {
     pub(super) id: Option<String>,
@@ -77,7 +69,6 @@ pub(super) struct TaskInput {
     pub(super) active_form: String,
 }
 
-/// A change to the stored list, one per mutating tool.
 pub(super) enum Mutation {
     Write(Vec<TaskInput>),
     Update {
@@ -89,8 +80,6 @@ pub(super) enum Mutation {
     Complete(String),
 }
 
-/// The tool's `{content, tasks, isError}` answer. An error answer keeps the list it was given
-/// and is never persisted.
 pub(super) struct Answer {
     pub(super) content: String,
     pub(super) tasks: Vec<Task>,
@@ -107,7 +96,6 @@ impl Answer {
     }
 }
 
-/// Applies `mutation` to the stored `current` list (`applyTaskMutation`'s inner callback).
 pub(super) fn apply(current: Vec<Task>, mutation: Mutation) -> Answer {
     match mutation {
         Mutation::Write(inputs) => {
@@ -158,7 +146,6 @@ pub(super) fn apply(current: Vec<Task>, mutation: Mutation) -> Answer {
     }
 }
 
-/// `task_check`'s answer over the stored list (`summarizeTaskCheck`, `formatTaskCheckResult`).
 pub(super) fn check(tasks: &[Task]) -> Value {
     let in_progress: Vec<&Task> = tasks
         .iter()
@@ -227,8 +214,6 @@ fn has_multiple_in_progress(tasks: &[Task]) -> bool {
         > 1
 }
 
-/// Keeps one `in_progress` task, the `preferred` index when it is one of them, else the last;
-/// every other `in_progress` task becomes `pending`.
 fn demote_extra_in_progress(tasks: &mut [Task], preferred: Option<usize>) {
     let indices: Vec<usize> = tasks
         .iter()

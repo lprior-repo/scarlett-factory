@@ -1,11 +1,3 @@
-//! A stored board definition (`dist/boards/stored-board.js`): the row the boards API keeps, compiled
-//! through the same validator as `defineBoard()`. Covers `storedBoardConfig` (phase defaults, the
-//! duplicate-key check and the code behaviour attached to it), `compileStoredBoard` with and without
-//! code, `mergeCodeBehaviour` and `codeBehaviourConflicts`.
-//! Not ported here: `boardDefinitionOf` and `sameBoardDefinition`, the zod input schemas, and the
-//! hidden code-board link `compileBoardDefinition` sets (`codeBoardOf`, not part of a definition).
-//! See `rust/MAP.md` § factory-boards.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -16,8 +8,6 @@ use crate::decl::{
     SourceClosedDecl, ToolRuleDecl,
 };
 
-/// A stored phase as the row holds it. `next_phases` is `None` when unset (resting and working
-/// phases then move to every other phase, terminal ones to none).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StoredPhase {
     pub key: String,
@@ -34,8 +24,6 @@ pub struct StoredPhase {
     pub outcomes: Vec<OutcomeDecl>,
 }
 
-/// A stored board: its key, name, description and phases in order. The first phase is where cards
-/// start.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StoredBoard {
     pub key: String,
@@ -47,7 +35,6 @@ pub struct StoredBoard {
     pub phases: Vec<StoredPhase>,
 }
 
-/// The board-level code behaviour a code board carries onto its project edits.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Behaviour {
     pub tools: Option<Vec<ToolRuleDecl>>,
@@ -57,8 +44,6 @@ pub struct Behaviour {
 }
 
 impl Behaviour {
-    /// The behaviour a code board declares: its tool rules, event rules, transition policy and
-    /// `sourceClosed`, each only when present.
     pub fn of(code: &Board) -> Self {
         Self {
             tools: non_empty(code.tools()),
@@ -76,7 +61,6 @@ fn non_empty<T: Clone>(items: &[T]) -> Option<Vec<T>> {
     (!items.is_empty()).then(|| items.to_vec())
 }
 
-/// `storedNextPhases`: the explicit list if set, else nothing for terminal phases and every other phase otherwise.
 fn stored_next_phases(phase: &StoredPhase, phases: &[StoredPhase]) -> Vec<String> {
     if let Some(next) = &phase.next_phases {
         return next.clone();
@@ -91,12 +75,10 @@ fn stored_next_phases(phase: &StoredPhase, phases: &[StoredPhase]) -> Vec<String
         .collect()
 }
 
-/// `storedBoardConfig` without code behaviour: the declaration `Board::define` validates.
 pub fn stored_board_config(board: &StoredBoard) -> BoardResult<BoardDecl> {
     stored_board_config_with(board, Behaviour::default())
 }
 
-/// `storedBoardConfig(board, behaviour)`: the stored declaration with the given code behaviour.
 pub fn stored_board_config_with(
     board: &StoredBoard,
     behaviour: Behaviour,
@@ -144,8 +126,6 @@ pub fn stored_board_config_with(
     })
 }
 
-/// `compileStoredBoard(board, code)`: without code, the stored definition alone; with code, the
-/// stored phases under the code's behaviour, refused when an edit can't honour that behaviour.
 pub fn compile_stored_board(board: &StoredBoard, code: Option<&Board>) -> BoardResult<Board> {
     let Some(code) = code else {
         return Board::define(&stored_board_config(board)?);
@@ -157,10 +137,7 @@ pub fn compile_stored_board(board: &StoredBoard, code: Option<&Board>) -> BoardR
     Board::define(&stored_board_config_with(board, Behaviour::of(code))?)
 }
 
-/// `codeBehaviourConflicts`: why a stored edit of a code board can't run with that board's code
-/// behaviour, one reason per locked change. Empty when it can.
 pub fn code_behaviour_conflicts(board: &StoredBoard, code: &Board) -> Vec<String> {
-    // A JS `Map` keeps the last entry for a repeated key.
     let stored = stored_map(board);
     let mut conflicts = Vec::new();
     let first_key = board.phases.first().map(|phase| phase.key.as_str());
@@ -200,18 +177,12 @@ pub fn code_behaviour_conflicts(board: &StoredBoard, code: &Board) -> Vec<String
     conflicts
 }
 
-/// The board a stored row runs as after `mergeCodeBehaviour`, and the problems that kept some of
-/// the code behaviour out.
 #[derive(Debug)]
 pub struct MergedBoard {
     pub board: Board,
     pub problems: Vec<String>,
 }
 
-/// `mergeCodeBehaviour(row, code)`: serves a stored row of a code board's key with the code
-/// behaviour that still fits it. Nothing is refused: a row that falls out of step with its code
-/// still runs, and each piece that doesn't fit is reported in `problems`. Errors only when the
-/// row itself is invalid.
 pub fn merge_code_behaviour(row: &StoredBoard, code: &Board) -> BoardResult<MergedBoard> {
     let stored = stored_map(row);
     let mut problems = move_problems(row, code, &stored);
@@ -242,8 +213,6 @@ pub fn merge_code_behaviour(row: &StoredBoard, code: &Board) -> BoardResult<Merg
     }
 }
 
-/// The code behaviour that still fits a row: tool rules, event rules and transition policy. Each
-/// one that a missing phase keeps out is reported in `problems` instead.
 fn fitting_code_behaviour(
     row: &StoredBoard,
     code: &Board,
@@ -287,7 +256,6 @@ fn fitting_code_behaviour(
     behaviour
 }
 
-/// The `sourceClosed` behaviour a row can carry, or the problem that keeps it out.
 fn source_closed_behaviour(
     row: &StoredBoard,
     stored: &HashMap<&str, &StoredPhase>,
@@ -333,7 +301,6 @@ fn source_closed_behaviour(
     (declared, problem)
 }
 
-/// The `nextPhases` problems of `mergeCodeBehaviour`: code moves a stored row doesn't allow.
 fn move_problems(
     row: &StoredBoard,
     code: &Board,
@@ -360,7 +327,6 @@ fn move_problems(
     problems
 }
 
-/// A JS `Map` of a board's phases by key: the last entry for a repeated key wins.
 fn stored_map(board: &StoredBoard) -> HashMap<&str, &StoredPhase> {
     board
         .phases
@@ -369,7 +335,6 @@ fn stored_map(board: &StoredBoard) -> HashMap<&str, &StoredPhase> {
         .collect()
 }
 
-/// `missingPhases`: the phases named as absent from the stored row.
 fn missing_phases(keys: &[String], state: &str) -> String {
     match keys {
         [only] => format!("phase \"{only}\" isn't {state}."),
@@ -377,7 +342,6 @@ fn missing_phases(keys: &[String], state: &str) -> String {
     }
 }
 
-/// Keys as `"a", "b"`.
 fn quoted<S: AsRef<str>>(keys: &[S]) -> String {
     keys.iter()
         .map(|key| format!("\"{}\"", key.as_ref()))

@@ -1,5 +1,3 @@
-//! Skill override mutations serialized on the project's revision row.
-
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -115,7 +113,6 @@ async fn lock_revision(
     pool: &PgPool,
     scope: Scope<'_>,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    // The original also ensures the revision row outside the mutation transaction.
     sqlx::query(
         "INSERT INTO factory_skill_override_revisions (id, org_id, factory_project_id, updated_at) \
          VALUES (gen_random_uuid(), $1, $2, date_trunc('milliseconds', statement_timestamp())) \

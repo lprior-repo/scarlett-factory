@@ -1,8 +1,3 @@
-//! Replays transition service scenarios captured from the original JS FactoryTransitionService.
-//! Each scenario holds full inputs (board def, card, policy ctx, fake returns) and expected
-//! results (result, journal, audit entries). The Rust replay deserializes inputs from the
-//! fixture and asserts result + journal + audit equal.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -111,7 +106,6 @@ fn causal_chain_from_json(value: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Records audit entries for comparison.
 struct RecordingAudit {
     entries: RefCell<Vec<AuditEntry>>,
 }
@@ -134,7 +128,6 @@ impl AuditRecorder for RecordingAudit {
     }
 }
 
-/// Store that records every call as the JS journal shape, so arguments are compared too.
 struct MemoryStore {
     items: RefCell<HashMap<String, WorkItem>>,
     result_by_ingress: RefCell<HashMap<String, TransitionResult>>,
@@ -161,7 +154,6 @@ impl MemoryStore {
     }
 }
 
-/// The `commitTransition` argument as the JS journal records it (flat, optional fields absent).
 fn commit_call_json(input: &CommitInput) -> Value {
     let mut call = json!({
         "type": "commit",
@@ -259,11 +251,8 @@ impl TransitionStore for MemoryStore {
     }
 }
 
-/// Scenario count the captured JS fixture holds; a shorter or longer fixture is a failure.
 const EXPECTED_SCENARIOS: usize = 135;
 
-/// Placeholder both sides use for a UUID. The JS capture mints a random transition id per call and
-/// Rust mints its own, so a UUID is compared by shape, never by value.
 const UUID_PLACEHOLDER: &str = "<uuid>";
 
 fn is_uuid(s: &str) -> bool {
@@ -287,7 +276,6 @@ fn normalize_uuids(value: &Value) -> Value {
     }
 }
 
-/// The JSON pointer of the first place `actual` and `expected` differ, or `None` when equal.
 fn first_diff(pointer: &str, actual: &Value, expected: &Value) -> Option<String> {
     match (actual, expected) {
         (Value::Object(a), Value::Object(e)) => {
@@ -310,7 +298,6 @@ fn first_diff(pointer: &str, actual: &Value, expected: &Value) -> Option<String>
     }
 }
 
-/// The result as the JS service returns it: a rejection or acceptance.
 fn result_json(result: &TransitionResult) -> Value {
     match result {
         TransitionResult::Accepted {
@@ -336,7 +323,6 @@ fn target_json(target: &AuditTarget) -> Value {
     out
 }
 
-/// A whole audit entry in the JS record's shape: every field the entry carries.
 fn audit_entry_json(entry: &AuditEntry) -> Value {
     let mut out = json!({
         "orgId": entry.org_id,
@@ -357,7 +343,6 @@ fn audit_entry_json(entry: &AuditEntry) -> Value {
     out
 }
 
-/// The JS audit record as written: compared whole, no field is dropped or coerced.
 fn expected_audit_json(expected: &Value) -> Value {
     expected.clone()
 }
@@ -411,7 +396,6 @@ fn work_item_from_json(iv: &Value) -> WorkItem {
     }
 }
 
-/// Seeds the store with the scenario's card-busy flag, replay result, and work item.
 fn seed_store(store: &MemoryStore, input: &Value, item: Option<&Value>) -> Result<(), String> {
     if bool_field(input, "cardBusy") {
         store.set_card_busy("item-1", true);
@@ -456,8 +440,6 @@ fn transition_call(input: &Value) -> TransitionCall {
     }
 }
 
-/// Replays one scenario and returns the first JSON pointer where the Rust result, audit, or
-/// journal differs from the JS capture, or `None` when all three match exactly.
 fn run_scenario(scenario: &Value, fixture: &Value) -> Result<Option<String>, String> {
     let input = scenario.get("input").ok_or("scenario has no input")?;
     let store = MemoryStore::new();

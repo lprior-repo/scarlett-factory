@@ -1,5 +1,3 @@
-//! Projection of journal entries into the public workflow run shape.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -8,7 +6,6 @@ use serde_json::{Map, Value};
 use crate::workflow_journal::{WorkflowJournalError, WorkflowRunEntry, materialize_state};
 use crate::workflow_steps::{WorkflowStepsError, latest_step_results};
 
-/// Step result fields kept by storage summary queries and the portable projection.
 pub const STEP_RESULT_SUMMARY_FIELDS: [&str; 6] = [
     "status",
     "startedAt",
@@ -18,7 +15,6 @@ pub const STEP_RESULT_SUMMARY_FIELDS: [&str; 6] = [
     "metadata",
 ];
 
-/// Errors raised while projecting a run from its journal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkflowProjectionError {
     Journal(WorkflowJournalError),
@@ -48,7 +44,6 @@ impl From<WorkflowStepsError> for WorkflowProjectionError {
     }
 }
 
-/// Keep only defined summary fields, retaining `null` values and their source values.
 pub fn summarize_step_result(result: &Value) -> Value {
     let Some(source) = result.as_object() else {
         return Value::Object(Map::new());
@@ -64,10 +59,6 @@ pub fn summarize_step_result(result: &Value) -> Value {
     Value::Object(summary)
 }
 
-/// Select top-level state keys. With no key list, the state is borrowed unchanged.
-///
-/// Selecting keys follows assignment to a normal JavaScript object, including the inherited
-/// `__proto__` setter. Integer-index keys come before ordinary keys.
 pub fn pick_state_keys<'a>(state: &'a Value, keys: Option<&[String]>) -> Cow<'a, Value> {
     let Some(keys) = keys else {
         return Cow::Borrowed(state);
@@ -114,7 +105,6 @@ fn select_state_fields(mut source: Cow<'_, Map<String, Value>>, keys: &[String])
     Value::Object(js_property_order(picked))
 }
 
-/// Rebuild a workflow run by replacing header context and value with journal projections.
 pub fn materialize_workflow_run(
     header: Map<String, Value>,
     entries: &[WorkflowRunEntry],

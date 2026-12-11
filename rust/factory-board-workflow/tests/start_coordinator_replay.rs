@@ -1,10 +1,3 @@
-//! Replays the captured behaviour of the real `FactoryStartCoordinator`
-//! (`dist/rules/start-coordinator.js`, driven by
-//! `tests/capture_start_coordinator.mjs`). Each scenario feeds the recorded
-//! request to the port, serves every outside call from the recorded journal,
-//! and requires the same calls in the same order with the same arguments,
-//! the same warnings, and the same outcome.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -56,7 +49,6 @@ impl StartPorts for Scripted {
             return Err(self.fault(format!("unexpected call {port} {args}")));
         };
         let name = self.text(&entry, "name")?;
-        // A lone `undefined` argument is `Null` here, as an `undefined` answer is.
         let recorded = match (entry.get("args"), entry.get("argsUndefined")) {
             (Some(args), None) => args,
             (None, Some(Value::Bool(true))) => &Value::Null,
@@ -68,7 +60,6 @@ impl StartPorts for Scripted {
         match (entry.get("throw"), entry.get("ret"), entry.get("void")) {
             (Some(thrown), None, None) => Err(self.thrown(thrown)?),
             (None, Some(ret), None) => Ok(ret.clone()),
-            // The answer was `undefined`; a port answers `Null` for none.
             (None, None, Some(Value::Bool(true))) => Ok(Value::Null),
             _ => Err(self.fault(format!("journal entry without one outcome: {entry}"))),
         }
@@ -167,7 +158,6 @@ fn replay_call(config: &StartConfig, stores: &TenantStores, call: &Value) -> Res
     Ok(())
 }
 
-/// One scenario is a sequence of `prepare` calls sharing the credential state.
 fn replay(scenario: &Value) -> Result<(), String> {
     let config = parse_config(scenario)?;
     let calls = scenario

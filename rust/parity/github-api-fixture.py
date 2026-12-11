@@ -1,5 +1,3 @@
-# GitHub API stand-in for the parity lab: serves the App installation-token and
-# collaborator-permission endpoints over TLS on 127.0.0.1:443 inside the lab netns.
 import http.server
 import json
 import re
@@ -9,7 +7,6 @@ import sys
 
 CERT, KEY, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
 MEMBERS = {"octocat": "write", "slowmember": "write"}
-# Permission lookups slower than the sender gate's 5s budget.
 DELAY = {"slowmember": 6}
 
 

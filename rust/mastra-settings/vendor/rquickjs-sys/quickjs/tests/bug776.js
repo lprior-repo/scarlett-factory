@@ -1,7 +1,2 @@
-/*---
-negative:
-  phase: runtime
-  type: RangeError
----*/
-function f() { f.apply(null) } // was problematic under ASan
+function f() { f.apply(null) }
 f()

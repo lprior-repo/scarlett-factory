@@ -1,8 +1,3 @@
-// UI native-only smoke test reporter.
-// Analyzes captured browser requests and generates a gap report.
-//
-// Usage: cargo run --bin ui-native-only-report -- <input.jsonl> <output.md> [app_path]
-
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
@@ -23,7 +18,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = &args[2];
     let app_path = args.get(3).map(|s| s.as_str());
 
-    // Read captured requests
     let file = File::open(input)?;
     let reader = BufReader::new(file);
     let mut requests = Vec::new();
@@ -43,7 +37,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         requests.push(req);
     }
 
-    // Analyze requests
     let mut failed = Vec::new();
     for req in &requests {
         let path = url_path(&req.url);
@@ -54,7 +47,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Group failures by route
     let mut grouped: HashMap<String, RouteGroup> = HashMap::new();
     for req in &failed {
         let key = format!("{} {}", req.method, url_path(&req.url));
@@ -70,11 +62,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         entry.count += 1;
     }
 
-    // Sort by severity
     let mut results: Vec<RouteGroup> = grouped.into_values().collect();
     results.sort_by(|a, b| b.count.cmp(&a.count));
 
-    // Generate markdown report
     let mut report = String::new();
     report.push_str("# UI Native-Only Smoke Test Report\n\n");
     report.push_str("## Failed Routes\n\n");

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Restore the project delete fixture for one scenario. Run by replay-project-delete.sh before every
-# recording and replay, and before each recorder probe (`--db-reset`), because a successful delete
-# mutates the fixture and the recorder's second probe would otherwise see a different state.
 set -euo pipefail
 if (($# != 1)); then
     printf 'usage: %s SCENARIO\n' "${0##*/}" >&2

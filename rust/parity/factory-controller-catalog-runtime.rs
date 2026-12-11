@@ -1,12 +1,3 @@
-//! Runtime adapter for the pinned Factory model-catalog input path.
-//!
-//! Supported profiles are deliberately offline and exact: cold ordinary startup has the shipped
-//! default remote catalogs fail in gateway order and no server Mastra key; tenant fallback uses
-//! Mastra's bundled v1 catalog, or a caller-supplied synthetic v2 response. No environment, live
-//! provider endpoint, or credential value is read here. Callers supply already-resolved access and
-//! tenant facts, then deserialize [`ProjectionInputSource::to_value`] as the existing
-//! `factory_model_projection::ProjectionInput`.
-
 use std::collections::HashMap;
 
 #[cfg(test)]
@@ -33,24 +24,15 @@ const TENANT_MODELS_WITHOUT_CREDENTIALS: [&str; 6] = [
     "github-copilot",
 ];
 
-/// The only catalog input configurations this adapter can reproduce without external effects.
 pub enum CatalogProfile {
-    /// The oracle's ordinary cold start: default remote catalogs fail offline and Mastra has no
-    /// server key, so the shipped controller catalog is empty.
     ColdOrdinaryOffline,
-    /// Factory's tenant fallback calls a fresh, unconfigured MastraGateway, whose v1 models and
-    /// release dates come from the installed bundled OpenRouter registry.
     TenantFallbackV1,
-    /// The same Factory fallback under v2, supplied with an offline synthetic `/v1/models` reply.
     #[cfg(test)]
     SyntheticTenantFallbackV2 { status: u16, body: &'static str },
-    /// Custom gateway sets, server-key-backed controller catalogs, and live remote snapshots are
-    /// intentionally unsupported until their actual source inputs are supplied by an adapter.
     #[cfg(test)]
     Unsupported(&'static str),
 }
 
-/// Already-resolved provider access, safe to pass across the application boundary.
 #[derive(Clone, Debug, Serialize)]
 pub struct ProviderAccessFact {
     pub provider: String,
@@ -71,7 +53,6 @@ pub enum ProviderAccessMethod {
     Oauth,
 }
 
-/// Tenant credential metadata only; the credential value is never accepted or observed.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TenantCredentialFact {
@@ -94,7 +75,6 @@ pub enum TenantCredentialKind {
     Oauth,
 }
 
-/// Custom-provider models are metadata, not provider URL/header/key material.
 #[derive(Clone, Debug, Serialize)]
 pub struct CustomProviderModelFacts {
     #[serde(rename = "providerId")]
@@ -104,7 +84,6 @@ pub struct CustomProviderModelFacts {
     pub models: Vec<String>,
 }
 
-/// The typed source model shape consumed by the existing projection module.
 #[derive(Clone, Debug, Serialize)]
 pub struct SourceModel {
     pub id: Option<String>,
@@ -115,7 +94,6 @@ pub struct SourceModel {
     pub release_date: Option<String>,
 }
 
-/// JSON-compatible fields of the existing `ProjectionInput` without requiring app internals.
 #[derive(Clone, Debug, Serialize)]
 pub struct ProjectionInputSource {
     pub models: Vec<SourceModel>,
@@ -126,13 +104,11 @@ pub struct ProjectionInputSource {
 }
 
 impl ProjectionInputSource {
-    /// Serialize typed source facts using the exact field names accepted by `ProjectionInput`.
     pub fn to_value(&self) -> Result<Value, serde_json::Error> {
         serde_json::to_value(self)
     }
 }
 
-/// Caller-supplied facts that the source route has already resolved.
 pub struct ProjectionFacts {
     pub provider_access: Vec<ProviderAccessFact>,
     pub tenant_credentials: Option<Vec<TenantCredentialFact>>,
@@ -186,11 +162,6 @@ impl From<CatalogError> for RuntimeError {
     }
 }
 
-/// Assemble source models and source facts for the existing Factory projection.
-///
-/// # Errors
-/// Returns an explicit error for unsupported gateway configurations, absent tenant context for
-/// the Factory fallback, a cache-policy mismatch, or an invalid synthetic v2 response.
 pub fn build_projection_input(
     profile: CatalogProfile,
     facts: ProjectionFacts,
@@ -318,7 +289,6 @@ fn source_model(model: GatewayModel) -> SourceModel {
     }
 }
 
-/// Provider facts matching the source Factory route's uncredentialed provider baseline.
 pub fn unavailable_default_provider_access() -> Vec<ProviderAccessFact> {
     TENANT_MODELS_WITHOUT_CREDENTIALS
         .iter()

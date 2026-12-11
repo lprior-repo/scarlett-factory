@@ -1,9 +1,3 @@
-//! Native transport and log-list responses from the shipped Mastra server.
-//!
-//! The deployed configuration has no registered log transports. The installed
-//! `@mastra/server/dist/logs-EbPb9KkB.js:15-72` validates `transportId`, then
-//! returns an empty paginated result; transport discovery is empty as well.
-//! Factory auth gates `/api` before route matching (`factory.js:1654-1660`; `auth.js:657-684`).
 use axum::{
     extract::{Request, State},
     http::{HeaderValue, StatusCode, header},

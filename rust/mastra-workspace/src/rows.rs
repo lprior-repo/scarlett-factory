@@ -1,8 +1,3 @@
-//! Storage rows the environment resolvers read. The caller loads them (the
-//! Postgres loader is not ported yet); these types carry only the fields the
-//! resolution rules use.
-
-/// A factory project: the environment's name, workdir, setup, and settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectRow {
     pub id: String,
@@ -13,7 +8,6 @@ pub struct ProjectRow {
     pub sandbox_settings: Option<serde_json::Value>,
 }
 
-/// A project-repository link: one repository's membership in a project's environment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub id: String,
@@ -27,7 +21,6 @@ pub struct Link {
     pub teardown_command: Option<String>,
 }
 
-/// A source-control repository.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Repository {
     pub id: String,
@@ -35,7 +28,6 @@ pub struct Repository {
     pub default_branch: String,
 }
 
-/// A source-control connection (one installation of an integration).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Connection {
     pub id: String,

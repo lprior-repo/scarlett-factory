@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_thread_id.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `createChannelThreadIdResolver`).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::slack_channel::{ChannelResource, resolve_channel_thread_id};
 use serde_json::Value;

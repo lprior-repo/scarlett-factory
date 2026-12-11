@@ -1,25 +1,12 @@
-//! legacy card copy, linking listed issues to shared work items, rule evaluation with a timeout,
-//! the `commitRuleEvaluation` write with stale-revision retry, and the observed-change follow-up.
-//!
-//! Everything the original reaches through another slice is a trait the host implements:
-//! [`IngestStore`] (BoardStore and storage), [`RuleSource`] (the composed Jira rule and the
-//! board-semantics checks), and [`ObservedChange`] (`commitObservedChange`). Their behaviour is
-//! not invented here; see `rust/MAP.md`.
-
 use serde_json::{Value, json};
 
 use crate::issue_ingress::IngressIssue;
 
-/// `MAX_STALE_RULE_ATTEMPTS` in `rules.js`.
 pub const MAX_STALE_RULE_ATTEMPTS: u32 = 3;
-/// `[...].slice(0, 2e3)` on a rule error message.
 pub const RULE_ERROR_REASON_LIMIT: usize = 2000;
-/// Reason used when a non-Error value is thrown by a rule.
 pub const RULE_FAILED_REASON: &str = "Factory Jira rule failed.";
-/// Reason used when the rule evaluation timed out (`FACTORY_RULE_TIMEOUT`).
 pub const RULE_TIMEOUT_REASON: &str = "Factory rule evaluation timed out.";
 
-/// Result of one `ingest` call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IngestStatus {
     Committed,
@@ -27,8 +14,6 @@ pub enum IngestStatus {
     Missing,
 }
 
-/// A shared work item as `storage.listShared` and `storage.get` return it. Only the fields the
-/// ingest path reads are modelled; `revision` is the optimistic-concurrency token.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedItem {
     pub id: String,
@@ -38,7 +23,6 @@ pub struct SharedItem {
     pub raw: Value,
 }
 
-/// Outcome of `storage.commitRuleEvaluation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitStatus {
     Committed,
@@ -47,25 +31,19 @@ pub enum CommitStatus {
     Stale,
 }
 
-/// Outcome of the rule evaluation recorded with the commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Accepted,
     Rejected { code: String, reason: String },
 }
 
-/// Why a rule evaluation failed before a decision was produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleFailure {
-    /// `FACTORY_RULE_TIMEOUT`.
     Timeout,
-    /// An `Error` with this message.
     Error(String),
-    /// A thrown value that is not an `Error`.
     NonError,
 }
 
-/// Storage the ingest path writes and reads. The host backs it with the BoardStore.
 pub trait IngestStore {
     type Error;
 
@@ -84,7 +62,6 @@ pub trait IngestStore {
     ) -> Result<CommitStatus, Self::Error>;
 }
 
-/// The arguments of `storage.commitRuleEvaluation` (`now` is supplied by the host).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommitRequest<'a> {
     pub org_id: &'a str,
@@ -97,13 +74,9 @@ pub struct CommitRequest<'a> {
     pub decisions: Vec<Value>,
 }
 
-/// The rule-side seams. `evaluate` is the composed Jira rule run against the event context
-/// (`selectEventRule` + the 5 s timeout); `decisions_for` validates the decision and asserts its
-/// board target; `route` is `routeEventDecision` used when no deployment rule owns the event.
 pub trait RuleSource {
     type Error;
 
-    /// `None` when no rule runs for this event, otherwise the decision or the failure.
     fn evaluate(&self, event: &str, context: &Value) -> Option<Result<Option<Value>, RuleFailure>>;
     fn validate_decision(
         &self,
@@ -114,14 +87,12 @@ pub trait RuleSource {
     fn route(&self, context: &Value, scope: &Scope<'_>) -> Result<Option<Value>, Self::Error>;
 }
 
-/// Observed-change follow-up (`commitObservedChange`), invoked after an accepted `issueObserved`.
 pub trait ObservedChange {
     type Error;
 
     fn commit(&self, change: &ObservedChangeInput<'_>) -> Result<(), Self::Error>;
 }
 
-/// Arguments of `commitObservedChange`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObservedChangeInput<'a> {
     pub org_id: &'a str,
@@ -134,7 +105,6 @@ pub struct ObservedChangeInput<'a> {
     pub observed_at: &'a str,
 }
 
-/// The per-call scope: tenant org, factory project and acting user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scope<'a> {
     pub org_id: &'a str,
@@ -142,23 +112,18 @@ pub struct Scope<'a> {
     pub user_id: &'a str,
 }
 
-/// The `issues` input of `ingest`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IngestInput<'a> {
     pub scope: Scope<'a>,
     pub issues: &'a [IngressIssue],
 }
 
-/// Failure of an ingest call: a storage/port error, or the stale-retry budget was exhausted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IngestError<E> {
     Port(E),
-    /// `Factory Jira rule evaluation for <ingress> kept losing revision races.`
     StaleExhausted(String),
 }
 
-/// `ingest(input)`: the aggregate over every listed issue. Committed beats replayed; anything
-/// else (nothing committed, nothing replayed) is `missing`.
 pub fn ingest<S, R, O>(
     store: &S,
     rules: &R,
@@ -195,8 +160,6 @@ where
     Ok((status, input.issues.len()))
 }
 
-/// Linked by external id first, then by URL (`itemsBySourceKey.get(id) ?? itemsByUrl.get(url)`).
-/// Both are `new Map(...)`, so a duplicate key keeps the last item.
 fn find_related<'a>(items: &'a [SharedItem], issue: &IngressIssue) -> Option<&'a SharedItem> {
     items
         .iter()
@@ -220,8 +183,6 @@ fn aggregate(statuses: &[IngestStatus]) -> IngestStatus {
     }
 }
 
-/// The per-issue path (`#ingestIssue`). A stale commit re-reads the linked item and recurses with
-/// the fresh revision, up to [`MAX_STALE_RULE_ATTEMPTS`]; a vanished item is `missing`.
 fn ingest_issue<S, R, O>(
     store: &S,
     rules: &R,
@@ -266,8 +227,6 @@ fn board_of(related: Option<&SharedItem>) -> Option<&str> {
     related?.raw.get("workItem")?.get("board")?.as_str()
 }
 
-/// What rule evaluation produced: the decisions to commit, the outcome, and whether a rule
-/// returned a decision (`decision` in the original, which gates routing).
 #[derive(Debug, Clone, PartialEq)]
 struct Step {
     decisions: Vec<Value>,
@@ -275,8 +234,6 @@ struct Step {
     had_decision: bool,
 }
 
-/// Everything the commit needs from the rule evaluation and the event. `context` is the one object
-/// the rule saw; routing receives the same object.
 #[derive(Debug, Clone, PartialEq)]
 struct CommitPlan<'a> {
     ingress_id: &'a str,
@@ -286,8 +243,6 @@ struct CommitPlan<'a> {
     context: Value,
 }
 
-/// The rule step (`try { decision = rule(...) ... } catch`). A rejected decision short-circuits
-/// validation; a thrown rule error becomes a `rule_error`/`timeout` rejection.
 fn evaluate<R: RuleSource>(
     rules: &R,
     event: &str,
@@ -368,7 +323,6 @@ fn rule_failure_outcome(failure: RuleFailure) -> Outcome {
     }
 }
 
-/// `error.message.slice(0, 2e3)`, counted in UTF-16 code units like the original.
 fn truncate_reason(message: String) -> String {
     let mut units = 0usize;
     let mut cut = message.len();
@@ -382,7 +336,6 @@ fn truncate_reason(message: String) -> String {
     message[..cut].to_owned()
 }
 
-/// `withoutRouteEvent`: a `transition` decision drops its `event`; other decisions are unchanged.
 fn without_route_event(mut entry: Value) -> Value {
     let is_transition = entry.get("type").and_then(Value::as_str) == Some("transition");
     if is_transition && let Some(object) = entry.as_object_mut() {
@@ -391,8 +344,6 @@ fn without_route_event(mut entry: Value) -> Value {
     entry
 }
 
-/// Commits the evaluation, retrying after a stale revision; on acceptance of an observed change,
-/// runs the observed-change follow-up. Routing runs when no rule decided and no deployment owns the event.
 #[allow(clippy::too_many_arguments)]
 fn commit_and_follow_up<S, R, O>(
     store: &S,
@@ -443,8 +394,6 @@ where
     })
 }
 
-/// Decisions to commit: the plan's own, with the route event stripped when a deployment owns the
-/// event; when no rule decided and the ingest was accepted, the routing rule's decision instead.
 fn decisions_for<R: RuleSource>(
     rules: &R,
     plan: &CommitPlan<'_>,
@@ -468,8 +417,6 @@ fn decisions_for<R: RuleSource>(
     Ok(decisions)
 }
 
-/// Runs the observed-change follow-up when the event is an accepted, unowned `issueObserved` on a
-/// related item.
 fn follow_up_observed<O: ObservedChange>(
     observed: &O,
     scope: Scope<'_>,
@@ -487,8 +434,6 @@ fn follow_up_observed<O: ObservedChange>(
     Ok(())
 }
 
-/// The stale branch: give up after [`MAX_STALE_RULE_ATTEMPTS`], otherwise re-read the item (a
-/// vanished item is `missing`) and run the issue again at the next attempt.
 #[allow(clippy::too_many_arguments)]
 fn retry_stale<S, R, O>(
     store: &S,
@@ -549,9 +494,6 @@ fn observed_change<'a>(
     }
 }
 
-/// The `context` the rules receive (`item`/`board`/`intake`/`boardEvent` fields are the host's
-/// board-semantics output and are supplied by the host through [`RuleSource`]; this builds the
-/// fields the ingest path itself owns).
 fn event_context(
     scope: Scope<'_>,
     issue: &IngressIssue,

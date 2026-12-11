@@ -1,13 +1,3 @@
-//! The run-audit bookkeeping of `session/run-audit.js`: run starts, run ends
-//! and the usage each end records (held until the audit log accepts it, shared
-//! across the runs one turn served), takeover of runs that died with their
-//! worker, heartbeats, and the session's own end events.
-//!
-//! Synchronous port: each operation completes before it returns. The original
-//! queues operations per session; here the queue is the call order, and the
-//! one deviation (a turn's `lastTurn` is read when the queued end runs, not
-//! when the end event fires) is recorded in rust/MAP.md.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -19,7 +9,6 @@ use crate::run_ledger::{
 
 const LIFECYCLE_FAILED: &str = "[Factory run audit] Unable to record run lifecycle.";
 
-/// A session event the audit observes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     UsageUpdate(Value),
@@ -27,7 +16,6 @@ pub enum SessionEvent {
     Other,
 }
 
-/// A `console.warn` the original would have written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Warning {
     pub message: String,
@@ -40,7 +28,6 @@ struct Turn {
     claimed: bool,
 }
 
-/// The fields of a run that never reach an audit entry's metadata.
 const ROUTING_FIELDS: [&str; 6] = [
     "orgId",
     "factoryProjectId",
@@ -50,7 +37,6 @@ const ROUTING_FIELDS: [&str; 6] = [
     "heartbeatAt",
 ];
 
-/// `runAuditInput` plus the actor and action fields of one audit entry.
 fn audit_entry(
     run: &Run,
     actor: (&str, &str),
@@ -127,16 +113,12 @@ impl RunAudit {
         });
     }
 
-    /// The queued write of the original: a failure is warned, not raised.
     fn guarded(&mut self, op: impl FnOnce(&mut Self) -> Result<(), String>) {
         if let Err(error) = op(self) {
             self.warn(LIFECYCLE_FAILED, Some(error));
         }
     }
 
-    /// `recordSessionRunStart`: open the row, audit the start, then record any
-    /// end the session already observed for this run. `observed_end` is read
-    /// after those writes, as the original's `observedEnd()` is.
     pub fn record_run_start(
         &mut self,
         run: Run,
@@ -162,8 +144,6 @@ impl RunAudit {
         });
     }
 
-    /// `recordRunEnds`: end the thread's open runs (all of them, or one) and
-    /// audit each with the usage of the turn they share.
     fn record_run_ends(
         &mut self,
         reason: Option<&str>,
@@ -193,7 +173,6 @@ impl RunAudit {
         self.end_and_audit(&ending, reason)
     }
 
-    /// A run whose row already ended elsewhere is held as unreported.
     fn hold_ended_elsewhere(&mut self, ending: &[Run]) -> Result<(), String> {
         for run in ending {
             let key = run.kickoff_id();
@@ -207,7 +186,6 @@ impl RunAudit {
         Ok(())
     }
 
-    /// Record the turn's usage on each billable run, claiming the turn once.
     fn bill_turn(&mut self, billing: &[String]) {
         let steps = match self.last_turn.as_mut() {
             Some(turn) if !turn.claimed => {
@@ -230,8 +208,6 @@ impl RunAudit {
         }
     }
 
-    /// Write each run's end row, then its audit entry; a run leaves the held
-    /// set and the open ledger only once the audit log accepts it.
     fn end_and_audit(&mut self, ending: &[Run], reason: &str) -> Result<(), String> {
         let now = self.clock.now();
         let mut reasons = Vec::with_capacity(ending.len());
@@ -265,7 +241,6 @@ impl RunAudit {
         Ok(())
     }
 
-    /// Mark a run ended; the reason returned is the one the row holds.
     fn end_row(&mut self, kickoff: &str, reason: &str, now: i64) -> Result<String, String> {
         if self.ledger.end(kickoff, reason, now)? {
             return Ok(reason.to_owned());
@@ -277,14 +252,11 @@ impl RunAudit {
             .map_or_else(|| reason.to_owned(), |end| end.reason))
     }
 
-    /// `ledgerRunsOn`: copy stale legacy runs to the ledger, then list the ledger.
     fn ledger_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
         self.legacy_open_runs_on(thread)?;
         self.ledger.list_by_thread(thread)
     }
 
-    /// `legacyOpenRunsOn`: a live legacy run is read in place; a stale one is
-    /// copied to the ledger once and then counts only there.
     fn legacy_open_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
         let stored = self
             .thread
@@ -318,7 +290,6 @@ impl RunAudit {
             .collect())
     }
 
-    /// `listSessionOpenRuns`: the open runs of the session's thread.
     pub fn list_session_open_runs(&mut self) -> Result<Vec<Run>, String> {
         match self.thread.thread_id() {
             Some(thread) => self.open_runs_on(&thread),
@@ -326,12 +297,10 @@ impl RunAudit {
         }
     }
 
-    /// `listThreadOpenRuns`: the open runs of `thread`.
     pub fn list_thread_open_runs(&mut self, thread: &str) -> Result<Vec<Run>, String> {
         self.open_runs_on(thread)
     }
 
-    /// The ledger's runs plus live legacy runs the ledger does not list.
     fn open_runs_on(&mut self, thread: &str) -> Result<Vec<Run>, String> {
         let live = self.legacy_open_runs_on(thread)?;
         let mut runs = self.ledger.list_by_thread(thread)?;
@@ -343,8 +312,6 @@ impl RunAudit {
         Ok(runs)
     }
 
-    /// `takeOverInterruptedSessionRuns`: true once the takeover commits, even
-    /// when a later audit or close fails (the failure is warned).
     pub fn take_over(&mut self, lost: &[Run], owner: &str, resume_kickoff: &str) -> bool {
         let Some(first) = lost.first() else {
             return false;
@@ -381,8 +348,6 @@ impl RunAudit {
         Ok(())
     }
 
-    /// A lost run is audited as aborted; a refused or failed audit keeps it
-    /// held (ended on its row) for a later end on the thread to record.
     fn end_lost_run(&mut self, run: &Run, now: i64) -> Result<(), String> {
         let actor = format!("agent:{}", run.thread_id());
         let entry = audit_entry(
@@ -404,7 +369,6 @@ impl RunAudit {
         Ok(())
     }
 
-    /// `heartbeatSessionOpenRun`: a failed renewal is warned, never raised.
     pub fn heartbeat(&mut self, kickoff: &str, owner: &str, at: i64) {
         if let Err(error) = self.ledger.heartbeat(kickoff, owner, at) {
             self.warn(
@@ -414,8 +378,6 @@ impl RunAudit {
         }
     }
 
-    /// `observeSessionRunEnd`'s subscriber: usage steps accumulate; each
-    /// recorded `agent_end` closes the turn and records its runs' ends.
     pub fn observe_event(&mut self, event: SessionEvent) {
         match event {
             SessionEvent::UsageUpdate(usage) => self.current.push(usage_counts(&usage)),

@@ -1,25 +1,3 @@
-//! Replays fixtures/webhook_process.json, captured from the original
-//! `handleGitLabWebhook` (direct) and `handleGitLabConnectEvent` (Connect),
-//! both running the shared `processGitLabWebhook` composition (see rust/MAP.md,
-//! "factory-gitlab capture method").
-//!
-//! The direct route authenticates the shared secret + `X-Gitlab-Token`, parses
-//! the delivery, then runs the composition. The Connect handler refuses
-//! unverified events, projects the platform body to a parsed delivery with the
-//! deterministic `platform:<connection>:<dedupe>` id, and forwards it to the
-//! real `ProcessGitLabWebhook` processor. Both paths share the ONE composition:
-//! supported-event gate, rule ingest, controller-gated session dispatch, and
-//! the console/journal observers.
-//!
-//! External ports are faked: ingest, subscription store, member access,
-//! session controller, session lookup, tenant primer, console and target-error
-//! journal. Everything logs to one shared `Arc<Mutex<Vec<Value>>>` so the
-//! ordered call sequence is compared byte-for-byte. No live GitLab requests.
-//!
-//! ```text
-//! cargo test -p factory-gitlab --test webhook_process_replay
-//! ```
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
@@ -50,7 +28,6 @@ use serde_json::{Map, Value, json};
 const FIXTURE: &str = include_str!("fixtures/webhook_process.json");
 const GITLAB_REQUIRED: &str = "GitLab integration is required to load webhook subscriptions.";
 
-/// Calls and callbacks in capture order, shared by every fake in one case.
 type Log = Arc<Mutex<Vec<Value>>>;
 
 fn push(log: &Log, event: Value) {
@@ -58,8 +35,6 @@ fn push(log: &Log, event: Value) {
         .unwrap_or_else(PoisonError::into_inner)
         .push(event);
 }
-
-// ---- subscription store -------------------------------------------------
 
 struct Store {
     rows: Vec<Subscription>,
@@ -105,8 +80,6 @@ impl SubscriptionStore for Store {
     }
 }
 
-// ---- member access ------------------------------------------------------
-
 struct Members {
     log: Log,
     access: HashMap<String, i64>,
@@ -132,8 +105,6 @@ impl GitLabMemberAccess for Members {
     }
 }
 
-// ---- tenant primer ------------------------------------------------------
-
 struct Primer;
 
 impl TenantCredentialPrimer for Primer {
@@ -141,8 +112,6 @@ impl TenantCredentialPrimer for Primer {
         Ok(())
     }
 }
-
-// ---- session state / controller ----------------------------------------
 
 struct FakeState {
     data: Map<String, Value>,
@@ -206,8 +175,6 @@ impl NotificationSender for FakeSession {
     }
 }
 
-/// The controller: `queryThreadById` is logged; `getSession` reads the case's
-/// session table without logging, as the harness does.
 struct FakeController {
     log: Log,
     threads: Value,
@@ -253,8 +220,6 @@ impl SessionController for FakeController {
     }
 }
 
-/// `sourceControlStorage.sessions.getBySessionId`, served from the case's
-/// `sessionRows`.
 struct FakeLookup {
     log: Log,
     rows: Value,
@@ -274,8 +239,6 @@ impl SessionLookup for FakeLookup {
         }))
     }
 }
-
-// ---- ingest -------------------------------------------------------------
 
 struct Ingest {
     log: Log,
@@ -301,8 +264,6 @@ impl FactoryEventIngest for Ingest {
     }
 }
 
-// ---- console ------------------------------------------------------------
-
 struct Console {
     log: Log,
 }
@@ -318,8 +279,6 @@ impl WebhookConsole for Console {
         push(&self.log, json!({ "console": "warn", "message": message }));
     }
 }
-
-// ---- target-error journal ----------------------------------------------
 
 struct Journal {
     log: Log,
@@ -339,8 +298,6 @@ impl TargetErrorJournal for Journal {
     }
 }
 
-// ---- platform log -------------------------------------------------------
-
 struct PlatformLogRecorder {
     lines: RefCell<Vec<String>>,
 }
@@ -358,8 +315,6 @@ impl PlatformLog for PlatformLogRecorder {
     }
 }
 
-// ---- helpers ------------------------------------------------------------
-
 fn str_of<'a>(input: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
     input
         .get(key)
@@ -371,8 +326,6 @@ fn flag(input: &Value, key: &str) -> bool {
     input[key].as_bool().unwrap_or(false)
 }
 
-/// A table the harness defaults when the case leaves it `undefined` (`null` in
-/// the fixture).
 fn table_or_default(value: &Value, default: Value) -> Value {
     match value {
         Value::Null => default,

@@ -1,7 +1,3 @@
-//! Pure port of the pinned Mastra durable tool-call concurrency classifier.
-//! Source: mastra-rust-reference f342fd8c07f68339b254d15efa4ce91028efb116
-//! packages/core/src/agent/durable/workflows/shared/tool-call-concurrency.ts
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToolMetadata<'a> {
     pub name: &'a str,
@@ -12,7 +8,6 @@ pub struct ToolMetadata<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToolCall<'a> {
     pub tool_name: &'a str,
-    /// None = absent; Some(None) = null (restriction cleared).
     pub active_tools: Option<Option<&'a [&'a str]>>,
     pub require_approval: bool,
     pub has_suspend_schema: bool,
@@ -22,7 +17,6 @@ pub struct ToolCall<'a> {
 pub enum Strategy {
     Available,
     Called,
-    /// Runtime values outside the public TypeScript union use the available-tool path.
     Other,
 }
 
@@ -32,7 +26,6 @@ pub struct Options<'a> {
     pub tool_call_concurrency: Option<f64>,
     pub concurrency_limit: Option<f64>,
     pub strategy: Option<Strategy>,
-    /// None = absent; Some(None) = null; Some(Some(names)) = restricted.
     pub active_tools: Option<Option<&'a [&'a str]>>,
 }
 
@@ -58,7 +51,6 @@ fn normalized(options: &Options<'_>) -> (f64, Strategy) {
     }
 }
 
-/// Resolves the effective foreach concurrency from serialized options and calls.
 pub fn resolve_durable_tool_call_concurrency(
     options: &Options<'_>,
     tools_metadata: &[ToolMetadata<'_>],

@@ -1,9 +1,5 @@
-//! Port of `resolveMcpAuthorizationServers` in `dist/mcp/routes.js`.
-
-/// Mastra Platform's WorkOS AuthKit, where Platform users sign in.
 pub const PLATFORM_MCP_AUTHORIZATION_SERVER: &str = "https://auth-kit.mastra.ai";
 
-/// JavaScript `WhiteSpace` and `LineTerminator` code points (what `\s` and `String#trim` strip).
 pub fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -22,14 +18,10 @@ pub fn is_js_whitespace(c: char) -> bool {
     )
 }
 
-/// JavaScript `String#trim`.
 pub fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_whitespace)
 }
 
-/// `config?.authorizationServers?.length` → the configured list; else
-/// `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` (trimmed, when non-empty); else the Platform
-/// server for `mastra-studio`; else none.
 pub fn resolve_authorization_servers(
     provider_name: &str,
     configured: Option<&[String]>,

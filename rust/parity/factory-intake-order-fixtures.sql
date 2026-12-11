@@ -1,4 +1,3 @@
--- Disposable isolated parity database only. Every synthetic row is confined to the e310 prefix.
 BEGIN;
 DELETE FROM factory_work_item_sources WHERE factory_project_id LIKE 'e3100000-%';
 DELETE FROM factory_board_items WHERE factory_project_id LIKE 'e3100000-%';

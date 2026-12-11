@@ -1,12 +1,3 @@
-//! Replays `fixtures/credential_policy.json`, captured from the original
-//! `session/credential-policy.js` (`resolveFactoryModelPolicy`,
-//! `routedPersonalDefaults`) and its helpers (`resolveAuthenticatedCredentialTenant`,
-//! `effectiveModelScope`, `tenantOrgId`), against `credential_policy`.
-//!
-//! Inputs below mirror the capture script by case name. Outputs serialize to the
-//! original's JSON shape: keys the original leaves undefined are omitted. The
-//! fixture holds the outputs, refusal messages and ordered dependency reads.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
@@ -29,7 +20,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/credential_policy.json");
 const PROJECT_ID: &str = "7c1d2e3f-4a5b-4c6d-8e7f-901234567890";
 
-/// Storage fake: serves the scenario's rows and records reads in order.
 #[derive(Default)]
 struct Fake {
     sessions: HashMap<String, SourceSession>,
@@ -78,7 +68,6 @@ impl ModelDefaults for Fake {
     }
 }
 
-/// A controller for session `s1` by default; `thread_id` is always `t1`.
 struct Ctrl {
     session_id: Option<String>,
     resource_id: Option<String>,
@@ -152,7 +141,6 @@ fn user_principal() -> Value {
     json!({ "id": "u1", "organizationId": "org_1" })
 }
 
-/// The policy scenario's inputs: the raw user, the controller, and storage.
 struct PolicyCase {
     user: Option<Value>,
     controller: Option<Ctrl>,
@@ -283,7 +271,6 @@ fn parse_scope(name: &str) -> Result<CredentialScope, String> {
     }
 }
 
-/// The tenant in the original's shape: `orgId` is omitted when there is no org.
 fn tenant_json(tenant: &Tenant) -> Value {
     let mut map = Map::new();
     if let Some(org) = &tenant.org_id {
@@ -392,7 +379,6 @@ fn org_id_case(name: &str) -> Result<Value, String> {
     Ok(json!(tenant_org_id(&tenant)))
 }
 
-/// Runs one policy scenario; a refusal is its message, else the policy or null.
 fn policy_result(name: &str) -> Result<Value, Box<dyn Error>> {
     let case = policy_case(name)?;
     let deps = Deps {
@@ -459,7 +445,6 @@ fn routed_case(name: &str) -> Result<Value, Box<dyn Error>> {
     }))
 }
 
-/// The actual outcome for one captured case, in the fixture's shape.
 fn actual(case: &Value) -> Result<Value, Box<dyn Error>> {
     let name = case["name"].as_str().ok_or("case without name")?;
     match case["kind"].as_str() {
@@ -472,7 +457,6 @@ fn actual(case: &Value) -> Result<Value, Box<dyn Error>> {
     }
 }
 
-/// The captured outcome without its `name` and `kind` labels.
 fn expected(case: &Value) -> Value {
     let mut map = case.as_object().cloned().unwrap_or_default();
     map.remove("name");

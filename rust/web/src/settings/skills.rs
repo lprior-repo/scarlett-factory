@@ -1,5 +1,3 @@
-//! Factory skills: the catalog, per-factory edits of built-in skills, and factory-created skills.
-
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -61,8 +59,6 @@ fn skill_url(project_id: &str, name: Option<&str>) -> String {
     }
 }
 
-/// The SKILL.md text for a skill: frontmatter naming it, then the body.
-/// Extra frontmatter the catalog reported is kept; values are written as JSON, which is valid YAML.
 fn compose(
     name: &str,
     description: &str,

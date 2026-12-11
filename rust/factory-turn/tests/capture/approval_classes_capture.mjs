@@ -1,11 +1,3 @@
-// Class-level capture of the controller's approval gates and suspension registry.
-//
-// The full AgentController is timer-driven (abort deadlines, stream-idle timers), so the
-// abort/cancel-on-teardown wiring is not replayed here. These classes are pure: they hold
-// promises and maps and never arm timers, so driving them directly is deterministic. Their
-// source is cut out of the installed controller chunk (no edits) and evaluated as a module.
-//
-// Prints one JSON document: { scenarios: { <name>: { steps: [...] } } }.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -28,7 +20,6 @@ function extractClasses() {
 
 const { SessionApproval, SessionSuspensions } = await import(extractClasses());
 
-// Resolves each promise with a tag so a scenario records how every waiter was released.
 function watch(name, promise, steps) {
   promise.then((value) => steps.push({ waiter: name, released: value }));
 }
@@ -41,8 +32,6 @@ function scenario(name, run) {
   scenarios[name] = steps;
 }
 
-// Promise callbacks run on microtasks, so a fixed number of microtask turns after the last
-// scenario is enough for every release to reach its recorded step.
 async function settle() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
@@ -173,7 +162,6 @@ for (const [name, run] of Object.entries({ ...approvalScenarios, ...suspensionSc
   scenario(name, run);
 }
 
-// Let every promise callback run before reporting, so released waiters are in the record.
 const pending = Object.entries(scenarios);
 await settle();
 const out = { scenarios: Object.fromEntries(pending.map(([name, steps]) => [name, steps])) };

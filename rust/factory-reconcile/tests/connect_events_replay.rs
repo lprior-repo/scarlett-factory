@@ -1,6 +1,3 @@
-//! Replays `fixtures/connect_events_capture.jsonl` (captured from the original JS under Node 20)
-//! against `connect_events::is_platform_connect_event_source`.
-
 use factory_reconcile::connect_events::{
     EventSourceValue, RouteMember, is_platform_connect_event_source,
 };

@@ -1,6 +1,3 @@
-//! Project pages for the direct connection. The route lists all pages before reconciling IDs.
-//! Pinned Factory: GitLab `integration.js:322–339,502–520`, `routes.js:34–48`.
-
 use std::borrow::Cow;
 
 use mastra_contracts::gitlab_reference::encode_canonical_source_id;
@@ -11,7 +8,6 @@ pub(super) const PAGE_SIZE: usize = 100;
 
 #[derive(Default)]
 pub(in crate::units::gitlab) struct Projects {
-    // Insertion order is response order. Keep the first occurrence of each canonical ID.
     by_id: Map<String, Value>,
 }
 
@@ -35,7 +31,6 @@ impl Projects {
             let project_id = project
                 .get("id")
                 .map_or(Ok(Cow::Borrowed("undefined")), scalar_string)?;
-            // `gitlabProjectPayload` excludes the empty ID. It is also not a decodable source ID.
             if project_id.is_empty() {
                 continue;
             }
@@ -58,7 +53,6 @@ impl Projects {
             }
             payload.insert("projectId".to_owned(), Value::String(project_id));
             if let Some(name) = name {
-                // For a non-string `projectPath`, the original falls back to this same name.
                 payload.insert("projectPath".to_owned(), name);
             }
             payload.insert(

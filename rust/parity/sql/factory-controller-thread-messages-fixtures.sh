@@ -1,7 +1,3 @@
-# Verbatim SQL for the native GET .../threads/:threadId/messages capture cases. Usage:
-# . sql/factory-controller-thread-messages-fixtures.sh; factory_controller_thread_messages_fixtures_sql | psql ...
-# Load after transcript-fixtures.sql and project-storage-fixtures.sql, through the guarded lab runner.
-# Re-runnable: fixed ids are deleted and inserted again.
 factory_controller_thread_messages_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for orderBy direction, legacy limit, system drop, and type modeling.

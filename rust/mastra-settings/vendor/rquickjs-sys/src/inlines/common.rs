@@ -82,7 +82,6 @@ pub unsafe fn JS_IsObject(v: JSValue) -> bool {
 
 #[inline]
 pub unsafe fn JS_ToCString(ctx: *mut JSContext, val: JSValue) -> *const c_char {
-    // Type her can differ depending on architecture.
     #[allow(clippy::useless_conversion)]
     JS_ToCStringLen2(ctx, ptr::null_mut(), val, (false).into())
 }
@@ -92,7 +91,6 @@ pub unsafe fn JS_ToCStringLen(
     plen: *mut usize,
     val: JSValue,
 ) -> *const c_char {
-    // Type her can differ depending on architecture.
     #[allow(clippy::useless_conversion)]
     JS_ToCStringLen2(ctx, plen as _, val, (false).into())
 }
@@ -107,8 +105,6 @@ pub fn JS_NewFloat64(d: f64) -> JSValue {
     let u = U { d };
     let val = d as i32;
     let t = U { d: val as f64 };
-    /* -0 cannot be represented as integer, so we compare the bit
-    representation */
     if unsafe { u.u == t.u } {
         JS_MKVAL(JS_TAG_INT, val)
     } else {

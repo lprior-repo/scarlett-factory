@@ -1,8 +1,3 @@
-# Verbatim SQL from transcript-arm-fixtures.sql. Usage: . sql/transcript-arm-fixtures.sh; transcript_arm_fixtures_sql | psql ...
-# Load after transcript-fixtures.sql. Covers the transcript arms the native reader hands to the
-# original: non-user/assistant roles, same-millisecond ties, null createdAtZ, non-v2 or multi-part
-# content, an empty resource, a thread owned by another resource, a missing thread, and an offset
-# beyond JavaScript's safe integer range.
 transcript_arm_fixtures_sql() {
   cat <<'SQL'
 BEGIN;

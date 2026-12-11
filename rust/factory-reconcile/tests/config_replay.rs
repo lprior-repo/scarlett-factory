@@ -1,6 +1,3 @@
-//! Replays `fixtures/config_capture.jsonl` (captured from the original JS under Node 20) against
-//! the Rust `config` and `summary` modules.
-
 use factory_reconcile::config::optional_positive_integer;
 use factory_reconcile::summary::{Probe, describe_integrations};
 use std::error::Error;

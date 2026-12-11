@@ -1,14 +1,8 @@
-//! Provider access for a tenant caller: `buildProviderAccess`'s tenant branch in
-//! `@mastra/factory` `routes/config.js` (l467-484), with the catalog it reads from
-//! `listCatalogModels` (l55-67). The caller passes only the user-scoped credential rows
-//! (`tenantCredentials.filter(scope === "user")`, l781), so the lookup is a plain provider match.
-
 use std::collections::HashSet;
 
 use super::config::auth_provider_id;
 use super::config_routes::{CatalogModel, FIXED_ACCESS_PROVIDERS, MASTRA_PROVIDER, js_trim};
 
-/// `DEPLOYMENT_MODEL_PROVIDERS` (l431): access comes from the deployment list and a catalog key.
 const DEPLOYMENT_MODEL_PROVIDERS: [&str; 2] = ["amazon-bedrock", "google-vertex"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +17,6 @@ pub enum TenantCredentialKind {
     ApiKey(String),
 }
 
-/// One stored credential row the tenant can read (`listCredentials`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantCredential {
     pub scope: CredentialScope,
@@ -31,19 +24,15 @@ pub struct TenantCredential {
     pub kind: TenantCredentialKind,
 }
 
-/// The inputs of a tenant's provider access.
 pub struct TenantAccess<'a> {
-    /// The user-scoped credential rows.
     pub records: Vec<&'a TenantCredential>,
     pub deployment_providers: &'a [String],
     pub catalog: &'a [CatalogModel],
-    /// The Mastra Gateway's models, used only when the catalog has no `mastra` model.
     pub gateway_models: &'a [CatalogModel],
     pub gateway_key: bool,
 }
 
 impl TenantAccess<'_> {
-    /// The catalog a tenant sees: its own models, plus the gateway's when it has no `mastra` model.
     fn models(&self) -> impl Iterator<Item = &CatalogModel> + '_ {
         let gateway: &[CatalogModel] = if self.catalog.iter().any(|m| m.provider == MASTRA_PROVIDER)
         {
@@ -59,7 +48,6 @@ impl TenantAccess<'_> {
             .any(|m| m.provider == provider && m.has_api_key)
     }
 
-    /// `accessLevel`'s tenant branch (l472-478): whether the provider is reachable.
     fn reachable(&self, provider: &str) -> bool {
         if DEPLOYMENT_MODEL_PROVIDERS.contains(&provider) {
             return self.deployment_providers.iter().any(|p| p == provider)
@@ -82,7 +70,6 @@ impl TenantAccess<'_> {
         }
     }
 
-    /// The providers whose access is truthy, over the fixed providers and every catalog provider.
     pub fn reachable_providers(&self) -> HashSet<String> {
         FIXED_ACCESS_PROVIDERS
             .into_iter()

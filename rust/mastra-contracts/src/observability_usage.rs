@@ -1,5 +1,3 @@
-//! Usage metrics projected for each pinned Mastra observability exporter.
-
 use std::collections::BTreeMap;
 
 pub type Metrics = BTreeMap<&'static str, f64>;
@@ -81,7 +79,6 @@ fn details_metrics(
     (!values.is_empty()).then_some(values)
 }
 
-/// Braintrust returns an empty object for absent usage and does not map TTL/audio details.
 pub fn braintrust_usage_metrics(usage: Option<&UsageStats>) -> Metrics {
     let (input, output, total) = counts(usage);
     metrics([
@@ -103,7 +100,6 @@ pub fn braintrust_usage_metrics(usage: Option<&UsageStats>) -> Metrics {
     ])
 }
 
-/// Datadog returns `None` when usage is absent or has no supported numeric fields.
 pub fn datadog_usage_metrics(usage: Option<&UsageStats>) -> Option<Metrics> {
     let (input, output, total) = counts(usage);
     let reasoning = output_metric(usage, |d| d.reasoning);
@@ -125,7 +121,6 @@ pub fn datadog_usage_metrics(usage: Option<&UsageStats>) -> Option<Metrics> {
     ]))
 }
 
-/// LangSmith emits nested details only when at least one supported detail exists.
 pub fn langsmith_usage_metrics(usage: Option<&UsageStats>) -> LangSmithMetrics {
     let (input_tokens, output_tokens, total_tokens) = counts(usage);
     let input_details = usage.and_then(|value| value.input_details.as_ref());
@@ -160,7 +155,6 @@ pub fn langsmith_usage_metrics(usage: Option<&UsageStats>) -> LangSmithMetrics {
     }
 }
 
-/// OTel maps usage without calculating a combined total.
 pub fn otel_usage_metrics(usage: Option<&UsageStats>) -> Metrics {
     metrics([
         (

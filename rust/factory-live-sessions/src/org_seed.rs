@@ -1,10 +1,5 @@
-//! Port of `session/org-seed.js`: reading the tenant organization off a request context
-//! and recording it on a session, or marking it unresolved.
-
 use serde_json::Value;
 
-/// Read the tenant org off a request context's `user` value. Only a string
-/// `organizationId` of an object counts; the value is returned untrimmed.
 pub fn read_request_context_org_id(user: Option<&Value>) -> Option<String> {
     match user? {
         Value::Object(map) => map.get("organizationId")?.as_str().map(str::to_owned),
@@ -12,29 +7,22 @@ pub fn read_request_context_org_id(user: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Whether an org counts as resolved: a string that is not blank after JS trimming.
 pub fn has_resolved_org(org_id: Option<&str>) -> bool {
     org_id.is_some_and(|org| !mastra_workspace::environment::js_trim(org).is_empty())
 }
 
-/// The org-related session state a seed reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrgState {
     pub factory_org_id: Option<String>,
     pub factory_org_unresolved: Option<bool>,
 }
 
-/// The keys a seed writes. `None` leaves a key untouched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgUpdates {
     pub factory_org_id: Option<String>,
     pub factory_org_unresolved: Option<bool>,
 }
 
-/// Plan the write for seeding `org_id`, or `None` when the state already agrees.
-///
-/// A blank org marks the session unresolved. A resolved org (trimmed) is recorded and
-/// clears a stale unresolved marker.
 pub fn plan_org_seed(state: &OrgState, org_id: Option<&str>) -> Option<OrgUpdates> {
     let resolved = org_id
         .map(mastra_workspace::environment::js_trim)
@@ -53,7 +41,6 @@ pub fn plan_org_seed(state: &OrgState, org_id: Option<&str>) -> Option<OrgUpdate
     })
 }
 
-/// A session's org-state store. Writes go through the session's own state setter.
 pub trait SessionOrgStore {
     type Error: std::error::Error;
 
@@ -61,8 +48,6 @@ pub trait SessionOrgStore {
     fn write_org_state(&mut self, updates: &OrgUpdates) -> Result<(), Self::Error>;
 }
 
-/// Seed `org_id` onto the session. Writes nothing when the state already agrees.
-/// Errors are returned to the caller, which owns the best-effort policy.
 pub fn seed_session_org<S: SessionOrgStore>(
     session: &mut S,
     org_id: Option<&str>,

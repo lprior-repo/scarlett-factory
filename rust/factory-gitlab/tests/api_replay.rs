@@ -1,6 +1,3 @@
-//! Replays `fixtures/api_replay.json`, captured from the original
-//! `GitLabApiClient` (see `rust/MAP.md`, "factory-gitlab capture method").
-
 use std::cell::RefCell;
 use std::error::Error;
 
@@ -13,8 +10,6 @@ use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/api_replay.json");
 const PLATFORM_CONNECTION: &str = "conn-1";
-/// Base URL and token used by the `directErrors` capture. Those cases record no request,
-/// so the replay cannot read them back from the fixture.
 const DIRECT_ERROR_BASE: &str = "https://g.example";
 const DIRECT_ERROR_TOKEN: &str = "tok-123";
 
@@ -36,11 +31,8 @@ impl HttpTransport for ScriptedTransport {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConfirmMode {
-    /// `confirmInstance` present and succeeding; calls are recorded.
     Record,
-    /// No `confirmInstance` hook (the trait default, which does nothing).
     Absent,
-    /// `confirmInstance` present and rejecting.
     Fail,
 }
 
@@ -150,7 +142,6 @@ fn objects(maps: Vec<Map<String, Value>>) -> Value {
     Value::Array(maps.into_iter().map(Value::Object).collect())
 }
 
-/// Calls the endpoint named by `op` with the fixture's `args`. `Ok(None)` is `undefined`.
 fn dispatch(
     client: &GitLabApiClient<'_>,
     op: &str,
@@ -166,7 +157,6 @@ fn dispatch(
     handled.ok_or_else(|| unknown("op", op))
 }
 
-/// Project, issue and issue-note endpoints. `Ok(None)` when `op` is not one of them.
 fn dispatch_project_issue(
     client: &GitLabApiClient<'_>,
     op: &str,
@@ -200,7 +190,6 @@ fn dispatch_project_issue(
     }))
 }
 
-/// Merge request endpoints. `Ok(None)` when `op` is not one of them.
 fn dispatch_merge_request(
     client: &GitLabApiClient<'_>,
     op: &str,
@@ -237,7 +226,6 @@ fn dispatch_merge_request(
     }))
 }
 
-/// Merge request note and discussion endpoints. `Ok(None)` when `op` is not one of them.
 fn dispatch_merge_request_notes(
     client: &GitLabApiClient<'_>,
     op: &str,
@@ -335,8 +323,6 @@ fn create_discussion(input: &Value) -> CreateDiscussion<'_> {
     }
 }
 
-/// The outcome in the fixture's shape. Malformed-response errors are reduced to a name,
-/// because the V8 error text is not reproduced (see `rust/MAP.md`).
 fn outcome_json(result: Result<Option<Value>, GitLabClientError>) -> Value {
     match result {
         Ok(Some(value)) => json!({"kind": "value", "value": value}),
@@ -390,7 +376,6 @@ fn proxy_reply(proxy: &Value) -> Result<Result<Option<Value>, ProxyError>, Box<d
             detail: proxy["detail"].as_str().map(str::to_owned),
             message: proxy["message"].as_str().unwrap_or_default().to_owned(),
         }),
-        // A thrown plain object: the adapter has no `MastraConnectError` and no status.
         Some("object") => Err(ProxyError {
             status: None,
             detail: None,
@@ -424,7 +409,6 @@ fn replay_direct(
     assert_outcome(name, &case["outcome"], &outcome_json(result));
 
     let sent = transport.sent.borrow();
-    // A transport throw records no request in the fixture; the attempt itself is not compared.
     if case["request"].is_null() {
         return;
     }

@@ -1,5 +1,3 @@
-//! Fixture decoding shared by the replay tests. Failures are returned as `Err`, never panics.
-
 use std::fmt::Debug;
 
 use serde_json::Value;

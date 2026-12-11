@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record original Work reset behavior, then compare native-only HTTP and durable state.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -279,8 +278,6 @@ cold_reset native-cold "$native_command"
 for artifact in first.body repeat.body custom.body detail.body state.tsv; do
     cmp "$root/original-cold/$artifact" "$root/native-cold/$artifact"
 done
-# The recorder repeats inputs to find noise. Only run stable reads and refusals against the
-# now-identical original/native fixture; successful writes were compared above, without masking.
 "$recorder" app record "$root" --name board-reset --http --no-traps \
     --inputs "$source_dir/board-reset-inputs.jsonl" --ready 'GET /health' \
     --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev

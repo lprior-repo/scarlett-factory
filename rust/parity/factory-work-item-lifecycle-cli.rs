@@ -1,8 +1,3 @@
-//! Work-item lifecycle manual integration test CLI.
-//!
-//! Usage: cargo run --bin factory-work-item-lifecycle -- [PORT]
-//! Requires a running server at PORT (default 4127) and SCARLETT_PARITY_DISPOSABLE_DB=yes.
-
 #![forbid(unsafe_code)]
 
 use reqwest::{Client, Method};
@@ -23,7 +18,6 @@ async fn main() {
 
     let client = Client::new();
 
-    // Given a fresh project with a seeded Work board.
     println!("Creating project...");
     let url = format!("http://127.0.0.1:{}/web/factory/projects", port);
     let resp = client
@@ -39,7 +33,6 @@ async fn main() {
     let project_id = project["id"].as_str().expect("project ID");
     println!("Project created: {}", project_id);
 
-    // Create a work item.
     println!("Creating work item...");
     let url = format!(
         "http://127.0.0.1:{}/web/factory/projects/{}/work-items",
@@ -63,7 +56,6 @@ async fn main() {
     let initial_revision = work_item["revision"].clone();
     println!("Work item created: {} (revision {})", item_id, initial_revision);
 
-    // Move to canceled.
     println!("Moving to canceled...");
     let url = format!(
         "http://127.0.0.1:{}/web/factory/projects/{}/work-items/{}/transition",
@@ -85,7 +77,6 @@ async fn main() {
     let new_revision = body["revision"].clone();
     println!("Canceled (revision {})", new_revision);
 
-    // Stale transition.
     println!("Testing stale transition...");
     let resp = client
         .post(&url)
@@ -101,7 +92,6 @@ async fn main() {
     assert_eq!(body["code"], "stale");
     println!("Stale transition rejected correctly");
 
-    // Illegal transition.
     println!("Testing illegal transition...");
     let resp = client
         .post(&url)

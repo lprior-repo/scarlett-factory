@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Record Scarlett's GitHub PAT status/clear routes (run inside run-all-replays.sh's bwrap namespace) (GET and DELETE /web/github/pat) against the
-# disposable parity database. Each case seeds its own `integration_settings` row state with
-# `--db-reset`; the envelopes are produced by the original's own encryptor with the synthetic key.
 set -euo pipefail
 
 if (($# != 2)); then
@@ -47,14 +44,11 @@ done
 [[ -x $recorder ]] || { echo 'Recorder must be executable.' >&2; exit 2; }
 mkdir -p -- "$out/home" "$out/tmp"
 
-# Seeds are the original's stored shapes: `config` is a JSON string holding the v1 envelope for
-# encrypted rows; legacy plaintext is a JSON object; garbage is a string that cannot decrypt.
 env_default='mastra:factory-secret:v1:eyJrZXlJZCI6InYxIiwiaXYiOiJEX1oyc0hjT1ZYNTEwRWxBIiwiY2lwaGVydGV4dCI6ImM0bzMwMDhnMDJCX05ZNll2OEVrR2pRQ01odWQwcmdLWnhIbGloalciLCJ0YWciOiJGa190alBfTlByalJsTGhLQlhoZUFnIn0'
 env_reviewer='mastra:factory-secret:v1:eyJrZXlJZCI6InYxIiwiaXYiOiJna2ZQX1NLLVFteS03LWY0IiwiY2lwaGVydGV4dCI6IlZVcE03Xy05Z1hPODJIbDJMRHdkLUs1UVVMQTYwbFd1WGduUkhDRC1RQ0I1bzJYMlUwaXpSZyIsInRhZyI6InRUbi1BT2MzSG40RUhYLUN3QkpGT2cifQ'
 env_both='mastra:factory-secret:v1:eyJrZXlJZCI6InYxIiwiaXYiOiJEWWJlOGZPMnNNVzcxcXEwIiwiY2lwaGVydGV4dCI6Ik14TlcyYVRMVVRlWWdyaFVqeEhvTHExZHltcEtnck9sQXFPZ3JCc0ZRajZLT01zbTJzdERaTkRYTUMyZVVxYUxXd0ZxOEF2cHc0ZHVrUVg0SGtJN1hodWNxMnlDIiwidGFnIjoielFCSG1ZSzJCXzBMNnp2VEhLT3ViQSJ9'
 env_empty='mastra:factory-secret:v1:eyJrZXlJZCI6InYxIiwiaXYiOiItaWFvVGtLRU43d0t5QzJDIiwiY2lwaGVydGV4dCI6InZXcG9EWEZXa01zbU9YV3ZGSFdiandNdUp4YnhFdVBaNEtmViIsInRhZyI6IjVMdHhiOGtXemx2czRyVWJqbTR3VncifQ'
 
-# Each case: name | seed | method | request path
 cases=(
   "get-none|none|GET|/web/github/pat"
   "get-default|pat|GET|/web/github/pat"

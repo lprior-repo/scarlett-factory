@@ -1,10 +1,5 @@
-//! A board's phase table as the transition rules read it. Loaded from the
-//! compiled board's JSON (`boards.get`), keeping declaration order, which the
-//! board-flow lookups depend on.
-
 use serde_json::Value;
 
-/// A phase's kind (`phase.kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhaseKind {
     Resting,
@@ -12,51 +7,37 @@ pub enum PhaseKind {
     Terminal,
 }
 
-/// One phase of a board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase {
     pub kind: PhaseKind,
     pub name: String,
-    /// `runner.context` of a working phase: the seat that runs it.
     pub context: Option<String>,
-    /// Tools the phase grants (`tools`), in declaration order.
     pub tools: Vec<String>,
-    /// The tool whose success ends a working phase (`exitTool.id`).
     pub exit_tool: Option<String>,
-    /// Whether the exit tool's success is approved automatically (`exitTool.autoApprove`).
     pub exit_tool_auto_approve: bool,
-    /// The rule group that gates the exit tool's automatic approval (`exitTool.autoApproveWhen`).
     pub exit_tool_auto_approve_when: Option<Value>,
-    /// The skill a working phase's run invokes (`runner.skill`).
     pub skill: Option<String>,
-    /// Instructions appended to the run's work-item reference (`runner.instructions`).
     pub instructions: Option<String>,
-    /// The run's goal (`runner.goal`), passed through as data.
     pub goal: Option<Value>,
 }
 
-/// A board's closing phases when it names them (`sourceClosed`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceClosed {
     pub completed: String,
     pub canceled: String,
 }
 
-/// A board definition as the transition rules read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransitionBoard {
     pub id: String,
     pub name: String,
     pub initial_phase: String,
     pub phases: Vec<(String, Phase)>,
-    /// Declared next phases per phase, in declaration order.
     pub transitions: Vec<(String, Vec<String>)>,
     pub source_closed: Option<SourceClosed>,
 }
 
 impl TransitionBoard {
-    /// Loads a compiled board from its JSON (`id`, `name`, `initialPhase`, `phases`,
-    /// `transitions`, optional `sourceClosed`).
     pub fn from_json(value: &Value) -> Result<Self, String> {
         Ok(Self {
             id: str_field(value, "id")?,
@@ -86,7 +67,6 @@ impl TransitionBoard {
             .is_some_and(|p| p.kind == PhaseKind::Terminal)
     }
 
-    /// The seat a working phase runs in (`roleForPhase`); `None` for other phases.
     pub fn role_for_phase(&self, key: &str) -> Option<&str> {
         let phase = self.phase(key)?;
         match phase.kind {
@@ -95,7 +75,6 @@ impl TransitionBoard {
         }
     }
 
-    /// Whether a card may move from `from` to `to` (`allowsTransition`).
     pub fn allows_transition(&self, from: &str, to: &str) -> bool {
         if !self.has_phase(from) || !self.has_phase(to) {
             return false;
@@ -103,7 +82,6 @@ impl TransitionBoard {
         from == to || self.next_phases(from).iter().any(|next| *next == to)
     }
 
-    /// The declared next phases from `from`, in declaration order.
     pub fn next_phases(&self, from: &str) -> &[String] {
         self.transitions
             .iter()

@@ -1,11 +1,3 @@
-//! Retries for provider requests, following the original's
-//! `retryWithExponentialBackoffRespectingRetryHeaders` (`@mastra/core`): a 408,
-//! 409, 429 or 5xx answer is posted again with the same body, at most twice,
-//! after a delay that starts at 2000 ms and doubles, unless the `retry-after-ms`
-//! or `retry-after` header gives a shorter wait. A `retry-after` that is not a
-//! number is read as an HTTP-date (IMF-fixdate or RFC 850 form) relative to the
-//! clock. Transport failures are not retried.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +6,6 @@ const INITIAL_DELAY_MS: f64 = 2000.0;
 const BACKOFF_FACTOR: f64 = 2.0;
 const MAX_HEADER_DELAY_MS: f64 = 60_000.0;
 
-/// The retry budget of one request.
 pub(crate) struct RetryPolicy {
     retries: u32,
     delay_ms: f64,
@@ -28,9 +19,6 @@ impl RetryPolicy {
         }
     }
 
-    /// The wait before posting again, or `None` when this answer is final.
-    /// A returned wait spends one retry and doubles the backoff. `now_ms` is
-    /// the current epoch time, used only to read an HTTP-date `retry-after`.
     pub(crate) fn wait_after(
         &mut self,
         status: u16,
@@ -47,20 +35,16 @@ impl RetryPolicy {
     }
 }
 
-/// The current epoch time in milliseconds.
 pub(crate) fn now_epoch_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
 }
 
-/// The original's `APICallError` retry rule for a status answer.
 pub(crate) fn is_retryable(status: u16) -> bool {
     matches!(status, 408 | 409 | 429) || status >= 500
 }
 
-/// The original's `getRetryDelayInMs`: a header delay wins when it is usable
-/// and either under a minute or shorter than the backoff delay.
 fn retry_delay_ms(headers: &BTreeMap<String, String>, backoff_ms: f64, now_ms: f64) -> f64 {
     let header_ms = headers
         .get("retry-after-ms")
@@ -76,8 +60,6 @@ fn retry_delay_ms(headers: &BTreeMap<String, String>, backoff_ms: f64, now_ms: f
     }
 }
 
-/// `retry-after` as milliseconds: seconds when it parses as a number, else
-/// the time until the HTTP-date it names.
 fn retry_after_ms(value: &str, now_ms: f64) -> Option<f64> {
     if value.is_empty() {
         return None;
@@ -87,7 +69,6 @@ fn retry_after_ms(value: &str, now_ms: f64) -> Option<f64> {
         .or_else(|| http_date_epoch_ms(value).map(|at| at - now_ms))
 }
 
-/// `parseFloat`: the longest leading prefix of the text that is a number.
 fn js_parse_float(text: &str) -> Option<f64> {
     let text = text.trim_start();
     (1..=text.len())
@@ -97,9 +78,6 @@ fn js_parse_float(text: &str) -> Option<f64> {
         .filter(|ms| !ms.is_nan())
 }
 
-/// Epoch milliseconds of an HTTP-date in IMF-fixdate
-/// (`Sun, 06 Nov 1994 08:49:37 GMT`) or RFC 850
-/// (`Sunday, 06-Nov-94 08:49:37 GMT`) form.
 fn http_date_epoch_ms(text: &str) -> Option<f64> {
     let fields: Vec<&str> = text.split_whitespace().collect();
     let (day, month, year, time, zone) = match fields.as_slice() {
@@ -142,7 +120,6 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Days from 1970-01-01 to the given proleptic Gregorian date.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
@@ -176,7 +153,7 @@ mod tests {
             .collect()
     }
 
-    const NOW: f64 = 784_111_777_000.0; // Sun, 06 Nov 1994 08:49:37 GMT
+    const NOW: f64 = 784_111_777_000.0;
 
     #[test]
     fn backoff_applies_without_usable_header() {

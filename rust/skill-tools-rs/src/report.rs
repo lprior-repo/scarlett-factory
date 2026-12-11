@@ -1,5 +1,3 @@
-//! Neutral HTML report for description optimization runs (port of `generate_report.py`).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -8,7 +6,6 @@ use serde_json::Value;
 use crate::pyval::{py_str, to_float};
 use crate::util::{get, write_text};
 
-/// `html.escape(str(value))`.
 fn esc(value: &Value) -> String {
     let text = if value.is_null() {
         String::new()

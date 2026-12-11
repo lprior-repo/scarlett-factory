@@ -1,11 +1,5 @@
-//! Pull-request announcements (`channel-thread-announcements.js`). The random
-//! choice of merge line is the caller's: `announcement` takes the index.
-//! Posting to the chat thread and adding the reaction are the caller's I/O.
-
-/// Celebratory lines for a merged pull request, in the original's order.
 pub const MERGED_MESSAGE_COUNT: usize = 15;
 
-/// The merged line at `index` for `url`; `None` past the end.
 pub fn merged_message(index: usize, url: &str) -> Option<String> {
     let line = match index {
         0 => format!("🎉 Merged! {url} is officially in."),
@@ -28,11 +22,9 @@ pub fn merged_message(index: usize, url: &str) -> Option<String> {
     Some(line)
 }
 
-/// What a PR milestone posts into a thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announcement {
     pub markdown: String,
-    /// Root message timestamp to react ✅ on: set only for a merge on a Slack thread.
     pub check_reaction_ts: Option<String>,
 }
 
@@ -42,9 +34,6 @@ pub enum Milestone {
     Merged,
 }
 
-/// Build the announcement for a milestone. `merge_index` picks the merge line and
-/// is reduced modulo the line count, as the original's random pick is always in range.
-/// Slack thread ids are `slack:<channel>:<thread ts>`.
 pub fn announcement(
     thread_id: &str,
     milestone: Milestone,

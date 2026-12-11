@@ -1,9 +1,3 @@
-//! Port of `integrations/jira/api.js`: the Jira Cloud REST client.
-//!
-//! Auth is either a bearer token (with an optional project header) or Basic
-//! email + API token (refused over plain http unless loopback). Responses are
-//! returned as JSON values; typed issue shapes belong to the intake layer.
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
@@ -13,12 +7,10 @@ use crate::adf::text_to_adf;
 use crate::error::{JiraApiError, JiraError};
 use crate::transport::{JiraTransport, RawResponse, Request};
 
-/// Per-request timeout the JS client applies through `AbortSignal.timeout`.
 pub const TIMEOUT_MS: u64 = 15_000;
 pub const ISSUES_PAGE_SIZE: u64 = 30;
 pub const COMMENTS_PAGE_SIZE: u64 = 50;
 pub const PROJECTS_PAGE_SIZE: u64 = 50;
-/// Fields requested from issue reads; `search/jql` returns ids only without them.
 pub const ISSUE_FIELDS: [&str; 11] = [
     "summary",
     "description",
@@ -35,8 +27,6 @@ pub const ISSUE_FIELDS: [&str; 11] = [
 const LOOPBACK_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "[::1]", "::1"];
 const JSON_ACCEPT: &str = "application/json";
 
-/// Client configuration. `None` and `Some("")` both count as absent for the
-/// required fields; `access_token: Some(..)` selects bearer auth.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JiraConfig {
     pub base_url: Option<String>,
@@ -46,7 +36,6 @@ pub struct JiraConfig {
     pub api_token: Option<String>,
 }
 
-/// Options for one `search/jql` page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchOptions {
     pub jql: String,
@@ -137,7 +126,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         })
     }
 
-    /// Normalized API base URL (no trailing slash).
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
@@ -184,7 +172,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         self.request("GET", "/rest/api/3/serverInfo", &[], None)
     }
 
-    /// One page of the site's projects (Settings intake-source picker).
     pub fn list_projects(&self, start_at: Option<u64>) -> Result<Value, JiraError> {
         self.request(
             "GET",
@@ -197,7 +184,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         )
     }
 
-    /// One page of a JQL search with explicitly requested fields.
     pub fn search_issues(&self, options: &SearchOptions) -> Result<Value, JiraError> {
         let fields: Vec<String> = match &options.fields {
             Some(fields) => fields.clone(),
@@ -214,7 +200,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         self.request("POST", "/rest/api/3/search/jql", &[], Some(body))
     }
 
-    /// Full issue detail by key (`ENG-42`) or id.
     pub fn get_issue(&self, key_or_id: &str) -> Result<Value, JiraError> {
         self.request(
             "GET",
@@ -224,7 +209,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         )
     }
 
-    /// One page of an issue's comments (oldest first, Jira default order).
     pub fn list_comments(
         &self,
         key_or_id: &str,
@@ -241,7 +225,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         )
     }
 
-    /// Post a plain-text comment (wrapped into a minimal ADF document).
     pub fn create_comment(&self, key_or_id: &str, body: &str) -> Result<Value, JiraError> {
         self.request(
             "POST",
@@ -251,7 +234,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         )
     }
 
-    /// Transitions currently legal for the issue (workflow-dependent).
     pub fn list_transitions(&self, key_or_id: &str) -> Result<Vec<Value>, JiraError> {
         let response = self.request("GET", &issue_path(key_or_id, "/transitions"), &[], None)?;
         if response.is_null() {
@@ -268,7 +250,6 @@ impl<T: JiraTransport> JiraApiClient<T> {
         }
     }
 
-    /// Apply a transition by id (Jira responds 204 on success).
     pub fn apply_transition(&self, key_or_id: &str, transition_id: &str) -> Result<(), JiraError> {
         self.request(
             "POST",
@@ -287,7 +268,6 @@ fn issue_path(key_or_id: &str, suffix: &str) -> String {
     )
 }
 
-/// Mirrors JS `encodeURIComponent`.
 fn encode_uri_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for byte in raw.bytes() {
@@ -300,7 +280,6 @@ fn encode_uri_component(raw: &str) -> String {
     out
 }
 
-/// Non-2xx responses become `JiraApiError`; 204 is `null`; other 2xx bodies are JSON.
 fn read_response(response: RawResponse) -> Result<Value, JiraError> {
     let status = response.status;
     if !(200..300).contains(&status) {
@@ -325,9 +304,6 @@ fn read_response(response: RawResponse) -> Result<Value, JiraError> {
     serde_json::from_str(&response.body).map_err(|e| JiraError::Malformed(e.to_string()))
 }
 
-/// First usable Jira error detail: `errorMessages[0]`, the first `errors`
-/// value, `detail`, `error`, `title`. Nullish values are skipped; the first
-/// non-nullish value is used only when truthy. Non-JSON bodies have none.
 fn error_detail(body: &str) -> Option<String> {
     let parsed: Value = serde_json::from_str(body).ok()?;
     let object = parsed.as_object()?;
@@ -363,7 +339,6 @@ pub(crate) fn is_truthy(value: &Value) -> bool {
     }
 }
 
-/// Approximates JS template-literal conversion for JSON values.
 fn js_string(value: &Value) -> String {
     match value {
         Value::Null => String::new(),

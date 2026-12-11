@@ -1,7 +1,3 @@
-// UI native-only smoke test driver.
-// Drives headless Chromium through ChromeDriver to capture which routes work
-// in native-only mode. Outputs captured requests as JSONL.
-
 #![forbid(unsafe_code)]
 
 use base64::Engine as _;

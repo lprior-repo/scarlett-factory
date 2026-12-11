@@ -1,8 +1,5 @@
-//! Port of `session/session-title.js::normalizeSessionTitle`.
-
 pub const MAX_SESSION_TITLE_LENGTH: usize = 80;
 
-/// The JavaScript `\s` / `String.prototype.trim` whitespace set.
 pub(crate) fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -17,8 +14,6 @@ pub(crate) fn is_js_space(c: char) -> bool {
     )
 }
 
-/// Collapse runs of whitespace to one space, trim, cap at 80 code points, and
-/// trim the end again. `None` when nothing readable remains.
 pub fn normalize_session_title(title: &str) -> Option<String> {
     let mut collapsed = String::with_capacity(title.len());
     let mut in_space = false;

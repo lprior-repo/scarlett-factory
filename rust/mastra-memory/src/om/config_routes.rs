@@ -1,10 +1,3 @@
-//! Port of the observational-memory config read route `GET /web/config/om` in
-//! `@mastra/factory` `routes/config.js`, plus the memory-settings and response-context
-//! resolution the write routes share. Provider availability comes from the local catalog and
-//! local auth storage, or from the tenant's stored credential rows for a signed-in tenant.
-//! The stored row is the caller's `local` row (or the factory project's settings row when
-//! `factoryId` is given), or the tenant's row under its org.
-
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
@@ -17,7 +10,6 @@ use super::tenant_access::{CredentialScope, TenantAccess, TenantCredential};
 
 pub const MEMORY_SETTINGS_UNAVAILABLE_MESSAGE: &str = "Memory settings storage is unavailable — the app database is not configured or failed to start.";
 pub(super) const MASTRA_PROVIDER: &str = "mastra";
-/// Providers whose access `accessLevel` checks regardless of the catalog.
 pub(super) const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
     "anthropic",
     "openai",
@@ -29,21 +21,17 @@ pub(super) const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
 pub const LOCAL_ORG: &str = "local";
 const LOCAL_USER: &str = "local";
 
-/// The memory-settings table. `ensure_ready` failing and any later failure map to the
-/// unavailable (503) response or to a 500 carrying the error message, as the original does.
 pub trait OmSettingsStore {
     fn ensure_ready(&self) -> Result<(), String>;
     fn get(&self, org_id: &str, user_id: &str) -> Result<Option<Value>, String>;
     fn patch(&self, org_id: &str, user_id: &str, patch: Map<String, Value>) -> Result<(), String>;
 }
 
-/// One catalog entry as availability sees it: its provider and whether it has a key.
 pub struct CatalogModel {
     pub provider: String,
     pub has_api_key: bool,
 }
 
-/// Whether the request is authenticated, and whom it acts for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthState {
     Disabled,
@@ -51,7 +39,6 @@ pub enum AuthState {
     EnabledTenant(TenantIdentity),
 }
 
-/// The signed-in tenant: `tenant.orgId` (absent for personal accounts) and `tenant.userId`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantIdentity {
     pub org_id: Option<String>,
@@ -59,7 +46,6 @@ pub struct TenantIdentity {
 }
 
 impl TenantIdentity {
-    /// `tenantOrgId` (provider-credentials.js l84): the org, else the caller's personal `user:` org.
     fn org(&self) -> String {
         match &self.org_id {
             Some(org) => org.clone(),
@@ -68,7 +54,6 @@ impl TenantIdentity {
     }
 }
 
-/// The collaborators a request reads. `store: None` is an absent settings store.
 pub struct OmConfigPorts<'a> {
     pub store: Option<&'a dyn OmSettingsStore>,
     pub auth: AuthState,
@@ -79,15 +64,11 @@ pub struct OmConfigPorts<'a> {
     pub factory_default: Option<String>,
     pub mode_default: Option<String>,
     pub local: &'a dyn LocalCredentials,
-    /// The tenant's stored credential rows (`listCredentials`); empty without a tenant.
     pub tenant_credentials: &'a [TenantCredential],
-    /// The operator's `deploymentProviders`.
     pub deployment_providers: &'a [String],
-    /// The Mastra Gateway's models, listed for a tenant whose catalog has no `mastra` model.
     pub tenant_gateway_models: &'a [CatalogModel],
 }
 
-/// What a route returned, or that the handler threw (the original's uncaught exception).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Json {
@@ -95,12 +76,9 @@ pub enum Outcome {
         body: Value,
     },
     Threw(&'static str),
-    /// A request needing a path this port does not model: the session plus thread model context,
-    /// or a tenant's factory project.
     TenantPathRequired(&'static str),
 }
 
-/// Address fields. `None` is absent; `Some("")` is present but empty.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct OmAddress {
     pub session_id: Option<String>,
@@ -110,7 +88,6 @@ pub struct OmAddress {
 }
 
 impl OmAddress {
-    /// The address fields of a PUT body. Only string values count, as the dist's `typeof` checks do.
     pub fn from_object(fields: Option<&Map<String, Value>>) -> Self {
         let text = |key: &str| {
             fields
@@ -126,13 +103,11 @@ impl OmAddress {
         }
     }
 
-    /// The factory project id, where an empty value counts as absent.
     pub fn factory(&self) -> Option<&str> {
         self.factory_id.as_deref().filter(|id| !id.is_empty())
     }
 }
 
-/// `String.prototype.trim`: strips JS whitespace and line terminators, plus U+FEFF, and not U+0085 (both differ from Rust's `trim`).
 pub fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
@@ -158,7 +133,6 @@ pub fn unavailable_settings() -> Outcome {
     }
 }
 
-/// `resolveMemorySettingsContext`: the settings store, and the org and user the row is keyed by.
 pub fn settings_row<'a>(
     ports: &OmConfigPorts<'a>,
     addr: &OmAddress,
@@ -182,7 +156,6 @@ pub fn settings_row<'a>(
     Ok((store, org, user))
 }
 
-/// `resolveOMResponseContext`: the providers the caller's access grants.
 pub fn available_providers(
     ports: &OmConfigPorts<'_>,
     addr: &OmAddress,
@@ -216,7 +189,6 @@ pub fn available_providers(
     Ok(available)
 }
 
-/// The local path's `accessLevel`: the catalog's keyed providers, plus local auth storage.
 fn local_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
     let keyed: HashSet<&str> = ports
         .catalog
@@ -232,7 +204,6 @@ fn local_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
         .collect()
 }
 
-/// The tenant's `accessLevel` over its user-scoped rows (`resolveOMResponseContext`, l781).
 fn tenant_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
     TenantAccess {
         records: ports
@@ -248,20 +219,17 @@ fn tenant_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
     .reachable_providers()
 }
 
-/// `accessLevel` without a tenant: a credential the local auth storage holds for the provider.
 fn local_access(local: &dyn LocalCredentials, provider: &str) -> bool {
     local.oauth(auth_provider_id(provider))
         || local.stored_api_key(provider)
         || local.direct_api_key(provider)
 }
 
-/// The session's live model, read only for a non-empty session id.
 fn session_model(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Option<String> {
     let session = addr.session_id.as_deref().filter(|id| !id.is_empty())?;
     (ports.session_model)(session).filter(|model| !model.is_empty())
 }
 
-/// `factoryOmFallback`: the factory project's default when addressed, else the first mode default.
 fn fallback_model(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Option<String> {
     if addr.factory().is_some() {
         ports.factory_default.clone()
@@ -270,7 +238,6 @@ fn fallback_model(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Option<String>
     }
 }
 
-/// `readStoredOMConfig` for the request: the live session model, else the fallback.
 pub fn config_for(
     ports: &OmConfigPorts<'_>,
     addr: &OmAddress,
@@ -296,7 +263,6 @@ pub fn internal_error(message: String) -> Outcome {
     json_error(500, message)
 }
 
-/// `GET /web/config/om`.
 pub fn get_om_config(ports: &OmConfigPorts<'_>, addr: &OmAddress) -> Outcome {
     let (store, org, user) = match settings_row(ports, addr) {
         Ok(row) => row,

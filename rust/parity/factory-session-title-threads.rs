@@ -1,5 +1,3 @@
-//! Resolve the newest Factory-owned conversation thread for a session title update.
-
 use sqlx::PgConnection;
 
 pub(super) struct Session<'a> {
@@ -12,8 +10,6 @@ pub(super) struct Session<'a> {
     pub(super) visibility: &'a str,
 }
 
-// Own, stamped, and legacy threads enter the original stable sort in that order.
-// PostgreSQL orders each list by its full timestamp and ID before JS compares milliseconds.
 const NEWEST_NAMABLE_THREAD: &str = r#"
     WITH scope AS (
         SELECT CASE WHEN $5 LIKE 'slack/%' OR NULLIF($6::text, '') IS NOT NULL

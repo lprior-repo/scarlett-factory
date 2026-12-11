@@ -1,12 +1,7 @@
-//! Port of `@mastra/code-sdk` `knowledge-scope.js` and `knowledge-scope-id.js`: the scope tags a
-//! Factory session's Knowledge reads and writes with.
 use crate::js::trim;
 
-/// The org tag the built-in Knowledge writes under when the host gives no scopes.
 pub const LOCAL_KNOWLEDGE_ORG_ID: &str = "local";
 
-/// The session fields `resolveKnowledgeSessionScopes` reads. `None` means the JS value was not a
-/// string; `org_unresolved` is true only for a strict boolean `true`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionState {
     pub factory_project_id: Option<String>,
@@ -20,7 +15,6 @@ pub enum SessionScopes {
     Unresolved { reason: String },
 }
 
-/// `encodeKnowledgeScopeId`: escapes `%`, `/`, `#` and `:` so an id stays one scope segment.
 pub fn encode_scope_id(id: &str) -> String {
     id.replace('%', "%25")
         .replace('/', "%2F")
@@ -32,9 +26,6 @@ fn is_identity_tag(tag: &str) -> bool {
     tag.starts_with("resource:") || tag.starts_with("thread:")
 }
 
-/// `resolveKnowledgeSessionScopes`: the scope tags a session's runs act with, beside each run's own
-/// identity tags. A Factory session (any project, org, or unresolved marker) fails closed without an
-/// org, refuses host identity tags, and enforces one project per session.
 pub fn resolve_session_scopes(state: &SessionState, host_scopes: &[String]) -> SessionScopes {
     let project_id = state.factory_project_id.as_deref().map(trim).unwrap_or("");
     let org_id = state.factory_org_id.as_deref().map(trim).unwrap_or("");

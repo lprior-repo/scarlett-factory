@@ -1,22 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rust Verification Gauntlet
-#
-# Usage:
-#   ./rust-verification-gauntlet.sh fast
-#   ./rust-verification-gauntlet.sh standard
-#   ./rust-verification-gauntlet.sh deep
-#   ./rust-verification-gauntlet.sh proof
-#   ./rust-verification-gauntlet.sh all
-#
-# Philosophy:
-#   fast: deterministic development gate
-#   standard: normal pre-merge gate
-#   deep: high-assurance local gate
-#   proof: formal/bounded proof gate
-#   all: everything in sequence
-
 MODE="${1:-standard}"
 
 CHECK_FLAGS="${CHECK_FLAGS:---workspace --all-targets --all-features --locked}"
@@ -52,8 +36,6 @@ optional_cmd() {
 
 gate_fast() {
   section "deterministic compile, lint, and tests"
-  # `check` covers tests/examples/benches. Strict clippy is source-only so test
-  # implementation style never becomes a rejection gate.
   cargo fmt --all --check
   cargo check $CHECK_FLAGS
   cargo clippy $SOURCE_CLIPPY_FLAGS -- -D warnings

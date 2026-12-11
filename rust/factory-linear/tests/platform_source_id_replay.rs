@@ -1,7 +1,3 @@
-//! Replays `tests/fixtures/platform_source_id.json`, captured from the installed
-//! `integrations/platform/linear/source-id.js` under Node 20.20.2. Each scenario
-//! compares the exact output: the encoded id, or the decoded fields, or the error text.
-
 use factory_linear::error::LinearError;
 use factory_linear::platform_source_id::{
     PlatformLinearSource, decode_team, encode_project, encode_team, parse_source_id,

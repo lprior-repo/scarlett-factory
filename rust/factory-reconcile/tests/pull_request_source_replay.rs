@@ -1,6 +1,3 @@
-//! Replays `fixtures/pull_request_source_capture.jsonl` (captured from the original JS under Node
-//! 20) against `pull_request_source::is_repository_pull_request`.
-
 use factory_reconcile::pull_request_source::{ExternalIdNotText, is_repository_pull_request};
 use serde_json::Value;
 use std::error::Error;

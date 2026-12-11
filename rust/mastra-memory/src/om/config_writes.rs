@@ -1,9 +1,3 @@
-//! Ports of the observational-memory write routes in `@mastra/factory` `routes/config.js`:
-//! `PUT /web/config/om/:role/model`, `PUT /web/config/om/thresholds` and
-//! `PUT /web/config/om/observe-attachments`. Each validates its body, resolves the settings
-//! row and response context as the read route does, persists one patch, then answers with
-//! the config re-read from the row. Local path only, as in `config_routes`.
-
 use serde_json::{Map, Value, json};
 
 use super::config::{MIN_OBSERVATION_THRESHOLD, js_number, js_round};
@@ -12,15 +6,12 @@ use super::config_routes::{
     json_error, settings_row,
 };
 
-/// The request body as the route receives it: unparsable, or parsed JSON (possibly `null`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsonBody {
     Malformed,
     Parsed(Value),
 }
 
-/// The body's object fields. A `null` body throws on its first property read; any other
-/// non-object body reads every field as absent.
 fn body_fields(body: &JsonBody) -> Result<Option<&Map<String, Value>>, Outcome> {
     match body {
         JsonBody::Malformed => Err(json_error(400, "Invalid JSON body")),
@@ -33,7 +24,6 @@ fn field<'a>(fields: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Va
     fields.and_then(|f| f.get(key))
 }
 
-/// `Math.round` of a positive number; anything else (absent, non-number, not positive) is absent.
 fn positive_rounded(value: Option<&Value>) -> Option<f64> {
     value
         .and_then(Value::as_f64)
@@ -41,7 +31,6 @@ fn positive_rounded(value: Option<&Value>) -> Option<f64> {
         .map(js_round)
 }
 
-/// Persist one settings patch, then answer `{ ok: true, config }` from the re-read row.
 fn persist_and_answer(
     ports: &OmConfigPorts<'_>,
     addr: &OmAddress,
@@ -68,7 +57,6 @@ fn persist_and_answer(
     }
 }
 
-/// `PUT /web/config/om/:role/model`: `'auto'` stores `null` so the role follows the session.
 pub fn put_model(ports: &OmConfigPorts<'_>, role: &str, body: &JsonBody) -> Outcome {
     let key = match role {
         "observer" => "observerModelId",
@@ -96,7 +84,6 @@ pub fn put_model(ports: &OmConfigPorts<'_>, role: &str, body: &JsonBody) -> Outc
     persist_and_answer(ports, &addr, Map::from_iter([(key.to_owned(), stored)]))
 }
 
-/// `PUT /web/config/om/thresholds`: each positive threshold is rounded; the observation floor applies.
 pub fn put_thresholds(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
     let fields = match body_fields(body) {
         Ok(fields) => fields,
@@ -127,7 +114,6 @@ pub fn put_thresholds(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
     persist_and_answer(ports, &OmAddress::from_object(fields), patch)
 }
 
-/// `PUT /web/config/om/observe-attachments`: `'auto'`, `true` or `false`; anything else is rejected.
 pub fn put_observe_attachments(ports: &OmConfigPorts<'_>, body: &JsonBody) -> Outcome {
     let fields = match body_fields(body) {
         Ok(fields) => fields,

@@ -1,13 +1,3 @@
-//! Native workflow event streams for the processor runs.
-//!
-//! Each event is one JSON record followed by `\u{1e}` (RS). NEW events use the `workflow-*`
-//! types with `from: "WORKFLOW"`; LEGACY events use bare `start`, `step-*` and `finish`.
-//! Shapes: `@mastra/core/dist/run-registry-CCh16a_c.js:10402-10500` (streamLegacy and
-//! observeStreamLegacy) and `:18420-18440` (workflow-finish payload).
-//! Each run keeps one event list in push order: `stream` appends NEW events, `stream-legacy`
-//! appends LEGACY events, `observe` replays the list and closes, and `observe-stream-legacy`
-//! replays it and stays open.
-
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, StatusCode, header},
@@ -168,8 +158,6 @@ pub(super) fn respond(body: Body, headers: &HeaderMap) -> Response {
     response
 }
 
-/// Records a completed processor run as its NEW or LEGACY event sequence, appends it to the
-/// run's cache, and returns it as the response body.
 pub(super) fn record_run(
     workflow_id: &str,
     run_id: &str,
@@ -190,8 +178,6 @@ pub(super) fn record_run(
     respond(Body::from(body), headers)
 }
 
-/// Replays a run's cached events. `keep_open` leaves the body open after the replay, as the
-/// `observe-stream-legacy` route does.
 pub(super) fn observe(
     workflow_id: &str,
     run_id: &str,

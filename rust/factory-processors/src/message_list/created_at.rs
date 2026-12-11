@@ -1,32 +1,16 @@
-//! `createdAt` as the dist's JS `Date` reads it: a timestamp in epoch milliseconds, written back
-//! with `Date.prototype.toISOString`.
-//!
-//! `parse` accepts the ECMAScript date-time string format, plus the forms V8 also takes:
-//! `±YYYYYY` extended years, `±HHMM` offsets without a colon, day 31 in short months (which
-//! overflows into the next month, as `MakeDay` does), and `24:00` as the end of the day.
-//! Time-of-day strings with no offset are read as host-local time, as V8 reads them; the dist
-//! always writes `Z`, so such a value round-trips as UTC. Other non-ISO legacy layouts are
-//! rejected too.
-
 use chrono::{DateTime, Local, LocalResult, Offset, TimeZone};
 
 const MS_PER_HOUR: i64 = 3_600_000;
 const MS_PER_MINUTE: i64 = 60_000;
 const MS_PER_DAY: i64 = 86_400_000;
-/// ECMAScript `TimeClip` bound: |t| <= 8.64e15 ms from the epoch.
 const MAX_EPOCH_MS: i64 = 8_640_000_000_000_000;
-/// Inside chrono's calendar, which covers years ±262143; wall times beyond it are shifted in.
 const CHRONO_SAFE_MS: i64 = 8_000_000_000_000_000;
-/// 400 Gregorian years: 146097 days, the exact repeat of the calendar and weekdays.
 const GREGORIAN_CYCLE_MS: i64 = 146_097 * MS_PER_DAY;
 
-/// A `Date` value. Holds epoch milliseconds, so every equal instant has one representation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CreatedAt(i64);
 
 impl CreatedAt {
-    /// Parses a date string the way `new Date(text)` reads an ISO string. `None` is an invalid
-    /// date, the case where the dist's `Date` is `NaN`.
     pub fn parse(text: &str) -> Option<Self> {
         let mut cursor = Cursor {
             bytes: text.as_bytes(),
@@ -44,7 +28,6 @@ impl CreatedAt {
         self.0
     }
 
-    /// `toISOString`: `YYYY-MM-DDTHH:mm:ss.sssZ`, or `±YYYYYY` outside years 0 to 9999.
     pub fn to_iso(self) -> String {
         let days = self.0.div_euclid(MS_PER_DAY);
         let within_day = self.0.rem_euclid(MS_PER_DAY);
@@ -86,7 +69,6 @@ impl Cursor<'_> {
         self.pos == self.bytes.len()
     }
 
-    /// Exactly `count` ASCII digits.
     fn digits(&mut self, count: usize) -> Option<i64> {
         let mut value = 0_i64;
         for _ in 0..count {
@@ -163,7 +145,6 @@ fn parse_iso(cursor: &mut Cursor<'_>) -> Option<i64> {
     Some(date_ms + time_ms - offset_ms)
 }
 
-/// One or more fraction digits; only the first three count, as milliseconds.
 fn parse_fraction_millis(cursor: &mut Cursor<'_>) -> Option<i64> {
     let mut millis = 0_i64;
     let mut seen = 0_usize;
@@ -183,7 +164,6 @@ fn parse_fraction_millis(cursor: &mut Cursor<'_>) -> Option<i64> {
     Some(millis)
 }
 
-/// `Z`, `±HH:mm`, or `±HHmm`. Returns the offset in minutes east of UTC.
 fn parse_zone(cursor: &mut Cursor<'_>) -> Option<i64> {
     if cursor.eat(b'Z') {
         return Some(0);
@@ -203,9 +183,6 @@ fn parse_zone(cursor: &mut Cursor<'_>) -> Option<i64> {
     Some(sign * (hours * 60 + minutes))
 }
 
-/// Host-local offset in milliseconds east of UTC for the wall-clock time `wall_ms` (epoch ms read
-/// as if UTC). Ambiguous times take the earlier instant, as ECMAScript does; skipped times take
-/// the offset in force a day before, which is the offset before the transition.
 fn local_offset_ms(wall_ms: i64) -> Option<i64> {
     let wall_ms = within_chrono_range(wall_ms);
     let wall = DateTime::from_timestamp_millis(wall_ms)?.naive_utc();
@@ -220,9 +197,6 @@ fn local_offset_ms(wall_ms: i64) -> Option<i64> {
     Some(i64::from(offset.fix().local_minus_utc()) * 1000)
 }
 
-/// Moves `wall_ms` by whole 400-year Gregorian cycles into the span chrono's calendar covers.
-/// A cycle is 146097 days, so the calendar and weekdays repeat exactly, and a zone whose rules
-/// repeat yearly gives the same offset. ECMAScript reaches years chrono does not (±275760).
 fn within_chrono_range(wall_ms: i64) -> i64 {
     if wall_ms.abs() <= CHRONO_SAFE_MS {
         return wall_ms;
@@ -231,7 +205,6 @@ fn within_chrono_range(wall_ms: i64) -> i64 {
     wall_ms - wall_ms.signum() * cycles * GREGORIAN_CYCLE_MS
 }
 
-/// Days from 1970-01-01 to the first of `month` in `year` (proleptic Gregorian).
 fn days_from_civil(year: i64, month: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
@@ -242,7 +215,6 @@ fn days_from_civil(year: i64, month: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// Inverse of `days_from_civil`: `(year, month, day)` for a day count from the epoch.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

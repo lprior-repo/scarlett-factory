@@ -4,11 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_voice_card_link.jsonl`, captured from the original
-//! JS (`integrations/slack/voice-clips.js`) with `MASTRACODE_PUBLIC_URL` set:
-//! the settings link is `Actions([LinkButton(…)])` in the card, and a run
-//! factory lookup that throws rejects `transcribeVoiceClips`. Capture method:
-//! rust/MAP.md ("factory-slack").
 
 use std::sync::Arc;
 
@@ -93,8 +88,6 @@ fn settings_card_matches_captured_js() {
     assert_eq!(cards, 6);
 }
 
-/// Speech-to-text double for the run-failure case. The run lookup fails
-/// before any model choice or provider call, so reaching either is a bug.
 struct Unreached;
 
 impl SpeechToText for Unreached {
@@ -132,8 +125,6 @@ impl FactoryLookup for RunThrows {
 
 #[test]
 fn run_factory_lookup_failure_rejects_batch() {
-    // The captured case `run factory lookup throws rejects the batch`: a
-    // recorded slack_audio clip with credentials present.
     let mut messages = vec![Message {
         id: "m1".to_owned(),
         raw: json!({"files": [{"subtype": "slack_audio", "url_private": "u1"}]}),

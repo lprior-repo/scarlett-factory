@@ -1,8 +1,5 @@
-//! GitHub REST pull-request and check-result projections from Factory.
-
 use serde_json::{Map, Value, json};
 
-/// Projects one GitHub REST pull-request payload into Factory's pull-request record.
 pub fn project_pull_request(payload: &Value) -> Result<Value, &'static str> {
     let object = payload
         .as_object()
@@ -90,7 +87,6 @@ pub fn project_pull_request(payload: &Value) -> Result<Value, &'static str> {
     Ok(Value::Object(result))
 }
 
-/// Projects the API response from either `checks.create` or `repos.createCommitStatus`.
 pub fn project_commit_check_response(data: &Value, input: &Value, status_api: bool) -> Value {
     let mut result = Map::new();
     result.insert("id".into(), json!(js_string(data.get("id"))));

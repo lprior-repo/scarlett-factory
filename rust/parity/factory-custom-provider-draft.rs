@@ -1,5 +1,3 @@
-//! Shipped Factory custom-provider save input and persisted-secret rules.
-
 use reqwest::Url;
 use serde::Serialize;
 use serde_json::{Value, json};

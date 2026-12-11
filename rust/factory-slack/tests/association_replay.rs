@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_threads.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js` `slackThreadSessionId`). Capture method:
-//! rust/MAP.md ("factory-slack").
 
 use std::collections::{HashMap, HashSet};
 

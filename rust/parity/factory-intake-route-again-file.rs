@@ -1,5 +1,3 @@
-//! Transaction-owned persistence for a newly routed, unowned external arrival.
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, types::Json};
@@ -217,7 +215,6 @@ pub(super) struct CanonicalJiraOrigin {
 }
 
 impl CanonicalJiraOrigin {
-    /// Backfill missing facts without replacing the title, moving the card, or writing history.
     pub(super) async fn refresh(
         self,
         connection: &mut PgConnection,
@@ -238,7 +235,6 @@ impl CanonicalJiraOrigin {
         if merged.len() == before {
             return Ok(false);
         }
-        // The provider's normalized facts also become metadata defaults only when absent.
         let LinkedDisplay { key, state, author } = linked_display("jira", "issue", "", &merged);
         let labels = jira_labels(merged.get("labels"));
         sqlx::query(

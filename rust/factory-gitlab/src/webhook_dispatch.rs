@@ -1,9 +1,3 @@
-//! Port of `dispatchGitLabWebhook` in `integrations/gitlab/webhook-dispatch.js`.
-//!
-//! Session resolution is `factory_integration_core::session_resolve`; the
-//! session controller is a parameter, so the host supplies the real runtime.
-//! See `rust/MAP.md`.
-
 use std::cell::OnceCell;
 use std::sync::Arc;
 
@@ -29,15 +23,10 @@ use crate::webhook_classify::{
 };
 use crate::webhook_signal::{build_signal, kind_wire};
 
-/// `sendNotificationSignal(signal, { requestContext })` on a resolved session.
-/// The implementation awaits the JavaScript `persisted` and `accepted` promises
-/// (`Promise.all`) and reports a rejection of either as an error.
 pub trait NotificationSender {
     fn send_notification_signal(&self, signal: &Value, user: &RequestUser) -> Result<(), Failure>;
 }
 
-/// The JS `on*` callbacks in `dependencies`, plus the `console.warn` the
-/// session resolver writes.
 pub trait DispatchObserver {
     fn connection_mismatch(&self, subscription: &Subscription);
     fn target_skipped(&self, subscription: &Subscription);
@@ -46,7 +35,6 @@ pub trait DispatchObserver {
     fn warn(&self, message: &str);
 }
 
-/// The dependencies `dispatchGitLabWebhook` reads when a GitLab integration is present.
 pub struct Ports<'a, S, C> {
     pub store: &'a S,
     pub member_access: Arc<dyn GitLabMemberAccess>,
@@ -55,7 +43,6 @@ pub struct Ports<'a, S, C> {
     pub controller: &'a C,
 }
 
-/// The `{delivered, failed, skipped, ignored}` result.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
     pub delivered: usize,
@@ -64,12 +51,9 @@ pub struct Outcome {
     pub ignored: bool,
 }
 
-/// Failures that escape the dispatch loop (the JS `throw`s before or around it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DispatchError {
-    /// No GitLab integration is configured, so subscriptions cannot be loaded.
     GitLabRequired,
-    /// Loading the merge request's subscriptions failed.
     Listing(Failure),
 }
 
@@ -79,7 +63,6 @@ enum Step {
     Rejected,
 }
 
-/// Port of `dispatchGitLabWebhook`.
 pub fn dispatch_gitlab_webhook<S, C>(
     parsed: &ParsedGitLabWebhook,
     ports: Option<&Ports<'_, S, C>>,
@@ -122,7 +105,6 @@ where
     Ok(outcome)
 }
 
-/// Delivers to each listed subscription. Returns the tally and whether a sender was rejected.
 fn deliver_all<S, C>(
     ports: &Ports<'_, S, C>,
     observer: &dyn DispatchObserver,
@@ -162,7 +144,6 @@ where
     (outcome, rejected)
 }
 
-/// The per-subscription body of the JS `try` block.
 fn deliver_one<S, C>(
     ports: &Ports<'_, S, C>,
     observer: &dyn DispatchObserver,
@@ -216,7 +197,6 @@ where
     Ok(Step::Delivered)
 }
 
-/// Terminal notifications close the subscription; a reopen reopens it.
 fn retire_after_delivery<S: SubscriptionStore<Error = Failure>>(
     store: &S,
     notification: &GitLabNotification,
@@ -251,8 +231,6 @@ fn run_context_for<S, C>(
         .map_err(|error| Failure(error.to_string()))
 }
 
-/// `isTrustedGitLabSender`. The stored project id is passed to the lookup as
-/// its text, as the JS passes `subscription.data.projectId`.
 fn sender_authorized<S, C>(
     ports: &Ports<'_, S, C>,
     notification: &GitLabNotification,

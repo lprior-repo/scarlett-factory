@@ -1,5 +1,3 @@
-//! Local work-item deletion for Scarlett's dispatcher board engine.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -23,7 +21,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(id)) = path else {
-        // The shipped delete route rejects an invalid work-item path as 404 (board-work-items.js:435-437).
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Work item not found"}),
@@ -56,7 +53,6 @@ pub(super) async fn handle(
             if unfollowed {
                 feed.touch(&project);
             }
-            // Scarlett uses the dispatcher engine, which has no cardDeleted hook.
             let event = Event {
                 org: LOCAL,
                 actor: LOCAL,

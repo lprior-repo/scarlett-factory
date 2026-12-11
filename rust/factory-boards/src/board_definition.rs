@@ -1,17 +1,10 @@
-//! `boardDefinitionOf` of `dist/boards/stored-board.js`: a board's storable definition, in the
-//! shape the boards API reads and writes. The initial phase comes first and every phase's
-//! resolved `nextPhases` is written out. Row metadata (`revision`, actors) is a seed's: revision
-//! 1, created and updated by Factory; positions follow the phase order.
-
 use crate::board::Board;
 use crate::decl::{ExitToolDecl, Flag, GoalDecl, OutcomeDecl, RunnerDecl};
 use crate::phase::{Phase, PhaseRunner};
 use crate::stored_board::{StoredBoard, StoredPhase};
 
-/// The actor Factory records on the rows it stores itself.
 pub const FACTORY_ACTOR: &str = "factory";
 
-/// A board's storable definition.
 pub fn board_definition_of(board: &Board) -> StoredBoard {
     let initial = board
         .phases()
@@ -36,9 +29,6 @@ pub fn board_definition_of(board: &Board) -> StoredBoard {
     }
 }
 
-/// A phase as stored. A board's phases already carry only what their kind allows (a resting or
-/// terminal phase has no runner, auto-start, exit tool, tools or outcomes), so nothing is dropped
-/// here by kind.
 fn stored_phase(position: usize, phase: &Phase) -> StoredPhase {
     StoredPhase {
         key: phase.key.clone(),

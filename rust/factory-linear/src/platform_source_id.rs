@@ -1,7 +1,3 @@
-//! Platform Linear source ids: a Linear workspace plus a project or team,
-//! encoded as `linear-project:` or `linear-team:` followed by the base64url
-//! JSON payload. Port of `integrations/platform/linear/source-id.js`.
-
 use base64::Engine;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -12,8 +8,6 @@ use crate::error::LinearError;
 const PROJECT_PREFIX: &str = "linear-project:";
 const TEAM_PREFIX: &str = "linear-team:";
 
-/// Node's `Buffer` `base64url` codec: encodes without padding; decodes padded or
-/// unpadded, and ignores trailing bits.
 const CODEC: GeneralPurpose = GeneralPurpose::new(
     &alphabet::URL_SAFE,
     GeneralPurposeConfig::new()
@@ -34,7 +28,6 @@ pub struct TeamSource {
     pub team_id: String,
 }
 
-/// The result of `parseSourceId`: which kind of source the id names, and its fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlatformLinearSource {
     Project(ProjectSource),
@@ -79,7 +72,6 @@ fn decode_project(source_id: &str) -> Result<ProjectSource, LinearError> {
     })
 }
 
-/// Discriminates a source id by its prefix (team ids are checked first) and decodes it.
 pub fn parse_source_id(source_id: &str) -> Result<PlatformLinearSource, LinearError> {
     if source_id.starts_with(TEAM_PREFIX) {
         return decode_team(source_id).map(PlatformLinearSource::Team);
@@ -87,8 +79,6 @@ pub fn parse_source_id(source_id: &str) -> Result<PlatformLinearSource, LinearEr
     decode_project(source_id).map(PlatformLinearSource::Project)
 }
 
-/// The payload after `prefix`, decoded to a JSON object; `None` when the prefix is
-/// missing or the payload is not a JSON object.
 fn decode_object(source_id: &str, prefix: &str) -> Option<Map<String, Value>> {
     let payload = source_id.strip_prefix(prefix)?;
     match decode_base64url_lossy(payload)? {
@@ -97,7 +87,6 @@ fn decode_object(source_id: &str, prefix: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// A non-empty string field of the payload.
 fn required_string(object: &Map<String, Value>, key: &str) -> Option<String> {
     object
         .get(key)?
@@ -106,9 +95,6 @@ fn required_string(object: &Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Node's lenient `Buffer.from(text, "base64url").toString("utf8")` then `JSON.parse`:
-/// decoding stops at the first `=`, skips characters outside both alphabets, drops a
-/// dangling final character, and replaces invalid UTF-8 with U+FFFD.
 fn decode_base64url_lossy(payload: &str) -> Option<Value> {
     let mut normalized: String = payload
         .chars()

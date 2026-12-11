@@ -1,6 +1,3 @@
-//! Reap stale Cargo targets system-wide while protecting personal/model data
-//! (port of `rust_clean.py`).
-
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -179,8 +176,6 @@ fn target_roots(root: &Path) -> Result<Vec<PathBuf>> {
     for name in names {
         add_or(vec!["-iname".into(), name]);
     }
-    // Avoid project/runtime state directories named `var`, while allowing the
-    // system /var tree so Cargo targets under /var/cache remain discoverable.
     add_or(vec![
         "-name".into(),
         "var".into(),
@@ -305,7 +300,6 @@ fn has_recent_change(entry: &Path, cutoff: SystemTime) -> bool {
     false
 }
 
-/// Whole `~/.cache` entries with no recent reads or writes.
 pub fn cache_candidates(age_days: u32) -> Vec<PathBuf> {
     let root = cache_root();
     let Ok(listing) = std::fs::read_dir(&root) else {
@@ -356,7 +350,6 @@ pub fn cache_candidates(age_days: u32) -> Vec<PathBuf> {
     candidates
 }
 
-/// Check process file descriptors and working directories without lsof's recursive walk.
 pub fn process_uses_path(path: &Path) -> bool {
     let proc = Path::new("/proc");
     if !proc.is_dir() {
@@ -433,7 +426,6 @@ fn clean_cache_dirs(dry_run: bool, age_days: u32) -> bool {
     success
 }
 
-/// Exit status of the whole run (0 ok, 1 partial failure, 2 refused).
 pub fn run(options: &Options) -> Result<u8> {
     if options.age_days < 1 {
         eprintln!("refusing age cutoffs below 1 day");

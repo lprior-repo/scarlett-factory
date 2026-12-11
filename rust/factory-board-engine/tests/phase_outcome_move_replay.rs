@@ -1,7 +1,3 @@
-//! Replays `rules/phase-outcome-move.js` `applyPhaseOutcome` captured from the original (node 20)
-//! against the Rust port. Stores, the board engine and discovery are recorders that answer from
-//! each row's scripted sequence; every returned value, thrown error and call must match exactly.
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::error::Error;
@@ -20,9 +16,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/phase_outcome_move.json");
 const LINKED_FIXTURE: &str = include_str!("fixtures/phase_outcome_move_linked.json");
 
-/// One row's scripted answers, consumed in order: cards by `get`, linked lists by `listLinked`,
-/// moves by `requestMove` and clear outcomes by the metadata update (each sequence's last answer
-/// repeats). `clears` holds `true` for a revision conflict.
 struct Script {
     items: Vec<Value>,
     moves: Vec<Value>,
@@ -33,7 +26,6 @@ struct Script {
     calls: RefCell<Vec<Value>>,
 }
 
-/// Pops the next scripted answer; the last one repeats once it is the only one left.
 fn next_answer<T: Clone>(queue: &RefCell<VecDeque<T>>) -> Option<T> {
     let mut queue = queue.borrow_mut();
     if queue.len() > 1 {
@@ -129,8 +121,6 @@ impl BoardSource for FixedBoards {
     }
 }
 
-/// `reviewedOnLinkedCard` for rows without canceled cards: a linked pull-request card whose
-/// parent is the card. `hasPullRequest` is false for every captured card.
 struct PrLinks;
 
 impl ReviewLinks for PrLinks {
@@ -177,7 +167,6 @@ fn output_of(result: Result<bool, OutcomeError>) -> Result<Value, Box<dyn Error>
     })
 }
 
-/// Replays one row's input through `apply_phase_outcome`, returning the output and the calls.
 fn replay_row(
     boards: &FixedBoards,
     binding: &Binding<'_>,

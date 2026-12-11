@@ -1,12 +1,3 @@
-//! Boot readiness for the Factory integrations storage domain.
-//!
-//! Mirrors `IntegrationStorage.init` (`@mastra/factory` dist/storage/domains/
-//! integrations/base.js:114-125): every `integration_connections.data` and
-//! `integration_settings.config` value is decrypted with the configured key and
-//! re-encrypted when it is not in the current envelope. A failure leaves the
-//! domain not ready; each guarded integration route then retries the init and
-//! answers 503 `integration_unavailable` (dist surface.js:48-75) until it passes.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,14 +17,11 @@ use super::{
     factory_sandbox_env_input::factory_secret_read::{self, ReadError},
 };
 
-/// `(table, column)` pairs migrated at init, in dist base.js:121.
 const ENCRYPTED_COLUMNS: [(&str, &str); 2] = [
     ("integration_connections", "data"),
     ("integration_settings", "config"),
 ];
 
-/// Client-facing failure class. `SecretKey` maps to `secretKeyMismatchHint`
-/// (dist secret-encryption.js:27-39); `Other` maps to the generic storage message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
     SecretKey,
@@ -61,7 +49,6 @@ impl InitError {
     }
 }
 
-/// Integrations domain readiness, shared by the boot path and every guarded route.
 pub struct IntegrationReadiness {
     pool: PgPool,
     key: SandboxEnvKey,
@@ -70,8 +57,6 @@ pub struct IntegrationReadiness {
 }
 
 impl IntegrationReadiness {
-    /// Constructs the readiness domain without running the boot-time init; the first guarded
-    /// request initializes it, and a failure is logged and retried by each guarded request.
     pub fn new(pool: PgPool, key: SandboxEnvKey) -> Arc<Self> {
         Arc::new(Self {
             pool,
@@ -81,14 +66,12 @@ impl IntegrationReadiness {
         })
     }
 
-    /// Runs the boot-time decrypt-all once; a failure is logged and retried by each guarded request.
     pub async fn start(pool: PgPool, key: SandboxEnvKey) -> Arc<Self> {
         let domain = Self::new(pool, key);
         domain.ensure().await.ok();
         domain
     }
 
-    /// Applies `guardIntegrationRoutes` (dist surface.js:48-75) to one integration route.
     pub fn guard<S>(
         self: &Arc<Self>,
         integration: &'static str,

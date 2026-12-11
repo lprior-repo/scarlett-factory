@@ -1,10 +1,3 @@
-//! Linear Platform Connect event ingress, ported from the installed Factory handler.
-//!
-//! The handler keeps unverified deliveries out of all ports, scopes each event to
-//! its connection's workspace and owning Factory organization, and retries any
-//! delivery whose project application fails. External calls stay behind
-//! [`ConnectEventPorts`] so replay tests never mount a live API.
-
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
@@ -12,12 +5,10 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use url::Url;
 
-/// Maximum number of delivery keys retained for duplicate suppression.
 pub const RECENT_KEYS_LIMIT: usize = 1_000;
 
 const CONNECT_EVENT_USER_ID: &str = "linear-connect-events";
 
-/// One Platform Connect delivery projected to the fields the handler reads.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectEventDelivery<'a> {
     pub id: &'a str,
@@ -28,7 +19,6 @@ pub struct ConnectEventDelivery<'a> {
     pub payload: Option<&'a Value>,
 }
 
-/// The retained delivery keys in insertion order plus an O(1) membership index.
 #[derive(Debug)]
 pub struct RecentKeys {
     ordered: VecDeque<Arc<String>>,
@@ -36,7 +26,6 @@ pub struct RecentKeys {
 }
 
 impl RecentKeys {
-    /// Allocates storage for exactly the handler's bounded replay window.
     pub fn new() -> Self {
         Self {
             ordered: VecDeque::with_capacity(RECENT_KEYS_LIMIT),
@@ -44,12 +33,10 @@ impl RecentKeys {
         }
     }
 
-    /// Number of deliveries currently remembered.
     pub fn len(&self) -> usize {
         self.ordered.len()
     }
 
-    /// Whether the replay window has any retained deliveries.
     pub fn is_empty(&self) -> bool {
         self.ordered.is_empty()
     }
@@ -76,21 +63,18 @@ impl Default for RecentKeys {
     }
 }
 
-/// Connection identity used to enforce workspace and organization isolation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionWorkspace {
     pub linear_workspace_id: String,
     pub resource_id: Option<String>,
 }
 
-/// A Factory project returned by the host's `projects.listAll` port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactoryProject {
     pub id: String,
     pub org_id: String,
 }
 
-/// External-source fields used when testing whether a shared card belongs to issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedExternalSource {
     pub integration_id: Option<String>,
@@ -99,14 +83,12 @@ pub struct SharedExternalSource {
     pub url: Option<String>,
 }
 
-/// The relevant immutable issue ID and external source of a shared card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedWorkItem {
     pub external_source: Option<SharedExternalSource>,
     pub linear_issue_id: Option<String>,
 }
 
-/// The issue metadata shape passed to Linear rules ingestion by the JS handler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectEventIssue {
     pub id: String,
@@ -125,7 +107,6 @@ pub struct ConnectEventIssue {
 }
 
 impl ConnectEventIssue {
-    /// The exact issue object supplied in the original `ingest({ issues: [issue] })`.
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -145,7 +126,6 @@ impl ConnectEventIssue {
     }
 }
 
-/// The outcome returned by one delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectEventOutcome {
     Unverified,
@@ -157,7 +137,6 @@ pub enum ConnectEventOutcome {
 }
 
 impl ConnectEventOutcome {
-    /// The original handler's string outcome.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Unverified => "unverified",
@@ -170,7 +149,6 @@ impl ConnectEventOutcome {
     }
 }
 
-/// A direct boundary failure or the aggregate the poller receives after project failures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectEventError<E> {
     Dependency(E),
@@ -196,7 +174,6 @@ impl<E: fmt::Display> fmt::Display for ConnectEventError<E> {
     }
 }
 
-/// Host operations used by the event handler. Implementations are the only I/O boundary.
 pub trait ConnectEventPorts: Send {
     type Error: fmt::Display + Send;
 
@@ -235,10 +212,6 @@ pub trait ConnectEventPorts: Send {
     fn on_unverified_dropped(&mut self) {}
 }
 
-/// Handles one Linear webhook from the Platform Connect event log.
-///
-/// Only `ignored` and successfully `dispatched` events are remembered. Workspace,
-/// project-list, and per-project failures remain retryable by the event poller.
 pub async fn handle_linear_connect_event<P: ConnectEventPorts>(
     event: ConnectEventDelivery<'_>,
     ports: &mut P,

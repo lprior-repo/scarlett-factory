@@ -1,8 +1,3 @@
-//! Static Factory status payloads when Linear, Jira, and Slack are not registered.
-//!
-//! The disposable front door serves these only in its explicitly unconfigured
-//! integration profile, with Scarlett's local auth and app storage enabled.
-
 #![forbid(unsafe_code)]
 
 pub(super) fn body(path: &str) -> Option<&'static str> {

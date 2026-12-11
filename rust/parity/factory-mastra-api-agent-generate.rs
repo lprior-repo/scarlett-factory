@@ -1,5 +1,3 @@
-//! Narrow native implementation of explicit-model agent generate/stream requests.
-
 #![forbid(unsafe_code)]
 
 use axum::body::{HttpBody, to_bytes};
@@ -68,7 +66,6 @@ const NO_MODEL_ERROR: &str = "No model available: this run started without a con
 
 const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
 
-/// Output cap for Claude ids outside `@mastra/core`'s capability table.
 const ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS: u64 = 128_000;
 
 fn received_type(value: &Value) -> &'static str {
@@ -460,9 +457,6 @@ fn provider_transport_error(
     )
 }
 
-/// The names of an inert `activeTools` array. Inert requires every name to be a
-/// string with no native handler, so each call the model makes is answered as
-/// unknown, with the active names as the available tools.
 fn active_tool_names(input: &Value) -> Vec<&str> {
     input
         .get("activeTools")
@@ -473,9 +467,6 @@ fn active_tool_names(input: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The native Responses tool loop of a request with agent tools sent upstream,
-/// projected into the generate body of the original's multi-step run. A call
-/// to a sent agent tool has no native handler, so the route is unavailable.
 #[allow(clippy::too_many_arguments)]
 async fn tool_run_result(
     http: &RigHttp,
@@ -559,7 +550,6 @@ fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
     )
 }
 
-/// The original's missing-key failure for a models.dev provider, `None` when a key resolves.
 fn missing_key_response(
     provider: &str,
     model: &str,
@@ -588,8 +578,6 @@ fn unavailable(headers: &HeaderMap) -> Response {
 }
 
 fn native_unavailable(headers: &HeaderMap) -> Response {
-    // The original process can load endpoint overrides that this process cannot
-    // see. Keep unsupported generations native, including in comparison mode.
     native_json(
         StatusCode::NOT_IMPLEMENTED,
         json!({"error":"native_route_unavailable"}),

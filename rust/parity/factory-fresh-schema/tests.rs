@@ -9,8 +9,6 @@ use crate::units::factory_pg_collection::{
     CollectionSchema, Column, ColumnType, ensure_collection,
 };
 
-/// Creates an empty throwaway database for one test so opted-in DB tests never share state
-/// or depend on execution order. Returns the admin connection and the scratch options.
 pub(crate) async fn scratch_database(
     database_url: &str,
     tag: &str,
@@ -121,8 +119,6 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
     let (mut admin, options, scratch) = scratch_database(&database_url, "partial").await?;
     let mut connection = PgConnection::connect_with(&options).await?;
 
-    // Pre-seed one table using the actual DDL, then insert a row
-    // factory_boards is created by whole-schema-boards.sql
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS public.factory_boards (
             id text PRIMARY KEY NOT NULL,
@@ -141,14 +137,12 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
     .execute(&mut connection)
     .await?;
 
-    // Insert a row to verify existing data is preserved
     sqlx::query(
         "INSERT INTO public.factory_boards (id, org_id, factory_project_id, board_key, name, position, visibility) VALUES ('board-1', 'org-1', 'proj-1', 'test-board', 'Test Board', 1, 'private')",
     )
     .execute(&mut connection)
     .await?;
 
-    // Apply the full schema - should complete without errors
     let outcome = ensure_public_schema(&mut connection).await?;
     match &outcome {
         StartupSchemaOutcome::Completed {
@@ -162,7 +156,6 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         }
     }
 
-    // Verify existing row is still there
     let row_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM public.factory_boards WHERE id = 'board-1' AND name = 'Test Board')",
     )
@@ -173,7 +166,6 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         "existing row in factory_boards should be preserved"
     );
 
-    // Verify all 90 tables now exist
     let actual: Vec<String> = sqlx::query_scalar(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     )
@@ -187,7 +179,6 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         .collect();
     assert_eq!(actual, expected);
 
-    // Second boot should return AlreadyPresent
     let outcome2 = ensure_public_schema(&mut connection).await?;
     assert_eq!(
         outcome2,
@@ -209,21 +200,15 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
         return Ok(());
     }
 
-    // Create a disposable database for this test.
     let database_url = std::env::var("RECONCILE_DATABASE_URL").unwrap_or_else(|_| {
         "postgres://postgres:postgres@127.0.0.1:54361/reconcile_test".to_string()
     });
     let pool = sqlx::postgres::PgPool::connect(&database_url).await?;
 
-    // Clean up any previous test state.
     sqlx::query("DROP TABLE IF EXISTS mastra_reconcile_test CASCADE")
         .execute(&pool)
         .await?;
 
-    // Pre-create a mastra table with legacy schema:
-    // - missing column "added_later"
-    // - extra column "legacy_col" with NOT NULL constraint
-    // - integer column "counter" that should be widened to bigint
     sqlx::query(
         "CREATE TABLE mastra_reconcile_test (
             id TEXT PRIMARY KEY,
@@ -235,12 +220,10 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     .execute(&pool)
     .await?;
 
-    // Insert a row to verify data preservation.
     sqlx::query("INSERT INTO mastra_reconcile_test (id, status, legacy_col, counter) VALUES ('1', 'active', 'legacy', 42)")
         .execute(&pool)
         .await?;
 
-    // Define the expected schema (with the missing column).
     static TEST_COLUMNS: &[Column] = &[
         Column::new("id", ColumnType::Text).primary_key(),
         Column::new("status", ColumnType::Text),
@@ -254,10 +237,8 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
         indexes: &[],
     };
 
-    // Run reconciliation.
     ensure_collection(&pool, &expected_schema).await?;
 
-    // Verify the table now has the expected columns.
     let columns: Vec<String> = sqlx::query_scalar(
         "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' ORDER BY ordinal_position",
     )
@@ -272,7 +253,6 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
         "counter column should exist"
     );
 
-    // Verify the legacy column was relaxed (no longer NOT NULL).
     let legacy_nullable: String = sqlx::query_scalar(
         "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' AND column_name = 'legacy_col'",
     )
@@ -283,7 +263,6 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
         "legacy_col should be nullable after reconciliation"
     );
 
-    // Verify the counter column was widened to bigint.
     let counter_type: String = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' AND column_name = 'counter'",
     )
@@ -294,7 +273,6 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
         "counter should be widened to bigint"
     );
 
-    // Verify data was preserved.
     let row: (String, String) =
         sqlx::query_as("SELECT id, status FROM mastra_reconcile_test WHERE id = '1'")
             .fetch_one(&pool)
@@ -302,7 +280,6 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     assert_eq!(row.0, "1");
     assert_eq!(row.1, "active");
 
-    // Cleanup.
     sqlx::query("DROP TABLE mastra_reconcile_test CASCADE")
         .execute(&pool)
         .await?;
@@ -310,8 +287,6 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Reconciliation must never change a schema that is already the original's: the fresh DDL
-/// is the pg_dump of the original, so `ensure_collection` over every table must be a no-op.
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
 async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box<dyn Error>> {

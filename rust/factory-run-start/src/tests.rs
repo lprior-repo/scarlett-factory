@@ -1,6 +1,3 @@
-//! Replays of the `watchRun` and kickoff paths against a deterministic host. The clock only moves when
-//! the code under test waits or sleeps, so every ordering below is fixed by the event script.
-
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::pin;
@@ -23,8 +20,6 @@ use crate::session::{
     SessionContext, SessionSource, SignalAccepted, SignalAction, WatchEvent,
 };
 
-/// The fake's futures never pend, so one poll resolves each; the loop only guards against a
-/// pending future spinning forever on a bug, and the replays would then fail by timing out.
 fn run<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
     let mut cx = Context::from_waker(Waker::noop());

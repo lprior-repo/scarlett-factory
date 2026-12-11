@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Record the legacy (dry-run) work-item list cache from the original, then replay it native-only.
-# Covers: cache miss, same-version hit, version change inside the TTL (LegacyChangedAt), and the
-# repeated read after that error, which must not refresh the cache.
 set -euo pipefail
 if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
       ! ${DATABASE_URL:-} =~ ^postgres://factory:factory@127\.0\.0\.1:([0-9]+)/scarlett_rust_parity$ ]]; then
@@ -56,7 +53,6 @@ stop_original() {
   [[ -z $server ]] || wait "$server" 2>/dev/null || true
   server=''
 }
-# Initialize vendor schemas first: the fixture inserts into factory_projects.
 start_original
 stop_original
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<SQL

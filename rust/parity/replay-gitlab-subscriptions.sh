@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Replay the pinned GitLab subscriptions recordings and store-error oracle against the native candidate.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -84,7 +83,6 @@ app_env=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF
     GITLAB_BASE_URL=http://127.0.0.1:43973)
 
 count=0
-# Recreate the recorder's fixture rows per case: the recorder's last step leaves a malformed row behind.
 seed_rows() {
     psql "$expected_db" -Xq -v ON_ERROR_STOP=1 \
         -v session=f9000000-0000-4000-8000-000000000001 -v thread=fb000000-0000-4000-8000-000000000001 \
@@ -127,7 +125,6 @@ for recording in "$happy_recording" "$head_recording" "$malformed_recording"; do
     count=$((count + 1))
 done
 
-# Store error: hide the subscriptions table on the candidate, request, and restore it.
 store_path=$(cat "$store_dir/path")
 expected_store_status=$(cat "$store_dir/status")
 store_env=("${app_env[@]/PORT=4131/PORT=4132}")

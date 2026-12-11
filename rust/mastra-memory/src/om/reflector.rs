@@ -1,15 +1,7 @@
-//! Reflector prompts, compression guidance and section parsing from `@mastra/memory`'s observational
-//! memory (`src-CHDmfrJu.js` 36300-36600). Extractor configuration is limited to the two shapes the
-//! Factory can produce; see [`ExtractorSet`].
 use super::observation_groups::strip_observation_groups;
 use super::prompts;
 use crate::js;
 
-/// Extractor configuration the reflector prompts depend on.
-///
-/// The Factory never sets `reflectionConfig.extractors`, so the live reflector receives `undefined`
-/// ([`ExtractorSet::Unconfigured`]). [`ExtractorSet::Empty`] is an explicit `[]`, which the reflector
-/// user prompt also uses as its default. Custom extractors are not ported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtractorSet {
     Unconfigured,
@@ -20,7 +12,6 @@ const CURRENT_TASK_SENTENCE: &str = " If the user asks a question or gives a new
 const SUGGESTED_RESPONSE_SENTENCE: &str = " If the assistant needs to respond to the user, indicate in <suggested-response> that it should pause for user reply before continuing other tasks.";
 const CUSTOM_INSTRUCTIONS_HEADER: &str = "\n\n=== CUSTOM INSTRUCTIONS ===\n\n";
 
-/// The `buildReflectorSystemPrompt(instruction, extractors)` text.
 pub fn build_reflector_system_prompt(
     instruction: Option<&str>,
     extractors: ExtractorSet,
@@ -48,7 +39,6 @@ pub fn build_reflector_system_prompt(
     prompt
 }
 
-/// `COMPRESSION_GUIDANCE[level]`. Level 0 and any level without an entry yield `""`.
 pub fn compression_guidance(level: u8) -> &'static str {
     match level {
         1 => prompts::COMPRESSION_GUIDANCE_1,
@@ -59,9 +49,6 @@ pub fn compression_guidance(level: u8) -> &'static str {
     }
 }
 
-/// The `buildReflectorPrompt(observations, manualPrompt, level, skipHints)` user message, with the
-/// default `[]` extractors. With no extractors the prior-values and extra-section blocks are empty,
-/// so they are not emitted.
 pub fn build_reflector_prompt(
     observations: &str,
     manual_prompt: Option<&str>,
@@ -87,12 +74,10 @@ pub fn build_reflector_prompt(
     prompt
 }
 
-/// `validateCompression`: the reflection is accepted only if it came in under the threshold.
 pub fn validate_compression(reflected_tokens: f64, target_threshold: f64) -> bool {
     reflected_tokens < target_threshold
 }
 
-/// The sections `parseReflectorSectionXml` extracts from reflector output.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReflectorSections {
     pub observations: String,
@@ -100,8 +85,6 @@ pub struct ReflectorSections {
     pub suggested_response: String,
 }
 
-/// `parseReflectorSectionXml`: `<observations>` blocks, `<current-task>`, `<suggested-response>`,
-/// falling back to bare list items when no observation block is present.
 pub fn parse_reflector_section_xml(content: &str) -> ReflectorSections {
     let blocks = observation_blocks(content);
     let observations = if blocks.is_empty() {
@@ -132,16 +115,12 @@ pub fn parse_reflector_section_xml(content: &str) -> ReflectorSections {
     }
 }
 
-/// Byte offsets where JavaScript's `^` (multiline) matches: the start and just after each
-/// line terminator (`\n`, `\r`, U+2028, U+2029).
 fn line_starts(content: &str) -> impl Iterator<Item = usize> + '_ {
     std::iter::once(0).chain(content.char_indices().filter_map(|(index, ch)| {
         matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}').then_some(index + ch.len_utf8())
     }))
 }
 
-/// If `tag` (ASCII, matched case-insensitively) follows `[ \t]*` at `line_start`, returns the offset
-/// just past it.
 fn match_tag_at_line(content: &str, line_start: usize, tag: &str) -> Option<usize> {
     let bytes = content.as_bytes();
     let mut index = line_start;
@@ -155,7 +134,6 @@ fn match_tag_at_line(content: &str, line_start: usize, tag: &str) -> Option<usiz
         .then_some(end)
 }
 
-/// `/^[ \t]*<observations>([\s\S]*?)^[ \t]*<\/observations>/gim`.
 fn observation_blocks(content: &str) -> Vec<&str> {
     const OPEN: &str = "<observations>";
     const CLOSE: &str = "</observations>";
@@ -174,7 +152,6 @@ fn observation_blocks(content: &str) -> Vec<&str> {
                 match_tag_at_line(content, line, CLOSE).map(|close_end| (line, close_end))
             });
         let Some((close_line, close_end)) = closing else {
-            // Without a closing tag after this opening, no later opening has one either.
             break;
         };
         blocks.push(content.get(open_end..close_line).unwrap_or(""));
@@ -183,7 +160,6 @@ fn observation_blocks(content: &str) -> Vec<&str> {
     blocks
 }
 
-/// ASCII case-insensitive search for `needle` at or after byte `from`.
 fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     haystack
         .as_bytes()
@@ -193,14 +169,12 @@ fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
         .map(|index| index + from)
 }
 
-/// `/<open>([\s\S]*?)<\/close>/i`: the first opening tag that has a closing tag after it.
 fn tag_content_ci<'a>(content: &'a str, open: &str, close: &str) -> Option<&'a str> {
     let start = find_ascii_ci(content, open, 0)? + open.len();
     let end = find_ascii_ci(content, close, start)?;
     content.get(start..end)
 }
 
-/// `/^\s*[-*]\s/` or `/^\s*\d+\.\s/` on one line.
 fn is_list_item(line: &str) -> bool {
     let rest = line.trim_start_matches(js::is_js_space);
     if let Some(after) = rest.strip_prefix(['-', '*']) {
@@ -214,7 +188,6 @@ fn is_list_item(line: &str) -> bool {
             .is_some_and(js::is_js_space)
 }
 
-/// `extractReflectorListItems`: list lines joined with `\n`, trimmed.
 fn extract_list_items(content: &str) -> String {
     let items: Vec<&str> = content
         .split('\n')

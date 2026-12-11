@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Verify conditional rule deletion on a disposable loopback-only Factory instance.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -151,7 +150,6 @@ snapshot() {
             AND action IN ('factory.intake_route.deleted','factory.intake_route.updated')))"
 }
 
-# Hold the project lock until the delete has finished its preflight and tries to write.
 late_conflict() {
     local dir=$1 locker fd attempt blocked=false pending
     mkfifo "$dir/lock.in"
@@ -203,7 +201,6 @@ exercise() {
             and .context.userAgent == "IntakeRuleDeleteParity/1.0" and (.targets[0] as $t | $t.type == "intake_route"
             and (if .factory_project_id == $project then $t.id == $removed and $t.name == "Work PR fallback"
                 else $t.id == $retired and $t.name == "Retired join" end)))' "$dir/deleted.json" >/dev/null
-    # A successful edit invalidates the older delete and must not let it remove or audit the new version.
     request "$dir/changed" 200 PATCH "$path/$edit" -H 'Content-Type: application/json' \
         --data '{"name":"Saved before delete","expectedRevision":1}'
     request "$dir/conflict" 409 DELETE "$path/$edit?expectedRevision=1"

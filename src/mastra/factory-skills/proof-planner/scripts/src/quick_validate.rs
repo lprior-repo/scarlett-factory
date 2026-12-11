@@ -1,10 +1,3 @@
-//! Quick-validate binary for the proof-planner skill tree.
-//!
-//! Checks structure, frontmatter, references, templates, workflows, evals,
-//! and (optionally) mirror parity. No unwrap, no panic (holzman-rust).
-//!
-//! Usage: quick-validate [--mirror <path>]
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -198,15 +191,11 @@ fn check_mirror_parity(skill_dir: &Path, mirror: &Path, errors: &mut Vec<String>
         errors.push(format!("mirror path not a directory: {}", mirror.display()));
         return;
     }
-    // Top-level directories excluded from parity: examples/ and evals/ may
-    // legitimately differ between the canonical tree and a worktree.
     let exclude: BTreeSet<&str> = ["examples", "evals"].iter().copied().collect();
-    // Files inside scripts/ that are excluded: build output and test scratch.
-    // These are derived state, not source.
     let scripts_exclude_substrings: &[&str] = &[
-        "target/",         // cargo build output
-        ".tmp-tests/",     // test scratch directory
-        ".rustc_info.json", // cargo internal
+        "target/",
+        ".tmp-tests/",
+        ".rustc_info.json",
     ];
     let walk = match walk_files(skill_dir) {
         Ok(w) => w,

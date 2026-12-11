@@ -1,14 +1,9 @@
-//! Replays `gitlabIntakeLookup` against real behavior captured from the installed JavaScript.
-//! The card facts are produced by the public Rust `card_rule_facts` projection; the journal
-//! records the observable calls in order.
-
 use std::cell::RefCell;
 
 use factory_gitlab::intake_lookup::{GitLabIntakePorts, lookup_gitlab_intake};
 use factory_integration_core::Failure;
 use serde_json::{Value, json};
 
-/// JS numbers have no integer type; whole values are written as integers, as in the fixture.
 fn whole(value: f64) -> Value {
     if value.fract() == 0.0 {
         Value::from(value as i64)

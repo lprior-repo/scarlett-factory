@@ -4,8 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays fixtures captured from the original JS (`integrations/github/webhook.js`).
-//! Capture method: see rust/MAP.md ("factory-github").
 
 use factory_github::classify::classify;
 use factory_github::dispatch::{Action, Plan, PullRequestSubscription, SubscriptionData, plan};
@@ -264,7 +262,6 @@ fn handle_replays_original() {
                     })
                     .collect();
                 let signals = expected["signals"].as_array().cloned().unwrap_or_default();
-                // Cases with skipped/errored subscriptions depend on session-row resolution (adapter, MAP.md).
                 let session_dependent = !expected["skipped"].as_array().is_none_or(Vec::is_empty)
                     || !expected["errors"].as_array().is_none_or(Vec::is_empty);
                 if session_dependent {

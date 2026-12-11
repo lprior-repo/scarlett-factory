@@ -1,4 +1,3 @@
--- After project-storage-fixtures.sql, in the disposable Factory recording database.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-decision-list-%';

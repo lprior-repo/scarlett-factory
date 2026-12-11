@@ -26,7 +26,6 @@ const SUPPORTED: &[&str] = &[
     "$contains",
 ];
 
-/// Translates the Upstash vector filter into its string query representation.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);
@@ -505,7 +504,6 @@ fn number_string(number: &serde_json::Number) -> String {
     }
     let magnitude = value.abs();
     let mut buffer = JsNumberBuffer::new();
-    // Number.toFixed switches to exponential notation here; do not trim the exponent's digits.
     if !(1e-6..=1e6).contains(&magnitude) && magnitude < 1e21 {
         return buffer
             .format_to_fixed(value, 20)

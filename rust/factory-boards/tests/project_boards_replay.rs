@@ -1,7 +1,3 @@
-//! Replays `tests/fixtures/project_boards_original.json`, captured from the installed
-//! `dist/boards/project-boards.js` under Node 20 (see `rust/MAP.md`, factory-boards).
-//! Each helper's output is compared to the original's output.
-
 use std::error::Error;
 
 use factory_boards::{

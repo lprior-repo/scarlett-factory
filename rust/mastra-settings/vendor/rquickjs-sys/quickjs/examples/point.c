@@ -28,7 +28,6 @@
 
 #define countof(x) (sizeof(x) / sizeof((x)[0]))
 
-/* Point Class */
 
 typedef struct {
     int x;
@@ -40,7 +39,6 @@ static JSClassID js_point_class_id;
 static void js_point_finalizer(JSRuntime *rt, JSValue val)
 {
     JSPointData *s = JS_GetOpaque(val, js_point_class_id);
-    /* Note: 's' can be NULL in case JS_SetOpaque() was not called */
     js_free_rt(rt, s);
 }
 
@@ -59,8 +57,6 @@ static JSValue js_point_ctor(JSContext *ctx,
         goto fail;
     if (JS_ToInt32(ctx, &s->y, argv[1]))
         goto fail;
-    /* using new_target to get the prototype is necessary when the
-       class is extended. */
     proto = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(proto))
         goto fail;
@@ -127,7 +123,6 @@ static int js_point_init(JSContext *ctx, JSModuleDef *m)
     JSValue point_proto, point_class;
     JSRuntime *rt = JS_GetRuntime(ctx);
 
-    /* create the Point class */
     JS_NewClassID(rt, &js_point_class_id);
     JS_NewClass(rt, js_point_class_id, &js_point_class);
 
@@ -135,7 +130,6 @@ static int js_point_init(JSContext *ctx, JSModuleDef *m)
     JS_SetPropertyFunctionList(ctx, point_proto, js_point_proto_funcs, countof(js_point_proto_funcs));
 
     point_class = JS_NewCFunction2(ctx, js_point_ctor, "Point", 2, JS_CFUNC_constructor, 0);
-    /* set proto.constructor and ctor.prototype */
     JS_SetConstructor(ctx, point_class, point_proto);
     JS_SetClassProto(ctx, js_point_class_id, point_proto);
 

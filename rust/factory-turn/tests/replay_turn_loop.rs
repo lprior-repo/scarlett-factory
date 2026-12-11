@@ -1,12 +1,3 @@
-//! Replays `fixtures/turn_loop.json`, captured from the original `@mastra/core`
-//! Agent's `generate` against a stub Anthropic HTTP server. Each case's
-//! `input.script` is served to the Rust turn in order; the wire requests it
-//! builds and the outcome it reports must equal the capture exactly.
-//!
-//! The tool bodies below mirror the capture script's tool definitions by name
-//! (hand-written to match it). Tool input schemas are taken from the captured
-//! wire requests, since the original derives them from Zod.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 
@@ -21,10 +12,8 @@ use serde_json::{Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/turn_loop.json");
-/// The captured model's default output limit (`max_tokens` on every request).
 const CAPTURED_MAX_TOKENS: u64 = 128_000;
 
-/// Replays the capture's scripted provider responses in order.
 struct ScriptedProvider {
     steps: Vec<Value>,
     next: Cell<usize>,
@@ -48,7 +37,6 @@ impl Provider for ScriptedProvider {
     }
 }
 
-/// A scripted step is either a raw `{status, body}` or `{content, stop}`.
 fn scripted_reply(step: &Value) -> ProviderReply {
     if let Some(status) = step.get("status").and_then(Value::as_u64) {
         return ProviderReply {
@@ -107,7 +95,6 @@ fn handler_for(name: &str) -> Result<Box<dyn ToolHandler>, Box<dyn Error>> {
     }
 }
 
-/// The captured wire schema for `name`, from the case's first request.
 fn captured_schema(case: &Value, name: &str) -> Result<Value, Box<dyn Error>> {
     let tools = case["requests"][0]["body"]["tools"]
         .as_array()
@@ -161,9 +148,6 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
     check_outcome(name, &outcome_json(&result)?, &case["outcome"])
 }
 
-/// A success outcome must equal the capture. The capture projects an API error to
-/// `name`, `message` and `statusCode`; those keys must match, and the full error
-/// shape is replayed by `replay_messages_provider`.
 fn check_outcome(name: &str, actual: &Value, expected: &Value) -> Result<(), Box<dyn Error>> {
     if expected["ok"] == json!(true) {
         assert_eq!(actual, expected, "outcome {name}");

@@ -1,6 +1,3 @@
-//! Parity with `environment/repository-access.js`: group splitting and the grouped
-//! access planner, replayed against the provider-call trace the original recorded.
-
 mod common;
 
 use std::cell::RefCell;
@@ -20,8 +17,6 @@ enum Call {
     Own(String),
 }
 
-/// Provider double matching the oracle: a group containing `r0` is refused; any other
-/// group is granted one token per repository; own mints are `own-<id>`.
 struct Provider {
     calls: Rc<RefCell<Vec<Call>>>,
 }
@@ -112,7 +107,6 @@ fn grouped_access_replays_original_provider_calls() -> TestResult {
             .collect::<Result<_, Box<dyn std::error::Error>>>()?;
         assert_eq!(*calls.borrow(), expected, "requested {requested} at {at}");
 
-        // The token is the one the last provider call returned.
         match expected.last() {
             Some(Call::Own(id)) => {
                 assert_eq!(token, format!("own-{id}"), "token for {requested} at {at}")

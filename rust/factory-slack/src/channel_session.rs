@@ -1,30 +1,18 @@
-//! The session plan of `createChannelSessionResolver` (slack.js).
-//!
-//! The original picks the stored thread, resolves the Factory session the
-//! thread belongs to, refuses a thread named after a session it cannot claim,
-//! and creates the session with the project tag when the session row has one.
-//! The planning is pure here; the controller's `createSession` call is the
-//! caller's I/O and receives the returned plan.
-
 use crate::association::{
     Resolved, RunBindings, SessionStore, ThreadRef, ThreadStore, slack_thread_session_id,
 };
 
-/// The session the controller should create for a Slack thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedSession {
     pub id: String,
     pub owner_id: String,
     pub resource_id: String,
     pub thread_id: String,
-    /// `tags.factoryProjectId`, set only when the session row has a non-empty project.
     pub factory_project_id: Option<String>,
 }
 
-/// Refusals of the channel session resolver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelSessionError {
-    /// The thread is named after a Factory session it does not belong to.
     Unclaimed { thread_id: String },
 }
 
@@ -41,9 +29,6 @@ impl std::fmt::Display for ChannelSessionError {
 
 impl std::error::Error for ChannelSessionError {}
 
-/// The thread the resolver reasons about. It is the thread itself when it is
-/// stamped with a Factory session or lives in a `channel:` resource; otherwise
-/// the thread as the controller now holds it, falling back to the given thread.
 #[must_use]
 pub fn pick_stored_thread(thread: &ThreadRef, queried: Option<ThreadRef>) -> ThreadRef {
     let stamped = thread
@@ -56,11 +41,6 @@ pub fn pick_stored_thread(thread: &ThreadRef, queried: Option<ThreadRef>) -> Thr
     queried.unwrap_or_else(|| thread.clone())
 }
 
-/// Plan the session for `thread`. `queried` is the controller's view of the
-/// thread (`queryThreadById`), if it has one.
-///
-/// A session that does not resolve falls back to the thread's own resource id,
-/// read from the given thread and not from the stored one.
 pub fn plan_channel_session(
     sessions: &impl SessionStore,
     threads: &impl ThreadStore,

@@ -1,6 +1,3 @@
-//! Pure port of the pinned platform-workspace option resolvers.
-//! Environment values are explicit inputs; this module performs no I/O.
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SandboxProvider {
     Railway,
@@ -53,8 +50,6 @@ pub struct Environment<'a> {
     pub platform_region: Option<&'a str>,
 }
 
-/// Function-valued access tokens and fetch implementations are intentionally
-/// excluded: they are executable runtime capabilities, not option data.
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub struct PlatformOptionsInput<'a> {
     pub access_token: Option<&'a str>,
@@ -76,7 +71,6 @@ pub struct ResolvedPlatformOptions<'a> {
     pub thread_id: Option<&'a str>,
 }
 
-/// Mirrors `value?.trim() || 'e2b'` and the supported-provider refusal.
 pub fn resolve_sandbox_provider(value: Option<&str>) -> Result<SandboxProvider, ResolveError> {
     let provider = value
         .map(js_trim)
@@ -93,7 +87,6 @@ fn js_trim(value: &str) -> &str {
     value.trim_matches(crate::js_whitespace)
 }
 
-/// Resolves values from explicit inputs only; no host environment is consulted.
 pub fn resolve_platform_options<'a>(
     options: PlatformOptionsInput<'a>,
     environment: Environment<'a>,

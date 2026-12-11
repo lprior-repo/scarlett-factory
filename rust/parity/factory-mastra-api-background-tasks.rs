@@ -1,8 +1,3 @@
-//! Native empty-manager event stream for Scarlett's shipped Mastra configuration.
-//!
-//! `background-tasks-B9YLamYP.js:112-125` returns an empty `ReadableStream` when no
-//! task manager exists. Keep the response open and let the deployer adapter
-//! (`@mastra/deployer/dist/server/index.js:3702-3753`) provide SSE headers.
 use std::convert::Infallible;
 
 use axum::{

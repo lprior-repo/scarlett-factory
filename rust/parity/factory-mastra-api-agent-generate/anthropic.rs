@@ -1,4 +1,3 @@
-//! Anthropic Messages generate and stream result builders.
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;

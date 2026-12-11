@@ -1,8 +1,3 @@
-//! Node-tree builder: a JSON spec becomes a Geometry, Shader or Compositor node tree; the tree can
-//! be applied as a modifier with input values (`@attr` feeds an attribute), and node types' sockets
-//! can be described. Argument parsing (`--set` values) and the spec literal are native Rust; the
-//! tree construction runs inside Blender and is emitted at runtime as `bpy` calls.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
@@ -15,7 +10,6 @@ use crate::py::{
     star, ternary, tuple,
 };
 
-/// Interface socket type keyword (as in the spec) to `NodeSocket*` class suffix.
 const SOCKETS: &[(&str, &str)] = &[
     ("GEOMETRY", "Geometry"),
     ("FLOAT", "Float"),
@@ -37,30 +31,22 @@ const SOCKETS: &[(&str, &str)] = &[
     ("BUNDLE", "Bundle"),
     ("CLOSURE", "Closure"),
 ];
-/// Spec `tree` kind to Blender node tree class.
 const TREES: &[(&str, &str)] = &[
     ("geometry", "GeometryNodeTree"),
     ("shader", "ShaderNodeTree"),
     ("compositor", "CompositorNodeTree"),
 ];
-/// Modifier inputs reported as warnings are capped at this many.
 const MAX_WARNINGS: i64 = 10;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// JSON tree spec (see `blender-geometry-nodes/SKILL.md`).
     pub spec: Option<PathBuf>,
-    /// Object to receive a Geometry Nodes modifier running the built tree.
     pub apply: Option<String>,
-    /// `Name=value` modifier inputs for `apply`. `@attr` reads a named attribute.
     pub set: Vec<String>,
-    /// Node type names to describe (sockets and properties); skips building.
     pub describe: Vec<String>,
     pub save: Option<String>,
 }
 
-/// Parses a `--set` value the way the original `_parse_val` did: int, float, comma tuple of
-/// floats, boolean, else the string unchanged.
 pub fn parse_val(v: &str) -> Result<Expr> {
     if let Ok(i) = v.parse::<i64>() {
         return Ok(int(i));
@@ -87,13 +73,11 @@ pub fn parse_val(v: &str) -> Result<Expr> {
     })
 }
 
-/// Splits `Name=value` at the first `=`.
 fn split_set(kv: &str) -> Result<(&str, &str)> {
     kv.split_once('=')
         .ok_or_else(|| anyhow!("--set expects Name=value, got {kv:?}"))
 }
 
-/// JSON to a Python literal (`None`, bool, int, float, str, list, dict).
 pub fn json_expr(v: &Value) -> Expr {
     match v {
         Value::Null => none(),
@@ -108,7 +92,6 @@ pub fn json_expr(v: &Value) -> Expr {
     }
 }
 
-/// Node-tree construction and socket lookup, `_build` / `_sock` / `_layout` in the Blender program.
 fn def_helpers(b: &mut Block) {
     b.set(
         "_SOCK",
@@ -188,12 +171,10 @@ fn def_sock(b: &mut Block) {
     });
 }
 
-/// The `spec.get(key, default)` read used throughout `_build`.
 fn spec_get(key: &str, default: Expr) -> Expr {
     name("spec").method("get", vec![pos(s(key)), pos(default)])
 }
 
-/// `[val] if isinstance(val, str) else val`, the one-node shorthand of the spec.
 fn normalize_node(b: &mut Block) {
     b.assign(
         name("val"),
@@ -418,7 +399,6 @@ fn def_build(b: &mut Block) {
                 vec![pos(name("_nodes").at(name("pr").at(int(1))))],
             ));
         });
-        // Defaults after pairing: zone sockets exist only once paired.
         d.for_(
             tuple(vec![name("key"), name("val")]),
             spec_get("nodes", dict(vec![])).method("items", vec![]),
@@ -488,7 +468,6 @@ fn def_build(b: &mut Block) {
     });
 }
 
-/// `spec.get(key, [])` as the iterable for a section (`inputs` / `outputs`).
 fn spec_get_at(key: Expr) -> Expr {
     name("spec").method("get", vec![pos(key), pos(list(vec![]))])
 }
@@ -655,8 +634,6 @@ fn def_apply(b: &mut Block) {
     });
 }
 
-/// `_describe(types)`: inputs, outputs and settable properties of each node type, from a
-/// throwaway node group that is removed again.
 fn def_describe(b: &mut Block) {
     b.def("_describe", &["types"], |d| {
         d.set("_out", dict(vec![]));
@@ -850,7 +827,6 @@ fn def_describe(b: &mut Block) {
     });
 }
 
-/// Program for `--describe`.
 fn describe_program(types: &[String]) -> Block {
     let mut b = Block::new();
     def_describe(&mut b);
@@ -870,7 +846,6 @@ fn describe_program(types: &[String]) -> Block {
     b
 }
 
-/// Program that builds the spec's tree, optionally applies it as a modifier, and saves.
 fn build_program(
     spec: &Value,
     apply: Option<(&str, Vec<(Expr, Expr)>)>,
@@ -969,8 +944,6 @@ fn build_program(
     b
 }
 
-/// Reads a JSON tree spec from a host path; `//` is resolved against the loaded .blend first,
-/// as Blender's `bpy.path.abspath` does for every user-supplied path.
 fn read_spec(raw: &Path, blend: Option<&Path>) -> Result<Value> {
     let path = helpers::abspath(&raw.to_string_lossy(), blend)?;
     let text =
@@ -978,7 +951,6 @@ fn read_spec(raw: &Path, blend: Option<&Path>) -> Result<Value> {
     serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
-/// Resolves `--spec`/`--set` into the program and runs it.
 pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
     if !o.describe.is_empty() {
         return blender::execute(describe_program(&o.describe), blend);

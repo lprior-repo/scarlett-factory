@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare Factory session-repository responses against the shipped original in the isolated parity lab.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -114,8 +113,6 @@ explicit-slug-wins-over-linear-map	$project	${card}08	200	$(resolved 01 parity/a
 session-id-query-ignored	$project	${card}01	200	$(resolved 01 parity/alpha)	?sessionId=must-not-change-resolution
 unnamed-card-no-environment-repositories	$no_environment_project	${card}11	200	$(unlinked 'None of the repositories linked to this Factory is in its environment.')
 CASES
-# The shipped GitLab integration probes its configured host during startup.
-# Serve only disposable provider discovery responses; repository selection uses PostgreSQL.
 gitlab_url=http://127.0.0.1:4131
 node --input-type=module - <<'JS' >"$replay/gitlab-provider.log" 2>&1 &
 import { createServer } from "node:http";

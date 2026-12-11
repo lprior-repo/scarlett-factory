@@ -82,7 +82,6 @@ async fn seed_v2(pool: &PgPool, workflow_name: &str, run_id: &str) -> Result<(),
 #[ignore = "requires disposable local PostgreSQL"]
 async fn snapshot_reads_prefer_v2_and_explicit_version_never_falls_through()
 -> Result<(), Box<dyn Error>> {
-    // Given one isolated v2 journal run and its older v1 snapshot counterpart.
     let pool = support::pool().await?;
     let suffix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let schema = legacy_schema(&pool, suffix).await?;
@@ -98,7 +97,6 @@ async fn snapshot_reads_prefer_v2_and_explicit_version_never_falls_through()
     )
     .await?;
 
-    // When no version is pinned, v2 materialization wins; explicit versions never fall through.
     let automatic = load_workflow_snapshot(&pool, &schema, &workflow_name, &run_id, None)
         .await?
         .ok_or("v2 snapshot exists")?;
@@ -123,7 +121,6 @@ async fn snapshot_reads_prefer_v2_and_explicit_version_never_falls_through()
         None
     );
 
-    // The merged lookup orders by creation time across versions and preserves v2 metadata.
     let newest_v2 =
         get_workflow_run_by_id(&pool, &schema, Some(&run_id), Some(&workflow_name), None)
             .await?

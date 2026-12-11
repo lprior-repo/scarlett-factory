@@ -1,6 +1,3 @@
-//! Port of `watchRun` (dispatcher.js:127-256) as used by the kickoff path (no `storedRunEnd`,
-//! no `onAgentEnd`): it tracks one run from its events and provides `wait`, `arm`, and `settle`.
-
 use std::sync::LazyLock;
 
 use mastra_contracts::factory_dispatch_errors::FailureCode;
@@ -10,20 +7,15 @@ use serde_json::Value;
 use crate::StartError;
 use crate::session::{AutoApproving, EndReason, RunError, RunHost, WatchEvent};
 
-/// `MAX_PLAN_APPROVALS`.
 const MAX_PLAN_APPROVALS: u32 = 3;
-/// `RESUME_CLAIM_RETRIES`.
 const RESUME_CLAIM_RETRIES: u32 = 5;
-/// `RESUME_CLAIM_RETRY_MS`; retry `n` waits `RESUME_CLAIM_RETRY_MS * 2^n`.
 const RESUME_CLAIM_RETRY_MS: u64 = 500;
-/// `RUN_REGISTRY_HEARTBEAT_MS`.
 const RUN_REGISTRY_HEARTBEAT_MS: u64 = 600_000;
 const MS_PER_HOUR: f64 = 36e5;
 const RESUME_ALREADY_CLAIMED: &str = "AGENT_RESUME_ALREADY_CLAIMED";
 const CREDENTIAL_RESOLUTION_FAILURE: &str = "tenant model credential policy could not be resolved";
 const NO_AUTHENTICATED_USER: &str = "the request has no authenticated user";
 
-/// The watch's inputs. `auto_approved_tool` is the exit tool the board approves without a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchConfig {
     pub label: String,
@@ -37,7 +29,6 @@ struct Parked {
     tool_call_id: String,
 }
 
-/// Per-run state `watchRun` keeps between events.
 #[derive(Debug)]
 pub struct RunWatch {
     config: WatchConfig,
@@ -66,7 +57,6 @@ impl RunWatch {
         }
     }
 
-    /// `arm`: wait for the next agent end, clearing what the previous run left. A park survives.
     pub fn arm(&mut self) {
         self.ended = false;
         self.end_reason = None;
@@ -79,7 +69,6 @@ impl RunWatch {
         self.end_reason.as_ref()
     }
 
-    /// The subscriber body (dispatcher.js:150-175): record the event; forward auto-approving changes.
     fn observe(&mut self, host: &mut impl RunHost, event: WatchEvent) {
         match event {
             WatchEvent::AgentStart => self.started = true,
@@ -118,7 +107,6 @@ impl RunWatch {
         }
     }
 
-    /// The park the auto-approved exit tool holds, taken for one approval round.
     fn take_auto_approval(&mut self) -> Option<String> {
         let auto = self.config.auto_approved_tool.as_deref()?;
         if self.parked.as_ref()?.tool_name != auto {
@@ -128,14 +116,12 @@ impl RunWatch {
     }
 }
 
-/// Feed every event the host has buffered without waiting.
 async fn drain(host: &mut impl RunHost, watch: &mut RunWatch) {
     while let Some(event) = host.next_event(0).await {
         watch.observe(host, event);
     }
 }
 
-/// `waitForAgentEndOrTimeout`: `true` once the agent ends, `false` when `ms` elapse first.
 async fn wait_for_end(host: &mut impl RunHost, watch: &mut RunWatch, ms: u64) -> bool {
     let until = host
         .now_ms()
@@ -155,8 +141,6 @@ async fn wait_for_end(host: &mut impl RunHost, watch: &mut RunWatch, ms: u64) ->
     }
 }
 
-/// `wait()`: `Ok(true)` when the agent ended; `Ok(false)` when the run stopped being active without
-/// ending (the stored-run branch is not on the kickoff path); `run_overdue` past the timeout.
 pub async fn wait(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<bool, StartError> {
     let timeout_ms = i64::try_from(watch.config.timeout_ms).unwrap_or(i64::MAX);
     let deadline = host.now_ms().saturating_add(timeout_ms);
@@ -180,15 +164,12 @@ pub async fn wait(host: &mut impl RunHost, watch: &mut RunWatch) -> Result<bool,
     ))
 }
 
-/// `close()`: remove every auto-approving id this watch announced.
 pub fn close(host: &mut impl RunHost, watch: &mut RunWatch) {
     for tool_call_id in std::mem::take(&mut watch.announced) {
         host.auto_approving(AutoApproving::Remove(tool_call_id));
     }
 }
 
-/// `settle()`: answer the auto-approved exit tool while the run parks on it (at most
-/// `MAX_PLAN_APPROVALS`), then turn the run's end into its verdict.
 pub async fn settle(
     host: &mut impl RunHost,
     watch: &mut RunWatch,
@@ -239,7 +220,6 @@ pub async fn settle(
     }
 }
 
-/// One approval round: answer the parked call, retrying while core reports the resume as claimed.
 async fn resume(
     host: &mut impl RunHost,
     watch: &mut RunWatch,
@@ -265,7 +245,6 @@ async fn resume(
     }
 }
 
-/// `runErrorFailure`.
 pub fn run_error_failure(label: &str, error: Option<&RunError>) -> StartError {
     let cause = error.map_or("", |error| error.message.trim());
     if cause.is_empty() {
@@ -282,7 +261,6 @@ pub fn run_error_failure(label: &str, error: Option<&RunError>) -> StartError {
     }
 }
 
-/// `runErrorCode`.
 fn run_error_code(error: Option<&RunError>, cause: &str) -> FailureCode {
     let lower = cause.to_lowercase();
     if lower.contains(CREDENTIAL_RESOLUTION_FAILURE) {
@@ -301,8 +279,6 @@ fn run_error_code(error: Option<&RunError>, cause: &str) -> FailureCode {
     }
 }
 
-/// The `aborted` branch after the stop check: an observational-memory failure a retry cannot fix
-/// is `run_configuration_invalid`; any other is a plain error.
 fn aborted_failure(label: &str, om_failure: Option<&str>) -> StartError {
     match om_failure {
         Some(om) if is_permanent_provider_rejection(om) => StartError::failed(
@@ -318,8 +294,6 @@ fn aborted_failure(label: &str, om_failure: Option<&str>) -> StartError {
     }
 }
 
-/// `isPermanentProviderRejection`: a provider refusing the request outright (HTTP 400, unsupported
-/// model, authentication). Ambiguous failures stay retryable.
 pub fn is_permanent_provider_rejection(error: &str) -> bool {
     static STATUS_400: LazyLock<Regex> = LazyLock::new(|| {
         compile(
@@ -342,7 +316,6 @@ pub fn is_permanent_provider_rejection(error: &str) -> bool {
         || (lower.contains("invalid") && lower.contains("model"))
 }
 
-/// The constant patterns above compile; the replay tests exercise each one.
 #[expect(
     clippy::expect_used,
     reason = "constant pattern, exercised by the replay tests"

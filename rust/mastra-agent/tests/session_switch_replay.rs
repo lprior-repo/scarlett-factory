@@ -4,11 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/session_switch.json`, captured from the original JS: the real
-//! `factory_switch_session_model.execute` and `sessionModel` from the installed dist,
-//! driven by a stub controller/session/work-item world. The usable-model list in each
-//! world is the output of the real `buildModelCatalog` (server branch) for that world's
-//! credentials, recorded as input. Capture method: rust/MAP.md ("session switch").
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,7 +108,6 @@ impl SwitchPorts for World {
     }
 
     fn live_session(&self, _session_id: &str) -> Option<LiveSession> {
-        // The stub mirrors the capture: getSession is null without a current thread.
         let thread_id = self.current_thread.clone()?;
         Some(LiveSession {
             thread_id: Some(thread_id),
@@ -122,7 +116,6 @@ impl SwitchPorts for World {
     }
 
     fn newest_factory_thread(&self, _session_id: &str) -> Option<String> {
-        // The capture's queryThreads returned no threads in every world.
         None
     }
 

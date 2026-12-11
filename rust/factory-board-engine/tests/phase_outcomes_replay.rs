@@ -1,6 +1,3 @@
-//! Replays `boards/phase-outcomes.js` `pendingPhaseOutcome` captured from the original (node 20).
-//! Selection is the shared `mastra-contracts` implementation; this test pins it to the original.
-
 use std::error::Error;
 
 use mastra_contracts::factory_phase_outcomes::pending_phase_outcome;

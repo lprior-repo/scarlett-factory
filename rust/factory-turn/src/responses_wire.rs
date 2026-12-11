@@ -1,13 +1,9 @@
-//! Reads a completed OpenAI Responses object as one model step: its `message`
-//! items become text, its `function_call` items become tool calls.
-
 use serde_json::Value;
 
 use crate::FactoryError;
 use crate::turn_messages::Part;
 use crate::turn_wire::{ModelStep, StopReason};
 
-/// Reads the output items of a completed response, in order.
 pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
     let items = body["output"]
         .as_array()

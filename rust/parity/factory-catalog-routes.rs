@@ -1,5 +1,3 @@
-//! Native read-only Factory configuration routes for Scarlett's local auth profile.
-
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
@@ -150,8 +148,6 @@ impl CustomProviders {
             .is_ok_and(|outcome| *outcome == Readiness::Ready)
     }
 
-    // The server, not a request, owns the driver; dropping any request does
-    // not restart it, cancel its DDL, or skip the second owner collection.
     fn start_attempt(&self) -> Attempt {
         let (send, result) = watch::channel(Readiness::Pending);
         let pool = self.pool.clone();
@@ -185,9 +181,6 @@ impl CustomProviders {
     }
 }
 
-// The established native Host/Authorization guard is applied separately. Use
-// the shipped LocalFactoryAuth hostname rule for Origin, not the narrower
-// cross-route guard for mutation requests.
 pub(super) fn local_origin(headers: &HeaderMap) -> bool {
     headers.get(header::ORIGIN).is_none_or(|origin| {
         origin

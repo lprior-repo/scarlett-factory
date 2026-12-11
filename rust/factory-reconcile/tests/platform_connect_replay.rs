@@ -1,6 +1,3 @@
-//! Replays `fixtures/platform_connect_capture.jsonl` captured from the installed Factory exports
-//! under Node 24.14.0 with synthetic transports only.
-
 use async_trait::async_trait;
 use factory_reconcile::platform_connect::{
     AbortSignal, CONNECT_PROXY_TOKEN, ConnectClient, ConnectProxyError, ConnectRequestInit,
@@ -258,8 +255,6 @@ async fn proxy_bootstrap_and_transport_match_installed_factory_capture() -> Test
                     field(&actual_error, "name")?,
                     field(expected_error, "name")?
                 );
-                // JSON diagnostics are parser-specific. Header failures omit values to avoid
-                // echoing credentials or invalid transport input.
                 if !message_not_compared {
                     assert_eq!(
                         field(&actual_error, "message")?,
@@ -597,8 +592,6 @@ async fn replay_wrapped_fetch(rows: &[Value]) -> TestResult {
                 let Some(original) = &failure else {
                     return Err("unexpected wrapped fetch error".into());
                 };
-                // The wrapper returns the transport error unchanged. The outer original
-                // Connect client may replace that error to redact its own credential.
                 assert!(Arc::ptr_eq(original, &actual_failure));
                 let expected_error = field(expected, "error")?;
                 let FetchFailure::Error { name, message } = actual_failure.as_ref() else {

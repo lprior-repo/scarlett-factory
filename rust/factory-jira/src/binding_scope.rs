@@ -1,34 +1,19 @@
-//! Port of `integrations/jira/binding-scope.js`: narrow the selected Jira
-//! projects to the ones bound to this Factory project, with the label slice
-//! each binding takes.
-//!
-//! The label rules live in the intake storage domain (`bindingLabelSlice` and
-//! `bindingTakesIssue` in `storage/domains/intake/base.js`), which has no Rust
-//! port yet. They are reached through [`IntakeBindingRules`]; see MAP.md.
-
-/// One intake binding of a Jira source to a Factory project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceBinding {
     pub source_id: String,
     pub factory_project_id: String,
-    /// `None` is the all-issues binding; `Some` is a label binding.
     pub labels: Option<Vec<String>>,
-    /// Epoch milliseconds (`createdAt` in the JS row).
     pub created_at_ms: i64,
 }
 
-/// The label slice a binding takes from a shared source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelSlice {
     pub include: Option<Vec<String>>,
     pub exclude: Vec<String>,
 }
 
-/// Intake-domain rules this module depends on (open dependency).
 pub trait IntakeBindingRules {
-    /// `bindingLabelSlice(binding, siblings)`.
     fn label_slice(&self, binding: &SourceBinding, siblings: &[SourceBinding]) -> LabelSlice;
-    /// `bindingTakesIssue(binding, siblings, labels)`.
     fn takes_issue(
         &self,
         binding: &SourceBinding,
@@ -49,8 +34,6 @@ struct Owned {
     siblings: Vec<SourceBinding>,
 }
 
-/// Result of `scopeJiraSourcesToProject`: the sources this Factory owns and
-/// the per-source `takes` predicate.
 pub struct SourceScope<'a, R: IntakeBindingRules> {
     pub source_ids: Vec<String>,
     pub scopes: Vec<ScopedSource>,
@@ -59,7 +42,6 @@ pub struct SourceScope<'a, R: IntakeBindingRules> {
 }
 
 impl<R: IntakeBindingRules> SourceScope<'_, R> {
-    /// `takes(sourceId, labels)`: false for sources this Factory does not own.
     pub fn takes(&self, source_id: &str, labels: &[String]) -> bool {
         self.owned
             .iter()
@@ -71,8 +53,6 @@ impl<R: IntakeBindingRules> SourceScope<'_, R> {
     }
 }
 
-/// Groups bindings by source in first-appearance order, then keeps the sources
-/// that have a binding to `factory_project_id` and are selected.
 pub fn scope_jira_sources_to_project<'a, R: IntakeBindingRules>(
     rules: &'a R,
     bindings: &[SourceBinding],

@@ -1,10 +1,3 @@
-//! One model reply per turn step, from either a unary or a streamed provider.
-//!
-//! The turn loop asks a [`ReplySource`] for the reply to a request. Unary
-//! providers answer directly; a [`Streamed`] source reads the provider's body
-//! as it arrives, reports each event to a [`StepObserver`], and yields the same
-//! [`ProviderReply`] a unary call would.
-
 use futures_util::StreamExt;
 use serde_json::Value;
 
@@ -15,7 +8,6 @@ use crate::provider::{
 use crate::responses_stream::StreamReducer;
 use crate::step_observer::StepObserver;
 
-/// Produces the reply to one model request.
 pub trait ReplySource {
     fn reply(
         &self,
@@ -32,7 +24,6 @@ impl<P: AsyncProvider> ReplySource for P {
     }
 }
 
-/// A [`StreamingProvider`] read as a reply, with each event reported to `observer`.
 pub struct Streamed<'a, S, O> {
     pub provider: &'a S,
     pub observer: &'a O,

@@ -1,12 +1,7 @@
-//! `indexNewObservationGroups` (`@mastra/memory` `dist/src-CHDmfrJu.js:34151`): writes the vector
-//! for each observation group a commit added. The observations are already committed, so a failed
-//! write is reported in the summary and never fails the cycle.
-
 use std::{fmt::Display, future::Future, time::Duration};
 
 use mastra_memory::om::observation_groups::ObservationGroup;
 
-/// One group to index, with the thread and time the dist passes alongside it.
 #[derive(Clone, Copy, Debug)]
 pub struct GroupToIndex<'a> {
     pub group: &'a ObservationGroup,
@@ -14,7 +9,6 @@ pub struct GroupToIndex<'a> {
     pub observed_at: &'a str,
 }
 
-/// The callback payload (`onIndexObservations` argument in the dist).
 #[derive(Clone, Copy, Debug)]
 pub struct IndexEntry<'a> {
     pub text: &'a str,
@@ -26,18 +20,14 @@ pub struct IndexEntry<'a> {
     pub record_id: &'a str,
 }
 
-/// The embedding-store callback. The caller supplies the implementation.
 pub trait ObservationIndexer: Sync {
     type Error: Display + Send;
 
     fn index(&self, entry: IndexEntry<'_>) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Whether `error` is worth retrying (`isTransientLLMError` in the dist).
     fn is_transient(&self, error: &Self::Error) -> bool;
 }
 
-/// Retry policy for one group write (`RETRY_CONFIG` in the dist). `Default` holds the dist's
-/// values, without its random jitter so replays are deterministic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryPolicy {
     pub max_retries: u32,
@@ -58,7 +48,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// `computeDelay` (`dist/src-CHDmfrJu.js:25050`) without jitter.
     fn delay(&self, attempt: u32) -> Duration {
         let factor = self.backoff_factor.checked_pow(attempt).unwrap_or(u32::MAX);
         self.initial_delay
@@ -67,7 +56,6 @@ impl RetryPolicy {
     }
 }
 
-/// What indexing one batch of groups did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IndexSummary {
     pub total: usize,
@@ -95,9 +83,6 @@ async fn index_with_retry<I: ObservationIndexer>(
     }
 }
 
-/// Indexes `groups` concurrently and isolates each failure, as `Promise.allSettled` does in the
-/// dist. Nothing is written when `resource_id` is empty or there are no groups. `record_id` is the
-/// generation the observations were committed to.
 pub async fn index_new_observation_groups<I: ObservationIndexer>(
     indexer: &I,
     groups: &[GroupToIndex<'_>],

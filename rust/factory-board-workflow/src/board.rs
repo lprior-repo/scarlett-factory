@@ -1,7 +1,6 @@
 use mastra_contracts::factory_board_run::WorkKind;
 use serde_json::{Map, Value};
 
-/// A board's raw phase table (`phasesRaw`), keyed by phase key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {
     id: String,
@@ -33,7 +32,6 @@ impl Board {
         }
     }
 
-    /// The seat a working phase runs in (`roleForPhase`); `None` for other phases.
     pub fn role_for_phase(&self, key: &str) -> Option<&str> {
         if self.phase_kind(key)? != WorkKind::Working {
             return None;
@@ -41,8 +39,6 @@ impl Board {
         self.phases.get(key)?.pointer("/runner/context")?.as_str()
     }
 
-    /// Whether a working phase has a runner goal or an exit tool, so its run is
-    /// probed again when it ends without reporting an outcome.
     pub fn can_probe(&self, key: &str) -> bool {
         if self.phase_kind(key) != Some(WorkKind::Working) {
             return false;
@@ -56,7 +52,6 @@ impl Board {
     }
 }
 
-/// JavaScript truthiness of a JSON value.
 fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

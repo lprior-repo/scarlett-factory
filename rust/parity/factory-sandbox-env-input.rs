@@ -1,5 +1,3 @@
-//! Sandbox-env validation and shared authenticated encryption for Factory storage.
-
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, OsRng, rand_core::RngCore},
@@ -93,7 +91,6 @@ pub(super) fn name_error(name: &str) -> Option<&'static str> {
         .then_some("This name can't be used.")
 }
 
-// Hono uses /^application\/json\b/i, including suffixes like application/json+vendor.
 pub(super) fn json_content_type(bytes: &[u8]) -> bool {
     let prefix = b"application/json";
     bytes
@@ -116,7 +113,6 @@ fn json_kind(value: Option<&Value>) -> &'static str {
     }
 }
 
-/// Validate in Zod's key order. Only a PUT has a secret to replace.
 pub(super) fn parse(value: &Value, set: bool) -> Result<(Option<&str>, AppliesTo), String> {
     let Some(object) = value.as_object() else {
         return Err(format!(
@@ -151,7 +147,6 @@ pub(super) fn parse(value: &Value, set: bool) -> Result<(Option<&str>, AppliesTo
     Ok((secret, applies))
 }
 
-/// Scarlett configures a single primary `v1` key for its Factory storage.
 #[derive(Clone)]
 pub(crate) struct SecretKey(Aes256Gcm);
 
@@ -180,7 +175,6 @@ pub(super) enum DecryptError {
 
 impl SecretKey {
     pub(crate) fn from_config(raw: &str) -> Option<Self> {
-        // `Buffer.from(raw, "base64")` accepts either alphabet, padding and spaces.
         let encoded: Vec<u8> = raw
             .bytes()
             .take_while(|b| *b != b'=')
@@ -229,7 +223,6 @@ impl SecretKey {
             Some(encoded) => self.decrypt_envelope(encoded)?,
             None => serde_json::from_str(stored).unwrap_or_else(|_| Value::from(stored)),
         };
-        // Old rows can hold an envelope wrapped in JSON text or in another envelope.
         if depth < 4
             && let Some(nested) = value.as_str().filter(|s| s.starts_with(ENVELOPE_PREFIX))
             && let Ok(decoded) = self.decrypt_at_depth(nested, depth + 1)

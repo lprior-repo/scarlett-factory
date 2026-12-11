@@ -1,7 +1,3 @@
-//! `integrations/jira/routes.js`: the direct (deployment-credential) Jira
-//! routes. `status` is always registered; the other two only when the
-//! feature is enabled.
-
 use serde_json::{Value, json};
 
 use super::{
@@ -15,7 +11,6 @@ use crate::integration::deployment_connection;
 const AUTH_MESSAGE: &str =
     "Jira rejected the configured credentials. Check JIRA_EMAIL and JIRA_API_TOKEN.";
 
-/// The Jira collaborator the direct routes read.
 pub trait DirectJira {
     fn base_url(&self) -> &str;
     fn list_sources(&self, org_id: &str) -> Result<Vec<SourceRecord>, ReadError>;
@@ -26,8 +21,6 @@ pub trait DirectJira {
     ) -> Result<Option<IssueRecord>, ReadError>;
 }
 
-/// The direct route set. Build it from the optional collaborators the host
-/// has configured; a missing collaborator disables the feature.
 pub struct DirectRoutes<'a, A, J, I, W> {
     pub auth: &'a A,
     pub jira: Option<&'a J>,
@@ -35,7 +28,6 @@ pub struct DirectRoutes<'a, A, J, I, W> {
     pub work_items: Option<&'a W>,
 }
 
-/// The routes registered when the feature is enabled.
 pub struct ActiveDirect<'a, A, J, I, W> {
     auth: &'a A,
     jira: &'a J,
@@ -46,7 +38,6 @@ pub struct ActiveDirect<'a, A, J, I, W> {
 impl<'a, A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
     DirectRoutes<'a, A, J, I, W>
 {
-    /// The enabled route set, or `None` when only `status` is registered.
     pub fn active(&self) -> Option<ActiveDirect<'a, A, J, I, W>> {
         let (jira, intake) = self.jira.zip(self.intake)?;
         self.auth.enabled().then_some(ActiveDirect {
@@ -57,7 +48,6 @@ impl<'a, A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
         })
     }
 
-    /// The paths this route set registers.
     pub fn paths(&self) -> Vec<&'static str> {
         let mut paths = vec!["GET /web/jira/status"];
         if self.active().is_some() {
@@ -66,7 +56,6 @@ impl<'a, A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
         paths
     }
 
-    /// `GET /web/jira/status`.
     pub fn status(&self) -> RouteResult {
         let jira_configured = self.jira.is_some();
         let diagnostics = || diagnostics(jira_configured, self.auth.enabled());
@@ -122,7 +111,6 @@ impl<'a, A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
 impl<A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
     ActiveDirect<'_, A, J, I, W>
 {
-    /// `GET /web/jira/projects`.
     pub fn projects(&self) -> RouteResult {
         let org_id = match resolve_org_tenant(self.auth) {
             Ok(org_id) => org_id,
@@ -137,7 +125,6 @@ impl<A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
         }
     }
 
-    /// `GET /web/jira/issues/:identifier`.
     pub fn issue(&self, query: &IssueQuery<'_>) -> RouteResult {
         let org_id = match resolve_org_tenant(self.auth) {
             Ok(org_id) => org_id,
@@ -177,9 +164,6 @@ impl<A: RouteAuth, J: DirectJira, I: IntakeService, W: WorkItemLookup>
         }
     }
 
-    /// Fetches the issue and keeps it only when this Factory project routes
-    /// it: its source is in scope and either a label slice takes it or a work
-    /// item already exists for it.
     fn find(
         &self,
         scope: &SourceScope<'_, I>,
@@ -217,8 +201,6 @@ fn project(source: &SourceRecord) -> Value {
     })
 }
 
-/// `diagnostics()` for the direct routes: the app database is always
-/// configured here.
 fn diagnostics(jira_configured: bool, auth_enabled: bool) -> Value {
     json!({
         "jiraConfigured": jira_configured,
@@ -227,8 +209,6 @@ fn diagnostics(jira_configured: bool, auth_enabled: bool) -> Value {
     })
 }
 
-/// `new URL(baseUrl).host`: the hostname, with the port when it is not the
-/// scheme default.
 fn site_host(base_url: &str) -> Result<String, url::ParseError> {
     let url = url::Url::parse(base_url)?;
     let host = url.host_str().unwrap_or_default();

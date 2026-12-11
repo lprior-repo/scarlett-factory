@@ -1,10 +1,3 @@
-//! `terrain`: game-ready terrain on a 2^n+1 grid from fBm, ridged or hills noise (or a heightmap
-//! image), with thermal erosion, terraces, a flattened play area, ENV_Slope/ENV_Height attributes,
-//! an auto slope/height material and 16-bit heightmap / RGBA splat exports. Rust owns the arguments,
-//! validation and the engine-grid warning; Blender builds the mesh and runs the noise and erosion.
-//!
-//! Residual: the noise field, erosion, mesh build, material and exports (`BODY`) are Blender-side Python.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -13,60 +6,42 @@ use std::path::{Path, PathBuf};
 use crate::bpy;
 use crate::runner::run_program;
 
-/// Rock above this slope (degrees) and snow above this normalised height on gentler slopes.
 pub const ROCK_DEG: f64 = 35.0;
 pub const SNOW_H: f64 = 0.75;
-/// Grids above this vertex count need tiling for engine import and LODs.
 pub const ENGINE_RES_LIMIT: u32 = 1025;
 
 #[derive(Debug, Clone, Args)]
 pub struct TerrainArgs {
-    /// Edge length (m).
     #[arg(long, default_value_t = 200.0)]
     pub size: f64,
-    /// Vertices per side: use 2^n+1 (129, 257, 513, 1025) for 1:1 engine heightmaps.
     #[arg(long, default_value_t = 257)]
     pub res: u32,
-    /// Height range (m).
     #[arg(long, default_value_t = 30.0)]
     pub height: f64,
-    /// Noise type.
     #[arg(long = "type", default_value = "fbm", value_parser = ["fbm", "ridged", "hills"])]
     pub kind: String,
-    /// Feature size (m).
     #[arg(long, default_value_t = 80.0)]
     pub scale: f64,
-    /// Noise octaves.
     #[arg(long, default_value_t = 6)]
     pub octaves: u32,
-    /// Noise seed.
     #[arg(long, default_value_t = 0)]
     pub seed: i64,
-    /// Heightmap image instead of noise (grey value = height).
     #[arg(long)]
     pub heightmap: Option<String>,
-    /// Thermal erosion steps (talus 33 degrees).
     #[arg(long, default_value_t = 0)]
     pub erosion: u32,
-    /// Terrace step height (m); 0 disables.
     #[arg(long, default_value_t = 0.0)]
     pub terrace: f64,
-    /// Flatten a play area: centre X, centre Y, radius (m).
     #[arg(long, num_args = 3, value_names = ["X", "Y", "RADIUS"], allow_hyphen_values = true)]
     pub flatten: Option<Vec<f64>>,
-    /// Assign the slope/height material.
     #[arg(long)]
     pub material: bool,
-    /// Export the height as 16-bit (.png for UE, .raw little-endian for Unity).
     #[arg(long)]
     pub export_heightmap: Option<String>,
-    /// Export the RGBA splat map (R grass, G rock, B snow).
     #[arg(long)]
     pub export_splat: Option<String>,
-    /// Object and mesh name.
     #[arg(long, default_value = "Terrain")]
     pub name: String,
-    /// Save the .blend here after building (default: not saved).
     #[arg(long)]
     pub save: Option<PathBuf>,
 }
@@ -128,7 +103,6 @@ impl TerrainArgs {
     }
 }
 
-/// Warning for grids too large for one engine import, if any.
 pub fn res_warning(res: u32) -> Option<&'static str> {
     (res > ENGINE_RES_LIMIT).then_some("res > 1025: split into tiles/chunks for engines and LODs")
 }
@@ -148,8 +122,6 @@ pub fn run(
     Ok(report)
 }
 
-/// Blender-side program: noise or heightmap, erosion, terraces, flattening, mesh and attributes,
-/// material and exports. Mirrors the original terrain.py numerics.
 const BODY: &str = r##"
 import math
 import os

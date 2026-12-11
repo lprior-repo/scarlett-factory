@@ -1,5 +1,3 @@
-//! Decision and work-item fixture decoding, used by the decision and consent replays.
-
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
@@ -63,7 +61,6 @@ pub fn work_item(value: &Value) -> Result<WorkItemView, String> {
     })
 }
 
-/// `siblings` rows are `{evaluationId, decision: {type, stage}}`.
 pub fn sibling(value: &Value) -> Result<SiblingDecision, String> {
     let decision = value
         .get("decision")
@@ -84,7 +81,6 @@ pub fn siblings(value: Option<&Value>) -> Result<Vec<SiblingDecision>, String> {
         .collect()
 }
 
-/// A board table keyed by stage: `{stage: {phaseRole, ...}}`. Only `work` is a Work board here.
 pub struct BoardTable(pub BTreeMap<String, Option<String>>);
 
 impl BoardTable {

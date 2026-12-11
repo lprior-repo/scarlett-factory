@@ -1,9 +1,3 @@
-//! `rigify-build`: add and fit a Rigify metarig, remove its face, generate the control rig and build
-//! an engine-ready game skeleton (`GAME_<rig>`). Rust owns the step selection, argument checks and
-//! the report shape; Blender runs the Rigify and bone operations.
-//!
-//! Residual: the metarig, generation and game-skeleton construction (`BODY`) are Blender-side Python.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -12,7 +6,6 @@ use std::path::{Path, PathBuf};
 use crate::bpy;
 use crate::runner::run_program;
 
-/// Metarig type -> Blender `bpy.ops.object` operator that adds it.
 pub const ADD_OPS: [(&str, &str); 8] = [
     ("basic_human", "armature_basic_human_metarig_add"),
     ("human", "armature_human_metarig_add"),
@@ -26,31 +19,22 @@ pub const ADD_OPS: [(&str, &str); 8] = [
 
 #[derive(Debug, Clone, Args)]
 pub struct RigifyBuildArgs {
-    /// Add a metarig: basic_human, human, basic_quadruped, horse, wolf, cat, bird or shark.
     #[arg(long, value_parser = add_types())]
     pub add: Option<String>,
-    /// Existing metarig object (instead of --add).
     #[arg(long)]
     pub metarig: Option<String>,
-    /// Mesh to scale and centre the metarig to (joint placement is still manual).
     #[arg(long)]
     pub fit: Option<String>,
-    /// Remove the face rig from the metarig (games: use shape keys or a light face rig).
     #[arg(long)]
     pub no_face: bool,
-    /// Generate the control rig from the metarig.
     #[arg(long)]
     pub generate: bool,
-    /// Build GAME_<rig>: root + DEF bones, constrained to the control rig; re-targets skinned meshes.
     #[arg(long)]
     pub game_skeleton: bool,
-    /// Existing generated rig for --game-skeleton (default: the one --generate made).
     #[arg(long)]
     pub rig: Option<String>,
-    /// Keep the DEF- prefix on game-skeleton bones and vertex groups.
     #[arg(long)]
     pub keep_prefix: bool,
-    /// Save the .blend here after building (default: not saved).
     #[arg(long)]
     pub save: Option<PathBuf>,
 }

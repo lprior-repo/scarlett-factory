@@ -1,6 +1,3 @@
-//! `env-report`: Blender version, engines, GPU, add-ons, units and scene stats. Blender reports
-//! the raw facts (including the engine-probe error text); Rust parses the engine list from it.
-
 use anyhow::Result;
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -8,8 +5,6 @@ use std::path::Path;
 use crate::bpy;
 use crate::runner::run_program;
 
-/// Engine identifiers from the `TypeError` raised when assigning an unknown render engine,
-/// e.g. `... not in ('BLENDER_EEVEE', 'CYCLES', ...)`. Empty when the message carries no list.
 pub fn parse_engines(probe_error: &str) -> Vec<String> {
     let tail = match probe_error.rsplit_once("in (") {
         Some((_, rest)) => rest,
@@ -27,7 +22,6 @@ pub fn parse_engines(probe_error: &str) -> Vec<String> {
         .collect()
 }
 
-/// Turn Blender's facts into the report: `engine_error` becomes the `engines` list.
 pub fn assemble(facts: Value) -> Value {
     let Value::Object(mut map) = facts else {
         return facts;

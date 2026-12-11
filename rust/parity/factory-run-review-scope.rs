@@ -1,15 +1,8 @@
-//! Discriminator for a run's pull-request review phase.
-
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_intake_registry::{RegistryError, keeps_review_placements, registry_snapshot};
 use super::factory_session_repository::StoredRunCard;
 
-/// Returns whether an attached PR will be reviewed at the card's current stage.
-/// The public start body does not expose the coordinator's destination override.
-/// The request project's boards load (and prepare) as `#boards.load` does
-/// (start-coordinator.js:159); the card's own placement reads as its project sees it
-/// (cards.js:183-187, legacy-review.js:121-130).
 pub(super) async fn is_pull_request_review(
     pool: &PgPool,
     connection: &mut PgConnection,

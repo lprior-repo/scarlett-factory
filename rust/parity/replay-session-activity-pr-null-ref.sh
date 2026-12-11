@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Cold local GET /session-activity over a pull-request card whose session reference is null:
-# original 500 oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -53,8 +51,6 @@ stop_server() {
     server=''
   fi
 }
-# Card 12 gets a pull-request source for this replay only; the source row is removed on exit so
-# the shared fixtures stay as the other session-activity replays expect them.
 pr_source_sql="DELETE FROM factory_work_item_sources WHERE id = '76500000-0000-4000-8000-000000000012'"
 cleanup() {
   stop_server
@@ -75,9 +71,6 @@ start_server() {
   cat -- "$recording/$label.log" >&2
   return 1
 }
-# Given project Q's activity fixtures, where card 12 is a pull request whose sessions map holds a
-# null reference. When the original serves this GET, Then pull-request indexing reads `startedBy`
-# on that null and answers 500.
 verify_failure() {
   local label=$1 prefix=$recording/$1 code
   code=$(curl -sS --max-time 10 -D "$prefix.headers" -o "$prefix.json" -w '%{http_code}' "$base:$port$cold")

@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-session-reads-project-fixtures.sql. Usage: . sql/factory-session-reads-project-fixtures.sh; factory_session_reads_project_fixtures_sql | psql ...
 factory_session_reads_project_fixtures_sql() {
   cat <<'SQL'
 -- Disposable local-profile session-list subscription fixture.

@@ -3,7 +3,6 @@ use serde::Deserialize;
 
 use std::rc::Rc;
 
-/// `orgKeyAdmin` is optional and explicitly false for non-admin members.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProvidersConfig {

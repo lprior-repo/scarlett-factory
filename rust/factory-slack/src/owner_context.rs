@@ -1,10 +1,3 @@
-//! `prepareExistingSessionOwnerContext` (`integrations/slack/slack.js`): decide
-//! which Factory session a Slack message runs under, and whether its sender may
-//! run it. The thread's session comes from [`slack_thread_session_id`]; the
-//! preparation step (request context, tenant credentials) and the thread-run
-//! binding lookup are not ported here and sit behind [`SessionRunPreparer`] and
-//! [`ThreadRunBindings`].
-
 use std::fmt;
 
 use crate::association::{
@@ -12,24 +5,18 @@ use crate::association::{
     slack_thread_session_id,
 };
 
-/// Outcome of `prepareSessionRunContext` for a session that exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPrep {
     Prepared,
-    /// The row's organization is blank.
     OrganizationUnresolved,
-    /// The row belongs to an organization other than the one requested.
     OrganizationMismatch,
 }
 
-/// Sets the request user for a session and primes its tenant credentials.
 pub trait SessionRunPreparer {
     fn prepare(&self, session_id: &str, expected_org_id: &str) -> SessionPrep;
 }
 
-/// The thread-run binding that can override a session's project.
 pub trait ThreadRunBindings {
-    /// The project of the run binding for this thread, when one exists.
     fn find_run_project(
         &self,
         org_id: &str,
@@ -39,7 +26,6 @@ pub trait ThreadRunBindings {
     ) -> Option<String>;
 }
 
-/// The session a run is resolved for, with the row's project as the fallback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRun {
     pub session_id: String,
@@ -49,7 +35,6 @@ pub struct SessionRun {
     pub row_project_id: String,
 }
 
-/// How the run's Factory project is chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunFactory {
     None,
@@ -57,7 +42,6 @@ pub enum RunFactory {
     Session(SessionRun),
 }
 
-/// Result of a non-throwing owner check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerStatus {
     Ready(RunFactory),
@@ -65,7 +49,6 @@ pub enum OwnerStatus {
     OrganizationMismatch,
 }
 
-/// The owner check throws (`Error`) in these cases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerError {
     NoInternalThread { thread_id: String },
@@ -99,10 +82,8 @@ impl fmt::Display for OwnerError {
 
 impl std::error::Error for OwnerError {}
 
-/// What the caller knows about the message and its configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct OwnerRequest<'a> {
-    /// The Slack thread being answered, named in the missing-thread error.
     pub slack_thread_id: &'a str,
     pub expected_org_id: Option<&'a str>,
     pub sender_user_id: Option<&'a str>,
@@ -110,9 +91,6 @@ pub struct OwnerRequest<'a> {
     pub has_source_controls: bool,
 }
 
-/// Decide the owner context for a Slack thread's Factory session.
-///
-/// `internal` is the internal Slack thread, already found by the caller.
 pub fn prepare_existing_session_owner(
     sessions: &impl SessionStore,
     threads: &impl ThreadStore,
@@ -139,7 +117,6 @@ pub fn prepare_existing_session_owner(
     if is_other_members_private_session(row.as_ref(), request) {
         return Ok(OwnerStatus::AccessDenied);
     }
-    // JS `if (!options.expectedOrgId)`: an empty organization is as absent as a missing one.
     let Some(org_id) = request.expected_org_id.filter(|org| !org.is_empty()) else {
         return Err(OwnerError::NoOrganization { session_id });
     };
@@ -165,8 +142,6 @@ pub fn prepare_existing_session_owner(
     })
 }
 
-/// No internal thread: an error when one is required, else a new thread when the
-/// Slack side has source controls to create one in.
 fn missing_internal_thread(request: &OwnerRequest<'_>) -> Result<OwnerStatus, OwnerError> {
     if request.require_internal_thread {
         return Err(OwnerError::NoInternalThread {
@@ -181,7 +156,6 @@ fn missing_internal_thread(request: &OwnerRequest<'_>) -> Result<OwnerStatus, Ow
     Ok(OwnerStatus::Ready(run))
 }
 
-/// A private session in the requested organization may run only for its owner.
 fn is_other_members_private_session(row: Option<&SessionRow>, request: &OwnerRequest<'_>) -> bool {
     let Some(row) = row else { return false };
     request.expected_org_id == Some(row.org_id.as_str())
@@ -189,7 +163,6 @@ fn is_other_members_private_session(row: Option<&SessionRow>, request: &OwnerReq
         && request.sender_user_id != Some(row.user_id.as_str())
 }
 
-/// The project a session's run uses: its thread-run binding, else the row's.
 pub fn resolve_run_project(runs: &impl ThreadRunBindings, run: &SessionRun) -> String {
     runs.find_run_project(
         &run.org_id,

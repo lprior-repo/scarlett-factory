@@ -1,7 +1,3 @@
-//! Typed Python emitter. Blender-side programs are assembled from these values at runtime; no
-//! Python source is kept on disk. Expressions and statements render with Python syntax and
-//! escaping.
-
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug)]
@@ -73,7 +69,6 @@ pub fn lambda(params: &[&str], body: Expr) -> Expr {
         Box::new(body),
     )
 }
-/// `[elt for target in iter if cond]`
 pub fn comp(elt: Expr, target: Expr, iter: Expr, cond: Option<Expr>) -> Expr {
     Expr::Comp {
         elt: Box::new(elt),
@@ -82,11 +77,9 @@ pub fn comp(elt: Expr, target: Expr, iter: Expr, cond: Option<Expr>) -> Expr {
         cond: cond.map(Box::new),
     }
 }
-/// `a if cond else b`
 pub fn ternary(cond: Expr, a: Expr, b: Expr) -> Expr {
     Expr::Ternary(Box::new(cond), Box::new(a), Box::new(b))
 }
-/// `func(args...)` for a free function such as `print` or `max`.
 pub fn call(func: &str, args: Vec<Arg>) -> Expr {
     Expr::Call(Box::new(name(func)), args)
 }
@@ -184,7 +177,6 @@ impl Expr {
     }
 }
 
-/// Python string literal; escapes keep the emitted source single-line and unambiguous.
 pub fn py_str(v: &str) -> String {
     let mut out = String::with_capacity(v.len() + 2);
     out.push('\'');
@@ -215,7 +207,6 @@ fn py_float(v: f64) -> String {
             "float('-inf')".to_owned()
         }
     } else {
-        // Rust's Display never uses exponent notation for f64, so the literal is valid Python.
         let text = format!("{v}");
         if text.contains('.') {
             text
@@ -304,7 +295,6 @@ fn render_expr(e: &Expr) -> String {
     }
 }
 
-/// Expressions that bind tighter than any operator need no parentheses as a base.
 fn render_atom(e: &Expr) -> String {
     match e {
         Expr::Name(_)
@@ -368,7 +358,6 @@ impl Block {
     pub fn assign(&mut self, target: Expr, value: Expr) -> &mut Self {
         self.push(Stmt::Assign(target, value))
     }
-    /// `var = value` for a plain variable.
     pub fn set(&mut self, var: &str, value: Expr) -> &mut Self {
         self.push(Stmt::Assign(name(var), value))
     }
@@ -439,7 +428,6 @@ impl Block {
         body(&mut blk);
         self.push(Stmt::With(ctx, target, blk))
     }
-    /// `try: ... except Exception as <var>: ...`
     pub fn try_(
         &mut self,
         var: &str,
@@ -452,7 +440,6 @@ impl Block {
         handler(&mut b);
         self.push(Stmt::Try(a, var.to_owned(), b))
     }
-    /// `try: ... except <exc> as <var>: ...`
     pub fn try_exc(
         &mut self,
         exc: &str,
@@ -466,7 +453,6 @@ impl Block {
         handler(&mut b);
         self.push(Stmt::TryExc(a, exc.to_owned(), var.to_owned(), b))
     }
-    /// `try: ... finally: ...`
     pub fn try_finally(
         &mut self,
         body: impl FnOnce(&mut Block),
@@ -595,7 +581,6 @@ fn render_stmt(out: &mut String, st: &Stmt, d: usize) {
     }
 }
 
-/// Renders a top-level block to Python source.
 pub fn render(block: &Block) -> String {
     let mut out = String::new();
     render_block(&mut out, block, 0);

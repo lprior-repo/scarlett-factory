@@ -1,6 +1,3 @@
-//! Replays `workSeedWithTriage` against `tests/fixtures/work_seed_with_triage_original.json`,
-//! captured by calling the installed `boards/work-seeds.js` under Node.
-
 use factory_boards::decl::Flag;
 use factory_boards::stored_board::{StoredBoard, StoredPhase};
 use factory_boards::work_seed_with_triage;
@@ -66,7 +63,6 @@ fn project(board: &StoredBoard) -> Value {
     })
 }
 
-/// Drops `null` and absent keys so the Rust projection compares with the JS JSON, which omits them.
 fn normalise(value: &Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(

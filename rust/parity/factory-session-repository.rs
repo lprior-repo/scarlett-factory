@@ -1,5 +1,3 @@
-//! Resolve a session repository from the persisted local Factory card and links.
-
 use std::borrow::Cow;
 
 use axum::Extension;
@@ -20,8 +18,6 @@ const LOCAL: &str = "local";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 
-// The route addresses the board placement, not the portable work item. The
-// first origin (or first attached source if there is no origin) owns the signal.
 const CARD: &str = "\
     SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
@@ -53,9 +49,6 @@ const CARD: &str = "\
     WHERE b.org_id = $1 AND ($2::text IS NULL OR b.factory_project_id = $2)
         AND b.id = $3::uuid";
 
-// Provider selection counts links on owned connections even if their repository
-// row is missing. The environment fallback uses all connections the provider
-// lists, but resolves only repository rows owned by the org and provider.
 const LINKS: &str = "\
     SELECT c.integration_id, ci.id IS NOT NULL AS owned_connection,
            pr.id::text AS id, r.external_id, r.slug,
@@ -71,7 +64,6 @@ const LINKS: &str = "\
             AND ri.org_id = $1 AND ri.integration_id = c.integration_id)
     WHERE c.factory_project_id = $2
         AND (c.integration_id = 'github' OR c.integration_id = ANY($3::text[]))";
-// Legacy work-item sources are carried from work_items by split-migration.js:63-124.
 const LEGACY_CARD: &str = "\
     SELECT metadata::jsonb AS metadata,
            external_source::jsonb ->> 'url' AS source_url,
@@ -93,7 +85,6 @@ struct Card {
     external_author: bool,
     has_pull_request: bool,
     trusted_author: bool,
-    /// The card's metadata as the shipped join reads it (cards.js:75-78).
     merged_metadata: Option<Value>,
 }
 
@@ -131,7 +122,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path((project, card))) = path else {
-        // work-items.js:240-244 returns invalid work-item addresses as 404.
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Work item not found"}),
@@ -178,14 +168,12 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
         .await?;
     let card_row = match stored {
         Some(row) if row.joined => row,
-        // cards.js:56-57 throws if a split placement has no work item; the route returns 500.
         Some(_) => {
             return Ok(Read::error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
             ));
         }
-        // work-items/base.js:1000-1017 lazily projects uncopied legacy cards on a miss.
         None if needs_legacy_card(&mut conn, LOCAL, card).await? => {
             let Some(legacy) = load_legacy_card(&mut conn, LOCAL, project, card).await? else {
                 return Ok(card_not_found());
@@ -194,7 +182,6 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
         }
         None => return Ok(card_not_found()),
     };
-    // work-item-sessions: `sessionRepository` exists only with a source-control registration.
     if !storage.session_repository_registered {
         return Ok(Read::error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -207,8 +194,6 @@ async fn read(storage: &ProjectReads, project: &str, card: &str) -> Result<Read,
         .bind(storage.integrations)
         .fetch_all(&mut *conn)
         .await?;
-    // Once any integration registers this route, Factory always includes its
-    // built-in GitHub storage partition, even without a configured GitHub token.
     let mut providers = links
         .iter()
         .filter(|link| link.owned_connection)
@@ -295,9 +280,7 @@ pub(super) enum RunTarget {
     Ready(RunCard),
     Conflict(RunRejection),
     BoundRepositoryMissing,
-    /// The card is still a legacy row; the shipped lookup copies it before using it.
     Legacy,
-    /// A placement without its work item; cards.js:57 throws on the join.
     Orphan,
 }
 
@@ -306,8 +289,6 @@ pub(super) struct RunCard {
     pub(super) repository: RunRepository,
 }
 
-/// The resolved run repository (work-item-repository.js:133-177) and the slug the
-/// session is filed under (start-coordinator.js:151).
 pub(super) struct RunRepository {
     pub(super) slug: String,
     pub(super) own_slug: String,
@@ -315,7 +296,6 @@ pub(super) struct RunRepository {
 }
 
 impl RunRepository {
-    /// `runRepositoryInstruction` (work-item-repository.js:205-209).
     pub(super) fn instruction(&self) -> String {
         let own = &self.own_slug;
         if let Some(repositories) = &self.unnamed {
@@ -348,10 +328,6 @@ pub(super) struct StoredRunCard {
     pub(super) metadata: Option<Value>,
 }
 
-// A manually started run is already filed under a source session. Unlike the
-// picker, ambiguity keeps that link rather than choosing the environment's first.
-// After the lookup has tried copying a legacy card, a still-missing card is new
-// (cards.js:215-219 re-reads once).
 pub(super) struct CardSeed<'a> {
     pub(super) id: &'a str,
     pub(super) metadata: Option<&'a Value>,
@@ -373,7 +349,6 @@ pub(super) async fn run_target(
         .fetch_optional(&mut *conn)
         .await?;
     if card.is_none() && needs_legacy_card(conn, LOCAL, seed.id).await? {
-        // cards.js:143-164: a lookup that misses copies the legacy card, then reads again.
         copy_legacy_card_owned(conn, window, LOCAL, seed.id).await?;
         card = sqlx::query_as::<_, Card>(CARD)
             .bind(LOCAL)
@@ -465,7 +440,6 @@ pub(super) async fn run_target(
     }))
 }
 
-/// `resolveEnvironmentRepositories` (environment-repositories.js:8-40) in environment order.
 fn environment_slugs(links: &[Link], integration: &str) -> Vec<String> {
     let mut candidates = links
         .iter()
@@ -605,7 +579,6 @@ async fn resolve<'a>(
     }
     Ok(Resolution::Ambiguous)
 }
-// Mirrors the external-provider check in work-items.js:251-265.
 fn other_provider_label(card: &Card, integration: &str) -> Option<&'static str> {
     [
         ("github", "githubRepositoryId", "GitHub"),
@@ -700,7 +673,6 @@ fn pick_link<'a>(mut matches: impl Iterator<Item = &'a Link>) -> Pick<'a> {
         .filter(|link| link.in_environment);
     match (environment.next(), environment.next()) {
         (Some(link), None) => Pick::Found(link),
-        // Slug resolution falls back to the first provider-ordered row.
         _ => Pick::Unordered(first),
     }
 }
@@ -789,11 +761,8 @@ mod tests {
             ..Card::default()
         };
 
-        // An existing session on alpha can keep working on a card that another
-        // run chose to file under beta.
         assert!(card.bound_link_rejection("alpha-link", &beta).is_none());
 
-        // A stale choice for a different repository does not grant that exception.
         card.repository_choice = Some(json!({"slug":"acme/gamma"}));
         let rejection = card.bound_link_rejection("alpha-link", &beta);
         assert_eq!(

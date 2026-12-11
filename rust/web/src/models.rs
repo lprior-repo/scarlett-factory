@@ -59,8 +59,6 @@ impl ModelScope {
     }
 }
 
-/// One model in a pack. `thinking_level` is shown and sent back exactly as the server spells it;
-/// the server validates it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct PackModel {
@@ -97,7 +95,6 @@ struct CatalogModel {
     model_name: String,
     #[serde(default)]
     credential_label: Option<String>,
-    /// `personal`, `organization` or `deployment`, as the server reports it.
     #[serde(default)]
     credential_holder: Option<String>,
 }
@@ -110,7 +107,6 @@ struct ModelCatalog {
     fallback_model_id: Option<String>,
 }
 
-/// Both destinations save the pack list and its default together.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PackSet {
@@ -121,8 +117,6 @@ struct PackSet {
 }
 
 impl PackSet {
-    /// Replaces the pack with the same id, or appends it. The current default is kept; a new
-    /// pack becomes the default only when none is set.
     fn with_pack(packs: &[ModelPack], default: Option<&str>, pack: ModelPack) -> Self {
         let id = pack.id.clone();
         let mut model_packs = packs.to_vec();
@@ -136,8 +130,6 @@ impl PackSet {
         }
     }
 
-    /// Removes a pack. The default stays when it survives; otherwise the first remaining pack
-    /// becomes the default, or none when no pack remains.
     fn without_pack(packs: &[ModelPack], default: Option<&str>, id: &str) -> Self {
         let model_packs: Vec<ModelPack> =
             packs.iter().filter(|pack| pack.id != id).cloned().collect();
@@ -153,7 +145,6 @@ impl PackSet {
         }
     }
 
-    /// Makes an existing pack the default and leaves the pack list unchanged.
     fn with_default(packs: &[ModelPack], id: &str) -> Self {
         Self {
             model_packs: packs.to_vec(),
@@ -179,7 +170,6 @@ const THINKING_LEVELS: [(&str, &str); 6] = [
     ("max", "Max"),
 ];
 
-/// Why a pack name cannot be saved, or `None` when it is usable. `except` is the pack being renamed.
 fn name_error(name: &str, packs: &[ModelPack], except: Option<&str>) -> Option<&'static str> {
     let name = name.trim();
     if name.is_empty() {
@@ -207,7 +197,6 @@ enum PackChange {
     Remove(String),
 }
 
-/// `PATCH /web/factory/projects/:id` body for a scope change (organization administrators only).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ScopePatch {
@@ -376,7 +365,6 @@ fn PersonalModels(pending: Signal<bool>) -> Element {
     }
 }
 
-/// Display rows precomputed from the server data, so the rsx below only reads plain fields.
 #[derive(Clone, PartialEq)]
 struct PackRow {
     id: String,

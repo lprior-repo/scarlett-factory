@@ -1,7 +1,3 @@
-//! Replays `parity/om/async_trigger.json`, captured from `BufferingCoordinator.shouldTriggerAsyncObservation`
-//! in the pinned `@mastra/memory` dist by `parity/om/gen_om_async.mjs`, against
-//! `mastra_memory::om::buffering::should_trigger_async_observation`.
-//! A JSON `null` buffer is a disabled or absent `bufferTokens`; a JSON `null` threshold is no ramp.
 use std::error::Error;
 
 use mastra_memory::om::buffering::{TriggerInput, should_trigger_async_observation};

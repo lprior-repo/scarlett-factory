@@ -1,5 +1,3 @@
-//! Database-only source-control repository settings writes.
-
 use serde_json::{Value, json};
 use sqlx::PgPool;
 

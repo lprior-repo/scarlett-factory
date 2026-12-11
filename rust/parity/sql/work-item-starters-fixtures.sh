@@ -1,4 +1,3 @@
-# Verbatim SQL from work-item-starters-fixtures.sql. Usage: . sql/work-item-starters-fixtures.sh; work_item_starters_fixtures_sql | psql ...
 work_item_starters_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic GET /work-items/starters coverage. This replay has its own projects

@@ -37,7 +37,6 @@ struct DetailsPatch {
     description: Option<Option<String>>,
 }
 
-/// Saved values as the form compares them. An empty description is stored as "".
 #[derive(Clone, Debug, PartialEq)]
 struct Details {
     name: String,
@@ -60,8 +59,6 @@ fn project_path(project_id: &str) -> String {
     )
 }
 
-/// Returns the project id with the result so a stale load for a previous project
-/// is never shown for the current one.
 async fn load_details(project_id: String) -> (String, Result<FactoryProject, ApiError>) {
     let result = api::get::<ProjectResponse>(&project_path(&project_id))
         .await
@@ -87,12 +84,10 @@ async fn save_details(project_id: &str, patch: &DetailsPatch) -> Result<FactoryP
     Ok(response.json::<ProjectResponse>().await?.project)
 }
 
-// JavaScript String.trim includes BOM and excludes the Unicode NEXT LINE character.
 fn trim_text(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}'))
 }
 
-/// Trims the description; an empty value means "no description" (null on the wire).
 fn normalize(description: &str) -> Option<&str> {
     let trimmed = trim_text(description);
     (!trimmed.is_empty()).then_some(trimmed)

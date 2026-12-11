@@ -1,6 +1,3 @@
-//! Replays thread scenarios captured from the real `@mastra/pg` PostgresStore and compares
-//! every return value, error message and resulting table row (timestamps of `now()` normalized).
-
 use mastra_pg::memory_thread_list::{
     SortDirection, ThreadFilter, ThreadListArgs, ThreadOrder, ThreadOrderField, list_threads,
 };
@@ -20,7 +17,6 @@ const SETTINGS: &str = include_str!("fixtures/thread-settings-pg.jsonl");
 const RESET: &str = "DROP TABLE IF EXISTS public.mastra_threads, public.mastra_messages, \
     public.mastra_memory_run_fences, public.memory_messages_3 CASCADE";
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
-/// Timestamps at or after this date are `now()` values from the capture run.
 const NOW_CUTOFF: &str = "2026-04-01";
 
 #[tokio::test]
@@ -124,7 +120,6 @@ async fn assert_thread_settings(pool: &PgPool) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-/// Runs one fixture op. The outer error is harness failure; the inner one is the store's outcome.
 async fn run_step(pool: &PgPool, op: &Value) -> Result<Result<Value, String>, sqlx::Error> {
     let args = &op["args"];
     let outcome = match op["op"].as_str().unwrap_or_default() {
@@ -237,7 +232,6 @@ fn str_arg<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-/// `saveThread` omits `metadata` when it is null; every other reader includes it.
 fn thread_json(thread: &MemoryThread, omit_null_metadata: bool) -> Value {
     let mut out = json!({
         "id": thread.id,
@@ -270,7 +264,6 @@ fn assert_step(step: &Value, got: &Result<Value, String>, want: &Value) {
     );
 }
 
-/// Rows of every table the scenarios touch, shaped like the capture driver's dump.
 async fn dump_rows(pool: &PgPool) -> Result<Value, sqlx::Error> {
     let threads = format!(
         r#"SELECT id, "resourceId", title, metadata::text AS metadata,
@@ -302,7 +295,6 @@ async fn json_rows(pool: &PgPool, select: &str) -> Result<Value, sqlx::Error> {
     sqlx::query_scalar::<_, Value>(&sql).fetch_one(pool).await
 }
 
-/// Row order is unspecified in SQL; sort each table's rows by their canonical text.
 fn canonical_rows(tables: Value) -> Value {
     let Value::Object(map) = tables else {
         return tables;
@@ -321,7 +313,6 @@ fn canonical_rows(tables: Value) -> Value {
     )
 }
 
-/// Replaces timestamps of `now()` (after the capture date) with a marker on both sides.
 fn normalize(value: Value) -> Value {
     match value {
         Value::String(s) if is_now(&s) => Value::String("<now>".to_owned()),

@@ -1,7 +1,3 @@
-//! Hard-surface modifier stack (port of `blender-hardsurface-modeling/scripts/apply_stack.py`):
-//! booleans, Bevel, and the preset finish (Weighted Normal, or Subdivision + Smooth by Angle),
-//! optional Triangulate and apply. Runs Blender-side as emitted `bpy` calls.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -13,16 +9,12 @@ use crate::py::{
     Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary,
 };
 
-/// Prefix of every modifier this tool owns; re-running replaces them.
 const PREFIX: &str = "HS_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Preset {
-    /// games: booleans -> Bevel(angle, harden normals) -> Weighted Normal(keep sharp)
     Midpoly,
-    /// renders: booleans -> Bevel(1 seg, support edge) -> Subdivision(2) + Smooth by Angle
     Subd,
-    /// renders: booleans -> Bevel(4 seg, arc miter) -> Weighted Normal
     Render,
 }
 
@@ -80,7 +72,6 @@ impl Operation {
 pub struct Options {
     pub objects: Vec<String>,
     pub preset: Preset,
-    /// Bevel width in metres; `None` (or 0) means 1% of the object's largest dimension.
     pub width: Option<f64>,
     pub segments: Option<i64>,
     pub angle: f64,
@@ -93,7 +84,6 @@ pub struct Options {
 }
 
 impl Options {
-    /// `segments or <preset default>`: a `None` or `0` falls back to the preset default.
     fn bevel_segments(&self) -> i64 {
         self.segments
             .filter(|&n| n != 0)
@@ -104,7 +94,6 @@ impl Options {
             })
     }
 
-    /// `width or max(ob.dimensions) * 0.01 / max(max(ob.scale), 1e-6)`.
     fn bevel_width(&self) -> Expr {
         match self.width.filter(|&w| w != 0.0) {
             Some(w) => float(w),
@@ -121,14 +110,12 @@ impl Options {
     }
 }
 
-/// `ob.modifiers.new(name, type)`.
 fn new_modifier(modifier_name: Expr, kind: &str) -> Expr {
     name("_ob")
         .attr("modifiers")
         .method("new", vec![pos(modifier_name), pos(s(kind))])
 }
 
-/// `bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob], ...)`.
 fn temp_override_ob() -> Expr {
     name("bpy").attr("context").method(
         "temp_override",
@@ -141,7 +128,6 @@ fn temp_override_ob() -> Expr {
     )
 }
 
-/// `[m.name for m in ob.modifiers if m.name.startswith(PREFIX)]`, element `elt` over `m`.
 fn own_modifiers(elt: Expr) -> Expr {
     comp(
         elt,
@@ -155,7 +141,6 @@ fn own_modifiers(elt: Expr) -> Expr {
     )
 }
 
-/// Blender program. Emits `{"ok", "preset", "objects": {name: {...}}, "saved"?}`.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     helpers::def_mesh_tris(&mut b);
@@ -178,7 +163,6 @@ pub fn program(o: &Options) -> Block {
     b.set("_report", dict(vec![]));
     b.for_(name("_ob"), name("_obs"), |f| {
         f.if_(name("_ob").in_(name("_cuts")).not(), |g| {
-            // Remove our previous modifiers (names listed first: the list is built before removal).
             g.for_(name("_m"), own_modifiers(name("m")), |h| {
                 h.expr(
                     name("_ob")
@@ -186,7 +170,6 @@ pub fn program(o: &Options) -> Block {
                         .method("remove", vec![pos(name("_m"))]),
                 );
             });
-            // _smooth_faces: harden normals / weighted normals need smooth shading.
             g.set(
                 "_sharp",
                 name("_ob")
@@ -270,7 +253,6 @@ pub fn program(o: &Options) -> Block {
             );
             g.set("_applied", list(vec![]));
             if o.apply {
-                // Names first: a modifier struct is freed once applied.
                 g.for_(name("_nm"), own_modifiers(name("m").attr("name")), |h| {
                     h.with_(temp_override_ob(), None, |k| {
                         k.set(

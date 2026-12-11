@@ -1,6 +1,3 @@
-//! Revalidate a persisted linked arrival before dispatch. HTTP preflight evaluates the stored
-//! payload, but an accepted queue receipt does not imply the stored payload is still valid.
-
 use serde_json::{Map, Value};
 
 use super::factory_intake_board_compile::identifier;
@@ -214,8 +211,6 @@ fn sensitive(key: &str) -> bool {
     })
 }
 
-/// Explicit bounded depth-first traversal. Visit members in their input order; the first invalid
-/// member determines the failure, and secrets are replaced without traversing their values.
 fn normalize_json(root: Value) -> Result<Value, InvalidArrival> {
     enum Visit {
         Node(Value, u8),
@@ -292,7 +287,6 @@ fn normalize_json(root: Value) -> Result<Value, InvalidArrival> {
             }
         }
     }
-    // A root visit always leaves one value, including for an empty array or object.
     values
         .pop()
         .ok_or_else(|| invalid("Rule metadata is not bounded JSON."))

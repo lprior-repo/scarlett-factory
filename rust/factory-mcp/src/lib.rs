@@ -1,14 +1,3 @@
-//! Pure decision logic of the Factory MCP endpoint (`@mastra/factory` `dist/mcp/*`).
-//!
-//! Ported: authorization-server resolution, the stable connector session id, the bearer
-//! token and tenant/organization/project admission order of the `/mcp` handler, the refusal
-//! replies, the protected-resource metadata, the route table, and the visible tool list.
-//!
-//! Not in this crate (see `rust/MAP.md`): JWT signature verification and JWKS fetching
-//! (`token.js`), the Streamable HTTP MCP server
-//! (`@mastra/mcp`), the work-item/session adapters, `events.js`, and live source-session
-//! creation and transport wiring.
-
 mod caller;
 mod config;
 mod connector_session;

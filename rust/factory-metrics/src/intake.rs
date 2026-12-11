@@ -1,5 +1,3 @@
-//! Port of `dist/metrics/intake.js`: inbound event counts and reconcile sweep health.
-
 use indexmap::IndexMap;
 
 use crate::metrics::{Collector, FactoryMetrics, Sink, labels};
@@ -10,8 +8,6 @@ const REPLAYED: &str = "mastra_factory_intake_replayed_total";
 const SWEEP_FAILURES: &str = "mastra_factory_intake_sweep_failures_total";
 const SWEEP_AGE: &str = "mastra_factory_intake_last_sweep_age_ms";
 
-/// Records one inbound event by how it ended (`committed`, `replayed`, `ignored`, `missing`,
-/// `error`).
 pub fn record_intake_event(metrics: &mut FactoryMetrics, source: &str, outcome: &str) {
     metrics.count(
         GROUP,
@@ -21,8 +17,6 @@ pub fn record_intake_event(metrics: &mut FactoryMetrics, source: &str, outcome: 
     );
 }
 
-/// Keeps the `committed` and `error` event series for `source` emitted every tick, as 0
-/// when quiet.
 pub fn keep_intake_source(metrics: &mut FactoryMetrics, source: &str) {
     for outcome in ["committed", "error"] {
         metrics.keep_counter(
@@ -33,8 +27,6 @@ pub fn keep_intake_source(metrics: &mut FactoryMetrics, source: &str) {
     }
 }
 
-/// Outcome of one reconcile sweep. `replayed` counts changes the sweep found that live
-/// events never delivered: each one is a missed webhook.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SweepResult {
     pub ok: bool,
@@ -48,8 +40,6 @@ struct SweepAge {
     at_ms: f64,
 }
 
-/// Last-clean-sweep timestamps per `(source, kind)`. Owned by the caller: the original keeps
-/// this in module state.
 #[derive(Debug, Default)]
 pub struct IntakeSweeps {
     last_sweep_at: IndexMap<String, SweepAge>,
@@ -64,7 +54,6 @@ impl IntakeSweeps {
         Self::default()
     }
 
-    /// Records one finished sweep at `now_ms`.
     pub fn record_reconcile_sweep(
         &mut self,
         metrics: &mut FactoryMetrics,
@@ -94,8 +83,6 @@ impl IntakeSweeps {
         }
     }
 
-    /// The worker for `source`/`kind` started sweeping. The age counts from here until the
-    /// first clean sweep.
     pub fn record_sweep_worker_started(
         &mut self,
         metrics: &mut FactoryMetrics,
@@ -126,7 +113,6 @@ impl IntakeSweeps {
 }
 
 impl Collector for IntakeSweeps {
-    /// Emits the age of each source's last clean sweep, per kind.
     fn collect(&mut self, now_ms: f64, sink: &mut Sink<'_>) -> Result<(), String> {
         for age in self.last_sweep_at.values() {
             sink.emit(

@@ -5,7 +5,6 @@ const SUPPORTED_OPERATORS: &[&str] = &[
     "$not", "$size",
 ];
 
-/// Translate an Astra vector filter, retaining the distinction between undefined and JSON null.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

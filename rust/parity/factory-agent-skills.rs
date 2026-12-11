@@ -1,5 +1,3 @@
-//! Native validation and local-session authorization for controller skill requests.
-
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State as AxumState, rejection::PathRejection};

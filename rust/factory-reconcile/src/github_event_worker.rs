@@ -1,16 +1,6 @@
-//! Pure functions from `platform/github/event-worker.js`.
-//!
-//! Ported: `parseEvent`, `isFactoryIngestedEvent`, `normalizeSettings`, `getLeaseProvider`.
-//! JS semantics are kept where they differ from `serde_json` accessors: truthiness (`js_truthy`),
-//! `===` against strings (`as_str`), and `String(action)` coercion (`js_string`).
-//! The `PlatformGithubEventWorker` class (polling loop, lease management, repository
-//! discovery, reconciliation scheduling) is not ported; it depends on the GitHub API
-//! client, storage, pubsub, and the dispatch pipeline, all of which are other slices.
-
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 
-/// Event types supported by the GitHub platform event worker.
 pub const SUPPORTED_EVENTS: &[&str] = &[
     "issues",
     "issue_comment",
@@ -20,7 +10,6 @@ pub const SUPPORTED_EVENTS: &[&str] = &[
     "push",
 ];
 
-/// Notification kinds that require sender authorization.
 pub const AUTHOR_GATED_KINDS: &[&str] = &[
     "issue-comment-created",
     "review-comment-created",
@@ -30,10 +19,8 @@ pub const AUTHOR_GATED_KINDS: &[&str] = &[
     "review-dismissed",
 ];
 
-/// Repository permissions that are considered authorized.
 pub const AUTHORIZED_PERMISSIONS: &[&str] = &["admin", "maintain", "write"];
 
-/// `LeaseProvider` methods; `isLeaseProvider` requires all of them to be functions.
 pub const LEASE_METHODS: &[&str] = &[
     "acquireLease",
     "getLeaseOwner",
@@ -42,7 +29,6 @@ pub const LEASE_METHODS: &[&str] = &[
     "transferLease",
 ];
 
-/// Issue actions matched with `String(action)`.
 const ISSUE_INGESTED_ACTIONS: &[&str] = &[
     "opened",
     "reopened",
@@ -53,13 +39,10 @@ const ISSUE_INGESTED_ACTIONS: &[&str] = &[
     "unassigned",
 ];
 
-/// Pull request actions matched with `===`.
 const PULL_REQUEST_ACTIONS: &[&str] = &["opened", "synchronize", "review_requested", "reopened"];
 
-/// Pull request label/assignment actions matched with `String(action)`.
 const LABEL_FAMILY_ACTIONS: &[&str] = &["labeled", "unlabeled", "assigned", "unassigned"];
 
-/// An event accepted by `parseEvent`; fields borrow from the input.
 #[derive(Debug, PartialEq)]
 pub struct ParsedEvent<'a> {
     pub event: &'a str,
@@ -67,7 +50,6 @@ pub struct ParsedEvent<'a> {
     pub payload: &'a Map<String, Value>,
 }
 
-/// JS truthiness of a JSON value: `null`, `false`, `0` and `""` are falsy.
 pub fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -78,9 +60,6 @@ pub fn js_truthy(value: &Value) -> bool {
     }
 }
 
-/// JS `String(value)` for a possibly-missing JSON value.
-/// Numbers are formatted with `Value`'s `Display`; that text never equals an action word,
-/// so the difference from JS number formatting cannot change a match.
 fn js_string(value: Option<&Value>) -> Cow<'_, str> {
     match value {
         None => Cow::Borrowed("undefined"),
@@ -102,7 +81,6 @@ fn js_string(value: Option<&Value>) -> Cow<'_, str> {
     }
 }
 
-/// Parse a raw GitHub platform event. Returns `None` if malformed or unsupported.
 pub fn parse_event(event: &Value) -> Option<ParsedEvent<'_>> {
     let fields = event.as_object()?;
     if !fields.get("id").is_some_and(js_truthy) {
@@ -121,7 +99,6 @@ pub fn parse_event(event: &Value) -> Option<ParsedEvent<'_>> {
     })
 }
 
-/// Check if a parsed event should be forwarded to Factory ingress.
 pub fn is_factory_ingested_event(event: &str, payload: &Map<String, Value>) -> bool {
     let action = payload.get("action");
     let strict_in = |set: &[&str]| {
@@ -149,7 +126,6 @@ pub fn is_factory_ingested_event(event: &str, payload: &Map<String, Value>) -> b
     }
 }
 
-/// `issue` is a non-array object whose `pull_request` is truthy.
 fn issue_is_pull_request(payload: &Map<String, Value>) -> bool {
     payload
         .get("issue")
@@ -158,9 +134,6 @@ fn issue_is_pull_request(payload: &Map<String, Value>) -> bool {
         .is_some_and(js_truthy)
 }
 
-/// Validate and normalize platform GitHub event worker settings.
-/// `version` must be the number 1 (so `1.0` qualifies). `repositories` is spread as in JS:
-/// an object is copied, an array becomes an object keyed by index; anything else is dropped.
 pub fn normalize_settings(value: Option<&Value>) -> Value {
     let repositories = value
         .filter(|v| v.get("version").and_then(Value::as_f64) == Some(1.0))
@@ -187,41 +160,29 @@ fn spread_repositories(repositories: &Value) -> Option<Map<String, Value>> {
     }
 }
 
-/// What `getLeaseProvider` reads from `pubsub.getLeaseProvider`.
 #[derive(Debug, Clone, Copy)]
 pub enum LeaseGetter<'a> {
-    /// The property is not a function; `getLeaseProvider` only inspects the lease methods.
     NotAFunction,
-    /// The property is a function; `returns` is what calling it produced (`None` = undefined).
     Function { returns: Option<&'a Value> },
 }
 
-/// The pubsub surface that `getLeaseProvider` reads.
 #[derive(Debug, Clone, Copy)]
 pub struct PubsubSurface<'a> {
     pub get_lease_provider: LeaseGetter<'a>,
-    /// The members of `LEASE_METHODS` whose values are functions.
     pub function_members: &'a [&'a str],
 }
 
-/// The lease provider chosen for a pubsub.
 #[derive(Debug, PartialEq)]
 pub enum LeaseProvider<'a> {
-    /// The pubsub itself implements `LeaseProvider`.
     Pubsub,
-    /// The value returned by `pubsub.getLeaseProvider()`.
     Returned(&'a Value),
-    /// `NoopLeaseProvider`.
     Noop,
 }
 
-/// `isLeaseProvider`: every lease method is a function.
 pub fn is_lease_provider(function_members: &[&str]) -> bool {
     LEASE_METHODS.iter().all(|m| function_members.contains(m))
 }
 
-/// Mirrors `getLeaseProvider(pubsub)`: a `getLeaseProvider` function wins unless it returns
-/// null or undefined (`??`); otherwise the pubsub is used if it implements `LeaseProvider`.
 pub fn get_lease_provider<'a>(pubsub: &PubsubSurface<'a>) -> LeaseProvider<'a> {
     match pubsub.get_lease_provider {
         LeaseGetter::Function {

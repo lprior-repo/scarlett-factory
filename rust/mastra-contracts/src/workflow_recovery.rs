@@ -1,5 +1,3 @@
-//! Pure workflow recovery decisions replayed from Mastra Core's workflow helpers.
-
 use std::borrow::Cow;
 
 use serde_json::Value;
@@ -25,7 +23,6 @@ pub struct NestedRunParent<'a> {
     pub run_id: Cow<'a, str>,
 }
 
-/// Selects the same parent-driven recovery action as Core's nested-run sweep.
 #[must_use]
 pub fn nested_run_recovery_action(parent_status: Option<&Value>) -> NestedRunRecoveryAction {
     let Some(status) = parent_status else {
@@ -46,13 +43,11 @@ pub fn nested_run_recovery_action(parent_status: Option<&Value>) -> NestedRunRec
     }
 }
 
-/// Reads parent identifiers from an already-decoded stored snapshot.
 #[must_use]
 pub fn nested_run_parent_of(snapshot: &Value) -> Option<NestedRunParent<'_>> {
     nested_run_parent(snapshot, Cow::Borrowed)
 }
 
-/// Reads parent identifiers from JSON text, returning owned names only when decoding was needed.
 #[must_use]
 pub fn nested_run_parent_of_json(snapshot: &str) -> Option<NestedRunParent<'static>> {
     let parsed = serde_json::from_str::<Value>(snapshot).ok()?;
@@ -75,13 +70,11 @@ fn nested_run_parent<'input, 'output>(
     })
 }
 
-/// Returns a snapshot's listed status without validating or copying its JSON value.
 #[must_use]
 pub fn nested_run_status_of(snapshot: &Value) -> Option<&Value> {
     snapshot.get("status")
 }
 
-/// Reads the listed status from JSON text; the value is owned because it was decoded here.
 #[must_use]
 pub fn nested_run_status_of_json(snapshot: &str) -> Option<Value> {
     serde_json::from_str::<Value>(snapshot)
@@ -90,7 +83,6 @@ pub fn nested_run_status_of_json(snapshot: &str) -> Option<Value> {
         .cloned()
 }
 
-/// Normalizes a positive finite numeric TTL with JS `Math.ceil` semantics; nonnumbers use fallback.
 #[must_use]
 pub fn normalize_lease_ttl_ms(configured: Option<f64>, fallback: i64) -> i64 {
     let Some(value) = configured.filter(|number| number.is_finite() && *number > 0.0) else {
@@ -102,7 +94,6 @@ pub fn normalize_lease_ttl_ms(configured: Option<f64>, fallback: i64) -> i64 {
     ) as i64
 }
 
-/// Uses the configured default interval for the default lease, otherwise floor(lease/3).
 #[must_use]
 pub fn renew_interval_ms(lease_ms: i64) -> i64 {
     if lease_ms == DEFAULT_LEASE_TTL_MS {
@@ -124,7 +115,6 @@ pub struct LeaseAfterTakeover {
     pub previous_lease_ms: Option<i64>,
 }
 
-/// Chooses the takeover lease without performing ownership I/O.
 #[must_use]
 pub fn lease_after_takeover(base_ms: i64, previous: Option<PriorLease>) -> LeaseAfterTakeover {
     let Some(previous) = previous.filter(|record| record.expires_at.is_some() && !record.live)

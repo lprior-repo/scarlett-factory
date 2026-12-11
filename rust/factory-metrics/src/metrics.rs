@@ -1,18 +1,13 @@
-//! Port of `dist/metrics/metrics.js`: the in-process counter/timing aggregator.
-
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
 
 use crate::config::{MetricsConfig, Service};
 
-/// Label set. The original passes plain string-valued objects.
 pub type Labels = BTreeMap<String, String>;
 
-/// Timing samples kept per series before reservoir sampling starts.
 pub const MAX_SAMPLES: usize = 1_000;
 
-/// One record handed to the metrics target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Emitted {
     pub name: String,
@@ -20,7 +15,6 @@ pub struct Emitted {
     pub labels: Labels,
 }
 
-/// Builds a label set from pairs.
 pub fn labels(pairs: &[(&str, &str)]) -> Labels {
     pairs
         .iter()
@@ -28,15 +22,10 @@ pub fn labels(pairs: &[(&str, &str)]) -> Labels {
         .collect()
 }
 
-/// Something sampled once per tick (the original's `collector.collect(sink)`).
 pub trait Collector {
-    /// Emits this collector's records. An error is reported in [`TickReport`] and the tick
-    /// continues with the other collectors.
     fn collect(&mut self, now_ms: f64, sink: &mut Sink<'_>) -> Result<(), String>;
 }
 
-/// Record sink for one tick. Applies the per-tick budget: non-finite values are skipped,
-/// records past the budget are counted as dropped.
 pub struct Sink<'a> {
     budget: f64,
     used: f64,
@@ -65,11 +54,9 @@ impl Sink<'_> {
     }
 }
 
-/// What one tick produced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TickReport {
     pub emitted: Vec<Emitted>,
-    /// Errors from collectors that failed this tick; the original logs these as warnings.
     pub collector_failures: Vec<String>,
 }
 
@@ -89,11 +76,6 @@ struct Observation {
     samples: Vec<f64>,
 }
 
-/// Factory's metrics. Counts and timings are aggregated in-process and emitted once per
-/// tick, so a burst of events costs one record per series, not one per event.
-///
-/// `random` supplies the reservoir sampler's draws in `[0, 1)`. The original uses
-/// `Math.random`; callers pass a source, and tests pass a fixed one.
 pub struct FactoryMetrics {
     config: Option<MetricsConfig>,
     service: Service,
@@ -103,7 +85,6 @@ pub struct FactoryMetrics {
     random: Box<dyn FnMut() -> f64>,
 }
 
-/// Series identity exactly as the original builds it, including its collisions.
 pub fn series_key(name: &str, labels: &Labels) -> String {
     let mut key = String::from(name);
     key.push('\u{0}');
@@ -146,7 +127,6 @@ impl FactoryMetrics {
         self.service
     }
 
-    /// The tick interval, or 0 when metrics are off.
     pub fn interval_ms(&self) -> f64 {
         self.config
             .as_ref()
@@ -159,7 +139,6 @@ impl FactoryMetrics {
             .is_some_and(|config| config.groups.contains(group))
     }
 
-    /// Adds `value` to a counter series, emitted once per tick.
     pub fn count(&mut self, group: &str, name: &str, labels: &Labels, value: f64) {
         if !self.enabled(group) || !value.is_finite() {
             return;
@@ -181,7 +160,6 @@ impl FactoryMetrics {
         }
     }
 
-    /// Emits this counter series every tick, as 0 when nothing happened.
     pub fn keep_counter(&mut self, group: &str, name: &str, labels: &Labels) {
         if !self.enabled(group) {
             return;
@@ -203,7 +181,6 @@ impl FactoryMetrics {
         }
     }
 
-    /// Records a timing, emitted per tick as `_count`, `avg`, `p95` and `max`.
     pub fn observe(&mut self, group: &str, name: &str, value: f64, labels: &Labels) {
         if !self.enabled(group) || !value.is_finite() {
             return;
@@ -230,8 +207,6 @@ impl FactoryMetrics {
         }
     }
 
-    /// Emits the aggregated counters and timings, then samples the collectors. A no-op
-    /// when metrics are off.
     pub fn tick(&mut self, now_ms: f64, collectors: &mut [&mut dyn Collector]) -> TickReport {
         let Some(config) = &self.config else {
             return TickReport::default();

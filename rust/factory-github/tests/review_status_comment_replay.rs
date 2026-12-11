@@ -4,11 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays fixtures captured from the original JS
-//! (`integrations/github/review-status-comment.js`). Capture method:
-//! `tests/capture_review_status_comment.mjs` (run under the pinned node oracle with
-//! `TZ=UTC`). Every rendered markdown byte, parsed state field, supersession decision
-//! and predicate result is the original's; the Rust port must reproduce them exactly.
 
 use factory_github::review_status_comment::{
     ReviewStatusState, ReviewStatusView, gif_alt_text, is_session_url, parse_review_status_state,

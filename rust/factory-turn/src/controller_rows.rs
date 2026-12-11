@@ -1,8 +1,3 @@
-//! Stream payloads and stored rows the controller produces for one turn.
-//! Shapes follow the captured `@mastra/core` agent-controller turn: the
-//! `message_start` payloads a subscriber sees, and the storage-form rows the
-//! thread keeps afterwards.
-
 use chrono::DateTime;
 use serde_json::{Value, json};
 
@@ -101,12 +96,10 @@ impl<'a> UserSignal<'a> {
     }
 }
 
-/// The assistant message's metadata: model and provider labels.
 pub fn assistant_metadata(model: &str, provider: &str) -> Value {
     json!({"modelId": model, "provider": provider})
 }
 
-/// The assistant `message_start` payload.
 pub fn assistant_start(
     id: &str,
     thread: &str,
@@ -123,19 +116,16 @@ pub fn assistant_start(
     })
 }
 
-/// A text part as the stream opens it, before any delta.
 pub fn empty_text_part() -> Value {
     json!({"type": "text", "text": ""})
 }
 
-/// A tool call part as the stream opens it.
 pub fn call_part(call_id: &str, name: &str, args: &Value) -> Value {
     json!({"type": "tool-invocation", "toolInvocation": {
         "state": "call", "toolCallId": call_id, "toolName": name, "args": args,
     }})
 }
 
-/// A tool call part once its result is in, as the stream reports it.
 pub fn result_part(call_id: &str, name: &str, args: &Value, result: &Value) -> Value {
     json!({"type": "tool-invocation", "toolInvocation": {
         "state": "result", "toolCallId": call_id, "toolName": name,
@@ -143,9 +133,6 @@ pub fn result_part(call_id: &str, name: &str, args: &Value, result: &Value) -> V
     }})
 }
 
-/// A tool call part once its result is in, as stored. `asked` marks a call
-/// the user approved; yolo calls run without an approval request, so they
-/// carry none.
 pub fn stored_tool_part(
     call_id: &str,
     name: &str,
@@ -171,12 +158,10 @@ pub fn stored_tool_part(
     part
 }
 
-/// A tool call part the user declined, as the stream reports it.
 pub fn denied_call_part(call_id: &str, name: &str, args: &Value, reason: &str) -> Value {
     json!({"type": "tool-invocation", "toolInvocation": denied_invocation(call_id, name, args, reason)})
 }
 
-/// A declined tool call part, as stored.
 pub fn denied_tool_part(call_id: &str, name: &str, args: &Value, reason: &str, now: &str) -> Value {
     json!({
         "type": "tool-invocation",
@@ -195,24 +180,18 @@ fn denied_invocation(call_id: &str, name: &str, args: &Value, reason: &str) -> V
     })
 }
 
-/// The boundary the stored message places after a tool step.
 pub fn step_start_part(now: &str) -> Value {
     json!({"type": "step-start", "createdAt": now})
 }
 
-/// A text part with its final text, as stored.
 pub fn text_part(text: &str, now: &str) -> Value {
     json!({"type": "text", "text": text, "createdAt": now})
 }
 
-/// The error part a failed step stores.
 pub fn error_part(error: Value, now: &str) -> Value {
     json!({"type": "error", "error": error, "createdAt": now})
 }
 
-/// A storage-form assistant row. `content_text` is the flat text the
-/// completed text message keeps beside its parts; `metadata` is absent on
-/// rows the controller writes for failed or aborted steps.
 pub fn stored_assistant(
     id: &str,
     thread: &str,

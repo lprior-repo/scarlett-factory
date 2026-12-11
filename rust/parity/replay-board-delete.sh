@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record comparison-mode refusals, then compare original and Rust-only removal in the isolated lab.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -65,8 +64,6 @@ stop_server() {
 }
 trap stop_server EXIT
 
-# Seed both definitions and the intake lock through the original API. Insert a card
-# after stopping it so subsequent processes read the occupied board from storage.
 seed_state() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/board-delete-fixtures.sql"
     start_server seed 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
@@ -103,8 +100,6 @@ COMMIT;
 SQL
 }
 
-# A second project keeps the orphan out of the first project's census. The original's
-# Cards.findMany throws on the orphaned board item, so DELETE answers 500 before any write.
 seed_orphan() {
     start_server seed-orphan 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     local project_url=$base/web/factory/projects/$orphan_project
@@ -288,8 +283,6 @@ for mode in explicit cold-derived; do
 done
 cmp "$root/original-explicit/rollback.body" "$root/native-explicit/rollback.body"
 cmp "$root/original-cold-derived/stale.body" "$root/native-cold-derived/stale.body"
-# A legacy work item inserted after boot leaves the project pending for the Rust probe. The
-# original's split state was read at boot, so both must answer the same DELETE the same way.
 pending_project=a5100000-0000-4000-8000-000000000003
 pending_path=/web/factory/projects/$pending_project
 pending_version=

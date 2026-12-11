@@ -4,8 +4,6 @@ const SUPPORTED: &[&str] = &[
     "$and", "$or", "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin",
 ];
 
-/// Translate Mongo-compatible filters into the normalized Chroma filter shape.
-/// `None` represents JavaScript `undefined`; `Some(Value::Null)` remains JSON null.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

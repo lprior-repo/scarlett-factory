@@ -1,12 +1,3 @@
-//! Lifecycle writes on `public.mastra_observational_memory`, ported from `@mastra/pg`
-//! (`dist/index.js`): lookup-key lock (15186), `#lockOMRow` (15204), `#resolveLiveOMRow`
-//! (15212), `#rollOverOMRow` (15260), `commitActiveObservations` (15592),
-//! `createReflectionGeneration` (15650), flag setters (15681, 15716, 15751, 15797),
-//! `clearObservationalMemory` (15832), `setPendingMessageTokens` (15852).
-//! `maxObservationCursor` is `dist/index.js:13119`, `planReflectionGenerationText` 13133.
-//!
-//! Every stamp Mastra takes from `new Date()` comes from the injected [`OmClock`].
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mastra_memory::om::record::ObservationalMemoryRecord;
@@ -18,15 +9,12 @@ use crate::om_record::{
     GENERATION_ORDER, OM_TABLE, OmRecordError, SELECT_RECORD, lookup_key, record_from_row,
 };
 
-/// `OM_MAX_HEAD_HOPS` (`dist/index.js:13305`).
 const MAX_HEAD_HOPS: usize = 3;
 
-/// Source of the instant Mastra reads from `new Date()`, in epoch milliseconds.
 pub trait OmClock: Send + Sync {
     fn now_ms(&self) -> i64;
 }
 
-/// Production clock.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemClock;
 
@@ -40,7 +28,6 @@ impl OmClock for SystemClock {
     }
 }
 
-/// A clock frozen at one instant, for tests and recorded replays.
 #[derive(Clone, Copy, Debug)]
 pub struct FixedClock(pub i64);
 
@@ -62,19 +49,16 @@ pub enum OmLifecycleError {
     NoLiveHead { id: String },
     #[error("Failed to retire observational memory record {id}")]
     RetireFailed { id: String },
-    /// `assertActiveObservationsApplied` (`dist/index.js:13159`), retired result.
     #[error(
         "Observational memory record {id} was superseded by a newer generation; observations were not written"
     )]
     Superseded { id: String },
-    /// `assertActiveObservationsApplied` (`dist/index.js:13159`), conflict result.
     #[error(
         "Observational memory record {id} changed since the observations were composed; observations were not written"
     )]
     Changed { id: String },
 }
 
-/// Outcome of `commitActiveObservations` (`dist/index.js:15592`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitOutcome {
     Applied,
@@ -82,16 +66,10 @@ pub enum CommitOutcome {
     Conflict,
 }
 
-/// JS `Math.round`: halves round toward +infinity. Token counts are non-negative, so this
-/// matches Mastra's `Math.round(tokenCount)` before binding to the integer columns.
 fn js_round(value: f64) -> i64 {
     (value + 0.5).floor() as i64
 }
 
-/// Input to `commitActiveObservations`. `token_count` is rounded like Mastra (`Math.round`,
-/// see `js_round`).
-/// `last_observed_at_ms` is required: the dist takes the cursor from `input.lastObservedAt`
-/// (`dist/index.js:15592-15640`) and reads the clock only for `updatedAt` (`:15595`).
 #[derive(Clone, Copy, Debug)]
 pub struct CommitInput<'a> {
     pub id: &'a str,
@@ -102,8 +80,6 @@ pub struct CommitInput<'a> {
     pub observed_message_ids: Option<&'a Value>,
 }
 
-/// Input to `createReflectionGeneration`. `new_record_id` replaces Mastra's
-/// `crypto.randomUUID()` default so the write is deterministic.
 #[derive(Clone, Copy, Debug)]
 pub struct ReflectionInput<'a> {
     pub current_record: &'a ObservationalMemoryRecord,
@@ -112,7 +88,6 @@ pub struct ReflectionInput<'a> {
     pub new_record_id: &'a str,
 }
 
-/// Columns a lifecycle write reads after row-locking (`SELECT *` in Mastra).
 #[derive(Clone, Debug)]
 struct LockedRow {
     id: String,
@@ -138,20 +113,16 @@ fn locked_row_from(row: &PgRow) -> Result<LockedRow, sqlx::Error> {
     })
 }
 
-/// Naive `timestamp` (UTC wall clock) for an epoch-millisecond bind. Integer arithmetic, so the
-/// stored instant is exact: Mastra binds `toISOString()` (millisecond precision).
 fn naive_ts(param: usize) -> String {
     format!("('1970-01-01 00:00:00'::timestamp + (${param}::bigint * interval '1 millisecond'))")
 }
 
-/// `timestamptz` for an epoch-millisecond bind, exact as in [`naive_ts`].
 fn zoned_ts(param: usize) -> String {
     format!(
         "('1970-01-01 00:00:00+00'::timestamptz + (${param}::bigint * interval '1 millisecond'))"
     )
 }
 
-/// `#withOMLookupKeyLock` (`dist/index.js:15186`): transaction-scoped advisory lock per key.
 async fn lock_lookup_key(conn: &mut PgConnection, key: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("{OM_TABLE}:{key}"))
@@ -160,7 +131,6 @@ async fn lock_lookup_key(conn: &mut PgConnection, key: &str) -> Result<(), sqlx:
     Ok(())
 }
 
-/// `#lockOMRow` (`dist/index.js:15204`): row lock by primary key.
 async fn lock_row(conn: &mut PgConnection, id: &str) -> Result<Option<LockedRow>, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT {LOCKED_COLUMNS} FROM {OM_TABLE} WHERE id = $1 FOR UPDATE"
@@ -171,7 +141,6 @@ async fn lock_row(conn: &mut PgConnection, id: &str) -> Result<Option<LockedRow>
     row.as_ref().map(locked_row_from).transpose()
 }
 
-/// `#getLatestOMRow` (`dist/index.js:15194`): canonical head id of a lookup key.
 async fn latest_head_id(conn: &mut PgConnection, key: &str) -> Result<Option<String>, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT id FROM {OM_TABLE} WHERE \"lookupKey\" = $1 ORDER BY {GENERATION_ORDER} LIMIT 1"
@@ -182,7 +151,6 @@ async fn latest_head_id(conn: &mut PgConnection, key: &str) -> Result<Option<Str
     row.map(|row| row.try_get("id")).transpose()
 }
 
-/// `#resolveLiveOMRow` (`dist/index.js:15212`): follow `supersededBy` to the locked live head.
 async fn resolve_live(
     conn: &mut PgConnection,
     row: LockedRow,
@@ -218,7 +186,6 @@ async fn fetch_record(
     Ok(record_from_row(&row)?)
 }
 
-/// `commitActiveObservations` (`dist/index.js:15592`).
 pub async fn commit_active_observations(
     pool: &PgPool,
     input: CommitInput<'_>,
@@ -245,7 +212,6 @@ pub async fn commit_active_observations(
     {
         return Ok(CommitOutcome::Conflict);
     }
-    // `maxObservationCursor` (`dist/index.js:13119`): the later of the stored cursor and input.
     let cursor = row
         .last_observed_at_ms
         .map_or(input.last_observed_at_ms, |stored| {
@@ -278,8 +244,6 @@ pub async fn commit_active_observations(
     Ok(CommitOutcome::Applied)
 }
 
-/// `updateActiveObservations` (`dist/index.js:15589`): the commit, but a write that is not
-/// applied returns an error instead of resolving.
 pub async fn update_active_observations(
     pool: &PgPool,
     input: CommitInput<'_>,
@@ -296,13 +260,11 @@ pub async fn update_active_observations(
     }
 }
 
-/// Shape of `planReflectionGenerationText` (`dist/index.js:13133`).
 struct ReflectionPlan {
     observations: String,
     token_count: i64,
 }
 
-/// JavaScript `String.prototype.trim` whitespace (WhiteSpace and LineTerminator, ES2024).
 fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -353,7 +315,6 @@ fn plan_reflection_text(
     })
 }
 
-/// `createReflectionGeneration` (`dist/index.js:15650`).
 pub async fn create_reflection_generation(
     pool: &PgPool,
     input: ReflectionInput<'_>,
@@ -388,8 +349,6 @@ pub async fn create_reflection_generation(
     Ok(record)
 }
 
-/// `#rollOverOMRow` (`dist/index.js:15260`): insert the next generation copied from the stored
-/// row, then retire the stored row.
 async fn roll_over(
     conn: &mut PgConnection,
     now: i64,
@@ -453,9 +412,6 @@ async fn roll_over(
     Ok(())
 }
 
-/// Plain `UPDATE ... WHERE id` flag setters (`setReflectingFlag` 15681,
-/// `setObservingFlag` 15716, `setBufferingReflectionFlag` 15797). No lock, no supersession
-/// resolution; zero rows is NOT_FOUND.
 async fn set_flag(
     pool: &PgPool,
     clock: &dyn OmClock,
@@ -509,8 +465,6 @@ pub async fn set_buffering_reflection_flag(
     set_flag(pool, clock, "isBufferingReflection", id, is_buffering).await
 }
 
-/// `setBufferingObservationFlag` (`dist/index.js:15751`): locks the row, resolves to the live
-/// head, and writes `lastBufferedAtTokens` only when supplied.
 pub async fn set_buffering_observation_flag(
     pool: &PgPool,
     clock: &dyn OmClock,
@@ -560,7 +514,6 @@ pub async fn set_buffering_observation_flag(
     Ok(())
 }
 
-/// `setPendingMessageTokens` (`dist/index.js:15852`).
 pub async fn set_pending_message_tokens(
     pool: &PgPool,
     clock: &dyn OmClock,
@@ -589,7 +542,6 @@ pub async fn set_pending_message_tokens(
     Ok(())
 }
 
-/// `clearObservationalMemory` (`dist/index.js:15832`): deletes every generation of the key.
 pub async fn clear_observational_memory(
     pool: &PgPool,
     thread_id: Option<&str>,

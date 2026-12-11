@@ -1,14 +1,3 @@
-//! Replays every case of `fixtures/dispatch.json`, captured from the original
-//! `dispatchGitLabWebhook` (see `rust/MAP.md`, "factory-gitlab capture method").
-//!
-//! Real ports under test: classification, the sender gate, the subscription
-//! loop, subscription session resolution (`resolve_subscription_session` over a
-//! controller fake), tenant run context, signal construction, retirement, and
-//! the error mapping. The fakes serve the harness's `controller`, `gitlab` and
-//! thread surfaces; every call they serve is logged in capture order and the
-//! whole log is compared with the fixture. The capture silenced `console.warn`,
-//! so a warning is logged as a `warn` callback and fails any case that makes one.
-
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,10 +22,8 @@ use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/dispatch.json");
 
-/// The JS `throw` text when no GitLab integration is configured.
 const GITLAB_REQUIRED: &str = "GitLab integration is required to load webhook subscriptions.";
 
-/// Calls and callbacks in capture order, shared by every fake in one case.
 type Log = Arc<Mutex<Vec<Value>>>;
 
 fn push(log: &Log, event: Value) {
@@ -134,7 +121,6 @@ impl TenantCredentialPrimer for Primer {
     }
 }
 
-/// The session's state object. The harness exposes only `get`, so `set` is refused.
 struct FakeState {
     data: Map<String, Value>,
 }
@@ -197,8 +183,6 @@ impl NotificationSender for FakeSession {
     }
 }
 
-/// The controller: `queryThreadById` is logged; `getSession` reads the case's
-/// session table without logging, as the harness does.
 struct FakeController {
     log: Log,
     threads: Value,
@@ -244,7 +228,6 @@ impl SessionController for FakeController {
     }
 }
 
-/// `sourceControlStorage.sessions.getBySessionId`, served from the case's `sessionRows`.
 struct FakeLookup {
     log: Log,
     rows: Value,
@@ -310,7 +293,6 @@ fn flag(input: &Value, key: &str) -> bool {
     input[key].as_bool().unwrap_or(false)
 }
 
-/// A table the harness defaults when the case leaves it `undefined` (`null` in the fixture).
 fn table_or_default(value: &Value, default: Value) -> Value {
     match value {
         Value::Null => default,
@@ -340,7 +322,6 @@ fn outcome_json(result: Result<Outcome, DispatchError>) -> Value {
     }
 }
 
-/// The fakes one case runs against, sharing a single event log.
 struct Fakes {
     log: Log,
     store: Store,
