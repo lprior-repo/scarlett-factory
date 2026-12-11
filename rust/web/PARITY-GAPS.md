@@ -18,6 +18,7 @@ Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA
 | `/factories/:id/work/config/:phase` | Work phase config |
 | `/factories/:id/boards/:board/config` | Board config |
 | `/factories/:id/boards/:board/config/:phase` | Board phase config |
+| `/factories/:id/cards/:workItemId` | Card detail; metadata editor + timeline; loads via work-items API |
 | `/factories/:id/new-board` | Create board |
 | `/factories/:id/rules` | Decision rules |
 | `/factories/:id/activity` | Activity (home, per original) |
@@ -64,7 +65,6 @@ original. `resourceId` is the factory project id (assumed). Card-bound tags are 
 |---|---|
 | `/signin` | No client page; original's sign-in and OAuth flow not captured. |
 | `/settings/:section` (non-factory) | Global settings without a factory context; original shows a factory picker. |
-| `/factories/:id/cards/:workItemId` | Card detail page; owned by the vi-w-e card-detail worker. |
 
 ## UI component gaps
 

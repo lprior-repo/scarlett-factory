@@ -58,6 +58,7 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
+#[cfg(not(feature = "native-only"))]
 fn is_parity_database_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
         return false;
