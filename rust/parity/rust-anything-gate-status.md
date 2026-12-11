@@ -299,12 +299,18 @@ Merged `origin/main` `b2cf93ee` into `land/rig-streaming` (`0058c1f7`) and finis
 
 Task-tool input validation now runs through main's `factory_mastra_tool_input::validation_error` (`TaskTool::validation_error`); the voice routes are served by `factory-mastra-api-agent-voice` alone, so the superseded `get_agent_speakers`/`get_agent_listener` handlers and the unused indented `JSON.stringify` helpers were deleted. `cargo fmt` normalized the app and parity files main left unformatted; those edits are whitespace only.
 
-Gates on `f95bc45b` (toolchain 1.97.1, `CARGO_HOME=/cache/cargo-shared`, `CARGO_TARGET_DIR=~/.cache/cargo-target-rig-streaming`):
+### Second main merge (origin/main `ef36c2ce`)
+
+`ef36c2ce` (sessions landing, PR merges, rig-core) merged as `9dbfc07e`. The `factory-turn` module list is the union of both sides: main's modules plus the slice's `responses_continuation`, `responses_task_frames`, `tool_call` and `turn_task_tools`; main's `complete_text`/`models_dev`/`om_model`/`om_observer` files stay unregistered exactly as main leaves them. `reply_source` keeps the observer-fed `StreamReducer::finish(observer)` and `responses_stream` keeps the slice's error-frame handling (`error`, `response.failed`, `stream.ended`, request tracking), a superset of main's recorder. `mastra-harness`'s `run.rs`/`stream.rs` stay on the slice's side: main's copies call the `post_with_retry` helper and argument-less `finish()` that the merged `provider.rs`/`responses_stream` no longer have, so the slice's `retry_delay_ms` adapter is the version that compiles; the crate still deletes `sse.rs`. Main's rewritten `factory-session-rows`, the rig-boundary and rig-http replay tests, and both `Cargo.lock` conflict sets were taken from main (locks re-resolved with `cargo metadata`). `factory-units` keeps every module either side registers — main's `factory_mastra_api_agent_subscribe`, `factory_session_thread_move`, `factory_session_title_generate` plus the slice's `factory_mastra_api_agent_voice`, `factory_mastra_task_state`, `factory_mastra_task_turn` — and `factory-mastra-api-agents-inputs.jsonl` is the union (185 lines, nothing dropped). App clippy is now fully clean: main's rig-core merge fixed both items reported at the first landing.
+
+Gates on `9dbfc07e` (toolchain 1.97.1, `CARGO_HOME=/cache/cargo-shared`, `CARGO_TARGET_DIR=~/.cache/cargo-target-rig-streaming`):
 
 - `cargo fmt --check` clean for `rust/factory-turn`, `rust/mastra-harness`, and `rust/app`.
-- `cargo clippy --all-targets -- -D warnings` clean for `rust/factory-turn` and `rust/mastra-harness`. `rust/app` still reports exactly the two items that `origin/main` carries unchanged — `items_without_provider_reads` has no caller in `factory-intake-catalog.rs`, and `run_target` takes 8 arguments in `factory-session-repository.rs`. Neither was introduced by this slice and neither is suppressed here.
-- `cargo test`: `rust/factory-turn` 157 passed (the sandbox cancel test needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` values `run-slice-03-approved-tool.sh` exports), `rust/mastra-harness` 1 passed (`recorded_sessions_replay_exactly`), `rust/app` 372 passed and 35 ignored (the DB-gated store tests).
+- `cargo clippy --all-targets -- -D warnings` clean for all three crates, `rust/app` included.
+- `cargo test`: `rust/factory-turn` 157 passed across 27 test binaries (the sandbox cancel test needs the `SCARLETT_SANDBOX_WORKTREE`, `SCARLETT_SANDBOX_TEMP`, `SCARLETT_CARGO`, and `SCARLETT_RUSTC` values `run-slice-03-approved-tool.sh` exports), `rust/mastra-harness` 1 passed (`recorded_sessions_replay_exactly`), `rust/app` 390 passed and 35 ignored (the DB-gated store tests).
 - Parity gate: `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` → `passed: true`, `failed: []`, behavior `289/289`, 20/20 checks, port `4207c54c0184a376`, 50 fresh + 50 perturbed held-out inputs (seed `20261205`).
+
+The first landing (`0058c1f7`, `08fdd915`, `f95bc45b`, evidence recorded then at 289/289 too) resolved the `b2cf93ee` merge toward main's rig-backed turn loop and task-tool APIs, deleted the superseded voice handlers and indented `JSON.stringify` helpers, and ran `cargo fmt` over the app and parity files main left unformatted.
 
 ```sh
 export RUSTUP_TOOLCHAIN=1.97.1
