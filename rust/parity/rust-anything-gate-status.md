@@ -347,3 +347,19 @@ None at 134/134. History: the `4adc15bb` gate recorded 21/128 with 107 `501 nati
 ## Report subcommand
 
 At `4adc15b`, `rust-anything report rust/review-approval-rs --json --out <dir>` reported 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, and a measured benchmark speedup of `0.01346x`. On the config-providers slice's measurement the report again resolves the unit's `index.cjs` (restored at `202f05b0`): 289 cases / 289 matched, exact comparison, 0 fallback cases, `enabled=false`, with a measured benchmark 17x slower (geometric mean; Rust ~412 ns vs original ~25 ns per call) — a performance result that does not change the passing behavior gate. `rust-anything log . --json` carries one gate entry per run.
+
+## Rig core slice (land/rig-core, 2026-12-11)
+
+Measured on branch `land/rig-core` (final `f95c8300`, the `origin/main` `b2cf93ee` merge plus the gate fixes), Rust Anything 5.2.0, toolchain 1.97.1. The branch lands the Rig adoption chain — `port/rig-native-cutover`, `port/rig-incremental-sse`, `port/rig-adoption`, `port/rig-model-dispatch`, `port/rig-native-main`, `port/rig-terminal-ua`, `port/rig-default-provider-bases` (adoption 7/7) — and then merges `origin/main`.
+
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched (seed 20261205).** `rust-anything gate rust/review-approval-rs --json --held-out-cases 50 --held-out-seed 20261205` exits 0 and appends the `f95c8300` entry to `rust/audit.jsonl`.
+
+**`rust/factory-turn`: clippy `--all-targets -D warnings` clean; 152 tests across 27 test binaries, 0 failed.** `sandbox_runner_cancel` needs `SCARLETT_CARGO` and `SCARLETT_RUSTC` (the 1.97.1 `rustup which` paths `run-slice-03-approved-tool.sh` exports).
+
+**`rust/app`: clippy `--all-targets -D warnings` clean; `cargo test` 364 passed, 0 failed, 35 ignored** (the ignored cases require `DATABASE_URL` and `SCARLETT_PARITY_DISPOSABLE_DB=yes`). **`rust/mastra-harness`: clippy clean; 1 test passed.**
+
+Merge decisions: main's newer agent-generate integration wins (`WireKind` provider roots and `configured_base`/`unsafe_gateway_override`, `step_records` turn loop, `responses_*` modules, scoped Mastra memory and memory observer, stream events, task-tool parsing, `tool-execute-list-agents-no-body` oracle line). The rig slice keeps its fetch transport in `rig_http` (20-hop redirects, undici default headers, gzip/deflate) with `factory-turn` pinned to `reqwest =0.13.5` — the same version `rig-reqwest` 0.47.1 resolves, so `gzip`/`deflate` unify — and `replay_rig_http` keeps its redirect cases. Branch-only additions retained: the provider-dispatch datasets redirect inputs and the datasets oracle's provider-request header comparison.
+
+Gate fixes on the merged tree: dropped the dead `items_without_provider_reads` from `parity/factory-intake-catalog.rs`; bundled `run_target`'s card id, metadata and `copy_attempted` into `CardSeed` (8 → 6 arguments, caller in `parity/factory-manual-run-preflight.rs` updated); named the `replay_rig_boundary` captured-turn vectors; restored main's `launch_environment.rs`, `stored_board_replay.rs` and `factory-route-registry.rs`, which the port merges had picked in their older form.
+
+Formatting boundary: `origin/main` itself fails `cargo fmt --check` for `rust/app` (460 diff lines) and `rust/factory-turn` (53), so this branch does not reformat main's files; every file the branch edits or adds is `rustfmt`-clean.
