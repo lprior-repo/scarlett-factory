@@ -45,18 +45,20 @@ impl ScriptedAsync {
             .steps
             .get(index)
             .ok_or_else(|| FactoryError::new("script has no step"))?;
+        let body = json!({
+            "id": "msg_x",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": step["content"],
+            "stop_reason": step["stop"],
+            "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 2},
+        });
         Ok(ProviderReply {
             status: 200,
-            body: json!({
-                "id": "msg_x",
-                "type": "message",
-                "role": "assistant",
-                "model": "claude-test",
-                "content": step["content"],
-                "stop_reason": step["stop"],
-                "stop_sequence": null,
-                "usage": {"input_tokens": 3, "output_tokens": 2},
-            }),
+            raw: body.to_string(),
+            body,
         })
     }
 }

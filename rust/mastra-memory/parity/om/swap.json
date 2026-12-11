@@ -1,0 +1,428 @@
+[
+ {
+  "name": "swap: over-boundary chunk accepted within overshoot",
+  "kind": "swap",
+  "input": {
+   "pendingMessageTokens": 1000,
+   "forceMaxActivation": false,
+   "lastObservedAt": null,
+   "chunk": null
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 1000,
+   "bufferedObservationChunks": [
+    {
+     "id": "c1",
+     "cycleId": "cy1",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c1"
+     ],
+     "tokenCount": 40,
+     "observations": "obs one",
+     "messageTokens": 500,
+     "lastObservedAt": "2026-12-01T09:00:00.000Z"
+    },
+    {
+     "id": "c2",
+     "cycleId": "cy2",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c2"
+     ],
+     "tokenCount": 30,
+     "observations": "obs two",
+     "messageTokens": 300,
+     "lastObservedAt": "2026-12-01T09:05:00.000Z"
+    }
+   ]
+  },
+  "result": {
+   "chunksActivated": 1,
+   "messageTokensActivated": 500,
+   "observationTokensActivated": 40,
+   "messagesActivated": 1,
+   "activatedCycleIds": [
+    "cy1"
+   ],
+   "activatedMessageIds": [
+    "m-c1"
+   ],
+   "observations": "obs one",
+   "perChunk": [
+    {
+     "cycleId": "cy1",
+     "messageTokens": 500,
+     "observationTokens": 40,
+     "messageCount": 1,
+     "observations": "obs one"
+    }
+   ]
+  },
+  "after": {
+   "activeObservations": "obs one",
+   "observationTokenCount": 40,
+   "pendingMessageTokens": 500,
+   "bufferedObservationChunks": [
+    {
+     "id": "c2",
+     "cycleId": "cy2",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c2"
+     ],
+     "tokenCount": 30,
+     "observations": "obs two",
+     "messageTokens": 300,
+     "lastObservedAt": "2026-12-01T09:05:00.000Z"
+    }
+   ],
+   "lastObservedAt": "2026-12-01T09:00:00.000Z"
+  }
+ },
+ {
+  "name": "swap: force max activation takes the over-boundary chunk",
+  "kind": "swap",
+  "input": {
+   "pendingMessageTokens": 900,
+   "forceMaxActivation": true,
+   "lastObservedAt": null,
+   "chunk": null
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 900,
+   "bufferedObservationChunks": [
+    {
+     "id": "c1",
+     "cycleId": "cy1",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c1"
+     ],
+     "tokenCount": 50,
+     "observations": "forced",
+     "messageTokens": 700,
+     "lastObservedAt": "2026-12-01T09:00:00.000Z"
+    },
+    {
+     "id": "c2",
+     "cycleId": "cy2",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c2"
+     ],
+     "tokenCount": 20,
+     "observations": "tail",
+     "messageTokens": 200,
+     "lastObservedAt": "2026-12-01T09:05:00.000Z"
+    }
+   ]
+  },
+  "result": {
+   "chunksActivated": 1,
+   "messageTokensActivated": 700,
+   "observationTokensActivated": 50,
+   "messagesActivated": 1,
+   "activatedCycleIds": [
+    "cy1"
+   ],
+   "activatedMessageIds": [
+    "m-c1"
+   ],
+   "observations": "forced",
+   "perChunk": [
+    {
+     "cycleId": "cy1",
+     "messageTokens": 700,
+     "observationTokens": 50,
+     "messageCount": 1,
+     "observations": "forced"
+    }
+   ]
+  },
+  "after": {
+   "activeObservations": "forced",
+   "observationTokenCount": 50,
+   "pendingMessageTokens": 200,
+   "bufferedObservationChunks": [
+    {
+     "id": "c2",
+     "cycleId": "cy2",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c2"
+     ],
+     "tokenCount": 20,
+     "observations": "tail",
+     "messageTokens": 200,
+     "lastObservedAt": "2026-12-01T09:05:00.000Z"
+    }
+   ],
+   "lastObservedAt": "2026-12-01T09:00:00.000Z"
+  }
+ },
+ {
+  "name": "swap: caller lastObservedAt overrides chunk boundary",
+  "kind": "swap",
+  "input": {
+   "pendingMessageTokens": 800,
+   "forceMaxActivation": false,
+   "lastObservedAt": "2026-12-01T09:30:00.000Z",
+   "chunk": null
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 800,
+   "bufferedObservationChunks": [
+    {
+     "id": "c1",
+     "cycleId": "cy1",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c1"
+     ],
+     "tokenCount": 45,
+     "observations": "caller",
+     "messageTokens": 600,
+     "lastObservedAt": "2026-12-01T09:00:00.000Z"
+    }
+   ]
+  },
+  "result": {
+   "chunksActivated": 1,
+   "messageTokensActivated": 600,
+   "observationTokensActivated": 45,
+   "messagesActivated": 1,
+   "activatedCycleIds": [
+    "cy1"
+   ],
+   "activatedMessageIds": [
+    "m-c1"
+   ],
+   "observations": "caller",
+   "perChunk": [
+    {
+     "cycleId": "cy1",
+     "messageTokens": 600,
+     "observationTokens": 45,
+     "messageCount": 1,
+     "observations": "caller"
+    }
+   ]
+  },
+  "after": {
+   "activeObservations": "caller",
+   "observationTokenCount": 45,
+   "pendingMessageTokens": 200,
+   "lastObservedAt": "2026-12-01T09:30:00.000Z"
+  }
+ },
+ {
+  "name": "swap: latest chunk without lastObservedAt falls back to the clock",
+  "kind": "swap",
+  "input": {
+   "pendingMessageTokens": 800,
+   "forceMaxActivation": false,
+   "lastObservedAt": null,
+   "chunk": null
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 800,
+   "bufferedObservationChunks": [
+    {
+     "id": "c1",
+     "cycleId": "cy1",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c1"
+     ],
+     "tokenCount": 45,
+     "observations": "no timestamp",
+     "messageTokens": 600
+    }
+   ]
+  },
+  "result": {
+   "chunksActivated": 1,
+   "messageTokensActivated": 600,
+   "observationTokensActivated": 45,
+   "messagesActivated": 1,
+   "activatedCycleIds": [
+    "cy1"
+   ],
+   "activatedMessageIds": [
+    "m-c1"
+   ],
+   "observations": "no timestamp",
+   "perChunk": [
+    {
+     "cycleId": "cy1",
+     "messageTokens": 600,
+     "observationTokens": 45,
+     "messageCount": 1,
+     "observations": "no timestamp"
+    }
+   ]
+  },
+  "after": {
+   "activeObservations": "no timestamp",
+   "observationTokenCount": 45,
+   "pendingMessageTokens": 200,
+   "lastObservedAt": "2026-12-01T12:00:00.000Z"
+  }
+ },
+ {
+  "name": "swap: no chunks is empty",
+  "kind": "swap",
+  "input": {
+   "pendingMessageTokens": 500,
+   "forceMaxActivation": false,
+   "lastObservedAt": null,
+   "chunk": null
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 500,
+   "bufferedObservationChunks": []
+  },
+  "result": {
+   "chunksActivated": 0,
+   "messageTokensActivated": 0,
+   "observationTokensActivated": 0,
+   "messagesActivated": 0,
+   "activatedCycleIds": [],
+   "activatedMessageIds": []
+  },
+  "after": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 500,
+   "bufferedObservationChunks": []
+  }
+ },
+ {
+  "name": "append: new chunk stored and cursor advanced",
+  "kind": "append",
+  "input": {
+   "pendingMessageTokens": null,
+   "forceMaxActivation": null,
+   "lastObservedAt": null,
+   "chunk": {
+    "cycleId": "cy-new",
+    "observations": "appended",
+    "tokenCount": 12.4,
+    "messageIds": [
+     "m-a"
+    ],
+    "messageTokens": 88.6,
+    "lastObservedAt": "2026-12-01T09:10:00.000Z",
+    "suggestedContinuation": "next",
+    "currentTask": "task"
+   }
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 0,
+   "bufferedObservationChunks": []
+  },
+  "result": {
+   "appended": {
+    "persisted": true,
+    "recordId": "om-swap-5"
+   }
+  },
+  "after": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 0,
+   "bufferedObservationChunks": [
+    {
+     "id": "ombuf-e95fb763-e4da-485e-9b69-305768d6fa32",
+     "cycleId": "cy-new",
+     "createdAt": "2026-12-01T12:00:00.000Z",
+     "messageIds": [
+      "m-a"
+     ],
+     "tokenCount": 12,
+     "currentTask": "task",
+     "observations": "appended",
+     "messageTokens": 89,
+     "lastObservedAt": "2026-12-01T09:10:00.000Z",
+     "suggestedContinuation": "next"
+    }
+   ]
+  }
+ },
+ {
+  "name": "append: duplicate cycleId is deduped",
+  "kind": "append",
+  "input": {
+   "pendingMessageTokens": null,
+   "forceMaxActivation": null,
+   "lastObservedAt": null,
+   "chunk": {
+    "cycleId": "cy-dup",
+    "observations": "again",
+    "tokenCount": 10,
+    "messageIds": [
+     "m-b"
+    ],
+    "messageTokens": 100,
+    "lastObservedAt": "2026-12-01T09:20:00.000Z"
+   }
+  },
+  "before": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 0,
+   "bufferedObservationChunks": [
+    {
+     "id": "c1",
+     "cycleId": "cy-dup",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c1"
+     ],
+     "tokenCount": 10,
+     "observations": "orig",
+     "messageTokens": 100,
+     "lastObservedAt": "2026-12-01T09:00:00.000Z"
+    }
+   ]
+  },
+  "result": {
+   "appended": {
+    "persisted": false,
+    "recordId": "om-swap-6"
+   }
+  },
+  "after": {
+   "activeObservations": "",
+   "observationTokenCount": 0,
+   "pendingMessageTokens": 0,
+   "bufferedObservationChunks": [
+    {
+     "id": "c1",
+     "cycleId": "cy-dup",
+     "createdAt": "2026-12-01T10:00:00.000Z",
+     "messageIds": [
+      "m-c1"
+     ],
+     "tokenCount": 10,
+     "observations": "orig",
+     "messageTokens": 100,
+     "lastObservedAt": "2026-12-01T09:00:00.000Z"
+    }
+   ]
+  }
+ }
+]

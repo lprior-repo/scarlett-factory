@@ -55,7 +55,7 @@ pub(super) async fn structured_output_text(
                 "schema":openai_strict_schema(schema)
             }}
         });
-        let response = provider_json(post_responses(&body).await).await?;
+        let response = raw_provider_json(post_responses(body).await)?;
         return Ok(output_text(&response).map(str::to_owned));
     }
     if provider == "mastra" {
@@ -268,27 +268,81 @@ async fn provider_json(
     })
 }
 
+/// Reads a Rig-transport reply as JSON; a missing base url, transport error, or non-2xx status
+/// maps to the same 502 responses the original gives.
+fn raw_provider_json(
+    sent: Option<Result<factory_turn::rig_http::RawReply, factory_turn::FactoryError>>,
+) -> Result<Value, DispatchError> {
+    let response = match sent {
+        Some(Ok(response)) if (200..300).contains(&response.status) => response,
+        Some(Ok(response)) => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Model provider returned HTTP {}", response.status),
+            ));
+        }
+        None | Some(Err(_)) => return Err(provider_failed()),
+    };
+    serde_json::from_slice(&response.body).map_err(|_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Invalid response from model provider".to_owned(),
+        )
+    })
+}
+
+/// The `apiKeyEnvVar` names of a models.dev provider config, in mastra's preference order.
+fn api_key_env_names(config: &Value) -> Vec<&str> {
+    match config.get("apiKeyEnvVar") {
+        Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(name)) => vec![name.as_str()],
+        _ => Vec::new(),
+    }
+}
+
+fn missing_api_key(names: &[&str], model: &str) -> DispatchError {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!(
+            "Could not find API key process.env.{} for model id {model}",
+            names.join(" or ")
+        ),
+    )
+}
+
 /// Mastra's `ModelsDevGateway.getApiKey`: the first non-empty env var in `apiKeyEnvVar` wins.
 fn models_dev_api_key(provider: &str, model: &str) -> Result<String, DispatchError> {
     let config =
         models_dev_provider(provider).ok_or_else(|| missing_provider_config(provider, model))?;
-    let names: Vec<&str> = match config.get("apiKeyEnvVar") {
-        Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
-        Some(Value::String(name)) => vec![name.as_str()],
-        _ => Vec::new(),
-    };
+    let names = api_key_env_names(config);
     names
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|key| !key.is_empty()))
-        .ok_or_else(|| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Could not find API key process.env.{} for model id {model}",
-                    names.join(" or ")
-                ),
-            )
-        })
+        .ok_or_else(|| missing_api_key(&names, model))
+}
+
+/// The `getApiKey` failure for a models.dev provider whose key env vars are all unset. `None` when
+/// the provider has no models.dev config or a key is present, so the caller must decide what
+/// follows.
+pub(super) fn missing_models_dev_api_key(
+    provider: &str,
+    model: &str,
+) -> Option<(StatusCode, String)> {
+    let names = api_key_env_names(models_dev_provider(provider)?);
+    let any_set = names
+        .iter()
+        .any(|name| std::env::var(name).is_ok_and(|key| !key.is_empty()));
+    (!any_set).then(|| missing_api_key(&names, model))
+}
+
+/// Mastra's `Could not find config` failure for a provider absent from the models.dev registry.
+pub(super) fn unknown_provider_error(provider: &str, model: &str) -> Option<(StatusCode, String)> {
+    models_dev_provider(provider).is_none().then(|| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Could not find config for provider {provider} with model id {model}"),
+        )
+    })
 }
 
 /// Mastra's `ModelsDevGateway.buildUrl`: `<PROVIDER>_BASE_URL` overrides the registry url.
@@ -388,7 +442,7 @@ fn anthropic_text(response: &Value) -> Option<String> {
 }
 
 /// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
-fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+pub(super) fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
     const LIMITS: &[(&[&str], u64)] = &[
         (
             &[

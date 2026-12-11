@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+pub mod agent_catalog;
 pub mod approval_park;
 pub mod controller_chat;
 pub mod controller_rows;
@@ -15,6 +16,7 @@ pub mod controller_title;
 pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
+pub mod generate;
 mod http_endpoint;
 pub mod http_provider;
 pub(crate) mod http_transport;
@@ -28,9 +30,13 @@ pub mod provider_ids;
 pub mod reply_credential;
 pub mod reply_source;
 pub mod request;
-pub(crate) mod retry;
 pub mod responses_stream;
+pub mod responses_tool_loop;
+pub mod responses_tool_projection;
 pub mod responses_wire;
+pub(crate) mod retry;
+pub mod rig_boundary;
+pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod sandbox_tool_runner;
 pub mod step_observer;

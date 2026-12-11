@@ -283,7 +283,11 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
 pub(super) async fn listed_mastra(pool: &PgPool, key: &SecretKey, headers: &HeaderMap) -> Response {
     let server_gateway_key = crate::catalog_environment::server_gateway_key();
     match mastra_gateway_entry(pool, key, server_gateway_key).await {
-        Ok(info) => native_json(StatusCode::OK, json!({"ok": true, "provider": info}), headers),
+        Ok(info) => native_json(
+            StatusCode::OK,
+            json!({"ok": true, "provider": info}),
+            headers,
+        ),
         Err(message) => failed(headers, message),
     }
 }

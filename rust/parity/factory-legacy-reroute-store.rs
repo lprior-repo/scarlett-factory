@@ -104,7 +104,6 @@ mod replay {
     use std::error::Error;
     use std::str::FromStr;
 
-    use chrono::DateTime;
     use serde::Deserialize;
     use sqlx::{Connection, Executor, PgConnection, postgres::PgConnectOptions};
 
@@ -147,20 +146,22 @@ mod replay {
         cases: Vec<Recorded>,
     }
 
-    /// `enteredAt` is wall-clock; both recorded and replayed rows show it as `<ts>`.
-    fn normalize(value: Value) -> Value {
-        match value {
-            Value::String(text) if DateTime::parse_from_rfc3339(&text).is_ok() => {
-                Value::String("<ts>".into())
+    /// Masks the wall-clock `stage_history[*].enteredAt` of each work-item row. Every other value,
+    /// including session data, compares exactly.
+    fn normalize(mut rows: Value) -> Value {
+        if let Value::Array(items) = &mut rows {
+            for row in items {
+                let Some(Value::Array(entries)) = row.get_mut("stage_history") else {
+                    continue;
+                };
+                for entry in entries {
+                    if let Some(at) = entry.get_mut("enteredAt").filter(|at| at.is_string()) {
+                        *at = Value::String("<ts>".into());
+                    }
+                }
             }
-            Value::Array(items) => Value::Array(items.into_iter().map(normalize).collect()),
-            Value::Object(map) => Value::Object(
-                map.into_iter()
-                    .map(|(key, value)| (key, normalize(value)))
-                    .collect(),
-            ),
-            other => other,
         }
+        rows
     }
 
     /// The columns the recorder snapshots; `work_items` timestamps are not part of the oracle.

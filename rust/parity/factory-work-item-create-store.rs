@@ -6,6 +6,7 @@ use sqlx::{PgPool, types::Json};
 use thiserror::Error;
 
 use super::factory_metrics_storage::SplitWindow;
+use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_split_migration::copy_legacy_card_on;
@@ -17,6 +18,8 @@ pub(super) enum Error {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Projection(#[from] CardWireError),
+    #[error("work-item sessions cannot be stamped: {0:?}")]
+    Session(card_update::SpreadError),
 }
 
 pub(super) enum Placement {
@@ -153,10 +156,12 @@ async fn file_once(
             .await?;
     }
     let metadata = input.shift_remove("metadata");
-    let mut sessions = take_object(input.shift_remove("sessions"));
-    for session in sessions.values_mut() {
-        session["startedBy"] = json!(user);
-    }
+    // base.js:2980 `stampSessions(input.sessions ?? {}, userId)`: any JSON value spreads, nullish is empty.
+    let sessions = match input.shift_remove("sessions") {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(value) => value,
+    };
+    let sessions = card_update::stamp_sessions(&sessions, user).map_err(Error::Session)?;
     let board_metadata = if let Some(number) = number {
         let mut metadata = take_object(metadata);
         metadata.shift_remove("__proto__");
@@ -186,8 +191,8 @@ async fn file_once(
     .bind(project)
     .bind(&work_id)
     .bind(input.get("parentWorkItemId").and_then(Value::as_str))
-    .bind(Json(json!([{"stage":"intake", "enteredAt":now.to_rfc3339_opts(SecondsFormat::Millis, true), "by":user}])))
-    .bind(Json(sessions))
+    .bind(Json(card_update::initial_stage_history(&[json!("intake")], user, &now.to_rfc3339_opts(SecondsFormat::Millis, true))))
+    .bind(Json(Value::Object(sessions)))
     .bind(board_metadata)
     .bind(user)
     .bind(now)
@@ -244,4 +249,175 @@ pub(super) async fn enter_work_intake(
     rows.map(|(board, work, Json(sources))| card_wire(&board, &work, &sources))
         .transpose()
         .map_err(Error::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+    use crate::fresh_schema::ensure_public_schema;
+    use crate::fresh_schema::tests::scratch_database;
+    use sqlx::{Connection, PgConnection};
+
+    const PROJECT: &str = "fixture-project";
+
+    /// A fresh disposable database; `None` when the opt-in environment is absent.
+    async fn open(tag: &str) -> Result<Option<(PgPool, PgConnection, String)>, Box<dyn Error>> {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!(
+                "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
+            );
+            return Ok(None);
+        };
+        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+            eprintln!(
+                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+            );
+            return Ok(None);
+        }
+        let (admin, options, name) = scratch_database(&database_url, tag).await?;
+        let mut connection = PgConnection::connect_with(&options).await?;
+        ensure_public_schema(&mut connection).await?;
+        connection.close().await?;
+        let pool = PgPool::connect_with(options).await?;
+        Ok(Some((pool, admin, name)))
+    }
+
+    async fn finish(
+        pool: PgPool,
+        mut admin: PgConnection,
+        name: String,
+    ) -> Result<(), Box<dyn Error>> {
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {name}"))
+            .execute(&mut admin)
+            .await?;
+        Ok(())
+    }
+
+    fn object(value: Value) -> Result<Map<String, Value>, Box<dyn Error>> {
+        match value {
+            Value::Object(map) => Ok(map),
+            _ => Err("fixture must be a JSON object".into()),
+        }
+    }
+
+    /// Files one card from `input` and returns the stored `sessions` value.
+    async fn filed_sessions(pool: &PgPool, input: Value) -> Result<Value, Box<dyn Error>> {
+        let Placement::Written(Filing::New(id)) = file_work_card(
+            pool,
+            &SplitWindow::default(),
+            "local",
+            "lewis",
+            PROJECT,
+            object(input)?,
+        )
+        .await?
+        else {
+            return Err("card was not filed as a new work item".into());
+        };
+        let sessions: Json<Value> =
+            sqlx::query_scalar("SELECT sessions FROM factory_board_items WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(pool)
+                .await?;
+        Ok(sessions.0)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_absent_are_stored_as_an_empty_object() -> Result<(), Box<dyn Error>> {
+        // base.js:2980 `stampSessions(input.sessions ?? {}, userId)`.
+        let Some((pool, admin, name)) = open("create_sessions_absent").await? else {
+            return Ok(());
+        };
+        let stored = filed_sessions(&pool, json!({"title": "Fixture"})).await?;
+        assert_eq!(stored, json!({}));
+        finish(pool, admin, name).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_null_and_non_object_scalars_are_stored_as_empty() -> Result<(), Box<dyn Error>>
+    {
+        // Object.entries(null ?? {}) and Object.entries(5) both yield no entries.
+        let Some((pool, admin, name)) = open("create_sessions_scalars").await? else {
+            return Ok(());
+        };
+        for sessions in [json!(null), json!(5), json!(true)] {
+            let stored =
+                filed_sessions(&pool, json!({"title": "Fixture", "sessions": sessions})).await?;
+            assert_eq!(stored, json!({}));
+        }
+        finish(pool, admin, name).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_object_entries_are_stamped_with_the_filer() -> Result<(), Box<dyn Error>> {
+        // base.js:324 `[r, {...s, startedBy}]` for each entry.
+        let Some((pool, admin, name)) = open("create_sessions_object").await? else {
+            return Ok(());
+        };
+        let stored = filed_sessions(
+            &pool,
+            json!({"title": "Fixture", "sessions": {"dev": {"status": "ok"}}}),
+        )
+        .await?;
+        assert_eq!(
+            stored,
+            json!({"dev": {"status": "ok", "startedBy": "lewis"}})
+        );
+        finish(pool, admin, name).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_string_spreads_its_characters_as_entries() -> Result<(), Box<dyn Error>> {
+        // Object.entries("ab") is [["0","a"],["1","b"]]; each character spreads to {"0": char}.
+        let Some((pool, admin, name)) = open("create_sessions_string").await? else {
+            return Ok(());
+        };
+        let stored = filed_sessions(&pool, json!({"title": "Fixture", "sessions": "ab"})).await?;
+        assert_eq!(
+            stored,
+            json!({
+                "0": {"0": "a", "startedBy": "lewis"},
+                "1": {"0": "b", "startedBy": "lewis"}
+            })
+        );
+        finish(pool, admin, name).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn sessions_with_non_bmp_text_fail_and_write_no_card() -> Result<(), Box<dyn Error>> {
+        // The emoji spreads into lone surrogates that jsonb rejects, so the whole filing rolls back.
+        let Some((pool, admin, name)) = open("create_sessions_surrogate").await? else {
+            return Ok(());
+        };
+        let result = file_work_card(
+            &pool,
+            &SplitWindow::default(),
+            "local",
+            "lewis",
+            PROJECT,
+            object(json!({"title": "Fixture", "sessions": {"dev": "😀"}}))?,
+        )
+        .await;
+        assert!(matches!(result, Err(super::Error::Session(_))));
+        for table in [
+            "factory_work_items",
+            "factory_board_items",
+            "factory_rule_ingress",
+            "factory_rule_evaluations",
+        ] {
+            let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await?;
+            assert_eq!(rows, 0, "{table} kept a row from the rolled-back filing");
+        }
+        finish(pool, admin, name).await
+    }
 }

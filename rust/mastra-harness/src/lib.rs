@@ -8,8 +8,8 @@ pub mod messages;
 pub mod provider;
 pub mod request;
 pub mod run;
-
-mod stream;
+pub mod sse;
+pub mod stream;
 pub mod usage;
 
 pub use env::{Env, SystemEnv};

@@ -424,16 +424,18 @@ async fn start_conversation(
         Some(factory) if !is_private(session) => factory,
         _ => session.user_id.as_str(),
     };
-    let live = registry.create_session(SessionSpec {
-        id: session.session_id.clone(),
-        owner_id: session.user_id.clone(),
-        resource_id: resource_id.to_owned(),
-        resource_explicit: false,
-        org_id: Some(session.org_id.clone()),
-        thread_id: None,
-        project_id: None,
-        initial_state: Map::new(),
-    }).await?;
+    let live = registry
+        .create_session(SessionSpec {
+            id: session.session_id.clone(),
+            owner_id: session.user_id.clone(),
+            resource_id: resource_id.to_owned(),
+            resource_explicit: false,
+            org_id: Some(session.org_id.clone()),
+            thread_id: None,
+            project_id: None,
+            initial_state: Map::new(),
+        })
+        .await?;
     if let Some(factory) = factory {
         let mut updates = Map::new();
         updates.insert("factoryProjectId".to_owned(), json!(factory));

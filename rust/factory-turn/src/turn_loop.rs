@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
-use crate::retry::is_retryable;
 use crate::reply_source::ReplySource;
+use crate::retry::is_retryable;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
@@ -40,6 +40,17 @@ pub struct TurnOutput<T = Vec<Message>> {
     pub transcript: T,
     /// The call the turn stopped at, if it is waiting for an answer.
     pub parked: Option<ParkedCall>,
+    /// Usage and tool activity of each model step, in order.
+    pub step_records: Vec<StepRecord>,
+}
+
+impl<T> TurnOutput<T> {
+    /// The turn's usage: every step's usage summed.
+    pub fn usage(&self) -> Usage {
+        self.step_records
+            .iter()
+            .fold(Usage::default(), |total, record| total + record.usage)
+    }
 }
 
 /// A call the turn stopped at. Its step is in the transcript, without results.
@@ -48,6 +59,15 @@ pub struct ParkedCall {
     pub id: String,
     pub name: String,
     pub input: Value,
+}
+
+/// One model step: its usage, the tool calls it asked for, and their results.
+/// The results stay empty when the step ended the turn or parked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRecord {
+    pub usage: Usage,
+    pub tool_calls: Vec<Part>,
+    pub tool_results: Vec<Part>,
 }
 
 /// Why a turn did not finish.
@@ -183,6 +203,7 @@ where
         text: String::new(),
         finish_reason: "stop",
         steps: 0,
+        step_records: Vec::new(),
         pending: None,
     };
     drive_from(provider, authorizer, lifecycle, wire, tools, start).await
@@ -277,6 +298,7 @@ where
         text: step_text(&parked),
         finish_reason: parked.stop.finish_reason(),
         steps,
+        step_records: Vec::new(),
         pending: Some((resume.call_id, resume.decision)),
     };
     drive_from(provider, authorizer, lifecycle, wire, tools, start).await
@@ -289,6 +311,7 @@ struct TurnStart<T> {
     text: String,
     finish_reason: &'static str,
     steps: usize,
+    step_records: Vec<StepRecord>,
     /// The parked call and its answer; the answer replaces the authorizer once.
     pending: Option<(String, Authorization)>,
 }
@@ -313,6 +336,7 @@ where
         mut text,
         mut finish_reason,
         mut steps,
+        mut step_records,
         mut pending,
     } = start;
     loop {
@@ -333,6 +357,11 @@ where
                 text = step_text(&step);
                 finish_reason = step.stop.finish_reason();
                 let turn = model_turn(&step, &reply.body)?;
+                step_records.push(StepRecord {
+                    usage: step_usage(&reply.body),
+                    tool_calls: tool_calls_of(&step),
+                    tool_results: Vec::new(),
+                });
                 wire.record_step(&mut transcript, &request, &reply.body, step);
                 match run.model_response(turn).map_err(run_error)? {
                     ModelTurnOutcome::Continue { .. } => {}
@@ -367,7 +396,8 @@ where
                                 name: call.name().to_string(),
                                 input,
                             };
-                            let mut output = finished(text, finish_reason, steps, transcript);
+                            let mut output =
+                                finished(text, finish_reason, steps, step_records, transcript);
                             output.parked = Some(parked);
                             return Ok(output);
                         }
@@ -396,14 +426,29 @@ where
                     answers.push(call.answer(result));
                 }
                 run.answer_all(answers).map_err(run_error)?;
+                if let Some(record) = step_records.last_mut() {
+                    record.tool_results.clone_from(&parts);
+                }
                 wire.record_results(&mut transcript, parts);
                 lifecycle.checkpoint(steps, W::messages(&transcript));
             }
             Ok(AgentRunStep::Done(_)) => {
-                return Ok(finished(text, finish_reason, steps, transcript));
+                return Ok(finished(
+                    text,
+                    finish_reason,
+                    steps,
+                    step_records,
+                    transcript,
+                ));
             }
             Err(PromptError::MaxTurns { .. }) => {
-                return Ok(finished(text, "tool-calls", steps, transcript));
+                return Ok(finished(
+                    text,
+                    "tool-calls",
+                    steps,
+                    step_records,
+                    transcript,
+                ));
             }
             Err(error) => return Err(run_error(error)),
         }
@@ -414,12 +459,14 @@ fn finished<T>(
     text: String,
     finish_reason: &'static str,
     steps: usize,
+    step_records: Vec<StepRecord>,
     transcript: T,
 ) -> TurnOutput<T> {
     TurnOutput {
         text,
         finish_reason,
         steps,
+        step_records,
         transcript,
         parked: None,
     }
@@ -435,6 +482,24 @@ fn step_text(step: &ModelStep) -> String {
         .collect()
 }
 
+fn step_usage(body: &Value) -> Usage {
+    let usage = &body["usage"];
+    let mut total = Usage::default();
+    total.input_tokens = usage["input_tokens"].as_u64();
+    total.output_tokens = usage["output_tokens"].as_u64();
+    total.cached_input_tokens = usage["cache_read_input_tokens"].as_u64();
+    total.cache_creation_input_tokens = usage["cache_creation_input_tokens"].as_u64();
+    total
+}
+
+fn tool_calls_of(step: &ModelStep) -> Vec<Part> {
+    step.parts
+        .iter()
+        .filter(|part| matches!(part, Part::ToolCall { .. }))
+        .cloned()
+        .collect()
+}
+
 fn api_error(reply: ProviderReply) -> TurnFailure {
     let message = reply.body["error"]["message"]
         .as_str()
@@ -442,8 +507,8 @@ fn api_error(reply: ProviderReply) -> TurnFailure {
     TurnFailure::ApiCall {
         status: reply.status,
         message,
-        is_retryable: is_retryable(reply.status),
         response_body: reply.raw,
+        is_retryable: is_retryable(reply.status),
     }
 }
 
