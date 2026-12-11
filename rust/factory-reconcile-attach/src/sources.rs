@@ -1,6 +1,3 @@
-//! `scopeJiraSourcesToProject` plus the per-scope page reader of `attachJiraIssueReconciler`. Each
-//! listed issue is shaped as `issueToIngress` with its `site` and `sourceId`.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,7 +11,6 @@ use serde_json::{Value, json};
 use crate::host::{ActiveIssues, Bindings};
 use crate::ingress::ingress_value;
 
-/// The Jira issue sources of one integration: bindings decide the scopes, `active` reads them.
 pub struct JiraSources<B, A, R> {
     bindings: B,
     active: Arc<A>,
@@ -31,13 +27,11 @@ impl<B, A, R> JiraSources<B, A, R> {
     }
 }
 
-/// One scope's page reader over `jira.listActiveIssues`.
 struct ScopePage<A> {
     active: Arc<A>,
     scope: ScopedSource,
 }
 
-/// `issue.externalId ?? issue.id`, the reference the ingress is keyed by.
 fn issue_ref(issue: &Value) -> Value {
     match issue.get("externalId") {
         None | Some(Value::Null) => issue.get("id").cloned().unwrap_or(Value::Null),
@@ -101,7 +95,6 @@ where
     }
 }
 
-/// The `ingest` of intake discovery: a batch becomes the `JiraRules.ingest` input object.
 pub fn batch_input(
     org_id: &str,
     user_id: &str,

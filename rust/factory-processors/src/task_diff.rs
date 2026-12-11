@@ -1,15 +1,8 @@
-//! `diffTasks`: the ops that turn prior into current, with the dist's `Map`/`Set` identity.
-//!
-//! JS compares object and array ids by reference. Parsed JSON has no shared nodes, so an
-//! object id matches only when current and prior are the same list (`shared`), where item `i`
-//! of current is item `i` of prior. Everywhere else an object id matches nothing.
-
 use crate::js::{TypeError, prop};
 use crate::task_ops::{DeltaOp, fingerprint};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// SameValueZero key for an item id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
     Undefined,
@@ -17,13 +10,10 @@ enum Key {
     Bool(bool),
     Number(u64),
     Text(String),
-    /// An object or array id that is the same node as prior item `index`.
     Node(usize),
-    /// An object or array id that no prior item shares.
     Fresh,
 }
 
-/// `node` is the list index whose id node this id is, when the id is a shared node.
 fn key_of(id: Option<&Value>, node: Option<usize>) -> Key {
     match id {
         None => Key::Undefined,
@@ -38,7 +28,6 @@ fn key_of(id: Option<&Value>, node: Option<usize>) -> Key {
     }
 }
 
-/// Diff prior against current: adds and updates in current order, then removes in prior order.
 pub fn diff_tasks(
     prior: &[Value],
     current: &[Value],

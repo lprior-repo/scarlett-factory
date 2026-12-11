@@ -57,12 +57,9 @@ fn input<'a>(
 #[ignore = "requires disposable local PostgreSQL"]
 async fn jsonb_upsert_guards_only_conflicts_and_preserves_update_contract()
 -> Result<(), Box<dyn std::error::Error>> {
-    // Given a JSONB v1 snapshot table, inserting with an unmet expected status still succeeds.
     let (pool, schema, _) = fixture_pool().await?;
     verify_jsonb_insert_and_conflict(&pool, &schema).await?;
-    // When the existing status matches, the update applies and preserves creation metadata.
     verify_jsonb_update(&pool, &schema).await?;
-    // Then the resource fallback and explicit timestamp mirrors remain correct.
     Ok(())
 }
 
@@ -162,10 +159,8 @@ async fn verify_jsonb_update(
 #[ignore = "requires disposable local PostgreSQL"]
 async fn text_column_loads_and_absent_timestamps_are_mirrored()
 -> Result<(), Box<dyn std::error::Error>> {
-    // Given a legacy TEXT snapshot column and omitted timestamps.
     let (pool, _, schema) = fixture_pool().await?;
     let snapshot = json!({"status":"legacy", "nested":{"value":7}});
-    // When the public v1 persistence and load calls run.
     assert!(
         persist_workflow_snapshot(
             &pool,
@@ -225,7 +220,6 @@ async fn text_column_loads_and_absent_timestamps_are_mirrored()
 #[ignore = "requires disposable local PostgreSQL"]
 async fn stale_fence_rejects_snapshot_write_without_mutating_stored_value()
 -> Result<(), Box<dyn std::error::Error>> {
-    // Given a disposable owner table has a current ownership claim.
     let (pool, schema, _) = fixture_pool().await?;
     let run_id = format!(
         "legacy-snapshot-fence-{}-{}",
@@ -253,7 +247,6 @@ async fn stale_fence_rejects_snapshot_write_without_mutating_stored_value()
         )
         .await?
     );
-    // When ownership advances, the previous generation cannot overwrite the snapshot.
     assert!(
         claim_run_ownership(&pool, &run_id, "snapshot-owner-2", 60_000, true, None)
             .await?
@@ -274,7 +267,6 @@ async fn stale_fence_rejects_snapshot_write_without_mutating_stored_value()
         Some(fence),
     )
     .await;
-    // Then the conflict is surfaced and persisted data remains unchanged.
     assert!(matches!(
         stale,
         Err(

@@ -1,7 +1,3 @@
-//! The thread step of `ObservationStrategy.persist` (`@mastra/memory` `dist/src-CHDmfrJu.js:34521`):
-//! reads the thread, then writes its title and `mastra.om` metadata. The commit to the observation
-//! record and the group indexing run before it, and the `alreadyCovered` skip is the caller's.
-
 use std::fmt::Debug;
 
 use mastra_pg::thread_store::{Thread, ThreadStoreError, get_thread_by_id, patch_thread_at};
@@ -17,31 +13,24 @@ use super::thread_metadata::{
 };
 use super::thread_title::{ThreadState, resolve_thread_title_update};
 
-/// The `processed` fields `persist` reads. `extractors` is already resolved to
-/// `processed.extractors ?? observationConfig.extractors`.
 #[derive(Clone, Copy, Debug)]
 pub struct PersistInput<'a> {
     pub thread_title: Option<&'a str>,
     pub suggested_continuation: Option<&'a str>,
     pub current_task: Option<&'a str>,
-    /// `processed.extractedValues` as `(slug, value)` pairs, last occurrence winning.
     pub extracted_values: &'a [(String, Value)],
     pub extractors: &'a [ExtractorSlot<'a>],
     pub messages: &'a [TemporalMessage],
 }
 
-/// The write `persist` hands to `storage.patchThread`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadPatch {
-    /// The title to store, or `None` when the stored title stays.
     pub title: Option<String>,
     pub metadata: Map<String, Value>,
 }
 
-/// A thread after `persist` patched it.
 #[derive(Debug)]
 pub struct PersistedThread {
-    /// `thread.title?.trim()` as read before the patch.
     pub old_title: Option<String>,
     pub patch: ThreadPatch,
     pub thread: Thread,
@@ -59,13 +48,10 @@ pub enum PersistError {
     Aborted(Value),
 }
 
-/// The dist's `opts.abortSignal`, checked right before the thread patch as `throwIfAborted` is.
-/// `reason` is the signal's `reason` once aborted (any JSON value, as JS allows), `None` while live.
 pub trait AbortCheck: Debug + Sync {
     fn reason(&self) -> Option<Value>;
 }
 
-/// The patch `persist` builds from a thread it has read. Pure: no I/O.
 pub fn plan_thread_patch(
     thread: &Thread,
     input: &PersistInput<'_>,
@@ -95,14 +81,11 @@ pub fn plan_thread_patch(
         title: title.map(str::to_owned),
         metadata: match metadata {
             Value::Object(map) => map,
-            // `set_thread_om_metadata` always returns an object.
             _ => Map::new(),
         },
     })
 }
 
-/// Reads the thread, plans the patch and writes it. `Ok(None)` when the thread does not exist,
-/// and then nothing is written.
 pub async fn persist_thread(
     pool: &PgPool,
     now_ms: i64,
@@ -118,7 +101,6 @@ pub async fn persist_thread(
         .as_deref()
         .map(|title| js_trim(title).to_owned());
     let patch = plan_thread_patch(&thread, input)?;
-    // `throwIfAborted` runs once the thread exists and its patch is planned, before `patchThread`.
     if let Some(reason) = abort.and_then(|abort| abort.reason()) {
         return Err(PersistError::Aborted(reason));
     }
@@ -140,7 +122,6 @@ pub async fn persist_thread(
     }))
 }
 
-/// `a ?? b` over JSON: a `null` or missing `a` falls back to `b`.
 fn value_or(primary: Option<&Value>, fallback: Option<&str>) -> Option<Value> {
     match primary {
         Some(value) if !value.is_null() => Some(value.clone()),

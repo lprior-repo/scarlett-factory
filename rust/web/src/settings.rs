@@ -144,8 +144,6 @@ fn system_prefers_dark() -> bool {
         .is_some_and(|query| query.matches())
 }
 
-/// Applies the stored theme to the document root. Call once at app start so the
-/// chosen scheme holds on every page, not only inside Preferences.
 pub(super) fn apply_stored_theme() {
     apply_resolved(stored_theme().resolve());
 }
@@ -293,7 +291,6 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
     }
 }
 
-/// One skill's page, reached from the Skills section.
 #[component]
 pub(super) fn SkillSettingsPage(project_id: String, name: String) -> Element {
     rsx! {
@@ -303,7 +300,6 @@ pub(super) fn SkillSettingsPage(project_id: String, name: String) -> Element {
     }
 }
 
-/// The Slack connection page, reached from the Connections section.
 #[component]
 pub(super) fn SlackSettingsPage(project_id: String) -> Element {
     rsx! {

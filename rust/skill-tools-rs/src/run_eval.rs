@@ -1,5 +1,3 @@
-//! Run eval prompts through a configurable host command (port of `run_eval.py`).
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +13,6 @@ use crate::util::{
 
 pub const DEFAULT_CONFIGS: [&str; 2] = ["with_skill", "without_skill"];
 
-/// Options of one eval run (the Python `Namespace`).
 pub struct RunEvalArgs {
     pub skill_path: PathBuf,
     pub evals: PathBuf,

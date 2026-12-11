@@ -1,9 +1,3 @@
-//! `GET /web/jira/status` in Mastra Platform mode (`integrations/platform/jira/routes.js:47-93`).
-//!
-//! The project's Platform connections answer the status. Platform listing failures map to the
-//! original's `jira_fetch_failed` bodies. A Platform configuration the client cannot encode, and a
-//! Platform answer the client cannot classify (`Fetched::Delegate`), go to the original.
-
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
@@ -16,17 +10,11 @@ use super::factory_platform_connect::{
 use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
 use super::native_json;
 
-/// `ConnectClient` error for a missing project id (`@mastra/connect` `resolveProjectId`).
 const MISSING_PROJECT_MESSAGE: &str = "Missing Mastra project id: set MASTRA_PROJECT_ID, or pass projectId to the ConnectClient or the call.";
 
-/// What the route does with a request. Built synchronously, so no borrow of the request lives
-/// across an await point.
 pub(super) enum Plan {
-    /// Answered without a Platform call.
     Respond(Response),
-    /// Answered by the original.
     Delegate,
-    /// Lists the project's connections, then answers.
     List(Listing),
 }
 
@@ -90,7 +78,6 @@ pub(super) fn plan(request: &Request) -> Plan {
 }
 
 impl Listing {
-    /// `None` when the original must answer.
     pub(super) async fn respond(self) -> Option<Response> {
         let context = format!("listing connections for project {}", self.project_id);
         let path = self.config.connections_path();
@@ -119,7 +106,6 @@ impl Listing {
     }
 }
 
-/// The configured-project body (`routes.js:81-92`).
 fn status_body(connections: Vec<Value>) -> Value {
     let connections: Vec<Value> = connections
         .into_iter()
@@ -155,8 +141,6 @@ fn status_body(connections: Vec<Value>) -> Value {
     })
 }
 
-/// The original answers each connection with these six fields only; a field the Platform
-/// connection lacks is omitted, as `JSON.stringify` omits undefined.
 fn project_connection(connection: Value) -> Value {
     const FIELDS: [&str; 6] = [
         "id",
@@ -178,7 +162,6 @@ fn project_connection(connection: Value) -> Value {
     Value::Object(projected)
 }
 
-/// `diagnostics()` (`routes.js:45-49`) with the parity app's wiring: Jira and factory auth configured.
 fn diagnostics() -> Value {
     json!({
         "jiraConfigured": true,

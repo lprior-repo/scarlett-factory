@@ -1,15 +1,9 @@
-//! Pure GitLab issue identity and close-event projections.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/issue-reconciler.js`
-//! (`identityForItem` and `closedIssueEvent`, 19–72).
-
 use serde_json::{Value, json};
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MISSING_METADATA: &str =
     "GitLab issue work item is missing canonical reconciliation metadata.";
 
-/// The canonical issue identity recovered from a work item's external reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueIdentity {
     pub project_id: u64,
@@ -17,7 +11,6 @@ pub struct IssueIdentity {
     pub host: String,
 }
 
-/// Issue fields consumed while constructing the effect-free webhook event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosedIssue<'a> {
     pub source: Option<&'a str>,
@@ -30,10 +23,6 @@ pub struct ClosedIssue<'a> {
     pub labels: Value,
 }
 
-/// Recovers a GitLab identity, rejecting contradictory or malformed metadata.
-///
-/// Missing/invalid metadata does not prevent recovery: when any metadata value
-/// is not a valid positive value, it is ignored just as in the source helper.
 pub fn identity_for_item(item: &Value) -> Option<IssueIdentity> {
     let external = item.get("externalSource")?;
     let reference = crate::gitlab_reference::decode_issue_reference(
@@ -68,7 +57,6 @@ pub fn identity_for_item(item: &Value) -> Option<IssueIdentity> {
     })
 }
 
-/// Constructs the closed issue-hook payload without performing I/O or dispatch.
 pub fn closed_issue_event(
     issue: &ClosedIssue<'_>,
     identity: &IssueIdentity,

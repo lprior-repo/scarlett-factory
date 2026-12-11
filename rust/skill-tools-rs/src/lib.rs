@@ -1,8 +1,3 @@
-//! Native replacements for the Factory skill helper scripts.
-//!
-//! Each module mirrors one retired Python script; `main.rs` exposes them as
-//! `skill-tools` subcommands.
-
 pub mod aggregate;
 pub mod improve;
 pub mod package;

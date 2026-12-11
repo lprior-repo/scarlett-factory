@@ -1,5 +1,3 @@
-//! Replays `parity/om/thresholds.json`, recorded from the threshold helpers in `@mastra/memory`,
-//! against `mastra_memory::om::thresholds`. A JSON `null` output is a JS `undefined`.
 use std::error::Error;
 
 use mastra_memory::om::thresholds::{

@@ -1,16 +1,7 @@
-//! Pure projections of GitLab deliveries into board and activity event facts.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/rules.js`
-//! (`activitySignalFor` 84–98, `boardEventFor` 100–110, `updateEventFor` 116–125),
-//! plus `factory-contract/dist/index.js` (`listChange` 399–406,
-//! `updateEventFacts` 434–444, `closeReason` 509–511).
-
 use serde_json::{Map, Value, json};
 
 use crate::factory_contract_events::{list_change, update_event_facts};
 
-/// Projects issue-comment and issue-edit deliveries into persistent activity signals.
-/// Missing optional context fields and ineligible actors produce no signal.
 pub fn activity_signal_for(context: &Value, delivery: &Value) -> Option<Value> {
     let event_name = context.get("event").and_then(Value::as_str)?;
     let event = match (event_name, truthy(delivery.get("noteEdited"))) {
@@ -67,7 +58,6 @@ pub fn activity_signal_for(context: &Value, delivery: &Value) -> Option<Value> {
     Some(Value::Object(result))
 }
 
-/// Projects the delivery's reported issue status transition; every close is completed.
 pub fn board_event_for(context: &Value) -> Option<Value> {
     let event = context.get("event")?.as_str()?;
     match event {
@@ -78,7 +68,6 @@ pub fn board_event_for(context: &Value) -> Option<Value> {
     }
 }
 
-/// Projects changed labels and assignees on an issue or merge request update.
 pub fn update_event_for(context: &Value, changes: Option<&Value>) -> Option<Value> {
     if !truthy(context.get("item")) {
         return None;

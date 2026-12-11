@@ -1,8 +1,3 @@
-//! The tool loop: send a step, dispatch its tool calls in order, feed the
-//! results back, and stop at a final answer or at the step limit. The control
-//! flow is rig's `AgentRun`; the wire messages sent to the provider stay this
-//! crate's, since they must match the original byte for byte.
-
 use std::collections::BTreeSet;
 
 use futures_executor::block_on;
@@ -26,26 +21,21 @@ use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
 use crate::turn_wire::{AnthropicWire, ModelConfig, ModelStep, TurnWire};
 
-/// The most model steps one turn may take.
 pub const MAX_STEPS: usize = 5;
 
 const MISSING_KEY_MESSAGE: &str = "Anthropic API key is missing. Pass it using the 'apiKey' parameter or the ANTHROPIC_API_KEY environment variable.";
 
-/// A finished turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnOutput<T = Vec<Message>> {
     pub text: String,
     pub finish_reason: &'static str,
     pub steps: usize,
     pub transcript: T,
-    /// The call the turn stopped at, if it is waiting for an answer.
     pub parked: Option<ParkedCall>,
-    /// Usage and tool activity of each model step, in order.
     pub step_records: Vec<StepRecord>,
 }
 
 impl<T> TurnOutput<T> {
-    /// The turn's usage: every step's usage summed.
     pub fn usage(&self) -> Usage {
         self.step_records
             .iter()
@@ -53,7 +43,6 @@ impl<T> TurnOutput<T> {
     }
 }
 
-/// A call the turn stopped at. Its step is in the transcript, without results.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParkedCall {
     pub id: String,
@@ -61,8 +50,6 @@ pub struct ParkedCall {
     pub input: Value,
 }
 
-/// One model step: its usage, the tool calls it asked for, and their results.
-/// The results stay empty when the step ended the turn or parked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepRecord {
     pub usage: Usage,
@@ -70,7 +57,6 @@ pub struct StepRecord {
     pub tool_results: Vec<Part>,
 }
 
-/// Why a turn did not finish.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TurnFailure {
     MissingApiKey,
@@ -83,32 +69,23 @@ pub enum TurnFailure {
     Other(FactoryError),
 }
 
-/// Whether a call the model made may run.
 pub enum Authorization {
     Allow,
-    /// The handler does not run; the model receives `reason` as the tool output.
     Deny {
         reason: String,
     },
-    /// The call waits for an answer from outside this turn. No call in the step
-    /// runs; the turn ends with this call as [`TurnOutput::parked`].
     Park,
 }
 
-/// Decides, per call, whether the tool runs.
 pub trait ToolAuthorizer {
     fn authorize(&self, name: &str, input: &Value) -> Authorization;
 }
 
-/// The caller's hooks into a running turn.
 pub trait RunLifecycle {
-    /// Called after each step's tool results join the transcript.
     fn checkpoint(&self, steps: usize, messages: &[Message]);
-    /// Checked before each model call; a cancelled turn stops there.
     fn is_cancelled(&self) -> bool;
 }
 
-/// Allows every call, never cancels, and keeps no checkpoints.
 pub struct Unrestricted;
 
 impl ToolAuthorizer for Unrestricted {
@@ -125,7 +102,6 @@ impl RunLifecycle for Unrestricted {
     }
 }
 
-/// Adapts a blocking [`Provider`] to the async driver.
 struct Blocking<'a>(&'a dyn Provider);
 
 impl AsyncProvider for Blocking<'_> {
@@ -137,7 +113,6 @@ impl AsyncProvider for Blocking<'_> {
     }
 }
 
-/// Runs one turn for `prompt` with `tools` available to the model.
 pub fn run_turn(
     provider: &dyn Provider,
     config: &ModelConfig,
@@ -154,8 +129,6 @@ pub fn run_turn(
     ))
 }
 
-/// Runs one turn over an async provider, consulting `authorizer` before each
-/// call and `lifecycle` between steps.
 pub async fn drive_turn<P, A, L>(
     provider: &P,
     authorizer: &A,
@@ -181,8 +154,6 @@ where
     drive_turn_with(provider, authorizer, lifecycle, &wire, prompt, tools).await
 }
 
-/// Runs one turn over `wire`. The loop is the same for every provider wire;
-/// only the request, the reading of a reply and the transcript differ.
 pub async fn drive_turn_with<P, A, L, W>(
     provider: &P,
     authorizer: &A,
@@ -209,8 +180,6 @@ where
     .await
 }
 
-/// Runs one turn over `wire` from `transcript`, the steps and results a parked turn
-/// left behind. The first model call carries the transcript after the prompt.
 pub async fn drive_turn_seeded<P, A, L, W>(
     provider: &P,
     authorizer: &A,
@@ -389,9 +358,6 @@ fn run_error(error: PromptError) -> TurnFailure {
     TurnFailure::Other(FactoryError::new(error.to_string()))
 }
 
-/// The step as rig's model turn. Every tool name the model called is made
-/// executable, so an unknown name reaches dispatch and is answered there, in
-/// order with its siblings, rather than stopping the turn for resolution.
 fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
     let mut choice = Vec::with_capacity(step.parts.len());
     let mut executable = BTreeSet::new();
@@ -423,8 +389,6 @@ fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
     ))
 }
 
-/// Runs one call through the registry. A name nothing is registered under is
-/// answered with the model-facing text the original gives for it.
 async fn run_tool(tools: &TurnTools, name: &ToolName, input: &Value) -> ToolResult {
     let name = name.as_str();
     if !tools.set.contains(name) {
@@ -441,7 +405,6 @@ async fn run_tool(tools: &TurnTools, name: &ToolName, input: &Value) -> ToolResu
         .await
 }
 
-/// The tool result as the transcript records it.
 fn to_output(result: &ToolResult) -> ToolOutput {
     match result.error() {
         Some(error) => {
@@ -451,8 +414,6 @@ fn to_output(result: &ToolResult) -> ToolOutput {
     }
 }
 
-/// The outcome as the original reports it: `ok` with the answer, or the error
-/// name, message and HTTP status. A transport failure has no captured shape.
 pub fn outcome_json(result: &Result<TurnOutput, TurnFailure>) -> Result<Value, FactoryError> {
     match result {
         Ok(output) => Ok(json!({

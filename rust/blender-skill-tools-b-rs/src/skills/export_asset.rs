@@ -1,9 +1,3 @@
-//! Port of `blender-export-pipelines/scripts/export_asset.py`.
-//!
-//! Blender is asked for two things only: scene facts (one read-only program) and the exporter
-//! calls (one program). Presets, selection, warnings, output paths, batch grouping, `--set`
-//! coercion and GLB parsing are decided in Rust.
-
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +15,6 @@ const MESH_LIKE: &[&str] = &["MESH", "ARMATURE", "EMPTY"];
 const COLLECTION_TYPES: &[&str] = &["MESH", "ARMATURE", "EMPTY", "CURVE"];
 const USD_EXTS: &[&str] = &[".usd", ".usda", ".usdc", ".usdz"];
 
-/// Engine presets, named as in the Python CLI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "snake_case")]
 pub enum Preset {
@@ -61,7 +54,6 @@ impl Fmt {
         }
     }
 
-    /// Blender exporter operator for this format.
     fn op(self) -> Expr {
         match self {
             Fmt::Fbx => name("bpy").attr("ops").attr("export_scene").attr("fbx"),
@@ -71,7 +63,6 @@ impl Fmt {
     }
 }
 
-/// One exporter keyword value. Covers the Python literal types the presets use.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
     Str(String),
@@ -95,7 +86,6 @@ impl Val {
         }
     }
 
-    /// Python truthiness.
     fn truthy(&self) -> bool {
         match self {
             Val::Str(v) => !v.is_empty(),
@@ -107,7 +97,6 @@ impl Val {
     }
 }
 
-/// Exporter keywords in insertion order (a Python dict).
 pub type Kwargs = Vec<(String, Val)>;
 
 fn st(v: &str) -> Val {
@@ -181,7 +170,6 @@ fn gltf_base() -> Kwargs {
     ])
 }
 
-/// Format and starting keywords for a preset, as the Python `PRESETS` table defines them.
 pub fn preset(p: Preset) -> (Fmt, Kwargs) {
     let (fmt, extra) = match p {
         Preset::Roblox => (
@@ -266,7 +254,6 @@ pub fn preset(p: Preset) -> (Fmt, Kwargs) {
     (fmt, kwargs)
 }
 
-/// Python `_coerce`: int, then float, then the bool words, else the string as given.
 pub fn coerce(v: &str) -> Val {
     if let Ok(i) = v.parse::<i64>() {
         return Val::Int(i);
@@ -281,7 +268,6 @@ pub fn coerce(v: &str) -> Val {
     }
 }
 
-/// Scene facts reported by Blender's read-only inspection program.
 #[derive(Deserialize, Debug)]
 pub struct Inspect {
     pub filepath: String,
@@ -322,8 +308,6 @@ impl Inspect {
         Ok(types.contains(&self.obj(name)?.kind.as_str()))
     }
 
-    /// `_bpyx.objects(names, types=MESH_LIKE)`: named objects (any type), else the selected
-    /// mesh-like objects of the scene, else the visible ones.
     fn select_objects(&self, names: &[String]) -> Result<Vec<String>> {
         if !names.is_empty() {
             let missing: Vec<String> = names
@@ -357,8 +341,6 @@ impl Inspect {
             .collect())
     }
 
-    /// Python `_gather`: the collection's exportable members, or the named objects with their
-    /// mesh-like descendants and armature parents.
     pub fn gather(&self, names: &[String], collection: Option<&str>) -> Result<Vec<String>> {
         if let Some(col) = collection {
             let members = self
@@ -400,7 +382,6 @@ fn dedupe(items: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Python tuple repr of a rounded float vector, as the warnings print it.
 fn tuple_repr(values: &[f64]) -> String {
     let parts: Vec<String> = values
         .iter()
@@ -409,7 +390,6 @@ fn tuple_repr(values: &[f64]) -> String {
     format!("({})", parts.join(", "))
 }
 
-/// Warnings, in the order the Python script emits them. May set `export_anim_single_armature`.
 pub fn warnings(
     inspect: &Inspect,
     fmt: Fmt,
@@ -441,8 +421,6 @@ pub fn warnings(
             ));
         }
     }
-    // glTF single-armature mode adds every armature action in the file, even ones driving other
-    // rigs. Turn it off and report the foreign actions.
     if fmt == Fmt::Gltf
         && truthy(kwargs, "export_animations")
         && get(kwargs, "export_anim_single_armature").is_none()
@@ -466,7 +444,6 @@ pub fn warnings(
     Ok(warn)
 }
 
-/// `bpy.path.abspath`: `//` is relative to the .blend's folder.
 fn abspath(p: &str, folder: &Path) -> PathBuf {
     match p.strip_prefix("//") {
         Some(rest) => folder.join(rest),
@@ -474,7 +451,6 @@ fn abspath(p: &str, folder: &Path) -> PathBuf {
     }
 }
 
-/// Folder of the open .blend, or the working directory when the file is unsaved.
 fn blend_folder(filepath: &str) -> PathBuf {
     Path::new(filepath)
         .parent()
@@ -485,7 +461,6 @@ fn blend_folder(filepath: &str) -> PathBuf {
         )
 }
 
-/// Output path for the whole selection (or the batch folder when `out` is empty).
 pub fn output_path(out: &str, fmt: Fmt, first_obj: &str, folder: &Path) -> String {
     if out.is_empty() {
         return folder
@@ -501,16 +476,13 @@ pub fn output_path(out: &str, fmt: Fmt, first_obj: &str, folder: &Path) -> Strin
     path
 }
 
-/// One exporter invocation: the objects selected for it and the file it writes.
 #[derive(Debug, PartialEq)]
 pub struct Job {
     pub path: PathBuf,
     pub members: Vec<String>,
-    /// Root whose location is zeroed for the export (batch mode only).
     pub root: Option<String>,
 }
 
-/// Python batch mode: one file per top-level object of the selection, in the output's folder.
 pub fn batch_jobs(inspect: &Inspect, obs: &[String], out: &str, fmt: Fmt) -> Result<Vec<Job>> {
     let dir = Path::new(out)
         .parent()
@@ -538,7 +510,6 @@ pub fn batch_jobs(inspect: &Inspect, obs: &[String], out: &str, fmt: Fmt) -> Res
     Ok(jobs)
 }
 
-/// Summary of a binary glTF, read from its JSON chunk (no import needed).
 pub fn glb_summary(bytes: &[u8]) -> Result<Value> {
     if bytes.get(0..4) != Some(b"glTF") {
         return Ok(json!({"error": "not a GLB"}));
@@ -597,7 +568,6 @@ pub fn glb_summary(bytes: &[u8]) -> Result<Value> {
     }))
 }
 
-/// Python `_bpyx.object_mode()`: leave a non-object mode before touching the data.
 fn object_mode(b: &mut Block) {
     b.set(
         "_ob",
@@ -620,7 +590,6 @@ fn object_mode(b: &mut Block) {
     );
 }
 
-/// Blender-side read of the scene: object records, collections, actions and the file path.
 pub fn inspect_program() -> Block {
     let mut b = Block::new();
     object_mode(&mut b);
@@ -741,8 +710,6 @@ pub fn inspect_program() -> Block {
     b
 }
 
-/// Blender-side export: for each job select its members (`_bpyx.select_only`), zero a batch
-/// root's location while exporting, restore it, and report each operator's result set.
 pub fn export_program(fmt: Fmt, kwargs: &Kwargs, jobs: &[Job]) -> Block {
     let mut b = Block::new();
     object_mode(&mut b);
@@ -810,7 +777,6 @@ pub fn export_program(fmt: Fmt, kwargs: &Kwargs, jobs: &[Job]) -> Block {
     b
 }
 
-/// One `export-asset` invocation, as the CLI parses it.
 pub struct Request {
     pub preset: Preset,
     pub objects: Vec<String>,
@@ -822,7 +788,6 @@ pub struct Request {
     pub set: Vec<String>,
 }
 
-/// Full run: scene inspection, decisions in Rust, export in Blender, then file checks in Rust.
 pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
     let (fmt, mut kwargs) = preset(req.preset);
     if req.no_anim {

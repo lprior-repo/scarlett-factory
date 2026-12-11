@@ -1,6 +1,3 @@
-//! Replays `fixtures/binding_scope.json` (captured from the original
-//! `scopeJiraSourcesToProject`) against the shared oracle in `common`.
-
 mod common;
 
 use common::{Oracle, epoch_ms, items, opt_strings, strings, text};

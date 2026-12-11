@@ -1,18 +1,10 @@
-//! Local host sandbox spec (`sandbox/local-factory-sandbox.js`).
-//!
-//! Each session's sandbox is rooted at `join(root, sessionId)`, where the repository
-//! checks out as a subdirectory. The original reads `process.env` and `os.homedir()`
-//! itself; here those are passed in explicitly so the spec is pure and testable.
-
 use std::collections::BTreeMap;
 use std::fmt;
 
 use mastra_workspace::path;
 
-/// Command timeout the original gives every local sandbox (30 s).
 pub const LOCAL_SANDBOX_TIMEOUT_MS: u64 = 30_000;
 
-/// Host variables that reach sandbox commands; everything else stays out.
 pub const HOST_ENV_KEYS: [&str; 13] = [
     "HOME",
     "USER",
@@ -29,11 +21,8 @@ pub const HOST_ENV_KEYS: [&str; 13] = [
     "SSL_CERT_DIR",
 ];
 
-/// Environment variable naming the sandbox root when none is passed explicitly.
 pub const ROOT_ENV_KEY: &str = "MASTRACODE_LOCAL_SANDBOX_ROOT";
 
-/// Allow-listed host variables, read through `lookup`. An empty value is dropped,
-/// matching the original's truthiness check.
 pub fn host_env(lookup: impl Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
     HOST_ENV_KEYS
         .iter()
@@ -45,9 +34,6 @@ pub fn host_env(lookup: impl Fn(&str) -> Option<String>) -> BTreeMap<String, Str
         .collect()
 }
 
-/// Resolve the sandbox root. An explicit root wins as given (even if empty, as `??`
-/// only skips null). Otherwise the trimmed `MASTRACODE_LOCAL_SANDBOX_ROOT` is used when
-/// non-empty, else `<home>/.mastracode/web/sandboxes`.
 pub fn resolve_root(explicit: Option<&str>, env_root: Option<&str>, home: &str) -> String {
     if let Some(root) = explicit {
         return root.to_owned();
@@ -58,15 +44,12 @@ pub fn resolve_root(explicit: Option<&str>, env_root: Option<&str>, home: &str) 
     }
 }
 
-/// How a session's sandbox environment is chosen: the host allow-list, a fixed map,
-/// or a per-session function (the `env: ({ sessionId }) => ...` form).
 pub enum SandboxEnv {
     Host(BTreeMap<String, String>),
     Fixed(BTreeMap<String, String>),
     PerSession(SessionEnvFn),
 }
 
-/// The per-session environment function: session id to the sandbox's env map.
 pub type SessionEnvFn = Box<dyn Fn(&str) -> BTreeMap<String, String> + Send + Sync>;
 
 impl fmt::Debug for SandboxEnv {
@@ -79,8 +62,6 @@ impl fmt::Debug for SandboxEnv {
     }
 }
 
-/// The sandbox a session would run in: what the original `LocalSandbox` is constructed
-/// with. Nothing is created on disk here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalSandboxSpec {
     pub id: String,
@@ -89,7 +70,6 @@ pub struct LocalSandboxSpec {
     pub env: BTreeMap<String, String>,
 }
 
-/// The `local` sandbox provider.
 #[derive(Debug)]
 pub struct LocalFactorySandbox {
     root: String,
@@ -110,8 +90,6 @@ impl LocalFactorySandbox {
         &self.root
     }
 
-    /// The spec for `session_id`: rooted at `join(root, session_id)` with the
-    /// environment this provider was configured with.
     pub fn create(&self, session_id: &str) -> LocalSandboxSpec {
         let env = match &self.env {
             SandboxEnv::Host(env) | SandboxEnv::Fixed(env) => env.clone(),
@@ -126,9 +104,6 @@ impl LocalFactorySandbox {
     }
 }
 
-/// Scarlett's per-session environment (`src/mastra/index.ts`): the host allow-list with
-/// `TMPDIR` pointed at `<root>/<session>/.tmp`. Returns the tmp directory the caller must
-/// create (the original `mkdirSync(..., { recursive: true })`) with the environment.
 pub fn scarlett_session_env(
     host_env: &BTreeMap<String, String>,
     root: &str,

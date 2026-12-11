@@ -1,7 +1,3 @@
-//! Assembly of a turn's dynamic tools (`createDynamicTools`): order,
-//! precedence, removal, and the provider-facing names and schema bytes
-//! recorded from the original's outbound request.
-
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -53,7 +49,6 @@ fn sources() -> DynToolSources {
     }
 }
 
-/// The name and description of every assembled tool, in order.
 fn listing(sources: DynToolSources) -> Result<Vec<(String, String)>, FactoryError> {
     Ok(assemble(sources)?
         .tools
@@ -299,7 +294,6 @@ fn assembled_names_register_without_duplicates() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Tools from the original's captured request for one provider.
 fn vector_tools(capture: &str, schema_key: &str) -> Result<Vec<(Value, String)>, Box<dyn Error>> {
     capture
         .lines()

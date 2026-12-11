@@ -7,12 +7,9 @@ use factory_metrics::{
 };
 use serde_json::Value;
 
-// Captured from the original `@mastra/factory` dist/metrics/*.js; see rust/MAP.md for the
-// capture method. `null` encodes NaN (and the non-finite inputs the original tests use).
 const FIXTURE: &str = include_str!("fixtures/metrics_replay.json");
 
 type TestResult = Result<(), Box<dyn Error>>;
-/// One emitted record as `(name, value, labels)`.
 type Record = (String, f64, BTreeMap<String, String>);
 
 fn fail(message: impl Into<String>) -> Box<dyn Error> {
@@ -84,7 +81,6 @@ fn parse_option(value: &Value) -> Result<MetricsOption, Box<dyn Error>> {
         Some(Value::String(word)) if word == "all" => Some(GroupRequest::All),
         Some(list) => Some(GroupRequest::Names(string_list(list)?)),
     };
-    // Option numbers are coerced the way the original's `Number(...)` does.
     let optional = |key: &str| -> Result<Option<f64>, Box<dyn Error>> {
         object
             .get(key)
@@ -209,7 +205,6 @@ fn sandbox_labels_match_original() -> TestResult {
     Ok(())
 }
 
-/// Park-Miller generator seeded with 1, the reservoir sampler's draws in the capture.
 fn park_miller(seed: u64) -> Box<dyn FnMut() -> f64> {
     let mut state = seed;
     Box::new(move || {
@@ -218,7 +213,6 @@ fn park_miller(seed: u64) -> Box<dyn FnMut() -> f64> {
     })
 }
 
-/// Collector that emits a fixed record list each tick (the original's test collectors).
 struct Fixed(Vec<Record>);
 
 impl Collector for Fixed {

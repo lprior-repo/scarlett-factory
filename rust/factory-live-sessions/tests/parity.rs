@@ -1,6 +1,3 @@
-//! Replays the captured `@mastra/factory` fixtures in `parity/` and compares every
-//! output exactly. The capture script is recorded in `rust/MAP.md`.
-
 use std::cell::RefCell;
 use std::convert::Infallible;
 use std::error::Error;
@@ -39,8 +36,6 @@ fn array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, Box<dyn Erro
         .ok_or_else(|| format!("fixture missing array `{key}`").into())
 }
 
-/// Keep only the keys the capture recorded for this step, recursively. A capture omits
-/// keys a step never produced, so the replay compares exactly those.
 fn project(actual: &Value, expected: &Value) -> Value {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => {
@@ -67,8 +62,6 @@ impl fmt::Display for FakeError {
 
 impl Error for FakeError {}
 
-/// A sandbox whose command responses come from the capture's `responses` table: the
-/// first whose `contains` text appears in the command decides exit code and stdout.
 struct FakeSandbox {
     spec: SandboxSpec,
     responses: Vec<(&'static str, CommandOutput)>,
@@ -145,14 +138,11 @@ fn repo(slug: &str, setup: Option<&str>) -> EnvironmentRepo {
     }
 }
 
-/// The hook a capture scenario installed, with the setup-command inputs it passed.
 enum Hook {
     Single(&'static str),
     Environment(EnvironmentSpec),
 }
 
-/// Run one hook the way the capture's recording `run` callback saw it: the single-repo
-/// hook records `{setupDone, workdir}`, the environment hook `{root, repos, workspace}`.
 fn run_hook(
     hook: &Hook,
     sandboxes: &mut SessionSandboxes,
@@ -194,7 +184,6 @@ struct Scenario {
     hook: Option<Hook>,
 }
 
-/// Run one scenario in the capture's order: memo, layout, resolve, then the hook.
 fn run_scenario(scenario: &Scenario) -> Result<Value, Box<dyn Error>> {
     let name = scenario.name;
     let sandbox = &scenario.sandbox;
@@ -354,7 +343,6 @@ fn session_sandbox_scenarios_match_capture() -> TestResult {
     Ok(())
 }
 
-/// A materialized session for the registry replay: its state is set by the step driver.
 struct FakeLive {
     id: String,
     running: bool,
@@ -412,7 +400,6 @@ fn parked_json(parked: Option<Parked>) -> Value {
     }
 }
 
-/// The full registry state the capture recorded at each step, before per-step projection.
 fn snapshot(registry: &LiveSessions<FakeLive>, label: &str, notify: bool) -> Value {
     let parked_in: Vec<Value> = registry
         .parked_in("p1")
@@ -442,7 +429,6 @@ fn event_for(kind: &str) -> LiveEvent {
     }
 }
 
-/// Drive the capture's step sequence over two sessions in project `p1`.
 fn live_steps() -> Vec<Value> {
     let mut registry = LiveSessions::new();
     registry.track(FakeLive::new("a", "t1", "p1"), 1000);
@@ -514,7 +500,6 @@ fn live_steps() -> Vec<Value> {
     );
     step(&registry, "b suspended, seen-at fallback unused", notify);
     registry.untrack("b");
-    // The host notifies run listeners on every session deletion, tracked or not.
     step(&registry, "deleted b", true);
     steps
 }
@@ -531,7 +516,6 @@ fn live_session_steps_match_capture() -> TestResult {
     Ok(())
 }
 
-/// Parse a capture `state` object into the seed's org state.
 fn org_state(value: &Value) -> OrgState {
     OrgState {
         factory_org_id: value
@@ -553,7 +537,6 @@ fn updates_json(updates: &OrgUpdates) -> Value {
     Value::Object(out)
 }
 
-/// A session org store that records every write the seed makes.
 struct OrgStore {
     state: OrgState,
     sets: Vec<Value>,

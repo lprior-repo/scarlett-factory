@@ -1,7 +1,3 @@
-//! Replays the captured Linear OAuth scenarios in `tests/fixtures/linear-oauth.json`
-//! through `factory_linear::oauth`. The scripted transport checks each token request
-//! (URL, content type, form fields) against the recording, then returns the recorded response.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -51,7 +47,6 @@ impl LinearHttp for ScriptedToken {
     }
 }
 
-/// An in-memory connection row. `update` applies its closure to the row as it is at write time.
 struct MemStore {
     row: RefCell<Option<Connection>>,
     writes: RefCell<Vec<String>>,
@@ -84,7 +79,6 @@ const ORG: &str = "org1";
 const CLIENT_ID: &str = "cid";
 const CLIENT_SECRET: &str = "csec";
 
-/// Loads a scenario: its input, the recorded token requests, and the expected result.
 fn load(name: &str) -> (Value, VecDeque<Recorded>, Value) {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/linear-oauth.json")).unwrap_or(Value::Null);
@@ -141,7 +135,6 @@ fn row_json(row: &Option<Connection>) -> Value {
     }
 }
 
-/// The fixture's error shape, built from a `LinearError`.
 fn assert_error(name: &str, error: &LinearError, expected: &Value) {
     assert_eq!(
         expected["ok"],
@@ -160,7 +153,6 @@ fn assert_error(name: &str, error: &LinearError, expected: &Value) {
     );
 }
 
-/// Runs a freshness scenario and compares the token, the stored row and the writes.
 fn replay_fresh(name: &str) {
     let (input, requests, expected) = load(name);
     let http = ScriptedToken {

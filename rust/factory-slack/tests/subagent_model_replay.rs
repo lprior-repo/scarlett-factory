@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_subagent_model.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `applySubagentModel`).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use std::cell::RefCell;
 
@@ -15,7 +12,6 @@ use serde_json::Value;
 
 const FIXTURES: &str = include_str!("fixtures/slack_subagent_model.jsonl");
 
-/// Records each `set` call; refuses with the fixture's message when asked to.
 struct Setter {
     refuse: Option<String>,
     sets: RefCell<Vec<(String, String)>>,

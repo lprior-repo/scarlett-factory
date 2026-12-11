@@ -20,7 +20,6 @@ fn normalize(value: &Value) -> Value {
     }
 }
 
-/// Compiles Oracle metadata filters into SQL and a separate ordered bind object.
 pub fn build_metadata_where_clause(filter: Option<&Value>) -> Result<Value, String> {
     let Some(filter) = filter else {
         return Ok(fragment(String::new(), Map::new()));

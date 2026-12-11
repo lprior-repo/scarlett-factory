@@ -1,8 +1,3 @@
-//! PostgreSQL storage for an explicitly linked direct GitLab installation.
-//!
-//! The integration's credential is intentionally not part of this API. Persist only the stable
-//! synthetic connection descriptor used by the pinned route, never the configured private token.
-
 use sqlx::PgPool;
 
 use super::check_linked_host;
@@ -24,10 +19,6 @@ impl From<sqlx::Error> for RegisterDirectError {
     }
 }
 
-/// Register or refresh the tenant's direct GitLab installation and return its stable storage ID.
-///
-/// The original checks the existing host before upserting. Re-registration preserves
-/// `id` but refreshes user, account, metadata, and the adapter's `created_at`.
 pub(super) async fn register_direct(
     pool: &PgPool,
     org_id: &str,

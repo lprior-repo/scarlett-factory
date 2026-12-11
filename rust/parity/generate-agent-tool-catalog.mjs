@@ -1,12 +1,3 @@
-// Generates rust/factory-turn/src/agent_catalog.rs from the original's recorded
-// registry (factory-mastra-registry.json): each agent's tools in the order the
-// original registers them, with description, input JSON Schema and approval flag.
-//
-//   node rust/parity/generate-agent-tool-catalog.mjs
-//
-// The schema is the `json` member of the Mastra-serialized `inputSchema`
-// string, serialized exactly as the original holds it (key order preserved).
-
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,13 +6,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const registry = JSON.parse(readFileSync(join(here, 'factory-mastra-registry.json'), 'utf8'));
 const outPath = join(here, '..', 'factory-turn', 'src', 'agent_catalog.rs');
 
-// Agent key in the registry -> Rust constant name.
 const AGENTS = [
   ['code-agent', 'CODE_AGENT'],
   ['workflow-builder', 'WORKFLOW_BUILDER'],
 ];
 
-// A raw string literal whose closing delimiter cannot occur in the text.
 function rawString(text) {
   let hashes = '#';
   while (text.includes(`"${hashes}`)) hashes += '#';

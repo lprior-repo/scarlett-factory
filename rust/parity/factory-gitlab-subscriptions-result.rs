@@ -1,6 +1,3 @@
-//! Pure response projection for `GET /web/gitlab/subscriptions` after store selection.
-//! Pinned Factory: GitLab `routes.js:462–491`, `subscriptions.js:2–10`.
-
 use chrono::{DateTime, SecondsFormat};
 use mastra_contracts::gitlab_subscription_key::merge_request_url;
 use mastra_contracts::js_json::write_js_value;
@@ -8,7 +5,6 @@ use serde_json::{Map, Number, Value};
 
 use super::super::factory_js_text::is_whitespace;
 
-/// Projects selected storage rows into the route's `{ subscriptions }` response.
 pub(super) fn project_subscriptions(rows: &[Value]) -> Result<Value, &'static str> {
     rows.iter()
         .map(project_subscription)

@@ -1,18 +1,13 @@
-//! Observational-memory (OM) packs and `'auto'` model resolution (`onboarding/packs.ts` and
-//! `@mastra/memory`'s `resolveAutoModelId`).
-
 use serde_json::{Map, Value};
 
 use crate::js::{Obj, string_value, truthy};
 
 const FALLBACK_OM_MODEL_ID: &str = "google/gemini-3.5-flash";
 
-/// `DEFAULT_OM_MODEL_ID`: the environment override (JS `??`), else Gemini Flash.
 pub fn default_om_model_id() -> String {
     std::env::var("DEFAULT_OM_MODEL_ID").unwrap_or_else(|_| FALLBACK_OM_MODEL_ID.to_owned())
 }
 
-/// A builtin OM pack. Its description depends on the provider's access kind.
 pub struct OmPack {
     pub id: &'static str,
     pub provider_id: &'static str,
@@ -67,7 +62,6 @@ pub const BUILTIN_OM_PACKS: [OmPack; 4] = [
     },
 ];
 
-/// One OM pack as the picker presents it.
 pub struct OmPackChoice {
     pub id: &'static str,
     pub name: &'static str,
@@ -97,7 +91,6 @@ fn normalize_om_provider_id(provider_id: &str) -> &str {
     }
 }
 
-/// `resolveProviderOMDefault`: a provider's low-cost OM pack, or a custom pack on the fallback model.
 pub fn resolve_provider_om_default(
     provider_id: &str,
     fallback_model_id: Option<&str>,
@@ -126,13 +119,10 @@ pub fn resolve_provider_om_default(
     }
 }
 
-/// `toMemoryModelId`: drop Mastra Code's `mastracode/` custom-provider prefix.
 pub fn to_memory_model_id(model_id: &str) -> &str {
     model_id.strip_prefix("mastracode/").unwrap_or(model_id)
 }
 
-/// `resolveAutoModelId` from `@mastra/memory`, with Mastra Code's `google` override. Gemini wins
-/// when Google is usable; otherwise the main provider's low-cost model keeps any `mastra/` route.
 fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Option<String> {
     if google_usable {
         let google = default_om_model_id();
@@ -159,8 +149,6 @@ fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Op
     })
 }
 
-/// `resolveAutoOMModelId`. `google_usable` is `canUseProvider("google")`; `None` falls back to
-/// `GOOGLE_GENERATIVE_AI_API_KEY` as the memory package does.
 pub fn resolve_auto_om_model_id(
     current_model_id: Option<&str>,
     google_usable: Option<bool>,
@@ -178,7 +166,6 @@ pub fn resolve_auto_om_model_id(
     }
 }
 
-/// `getAvailableOmPacks`: reachable builtin OM packs, then the `custom` entry.
 pub fn get_available_om_packs(access: &Obj) -> Vec<OmPackChoice> {
     let mut packs: Vec<OmPackChoice> = BUILTIN_OM_PACKS
         .iter()
@@ -201,7 +188,6 @@ pub fn get_available_om_packs(access: &Obj) -> Vec<OmPackChoice> {
     packs
 }
 
-/// `selectPreferredOMPack`: the preferred provider's pack, then the first OAuth pack, then the first.
 pub fn select_preferred_om_pack(
     access: &Obj,
     preferred_provider_id: Option<&str>,

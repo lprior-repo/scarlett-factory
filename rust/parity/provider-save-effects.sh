@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Test-only Rust Anything hooks for the isolated, migrated Factory database.
 set -euo pipefail
 expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then

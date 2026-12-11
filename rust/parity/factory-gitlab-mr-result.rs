@@ -1,6 +1,3 @@
-//! Pure merge-request result projection for `/web/gitlab/projects/:id/prs/:number`.
-//! Pinned Factory: GitLab `routes.js:372–415`, `version-control.js:558–598`.
-
 use serde_json::{Map, Value};
 
 use super::super::factory_js_text::is_whitespace;

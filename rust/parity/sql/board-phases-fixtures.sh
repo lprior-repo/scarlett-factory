@@ -1,4 +1,3 @@
-# Verbatim SQL from board-phases-fixtures.sql. Usage: . sql/board-phases-fixtures.sh; board_phases_fixtures_sql | psql ...
 board_phases_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic-only fixture for the board phases parity oracle. Run only in the disposable parity DB.

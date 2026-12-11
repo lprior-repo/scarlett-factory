@@ -19,7 +19,6 @@ pub enum WorkflowLegacySnapshotError {
     Fence(#[from] WorkflowWriteFenceError),
 }
 
-/// A v1 snapshot upsert. Timestamps are PostgreSQL-parsable timestamp strings.
 pub struct PersistWorkflowSnapshot<'a> {
     pub workflow_name: &'a str,
     pub run_id: &'a str,
@@ -27,11 +26,9 @@ pub struct PersistWorkflowSnapshot<'a> {
     pub snapshot: &'a Value,
     pub created_at: Option<&'a str>,
     pub updated_at: Option<&'a str>,
-    /// A missing expected status disables the conflict-update guard.
     pub expected_status: Option<Vec<String>>,
 }
 
-/// Persist or update a v1 snapshot; expected status applies only to conflicts.
 pub async fn persist_workflow_snapshot(
     pool: &PgPool,
     schema: &str,
@@ -77,7 +74,6 @@ pub async fn persist_workflow_snapshot(
     }
 }
 
-/// Load a v1 snapshot without converting it into the v2 header/entry model.
 pub async fn load_workflow_snapshot_v1(
     pool: &PgPool,
     schema: &str,
@@ -104,9 +100,6 @@ pub async fn load_workflow_snapshot_v1(
     }
 }
 
-/// Every suspended v1 snapshot for `run_id`, oldest first, each with its workflow name. A parked
-/// run writes one row per workflow it ran (the outer loop and the execution workflow), so a resume
-/// picks the row that owns the suspended step rather than the newest one.
 pub async fn load_suspended_snapshots_by_run_id(
     pool: &PgPool,
     schema: &str,

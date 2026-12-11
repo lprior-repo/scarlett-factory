@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_announce.jsonl`, captured from the original JS
-//! (`channel-thread-announcements.js`, `links.js`, `slack/channel-reply-processor.js`,
-//! `slack/tool-settings.js`). Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::announce::{MERGED_MESSAGE_COUNT, merged_message};
 use factory_slack::links::{
@@ -34,7 +31,6 @@ fn announce_fixtures_replay_against_original_js() {
     assert_eq!(checked, 46);
 }
 
-/// Evaluates one captured announce helper against its recorded input.
 fn fixture_value(fn_name: &str, input: &Value) -> Value {
     match fn_name {
         "merged_message" => {

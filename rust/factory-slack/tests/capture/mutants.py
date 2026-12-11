@@ -15,9 +15,7 @@ from pathlib import Path
 CRATE = Path(__file__).resolve().parents[2]
 SCRATCH = Path(sys.argv[1] if len(sys.argv) > 1 else Path.home() / ".cache/factory-slack-mutants")
 
-# (id, file, old, new, nth) — nth selects the occurrence (0-based) when `old` appears more than once.
 MUTANTS = [
-    # Signature (src/signature.rs): timestamp window, NaN, version, base string, hex, constant-time compare.
     ("sig-window-301", "src/signature.rs", "MAX_SKEW_SECS: f64 = 300.0", "MAX_SKEW_SECS: f64 = 301.0", 0),
     ("sig-window-299", "src/signature.rs", "MAX_SKEW_SECS: f64 = 300.0", "MAX_SKEW_SECS: f64 = 299.0", 0),
     ("sig-window-inclusive", "src/signature.rs", "abs() > MAX_SKEW_SECS", "abs() >= MAX_SKEW_SECS", 0),
@@ -37,7 +35,6 @@ MUTANTS = [
     ("sig-empty-signature-allowed", "src/signature.rs", "signature.filter(|value| !value.is_empty())", "signature.filter(|_| true)", 0),
     ("sig-refusal-kind-swapped", "src/signature.rs", "Err(SignatureRefusal::Invalid)", "Err(SignatureRefusal::MissingHeaders)", 0),
     ("sig-secret-trimmed", "src/signature.rs", "new_from_slice(signing_secret.as_bytes())", "new_from_slice(signing_secret.trim().as_bytes())", 0),
-    # Connect (src/connect.rs): OIDC state replay, token response, claims, projects, URLs.
     ("conn-window-short", "src/connect.rs", "STATE_REPLAY_WINDOW_MS: f64 = 600_000.0", "STATE_REPLAY_WINDOW_MS: f64 = 599_999.0", 0),
     ("conn-window-long", "src/connect.rs", "STATE_REPLAY_WINDOW_MS: f64 = 600_000.0", "STATE_REPLAY_WINDOW_MS: f64 = 600_001.0", 0),
     ("conn-prune-inclusive", "src/connect.rs", "*expires_at > now_ms);", "*expires_at >= now_ms);", 0),
@@ -58,7 +55,6 @@ MUTANTS = [
     ("conn-projects-get-ignored", "src/connect.rs", "if !projects.get(org_id, &factory_project_id)? {", "if false {", 0),
     ("conn-projects-get-null-key", "src/connect.rs", "projects.get(org_id, &Value::String(id.to_owned()))?", "projects.get(org_id, &Value::Null)?", 0),
     ("conn-ui-origin-slash-kept", "src/connect.rs", "trim_one_trailing_slash(raw)", "raw", 0),
-    # Events (src/event.rs): helper constants, filters, parsing.
     ("evt-typing-status", "src/event.rs", '"is thinking..."', '"is thinking"', 0),
     ("evt-muted-key", "src/event.rs", '"factory_muted"', '"factory_mute"', 0),
     ("evt-team-id-empty-kept", "src/event.rs", ".filter(|id| !id.is_empty())", ".filter(|_| true)", 0),

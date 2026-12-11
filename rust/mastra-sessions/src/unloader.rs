@@ -1,8 +1,3 @@
-//! Port of the bookkeeping in `session/session-unloader.js`: which loaded
-//! sessions are in use, which are due to unload, and whether an unload still
-//! holds after an await. Settling, invalidation, sandbox probes and
-//! `controller.deleteSession` are performed by the caller between these steps.
-
 use std::collections::{BTreeMap, HashMap};
 
 pub const DEFAULT_IDLE_SESSION_UNLOAD_MS: f64 = 18e5;
@@ -17,7 +12,6 @@ struct Tracked {
     unloading: bool,
 }
 
-/// A session the sweep wants to unload, with the activity stamp it was judged by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Due {
     pub session_id: String,
@@ -26,21 +20,15 @@ pub struct Due {
     pub unload_when_idle: bool,
 }
 
-/// Outcome of [`UnloadLedger::release`]. Every check carries the generation of the load
-/// it judged: a session deleted and loaded again under the same id is a new generation,
-/// so a check made before an await cannot pass for the reloaded session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseOutcome {
     NotLoaded,
-    /// Marked for unload on the first idle sweep; caller may unload now if not in use.
     Marked {
         generation: u64,
         idle_since_ms: u64,
     },
 }
 
-/// Validated timing, kept as the fractional milliseconds the JS options carry.
-/// `idle_ms` may be zero (release-only sweeping); the sweep interval must be positive.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnloadTiming {
     pub idle_ms: f64,
@@ -57,7 +45,6 @@ impl Default for UnloadTiming {
 }
 
 impl UnloadTiming {
-    /// Mirrors the JS constructor's checks; `Err` carries the JS message text.
     pub fn new(idle_ms: f64, sweep_interval_ms: f64) -> Result<Self, String> {
         if !idle_ms.is_finite() || idle_ms < 0.0 {
             return Err(format!(
@@ -78,9 +65,6 @@ impl UnloadTiming {
     }
 }
 
-/// Formats a number as JavaScript's `String(n)` does for the values a
-/// validation message can carry: `Infinity`, `NaN`, no sign on zero, and
-/// exponent form (`1e+21`, `1e-7`) outside the range JS prints in decimal.
 fn js_number(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_owned();
@@ -116,8 +100,6 @@ impl UnloadLedger {
         Self::default()
     }
 
-    /// `onSessionCreated`: start tracking under a fresh generation, adopting any stream
-    /// opened before load. Returns the generation.
     pub fn track(&mut self, session_id: &str, now_ms: u64) -> u64 {
         let watchers = self.pending_watchers.remove(session_id).unwrap_or(0);
         let generation = self.next_generation;
@@ -135,7 +117,6 @@ impl UnloadLedger {
         generation
     }
 
-    /// `onSessionDeleted`: stop tracking; open streams are kept as pending.
     pub fn untrack(&mut self, session_id: &str) {
         if let Some(tracked) = self.by_id.remove(session_id)
             && tracked.watchers > 0
@@ -145,8 +126,6 @@ impl UnloadLedger {
         }
     }
 
-    /// `untrack` only while the entry is still the given generation; a reloaded session
-    /// under the same id is left alone.
     pub fn untrack_generation(&mut self, session_id: &str, generation: u64) {
         if self.generation(session_id) == Some(generation) {
             self.untrack(session_id);
@@ -157,33 +136,28 @@ impl UnloadLedger {
         self.by_id.contains_key(session_id)
     }
 
-    /// Generation of the loaded entry for `session_id`.
     pub fn generation(&self, session_id: &str) -> Option<u64> {
         self.by_id.get(session_id).map(|t| t.generation)
     }
 
-    /// Whether the generation is still loaded and unchanged since judged idle at `idle_since_ms`.
     pub fn is_current(&self, session_id: &str, generation: u64, idle_since_ms: u64) -> bool {
         self.by_id
             .get(session_id)
             .is_some_and(|t| t.generation == generation && t.last_active_ms == idle_since_ms)
     }
 
-    /// Whether a release is pending on this generation, read at the moment of the call.
     pub fn unload_when_idle(&self, session_id: &str, generation: u64) -> bool {
         self.by_id
             .get(session_id)
             .is_some_and(|t| t.generation == generation && t.unload_when_idle)
     }
 
-    /// Request activity that reaches the session without an event.
     pub fn touch(&mut self, session_id: &str, now_ms: u64) {
         if let Some(t) = self.by_id.get_mut(session_id) {
             t.last_active_ms = now_ms;
         }
     }
 
-    /// A `agent_start` event cancels a pending idle-release.
     pub fn agent_started(&mut self, session_id: &str, now_ms: u64) {
         if let Some(t) = self.by_id.get_mut(session_id) {
             t.last_active_ms = now_ms;
@@ -191,7 +165,6 @@ impl UnloadLedger {
         }
     }
 
-    /// Count an open event stream on the session (or on the pending load of that id).
     pub fn watch(&mut self, session_id: &str) {
         match self.by_id.get_mut(session_id) {
             Some(t) => t.watchers += 1,
@@ -204,7 +177,6 @@ impl UnloadLedger {
         }
     }
 
-    /// Close one stream counted by `watch`.
     pub fn unwatch(&mut self, session_id: &str, now_ms: u64) {
         if let Some(t) = self.by_id.get_mut(session_id)
             && t.watchers > 0
@@ -221,7 +193,6 @@ impl UnloadLedger {
         }
     }
 
-    /// `unloadReleased`: mark for unload once idle.
     pub fn release(&mut self, session_id: &str) -> ReleaseOutcome {
         match self.by_id.get_mut(session_id) {
             None => ReleaseOutcome::NotLoaded,
@@ -235,10 +206,6 @@ impl UnloadLedger {
         }
     }
 
-    /// One sweep's judgement. `in_use` reports work the caller knows about
-    /// (`stream.isActive() || holdsWork`); in-use sessions have their activity stamp
-    /// refreshed. Due sessions come back sorted by id (the JS sweep iterates insertion
-    /// order, which callers must not rely on).
     pub fn plan_sweep(
         &mut self,
         now_ms: u64,
@@ -273,8 +240,6 @@ impl UnloadLedger {
         due
     }
 
-    /// A due session whose sandbox still runs a process: keep it loaded and refresh its
-    /// idle stamp if this generation is unchanged and nothing else touched it.
     pub fn defer_running(
         &mut self,
         session_id: &str,
@@ -290,8 +255,6 @@ impl UnloadLedger {
         }
     }
 
-    /// `#unload` precondition: the generation is current, not already unloading, not in use.
-    /// On success the entry is marked unloading until [`Self::end_unload`].
     pub fn begin_unload(
         &mut self,
         session_id: &str,
@@ -311,8 +274,6 @@ impl UnloadLedger {
         }
     }
 
-    /// End an unload attempt of this generation (success or failure). A deleted session
-    /// is untracked by the caller; a reloaded one has its own flag.
     pub fn end_unload(&mut self, session_id: &str, generation: u64) {
         if let Some(t) = self.by_id.get_mut(session_id)
             && t.generation == generation
@@ -321,12 +282,10 @@ impl UnloadLedger {
         }
     }
 
-    /// Open streams counted on a loaded session; `0` when not loaded.
     pub fn watchers(&self, session_id: &str) -> u32 {
         self.by_id.get(session_id).map_or(0, |t| t.watchers)
     }
 
-    /// Activity stamp of a loaded session, as the `now_ms` last given to `track`, `touch` or `unwatch`.
     pub fn last_active_ms(&self, session_id: &str) -> Option<u64> {
         self.by_id.get(session_id).map(|t| t.last_active_ms)
     }

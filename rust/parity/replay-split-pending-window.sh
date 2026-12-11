@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Compare the original and native Factory routes on one seed: legacy cards 201 and 202 with no split
-# marker, so boot defers 201 and the post-listen backfill writes it. Evidence (no hold is armed): the
-# backfill is fire-and-forget (factory.js:764, aborted and awaited only at shutdown, :1885-1891), and
-# factory_work_item_split_locks waits behind the backfill's open transaction (a relation lock, not the
-# pool), and the 201 write lands before listen, so a pause on it stalls boot and no post-listen window
-# exists. The in-flight window is therefore covered by Rust tests, not this replay: see
-# pending_card_is_planned_for_insert (factory-work-item-split-pass.rs) and
-# terminal_card_on_installed_board_is_left_for_full_backfill (factory-work-item-terminal.rs).
-# The replay waits (bounded 30s) for the split marker and a stable dump, then compares HTTP reads and
-# the normalized database state against the original.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -47,15 +37,12 @@ wrapper=$root/native-only
 printf '#!/bin/bash\ncd %q\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$lab" "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
-# Each server starts from the same template database, so the second run never sees the first run's copies.
 reset_database() {
     psql "${DATABASE_URL%/*}/postgres" -Xq -v ON_ERROR_STOP=1 \
         -c "DROP DATABASE IF EXISTS ${SCARLETT_PARITY_DB:-scarlett_rust_parity} WITH (FORCE)" \
         -c "CREATE DATABASE ${SCARLETT_PARITY_DB:-scarlett_rust_parity} TEMPLATE scarlett_rust_parity_template"
 }
 
-# Before boot: split rows only, no marker. Card 201 has a work row. Card 203 is a board row with
-# no work row, the case the working-PR route must refuse or defer while the split is pending.
 seed_split() {
     sql <<'SQL'
 BEGIN;
@@ -88,8 +75,6 @@ COMMIT;
 SQL
 }
 
-# After the split rows, before boot: legacy cards with no split marker. Both the boot pass and the
-# post-listen backfill read them, so the seed is in place before either server starts.
 seed_window() {
     sql <<'SQL'
 BEGIN;
@@ -112,10 +97,6 @@ COMMIT;
 SQL
 }
 
-# Rows are read unsorted, timestamps are masked, and each uuid is then numbered by first appearance
-# (uuid#1, uuid#2, ...) after the rows are sorted by their text with uuids masked. A row that points at
-# the wrong card therefore shows as a diff. Rows tied on masked text differ only in ids, so their
-# numbering is symmetric and their order does not change the result.
 canonical_rows() {
     perl -e '
         my $uuid = qr/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
@@ -169,15 +150,12 @@ start() {
     cat "$root/$mode.log" >&2
     return 1
 }
-# One request: status and body land under the mode and the label.
 call() {
     local mode=$1 label=$2 method=$3 path=$4 body=${5:-}
     local args=(-sS --max-time 8 -X "$method" -A "scarlett-split-window/$label" -o "$root/$mode.$label.body" -w '%{http_code}\n')
     [[ -z $body ]] || args+=(-H 'Content-Type: application/json' --data-binary "$body")
     curl "${args[@]}" "$base$path" >"$root/$mode.$label.status"
 }
-# Wait (bounded, 30s) until the split marker exists and the normalized dump holds still for several
-# polls. A dump that never settles fails the replay rather than comparing a moving target.
 wait_settled() {
     local previous= current= marker= same=0
     for ((attempt=0; attempt<150; attempt++)); do
@@ -225,9 +203,6 @@ run_window() {
 run_window original npm run dev
 run_window native "$wrapper"
 labels='boards board-work intake-routes decisions attention-read working-pr-boardless working-pr-split board-delete'
-# Route and board ids and timestamps are generated per boot on both sides. Ids are numbered by first
-# appearance within each body, so a body that names another card's id shows as a diff; status codes
-# compare exactly.
 normalize() {
     perl -0777 -pe 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/<ts>/g; s{([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})}{$ids{$1} //= "uuid#" . keys %ids}ge' "$1"
 }

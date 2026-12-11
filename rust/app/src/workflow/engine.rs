@@ -1,26 +1,13 @@
-//! Linear step-graph executor for the code-agent processor workflows.
-//!
-//! Steps run in order; the first failure ends the run and the executed path stops at
-//! the failing step. Each executed step is recorded with its timing, as the installed
-//! step runner does (run-registry-CCh16a_c.js:7875-8160).
-
 use serde_json::{Map, Value, json};
 
-/// Outcome of one linear run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepRun<'a> {
-    /// Workflow input as received; `None` when the request carried no input.
     pub input: Option<Value>,
-    /// Executed steps keyed by step id, plus `input` when present.
     pub steps: Map<String, Value>,
-    /// Executed step ids in order, including the failing step.
     pub path: Vec<&'a str>,
-    /// Last step output on success, the failing step's error otherwise.
     pub outcome: Result<Value, Value>,
 }
 
-/// Runs `step_ids` in order. Every step receives the workflow input and returns its
-/// output or the serialized error that fails the run. `now` supplies epoch milliseconds.
 pub fn run_steps<'a>(
     step_ids: &[&'a str],
     input: Option<Value>,
@@ -68,7 +55,6 @@ pub fn run_steps<'a>(
     }
 }
 
-/// Renders a run as the start-async response body.
 pub fn response(run_id: &str, run: StepRun<'_>) -> Value {
     let mut body = Map::new();
     let status = match run.outcome {

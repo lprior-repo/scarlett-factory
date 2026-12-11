@@ -1,5 +1,3 @@
-//! One live session: identity, thread binding, and state. Mirrors the session record `createSession` builds.
-
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -10,8 +8,6 @@ use serde_json::{Map, Value};
 
 use super::state::LiveSessionState;
 
-/// A session the registry tracks. Identity fields are fixed at creation; the thread, the
-/// turn count, the pending approvals and the state change through `&self`.
 #[derive(Debug)]
 pub struct LiveSession {
     id: String,
@@ -61,7 +57,6 @@ impl LiveSession {
         &self.state
     }
 
-    /// The thread the session is bound to now, which a thread switch changes.
     pub fn current_thread(&self) -> Option<String> {
         self.thread_slot().clone()
     }
@@ -76,12 +71,10 @@ impl LiveSession {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Bind the session to `thread_id`, as `session.thread.switch` does.
     pub(super) fn switch_thread(&self, thread_id: &str) {
         *self.thread_slot() = Some(thread_id.to_owned());
     }
 
-    /// Count a turn as in flight; the session is running while any turn is.
     pub(super) fn begin_turn(&self) {
         self.active_turns.fetch_add(1, Ordering::AcqRel);
     }
@@ -90,8 +83,6 @@ impl LiveSession {
         self.active_turns.fetch_sub(1, Ordering::AcqRel);
     }
 
-    /// Fold one turn's events into the pending approvals, as the dist's event reducer does:
-    /// `tool_approval_required` adds the call (once, in arrival order) and `tool_end` drops it.
     pub(super) fn record_events(&self, events: &[Value]) {
         let mut pending = self.pending_slot();
         for event in events {
@@ -117,7 +108,6 @@ impl LiveSession {
         }
     }
 
-    /// Seed the org state for `org_id`, as `seedSessionOrg` runs on every `createSession`.
     pub(super) fn seed_org(&self, org_id: Option<&str>) {
         let state = self.read_org_state().unwrap_or_else(|never| match never {});
         if let Some(updates) = plan_org_seed(&state, org_id) {
@@ -158,7 +148,6 @@ impl factory_live_sessions::live_sessions::LiveSession for LiveSession {
     }
 }
 
-/// JS truthiness of a stored state value: `null`, `false`, `0` and `""` are falsy.
 fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -177,7 +166,6 @@ impl SessionOrgStore for LiveSession {
             .state
             .value("factoryOrgId")
             .and_then(|value| value.as_str().map(str::to_owned));
-        // Read with JS truthiness, as `seedSessionOrg` tests the marker.
         let factory_org_unresolved = self
             .state
             .value("factoryOrgUnresolved")

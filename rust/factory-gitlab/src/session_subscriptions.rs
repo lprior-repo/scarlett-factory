@@ -1,13 +1,3 @@
-//! Port of `integrations/gitlab/session-subscriptions.js`: subscribes and
-//! unsubscribes the active repository session to GitLab merge requests, and
-//! the `gitlab_subscribe_mr` / `gitlab_unsubscribe_mr` tool surface.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/session-subscriptions.js`.
-//!
-//! Auth resolution (`getFactoryAuthUserId` / `getFactoryAuthOrgId`) is the
-//! caller's job: [`SessionRequest`] carries the identities already resolved.
-//! The storage and provider ports are narrow traits; see `rust/MAP.md`.
-
 use std::fmt;
 
 use serde_json::Value;
@@ -17,11 +7,9 @@ use crate::subscriptions::{
     normalize_subscription_host, subscribe_to_merge_request, unsubscribe_from_merge_request,
 };
 
-/// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 const MERGE_REQUEST_SEGMENT: &str = "/-/merge_requests/";
 
-/// The provider-neutral tool whose successful output this module observes.
 pub const CREATE_CHANGE_REQUEST_TOOL: &str = "source_control_create_change_request";
 pub const SUBSCRIBE_TOOL: &str = "gitlab_subscribe_mr";
 pub const UNSUBSCRIBE_TOOL: &str = "gitlab_unsubscribe_mr";
@@ -39,7 +27,6 @@ const INSTALLATION_HOST_MISSING: &str = "GitLab installation is missing its inst
 const PROJECT_MISMATCH: &str =
     "Merge request project does not match the active project repository.";
 
-/// Where a subscription came from. Stored in the row's `source` column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubscriptionSource {
     ExplicitTool,
@@ -55,31 +42,22 @@ impl SubscriptionSource {
     }
 }
 
-/// The active session's identity, as the request context carries it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionRequest {
-    /// `getFactoryAuthOrgId`; empty counts as absent.
     pub org_id: Option<String>,
-    /// `getFactoryAuthUserId`; empty counts as absent.
     pub user_id: Option<String>,
-    /// The `controller` entry; `None` when the request has no factory session.
     pub controller: Option<Controller>,
 }
 
-/// The `controller` entry: its thread, state, and session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Controller {
     pub thread_id: Option<String>,
     pub factory_project_id: Option<String>,
-    /// `getState().projectRepositoryId`. `None` is JavaScript `null`/`undefined`
-    /// (triggers a session lookup); `Some("")` is kept as-is.
     pub project_repository_id: Option<String>,
-    /// `controller.sessionId`: the key for `sessions.getBySessionId`.
     pub session_id: String,
     pub session: SessionInfo,
 }
 
-/// `controller.session`: the session row's id and owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionInfo {
     pub id: String,
@@ -112,12 +90,9 @@ pub struct Repository {
 pub struct Installation {
     pub id: String,
     pub external_id: String,
-    /// `providerMetadata.host`, unchecked: a non-string is refused by the port.
     pub provider_metadata_host: Value,
 }
 
-/// The repository-target object a provider returns. Passed to
-/// [`VersionControl::pull_request`] as-is, as the original spreads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepositoryTarget {
     pub provider: String,
@@ -129,10 +104,8 @@ pub struct PullRequest {
     pub url: String,
 }
 
-/// Source-control storage reads (`sourceControlStorage.*`).
 pub trait SourceControlStorage {
     type Error;
-    /// `sessions.getBySessionId(sessionId)?.projectRepositoryId`.
     fn session_project_repository_id(
         &self,
         session_id: &str,
@@ -147,7 +120,6 @@ pub trait SourceControlStorage {
     fn installation(&self, org_id: &str, id: &str) -> Result<Option<Installation>, Self::Error>;
 }
 
-/// Provider reads (`versionControl.*`).
 pub trait VersionControl {
     type Error;
     fn repository_target(
@@ -162,16 +134,12 @@ pub trait VersionControl {
     ) -> Result<Option<PullRequest>, Self::Error>;
 }
 
-/// The three ports the operations drive. `storage` is optional because the
-/// original checks `gitlab.sourceControlStorage` at runtime.
 pub struct SubscriptionPorts<'a, S, V, U> {
     pub storage: Option<&'a S>,
     pub version_control: &'a V,
     pub store: &'a U,
 }
 
-/// A failed operation: a refusal the original throws as `Error(message)`, or a
-/// port failure passed through.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SessionSubscriptionError<E> {
     Refused(String),
@@ -189,31 +157,24 @@ impl<E: fmt::Display> fmt::Display for SessionSubscriptionError<E> {
 
 pub type SessionResult<T, E> = Result<T, SessionSubscriptionError<E>>;
 
-/// A merge request as the caller supplied it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeRequest {
-    /// A numeric IID, passed through unchecked (the direct call path).
     Iid(u64),
-    /// A digit string, or a canonical merge-request URL.
     Reference(String),
 }
 
-/// Outcome of a tool call. `Rejected` is the input-validation envelope the
-/// original returns as `{ error: true, ... }` instead of throwing.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToolCall<T> {
     Rejected,
     Executed(T),
 }
 
-/// The tool's success payload: `{ subscribed, mergeRequestIid }`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ToolOutput {
     pub subscribed: bool,
     pub merge_request_iid: u64,
 }
 
-/// A parsed merge-request URL (`parseMergeRequestUrl`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedMergeRequestUrl {
     pub host: String,
@@ -221,9 +182,6 @@ pub struct ParsedMergeRequestUrl {
     pub iid: u64,
 }
 
-/// Whether the request is an authenticated org user on a factory session with
-/// an active thread (`isRepositorySession`). Whether the session is GitLab-backed
-/// is only known after a storage read.
 pub fn is_repository_session(request: &SessionRequest) -> bool {
     let thread = request
         .controller
@@ -239,14 +197,10 @@ pub fn is_repository_session(request: &SessionRequest) -> bool {
         && present(request.user_id.as_deref()).is_some()
 }
 
-/// Whether `createGitLabSubscriptionTools` offers the tools at all.
 pub fn subscription_tools_offered(request: &SessionRequest) -> bool {
     is_repository_session(request)
 }
 
-/// Subscribes the current session to a merge request. Explicit sources
-/// require a GitLab-backed session. The auto source returns `None` for
-/// sessions that do not apply.
 pub fn subscribe_current_session_to_merge_request<E, S, V, U>(
     request: &SessionRequest,
     merge_request: &MergeRequest,
@@ -270,7 +224,6 @@ where
     subscribe_current_session_explicit(request, merge_request, ports).map(Some)
 }
 
-/// The explicit-tool subscribe path: requires a GitLab-backed session.
 pub fn subscribe_current_session_explicit<E, S, V, U>(
     request: &SessionRequest,
     merge_request: &MergeRequest,
@@ -290,8 +243,6 @@ where
     )
 }
 
-/// Unsubscribes the current session from a merge request. Does not verify the
-/// merge request with the provider.
 pub fn unsubscribe_current_session_from_merge_request<E, S, U>(
     request: &SessionRequest,
     merge_request: &MergeRequest,
@@ -313,7 +264,6 @@ where
     Ok(iid)
 }
 
-/// The `gitlab_subscribe_mr` tool. Rejected input returns [`ToolCall::Rejected`].
 pub fn run_subscribe_tool<E, S, V, U>(
     request: &SessionRequest,
     input: &Value,
@@ -334,7 +284,6 @@ where
     }))
 }
 
-/// The `gitlab_unsubscribe_mr` tool. Rejected input returns [`ToolCall::Rejected`].
 pub fn run_unsubscribe_tool<E, S, U>(
     request: &SessionRequest,
     input: &Value,
@@ -356,8 +305,6 @@ where
     }))
 }
 
-/// The tool input schema, `{ mergeRequest: int > 0 | string min 1 }`. A zod
-/// rejection is [`ToolCall::Rejected`]; its message text is an open dependency.
 fn parse_tool_merge_request(input: &Value) -> Option<MergeRequest> {
     match input.get("mergeRequest")? {
         Value::Number(number) => {
@@ -370,8 +317,6 @@ fn parse_tool_merge_request(input: &Value) -> Option<MergeRequest> {
     }
 }
 
-/// The merge request URL a successful provider-neutral creation reported, when
-/// it is a GitLab one (`parseCreatedMergeRequest`).
 pub fn parse_created_merge_request(context: &Value) -> Option<String> {
     if context.get("toolName").and_then(Value::as_str) != Some(CREATE_CHANGE_REQUEST_TOOL) {
         return None;
@@ -385,8 +330,6 @@ pub fn parse_created_merge_request(context: &Value) -> Option<String> {
     Some(trimmed.strip_suffix('/').unwrap_or(trimmed).to_owned())
 }
 
-/// `parseMergeRequestUrl`: `https?://<host>/<path>/-/merge_requests/<iid>/?`,
-/// case-insensitive, with the JavaScript `.`/`\s` semantics.
 pub fn parse_merge_request_url(url: &str) -> Option<ParsedMergeRequestUrl> {
     let rest = strip_scheme(js_trim(url))?;
     let (host, path) = rest.split_once('/')?;
@@ -426,7 +369,6 @@ where
     Ok(iid)
 }
 
-/// `resolveSessionTarget`: `Ok(None)` when the session is not GitLab-backed.
 fn resolve_session_target<E, S>(
     request: &SessionRequest,
     storage: Option<&S>,
@@ -468,7 +410,6 @@ where
     }))
 }
 
-/// The request's controller, org, user and thread, when it is an authenticated factory session.
 fn authenticated_session<E>(
     request: &SessionRequest,
 ) -> SessionResult<(&Controller, &str, &str, &str), E> {
@@ -485,7 +426,6 @@ fn authenticated_session<E>(
     Ok((controller, org_id, user_id, thread_id))
 }
 
-/// The session's project repository and connection, when it is backed by a GitLab connection.
 fn gitlab_project_connection<E, S>(
     storage: &S,
     controller: &Controller,
@@ -531,7 +471,6 @@ where
     resolve_session_target(request, storage)?.ok_or_else(|| refused(NOT_BACKED))
 }
 
-/// The session's resolved GitLab target (`resolveSessionTarget`'s return).
 struct SessionTarget {
     host: String,
     org_id: String,
@@ -544,8 +483,6 @@ struct SessionTarget {
     repository: Repository,
 }
 
-/// `parseMergeRequest`: a number passes through unchecked; a digit string
-/// parses; a URL must belong to the target's host and project.
 fn parse_merge_request<E>(
     merge_request: &MergeRequest,
     target: &SessionTarget,
@@ -572,8 +509,6 @@ fn parse_merge_request<E>(
     Ok(parsed.iid)
 }
 
-/// `verifyMergeRequest`: the provider must know the merge request, and a URL it
-/// reports must point at the active project.
 fn verify_merge_request<E, V>(
     version_control: &V,
     target: &SessionTarget,
@@ -639,12 +574,10 @@ fn refused<E>(message: impl Into<String>) -> SessionSubscriptionError<E> {
     SessionSubscriptionError::Refused(message.into())
 }
 
-/// A JavaScript truthy string: `None` for the empty string.
 fn present(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
 }
 
-/// JavaScript truthiness of an optional JSON value.
 fn js_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
@@ -655,12 +588,10 @@ fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// `value.replace(/^\/+|\/+$/g, "").toLowerCase()`.
 fn normalize_path(value: &str) -> String {
     value.trim_matches('/').to_lowercase()
 }
 
-/// Strips `https://` or `http://`, case-insensitively.
 fn strip_scheme(url: &str) -> Option<&str> {
     ["https://", "http://"].iter().find_map(|scheme| {
         url.get(..scheme.len())
@@ -669,8 +600,6 @@ fn strip_scheme(url: &str) -> Option<&str> {
     })
 }
 
-/// Splits `<group>/-/merge_requests/<digits>/?` (case-insensitive) into the
-/// group and the digits. The digits are the maximal trailing run.
 fn split_iid_suffix(path: &str) -> Option<(&str, &str)> {
     let body = path.strip_suffix('/').unwrap_or(path);
     let digit_count = body.bytes().rev().take_while(u8::is_ascii_digit).count();
@@ -685,7 +614,6 @@ fn split_iid_suffix(path: &str) -> Option<(&str, &str)> {
     Some((head.get(..cut)?, digits))
 }
 
-/// JavaScript `\s`, which `trim` also removes.
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
@@ -700,7 +628,6 @@ fn is_js_space(c: char) -> bool {
     )
 }
 
-/// The characters JavaScript's `.` does not match.
 fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }

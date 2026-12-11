@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare explicit local Work filing against the shipped handler and its durable effects.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -36,7 +35,6 @@ native=$root/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
 
-# The stock project-storage fixture is present only as a project to reject against.
 fixture=a1000000-0000-4000-8000-000000000004
 jq -cn --arg path "$projects/$fixture/work-items" --arg projects "$projects" '
   def post($name;$path;$body): {name:$name,method:"POST",path:$path,body:$body,headers:{"Content-Type":"application/json"}};

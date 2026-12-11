@@ -1,19 +1,3 @@
-//! Native reads for Scarlett's unconfigured MCP registry.
-//!
-//! `src/mastra/index.ts:131-154` sets up `MastraFactory` without `mcpServers`;
-//! `@mastra/core/dist/mastra-DUCSRHKR.js:5494-5495` returns that registry from
-//! `listMCPServers()`. The installed
-//! `@mastra/deployer/node_modules/@mastra/server/dist/mcp-C7rIfLyo.js:38-128`
-//! defines list/detail/tool-list reads, served under `/api` by
-//! `@mastra/deployer/node_modules/@mastra/server/dist/server-adapter-BiJgaEVB.js:874-884`.
-//! A2A cards use the generated offline registry because
-//! `@mastra/deployer/node_modules/@mastra/server/dist/a2a-DYsJO-go.js:2078-2106`
-//! resolves the agent and reads its instructions/tools at
-//! `@mastra/deployer/node_modules/@mastra/server/dist/a2a-DYsJO-go.js:758-781`, producing
-//! request-specific URLs. MCP transport and tool execution remain proxied:
-//! `@mastra/mcp/dist/index.js:24283-24287,25275-25289,25430-25444`
-//! lists request-context-authorized tools, serves HTTP transport, and executes live tools.
-
 use axum::{
     body::to_bytes,
     extract::Request,
@@ -197,7 +181,6 @@ fn js_number(text: &str) -> f64 {
     }
 }
 
-/// Zod's message for a coerced number: `None` when the value passes `int`, `min` and `max`.
 fn number_message(number: f64, min: f64, max: Option<f64>) -> Option<String> {
     if number.is_nan() {
         return Some("Invalid input: expected number, received NaN".to_owned());
@@ -281,7 +264,6 @@ fn server_scoped_not_found(path: &str, headers: &axum::http::HeaderMap) -> Optio
 
 const POST_BODY_LIMIT: usize = 4_718_592;
 
-/// Body validation that the shipped MCP handlers run before the server lookup.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PostSchema {
     None,
@@ -293,8 +275,6 @@ enum PostSchema {
     ResourceRead,
 }
 
-/// Classifies a POST route under `/api/mcp/{server_id}/` and formats its unknown-server 404.
-/// `messages` uses the transport wording; the other routes use the server-ID wording.
 fn post_route(path: &str) -> Option<(PostSchema, String)> {
     let (id, route) = path.strip_prefix("/api/mcp/")?.split_once('/')?;
     if id.is_empty() || route.split('/').any(str::is_empty) {
@@ -336,7 +316,6 @@ fn post_route(path: &str) -> Option<(PostSchema, String)> {
     Some((schema, message))
 }
 
-/// Zod's name for the received value in `Invalid input: expected X, received Y`.
 fn received(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -404,8 +383,6 @@ fn schema_issues(schema: PostSchema, body: &Value) -> Vec<Value> {
     }
 }
 
-/// Answers the POST routes the way the original does: the body is read and validated before the
-/// server lookup, so a valid body gets the unknown-server 404 and a bad body gets 400 issues.
 async fn post_server_not_found(request: Request) -> Response {
     let Some((schema, not_found)) = post_route(request.uri().path()) else {
         return plain_not_found(request.headers());
@@ -484,10 +461,8 @@ pub(super) async fn handle(request: Request) -> Response {
             request.headers(),
         );
     }
-    // Hono answers HEAD through its GET handlers; hyper omits the body of a HEAD response.
     let method = request.method().clone();
     if method != Method::GET && method != Method::HEAD {
-        // MCP transport: POST /api/mcp/{server_id}/mcp
         if let Some(response) = transport_not_found(request.uri().path(), request.headers()) {
             return response;
         }

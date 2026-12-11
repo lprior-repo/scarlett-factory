@@ -1,5 +1,3 @@
-//! Native HTTP shell for Scarlett's local Factory sandbox environment routes.
-
 use axum::{
     Extension,
     body::{HttpBody, to_bytes},
@@ -28,8 +26,6 @@ pub(super) async fn collection(
     match read::get(&storage.pool, LOCAL, &id, true).await {
         Ok(read::Read::NotFound) => project_not_found(request.headers()),
         Ok(read::Read::Native(body)) => reply(StatusCode::OK, body, request.headers()),
-        // Route resolution errors are returned before no-store response wrapping
-        // (sandbox-envs.js:19-49); never retry a failed storage read via proxy.
         Err(_) => storage_failed(request.headers()),
     }
 }
@@ -172,7 +168,6 @@ fn project_not_found(headers: &HeaderMap) -> Response {
 
 fn storage_failed(headers: &HeaderMap) -> Response {
     eprintln!("Native sandbox environment storage or encryption failed");
-    // Never hand a request to the original after a write may have committed.
     reply(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({ "error": "Internal server error" }),

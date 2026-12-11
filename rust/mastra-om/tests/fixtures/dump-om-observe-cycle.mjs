@@ -1,24 +1,8 @@
-// Full observe cycle of the real @mastra/memory ObservationalMemory (dist src-CHDmfrJu.js) over the
-// real @mastra/pg PostgresStore. Only the observer model is stubbed; storage, lock, CAS, index,
-// thread patch and abort handling are the dist's own code running against PostgreSQL.
-//
-// Each scenario runs cycle 1 (commits "obs-1") and then cycle 2 under one variant:
-//   committed     cycle 2 commits on top of cycle 1
-//   aborted       the index callback aborts the signal: dist throws after indexing, before patchThread
-//   head-moved    another writer commits to the head while the observer runs: dist recomposes
-//   record-cleared the observer clears the observational memory record: dist reports not-committed
-//
-// Recorded per scenario: origin record, composed_from, cycle-2 messages, observer output, every
-// storage/index/thread boundary call in order, the observe() result, and the rows left behind.
-// Run through tests/fixtures/gen-om-observe-cycle.sh (private PostgreSQL inside bwrap --unshare-net).
-//   OM_PG_ADMIN=postgres://... node dump-om-observe-cycle.mjs > om-observe-cycle-dist-vectors.json
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { createServer } from "node:http";
 
-// Reproducible output: the dist draws ids from globalThis.crypto and stamps rows from Date. Both are
-// pinned here, so every run yields byte-identical vectors. Each clock read advances one millisecond.
 const RealDate = Date;
 const PIN_T0 = RealDate.parse("2026-12-08T00:00:00.000Z");
 let ticks = 0;
@@ -66,8 +50,6 @@ const { createOpenAICompatible } = await import(pathToFileURL(requireScarlett.re
 const ADMIN = process.env.OM_PG_ADMIN;
 if (!ADMIN) throw new Error("set OM_PG_ADMIN to the private PostgreSQL admin URL");
 
-// Local OpenAI-compatible provider: records every request body the dist sends for the observer and
-// answers with observer XML. Cycle 1 commits "obs-1"; cycle 2 commits "obs-2" (see the replies).
 function startFakeProvider(onRequest) {
   const replies = [
     "<observations>obs-1</observations><current-task>task-1</current-task><suggested-response>continue-1</suggested-response>",
@@ -194,7 +176,6 @@ async function runScenario(name) {
       return origPatch(input);
     };
 
-    // Cycle 1: commits the first observation group so cycle 2 composes against non-empty head text.
     cycle = 1;
     await om.observe({ threadId: THREAD, resourceId: RESOURCE, messages: messages("c1", T0), force: true });
     events.push({ kind: "cycle-1-done" });
@@ -275,8 +256,6 @@ async function runScenario(name) {
       events,
       observeResult: observeResult ?? null,
       observeError: observeError ?? null,
-      // `*Z` audit columns are TIMESTAMPTZ DEFAULT NOW(): the PostgreSQL server clock, which Node cannot pin.
-      // They are masked so the vectors stay byte-identical across runs; every other column is kept verbatim.
       rowsAfter: { observational_memory: obsRows.map(maskDbClock), threads: threadRows.map(maskDbClock) },
     });
   });

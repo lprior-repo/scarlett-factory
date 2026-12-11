@@ -1,5 +1,3 @@
-//! Factory phase outcome selection from a board definition and persisted card.
-
 use std::borrow::Cow;
 
 use chrono::{DateTime, NaiveDate};
@@ -25,8 +23,6 @@ struct Outcome<'a> {
     to: &'a str,
 }
 
-/// Select the latest outcome for the current visit to a working phase.
-/// Card visit and tool timestamps are persisted as ISO dates by Factory.
 pub fn pending_phase_outcome<'a>(
     phases: &'a Map<String, Value>,
     card: &'a Value,

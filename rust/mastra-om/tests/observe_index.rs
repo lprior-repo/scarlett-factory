@@ -1,6 +1,3 @@
-//! `indexNewObservationGroups` (`dist/src-CHDmfrJu.js:34151`): transient retry, non-transient
-//! failure, and per-group failure isolation, driven by a scripted in-memory indexer.
-
 use std::{
     collections::{HashMap, VecDeque},
     fmt,
@@ -27,8 +24,6 @@ impl fmt::Display for FakeError {
     }
 }
 
-/// Plays back a per-group script of results; a group with no script succeeds.
-/// One `index` call as the indexer received it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Call {
     group_id: String,
@@ -102,7 +97,6 @@ fn permanent(message: &str) -> FakeError {
     }
 }
 
-/// Retries with no delay, so the tests stay deterministic and fast.
 fn fast_policy(max_retries: u32) -> RetryPolicy {
     RetryPolicy {
         max_retries,

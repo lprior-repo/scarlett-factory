@@ -1,7 +1,3 @@
-//! Live PostgreSQL checks for the memory-settings store, against the schema from
-//! `shipped-h2/rust/parity/whole-schema-intake-integrations.sql` (the `memory_settings` table and
-//! its unique `(org_id, user_id)` index).
-
 mod support;
 
 use mastra_memory::om::config_routes::OmSettingsStore;
@@ -125,7 +121,6 @@ async fn wrong_json_type_is_rejected_before_any_write() -> Result<(), Box<dyn st
 async fn sync_store_adapter_round_trips_through_the_runtime()
 -> Result<(), Box<dyn std::error::Error>> {
     support::with_scratch_database(SCHEMA, |pool| async move {
-        // The routes call the sync store from a runtime worker, as this test does.
         let store = PgOmSettingsStore::new(pool, tokio::runtime::Handle::current());
         store.ensure_ready()?;
         assert_eq!(store.get("org", "user")?, None);

@@ -1,7 +1,3 @@
-//! Replays `fixtures/settle_or_abort_capture.jsonl` (captured from the original JS under Node 20)
-//! against `settle_or_abort::settle_or_abort`. Each row runs its ops in order (settle the shared
-//! upstream, abort the caller's signal), polling the caller between ops as the JS event loop does.
-
 use async_trait::async_trait;
 use factory_reconcile::settle_or_abort::{AbortSignal, settle_or_abort};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
@@ -18,7 +14,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/settle_or_abort_capture.jsonl");
 const FALLBACK: &str = "FALLBACK";
 
-/// A caller's abort signal: a flag plus a wake-up for waiters.
 #[derive(Default)]
 struct Flag {
     aborted: AtomicBool,
@@ -49,7 +44,6 @@ impl AbortSignal for Flag {
     }
 }
 
-/// Polls `future` once, returning its output if it is ready.
 async fn poll_once<F>(future: &mut Pin<Box<F>>) -> Option<F::Output>
 where
     F: Future + ?Sized,

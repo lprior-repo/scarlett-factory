@@ -63,8 +63,6 @@ SQL
       -c "SELECT COALESCE(jsonb_agg(jsonb_build_object('workflowName', workflow_name, 'runId', run_id, 'resourceId', \"resourceId\", 'snapshot', snapshot) ORDER BY workflow_name, run_id), '[]'::jsonb) FROM mastra_workflow_snapshot"
   }
   normalize_json() {
-    # The only intentionally ignored values are generated workflow clock readings: startedAt, endedAt, resumedAt, and the run snapshot's timestamp (including per-step times).
-    # Each is masked only where the key is present with a number or ISO-8601 string value, so a missing key or a type change still diffs. Stream records also carry a generated stepCallId.
     jq -cS '
       def norm:
         if type == "object" then
@@ -81,8 +79,6 @@ SQL
     ' "$1"
   }
   clip_partial() {
-    # A stream cut off by --max-time stops at an arbitrary byte, so both sides are cut to their common length.
-    # $3 selects the side: 0 original, 1 native.
     jq -cn --slurpfile o "$1" --slurpfile n "$2" --argjson side "$3" '
       range(0; $o|length) as $i
       | ($o[$i]) as $a | ($n[$i]) as $b
@@ -109,7 +105,7 @@ SQL
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path") || rc=$?
       case $rc in
         0) ;;
-        28) partial=true ;; # --max-time expired: the stream never closed, so keep the bytes received
+        28) partial=true ;;
         *) printf 'curl failed for %s (exit %s)\n' "$name" "$rc" >&2; return 1 ;;
       esac
       jq -nc --arg name "$name" --arg status "${status:-0}" --argjson partial "$partial" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '

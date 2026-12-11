@@ -6,7 +6,6 @@ use factory_mcp::{
 };
 use serde_json::Value;
 
-// Captured from the original `@mastra/factory` dist/mcp/*.js; see rust/MAP.md for the method.
 const FIXTURE: &str = include_str!("fixtures/mcp_replay.json");
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -253,7 +252,6 @@ fn empty_org_is_required_and_whitespace_is_preserved() {
     );
 }
 
-/// Recorded refusal output as `{status, body, wwwAuthenticate}`.
 fn normalize(output: &Value) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::json!({
         "status": field(output, "status")?,

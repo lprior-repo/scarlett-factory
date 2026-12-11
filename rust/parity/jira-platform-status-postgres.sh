@@ -1,8 +1,3 @@
-# Sourced by record-jira-platform-status.sh and replay-jira-platform-status.sh.
-# Starts a disposable PostgreSQL cluster in a fresh initdb directory, listening on a loopback
-# port chosen at run time. Callers run inside a loopback-only network namespace, so the port is
-# private. Sets JIRA_STATUS_DATABASE_URL and JIRA_STATUS_PG_ROOT. Fails closed: no createdb or
-# app start happens unless this cluster's own pg_ctl status confirms it is running.
 set -euo pipefail
 
 JIRA_STATUS_PG_ROOT=
@@ -36,8 +31,6 @@ jira_status_pg_start() {
   return 1
 }
 
-# Stops the cluster. The initdb directory is removed only when the caller succeeded; a failed
-# run keeps it so its postgres.log can be read.
 jira_status_pg_stop() {
   local status=$1
   [[ -n $JIRA_STATUS_PG_ROOT ]] || return 0

@@ -1,7 +1,3 @@
-/*---
-features: [skip-if-tcc]
----*/
-
 import {assert} from "./assert.js"
 
 const rab = new ArrayBuffer(1024, { maxByteLength: 1024 * 1024 });
@@ -15,10 +11,6 @@ const evil = {
 };
 try {
   Atomics.add(i32, 0, evil);
-  // Atomics.sub(i32, 0, evil);
-  // Atomics.and(i32, 0, evil);
-  // Atomics.or(i32, 0, evil);
-  // Atomics.xor(i32, 0, evil);
 } catch (e) {
   assert(e instanceof RangeError);
 }

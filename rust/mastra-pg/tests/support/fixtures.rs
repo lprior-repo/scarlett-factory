@@ -1,7 +1,5 @@
-//! Fixture statements for the workflow read tests. The SQL is embedded verbatim.
 #![allow(dead_code)]
 
-/// Seeds the `full-parent` and `full-child` runs for `workflow_full_run`.
 pub const FULL_RUN: &str = r##"
 INSERT INTO public.mastra_workflow_runs
     (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq", "stateShared",
@@ -29,7 +27,6 @@ FROM (VALUES
 ) AS e(workflow_name, seq, kind, step_id, payload, first_seq);
 "##;
 
-/// Seeds the `state-*` runs for `workflow_state_reads`.
 pub const STATE_JOURNAL: &str = r##"
 INSERT INTO public.mastra_workflow_runs
     (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",

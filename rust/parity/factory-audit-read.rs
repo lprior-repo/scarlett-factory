@@ -1,6 +1,3 @@
-//! Read-only project audit paging for requests admitted by Scarlett's local
-//! authentication. The caller supplies the authenticated organization.
-
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
@@ -10,10 +7,8 @@ use super::factory_projects::is_uuid;
 
 const DEFAULT_LIMIT: u64 = 50;
 const MAX_LIMIT: u64 = 200;
-/// Metadata key under which the writer stores the actor's display profile.
 const ACTOR_PROFILE_KEY: &str = "__actorProfile";
 
-/// The contract's `AUDIT_ACTIONS`, by namespace. Actions are `factory.<namespace>.<leaf>`.
 const AUDIT_ACTIONS: &[(&str, &[&str])] = &[
     (
         "work_item",
@@ -60,7 +55,6 @@ const AUDIT_ACTIONS: &[(&str, &[&str])] = &[
     ("sandbox_env", &["set", "updated", "deleted"]),
 ];
 
-/// Ids the factory writes for itself: never a person, so never a profile lookup.
 const AUTOMATION_ACTORS: &[&str] = &[
     "factory",
     "system",
@@ -70,7 +64,6 @@ const AUTOMATION_ACTORS: &[&str] = &[
 ];
 
 pub(super) enum Read {
-    /// The route's answer for the request: its status and JSON body.
     Reply {
         status: StatusCode,
         body: Value,
@@ -89,7 +82,6 @@ struct AuditRow {
     occurred_at: DateTime<Utc>,
 }
 
-/// The route's query keys after `c.req.query(key) || undefined`: an empty value is absent.
 struct Params<'a> {
     namespaces: Option<&'a str>,
     actions: Option<&'a str>,
@@ -101,9 +93,6 @@ struct Params<'a> {
 const PROJECT_SQL: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
 
-// Newest-first keyset page. `before` is the strict `(occurred_at, id) < (cursor)` boundary of the
-// `desc` ordering; the route never sends `after`, so the ascending form is not ported.
-// The `$5::timestamptz IS NULL` guard keeps the no-cursor page on the same statement.
 const EVENTS_SQL: &str = "SELECT id::text AS id, actor_id, actor_type, action, targets, metadata, \
     occurred_at \
     FROM audit_events \
@@ -151,7 +140,6 @@ pub(super) async fn get<'a>(
     rows.truncate(limit as usize);
 
     let mut actors = Map::new();
-    // LocalFactoryAuth has no user lookup. Display profiles come from the page's events.
     for row in &rows {
         if row.actor_type != "human"
             || !is_human_actor_id(&row.actor_id)
@@ -196,7 +184,6 @@ fn not_found() -> Read {
     reply(StatusCode::NOT_FOUND, json!({"error": "Project not found"}))
 }
 
-/// The route parses a leading decimal integer, then clamps finite values to the page range.
 fn page_limit(raw: Option<&str>) -> u64 {
     let Some(raw) = raw.map(js_trim) else {
         return DEFAULT_LIMIT;
@@ -222,7 +209,6 @@ fn page_limit(raw: Option<&str>) -> u64 {
         })
 }
 
-/// Query keys the route reads. Repeated keys are left to the original; unknown keys are ignored.
 fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Params<'a>> {
     let mut slots = [None; 5];
     let mut seen = [false; 5];
@@ -249,7 +235,6 @@ fn parse_params<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Option<P
     })
 }
 
-/// The route's `namespaces` and `actions` resolution, with its two 400 codes.
 fn action_filter(params: &Params<'_>) -> Result<Option<Vec<String>>, &'static str> {
     let in_namespaces = params.namespaces.map(namespace_actions);
     if in_namespaces.as_ref().is_some_and(Vec::is_empty) {
@@ -272,7 +257,6 @@ fn action_filter(params: &Params<'_>) -> Result<Option<Vec<String>>, &'static st
     Ok(actions)
 }
 
-/// The JavaScript `String.prototype.trim` whitespace and line-terminator set, exactly.
 fn js_trim(raw: &str) -> &str {
     raw.trim_matches(|c: char| {
         matches!(
@@ -289,7 +273,6 @@ fn js_trim(raw: &str) -> &str {
     })
 }
 
-/// `raw.split(",").map(trim)`.
 fn csv(raw: &str) -> impl Iterator<Item = &str> {
     raw.split(',').map(js_trim)
 }
@@ -336,7 +319,6 @@ fn is_human_actor_id(actor_id: &str) -> bool {
         && !actor_id.starts_with("factory-project:")
 }
 
-/// The stored `__actorProfile` name and avatar. A profile needs a non-empty trimmed name.
 fn stored_profile(metadata: &Value) -> Option<(String, Option<String>)> {
     let profile = metadata.get(ACTOR_PROFILE_KEY)?.as_object()?;
     Some((
@@ -362,7 +344,6 @@ fn profile_json(actor_id: &str, name: &str, avatar_url: Option<String>) -> Value
     profile
 }
 
-/// `toWireAuditEvent`: the stored fields as stored, with the instant at millisecond precision.
 fn wire_event(row: AuditRow) -> Value {
     json!({
         "id": row.id,
@@ -375,8 +356,6 @@ fn wire_event(row: AuditRow) -> Value {
     })
 }
 
-/// The `before` cursor. Outer `None` means use the original; inner `None` means the cursor is
-/// ignored, as `decodeAuditCursor` returns no cursor for it and the first page is served.
 fn decode_before(raw: Option<&str>) -> Option<Option<(DateTime<Utc>, &str)>> {
     let Some(raw) = raw else {
         return Some(None);
@@ -395,7 +374,6 @@ fn decode_before(raw: Option<&str>) -> Option<Option<(DateTime<Utc>, &str)>> {
     Some(Some((at, id)))
 }
 
-/// Only the `toISOString()` shape: `YYYY-MM-DDTHH:MM:SS.sssZ`.
 fn canonical_instant(raw: &str) -> Option<DateTime<Utc>> {
     let shape_ok = raw.len() == 24
         && raw.bytes().enumerate().all(|(index, byte)| match index {

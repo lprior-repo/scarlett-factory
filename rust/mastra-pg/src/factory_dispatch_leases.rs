@@ -1,14 +1,7 @@
-//! PostgreSQL leases for deferred decisions and pending starts: claim, renew, settle and retry writes
-//! behind the Factory dispatcher. Ported from `storage/domains/work-items/base.js` (`#claimLeases`,
-//! `#renewLease`, `#completeLease`, `#failLease`, `postponeDeferredDecision`, `proposeDeferredDecision`,
-//! `nextClaimableAt`). Claims lock rows with `FOR UPDATE SKIP LOCKED`, so concurrent workers never
-//! take the same row; every settle is fenced on `status = 'leased' AND lease_owner = $owner`.
-
 use mastra_contracts::factory_dispatch_policy::DecisionLane;
 use serde_json::Value;
 use sqlx::{PgPool, Row, postgres::PgRow};
 
-/// Row identity plus the claimant that must still hold the lease for a settle to apply.
 #[derive(Clone, Copy, Debug)]
 pub struct LeaseIdentity<'a> {
     pub id: &'a str,
@@ -17,7 +10,6 @@ pub struct LeaseIdentity<'a> {
     pub owner_id: &'a str,
 }
 
-/// How many rows to claim, for whom, and until when the lease runs (epoch milliseconds).
 #[derive(Clone, Copy, Debug)]
 pub struct LeaseClaim<'a> {
     pub owner_id: &'a str,
@@ -26,15 +18,12 @@ pub struct LeaseClaim<'a> {
     pub limit: i64,
 }
 
-/// A decision claim restricted to one dispatch lane; `None` claims from every lane.
 #[derive(Clone, Copy, Debug)]
 pub struct DecisionClaim<'a> {
     pub lease: LeaseClaim<'a>,
     pub lane: Option<DecisionLane>,
 }
 
-/// A failed attempt to write back. `advance_delivery_generation` is false when the execution already
-/// completed, so a retry must not redeliver it.
 #[derive(Clone, Copy, Debug)]
 pub struct DecisionFailure<'a> {
     pub terminal: bool,
@@ -97,11 +86,9 @@ pub struct PendingStartRow {
     pub updated_at_ms: i64,
 }
 
-/// Run-bearing decisions: the types that start or wait on an agent run (`isRunBearingDecision`).
 const RUN_BEARING: &str =
     "COALESCE(decision->>'type' IN ('invokeSkill', 'sendMessage', 'signalActivity'), FALSE)";
 
-/// `isInteractiveDecision`, a person's reply on a root event (`COALESCE` keeps missing fields false).
 const INTERACTIVE: &str = "COALESCE(decision->>'type' IN ('sendMessage', 'signalActivity') \
     AND decision->>'idleBehavior' IS DISTINCT FROM 'persist' \
     AND causal_chain = '[]'::jsonb \
@@ -136,7 +123,6 @@ const PENDING_START_COLUMNS: &str = "id::text AS id, org_id, factory_project_id,
     (extract(epoch from created_at) * 1000)::float8 AS created_at_ms, \
     (extract(epoch from updated_at) * 1000)::float8 AS updated_at_ms";
 
-/// Rows a claim may take: due `pending`/`retry`, or `leased` past its expiry.
 const CLAIMABLE: &str = "((status IN ('pending', 'retry') AND available_at <= to_timestamp($1::float8 / 1000::float8)) \
     OR (status = 'leased' AND lease_expires_at <= to_timestamp($1::float8 / 1000::float8)))";
 
@@ -183,7 +169,6 @@ fn pending_start_claim_sql() -> String {
     )
 }
 
-/// Claim up to `claim.limit` deferred decisions in one lane, oldest first.
 pub async fn claim_deferred_decisions(
     pool: &PgPool,
     claim: DecisionClaim<'_>,
@@ -199,7 +184,6 @@ pub async fn claim_deferred_decisions(
     rows.iter().map(decision_from_row).collect()
 }
 
-/// Claim up to `claim.limit` pending kickoffs, oldest first.
 pub async fn claim_pending_starts(
     pool: &PgPool,
     claim: LeaseClaim<'_>,
@@ -226,7 +210,6 @@ const RENEW_PENDING_START: &str = "UPDATE factory_pending_starts
     WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
       AND status = 'leased' AND lease_owner = $4";
 
-/// Extend a held lease. `false` means the caller no longer holds it.
 pub async fn renew_deferred_decision(
     pool: &PgPool,
     identity: LeaseIdentity<'_>,
@@ -271,7 +254,6 @@ async fn renew(
     Ok(result.rows_affected() == 1)
 }
 
-/// Settle a leased decision as `succeeded` (completed) or `superseded` (card moved on; nothing ran).
 async fn settle_decision(
     pool: &PgPool,
     identity: LeaseIdentity<'_>,
@@ -317,8 +299,6 @@ pub async fn supersede_leased_decision(
     settle_decision(pool, identity, "superseded", now_ms).await
 }
 
-/// Hand a leased decision back untouched until `available_at_ms`: it did nothing, so the claim is
-/// not an attempt (attempts drop back by one) and leaves no error.
 pub async fn postpone_deferred_decision(
     pool: &PgPool,
     identity: LeaseIdentity<'_>,
@@ -349,7 +329,6 @@ pub async fn postpone_deferred_decision(
         .transpose()
 }
 
-/// Park a claimed effect for a person's approval. `proposed` rows are never claimed by the dispatcher.
 pub async fn propose_deferred_decision(
     pool: &PgPool,
     identity: LeaseIdentity<'_>,
@@ -376,9 +355,6 @@ pub async fn propose_deferred_decision(
         .transpose()
 }
 
-/// A failed dispatch. Terminal failures end in `failed` and count a failure occurrence; retryable
-/// ones return to `retry` at `available_at`, advancing the delivery generation unless the execution
-/// already completed.
 pub async fn fail_deferred_decision(
     pool: &PgPool,
     identity: LeaseIdentity<'_>,
@@ -473,8 +449,6 @@ pub async fn fail_pending_start(
         .transpose()
 }
 
-/// Earliest moment either lease table has claimable work: a due `pending`/`retry` row's
-/// `available_at`, or a `leased` row's expiry. `None` when nothing is queued.
 pub async fn next_claimable_at_ms(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT (extract(epoch from min(due_at)) * 1000)::float8 AS next_ms FROM (

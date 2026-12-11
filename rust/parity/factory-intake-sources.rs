@@ -1,11 +1,3 @@
-//! Native port of the two `addSourcesOnce` boot migrations the original runs in `factory.js`:
-//! seeding linked GitHub repositories into issue intake, and selecting Vanta vulnerabilities for
-//! orgs that sync Vanta without a source. Each migration runs once per database under its marker
-//! row, and the marker commits in the same serializable transaction as the selections.
-//!
-//! A failure is logged and not propagated: the original logs it and retries on the next boot, and
-//! the marker stays unwritten until a run succeeds.
-
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
@@ -19,10 +11,8 @@ const SEED_GITHUB_MIGRATION: &str = "seed_github_issue_sources_from_linked_repos
 const SELECT_VANTA_MIGRATION: &str = "select_vanta_vulnerabilities_where_sync_was_on";
 const VANTA_VULNERABILITIES_SOURCE_ID: &str = "vanta:vulnerabilities";
 
-/// `(org_id, source_ids)` per org, in the order the original yields them.
 type SourcesByOrg = Vec<(String, Vec<String>)>;
 
-/// Keys of the GitHub installation/repository pairs linked to a Factory project, in link order.
 const GITHUB_LINKED_KEYS_SQL: &str = "\
 SELECT i.external_id, r.external_id \
 FROM factory_project_source_control_connections c \
@@ -33,7 +23,6 @@ JOIN source_control_repositories r ON r.id::text = pr.repository_id \
 WHERE c.integration_id = 'github' \
 ORDER BY c.ctid, pr.ctid";
 
-/// Orgs and repository slugs linked to one GitHub installation/repository pair.
 const GITHUB_LINKED_TARGETS_SQL: &str = "\
 SELECT i.org_id, r.slug \
 FROM source_control_installations i \
@@ -45,9 +34,6 @@ JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = i.or
 WHERE i.integration_id = 'github' AND i.external_id = $1 \
 ORDER BY i.ctid, r.ctid, pr.ctid";
 
-/// Run the intake storage init, then both source migrations, at Factory boot in the original's
-/// order (`factory.js` `prepare.storage.init`, then `addSourcesOnce`). When the intake init fails,
-/// the original logs it and leaves intake unavailable, so neither migration runs.
 pub(crate) async fn run_boot_source_migrations(pool: &PgPool) {
     if let Err(error) = ensure_intake_ready(pool).await {
         eprintln!(
@@ -90,8 +76,6 @@ async fn migration_done(executor: impl PgExecutor<'_>, name: &str) -> Result<boo
         .await
 }
 
-/// Select `sources` for `integration_id` in every org and write the marker, once. Retries a
-/// serialization conflict, and treats a concurrent marker insert as done.
 async fn add_sources_once(
     pool: &PgPool,
     migration: &str,
@@ -124,8 +108,6 @@ async fn add_sources_once_in_transaction(
     tx.commit().await
 }
 
-/// Merge `source_ids` into the org's selection for `integration_id`. Sources already selected
-/// while enabled are kept, in order, ahead of the new ones.
 pub(super) async fn add_sources_in(
     conn: &mut PgConnection,
     org_id: &str,
@@ -167,7 +149,6 @@ pub(super) async fn add_sources_in(
     Ok(())
 }
 
-/// The source ids an integration already selects, which only count while it is enabled.
 fn selected_source_ids(
     config: &Map<String, Value>,
     integration_id: &str,
@@ -184,7 +165,6 @@ fn selected_source_ids(
         .collect())
 }
 
-/// Repository slugs linked to Factory projects, grouped by org in first-seen order.
 async fn github_linked_slugs_by_org(pool: &PgPool) -> Result<SourcesByOrg, sqlx::Error> {
     let keys: Vec<(String, String)> = sqlx::query_as(GITHUB_LINKED_KEYS_SQL)
         .fetch_all(pool)
@@ -207,7 +187,6 @@ async fn github_linked_slugs_by_org(pool: &PgPool) -> Result<SourcesByOrg, sqlx:
     Ok(by_org)
 }
 
-/// Orgs whose Vanta sync is on with no source selected, selecting the vulnerabilities source.
 async fn vanta_orgs_syncing_without_source(pool: &PgPool) -> Result<SourcesByOrg, sqlx::Error> {
     let configs: Vec<(String, Value)> =
         sqlx::query_as("SELECT org_id, config FROM intake_org_settings ORDER BY org_id")

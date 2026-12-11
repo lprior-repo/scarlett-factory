@@ -1,7 +1,3 @@
-//! `issueToIngress(issueRef, issue)` as the Jira rules receive it, as JSON. The typed mapping is
-//! `factory_jira::issue_to_ingress`; this module reads the reconciler's `Value` issue into it and
-//! writes the result back in the JS key order.
-
 use factory_jira::issue_ingress::{IngressIssue, ListedIssue, issue_to_ingress};
 use serde_json::{Map, Value, json};
 
@@ -56,7 +52,6 @@ fn to_value(ingress: IngressIssue) -> Value {
     Value::Object(out)
 }
 
-/// `issueToIngress(issueRef, issue)` for a reconciler `Value` issue.
 pub fn ingress_value(issue_ref: &str, issue: &Value) -> Value {
     to_value(issue_to_ingress(issue_ref, &listed(issue)))
 }

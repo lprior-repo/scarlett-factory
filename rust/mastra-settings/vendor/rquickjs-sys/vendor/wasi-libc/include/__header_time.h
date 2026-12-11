@@ -21,15 +21,8 @@ extern const struct __clockid _CLOCK_MONOTONIC;
 extern const struct __clockid _CLOCK_REALTIME;
 #define CLOCK_REALTIME (&_CLOCK_REALTIME)
 
-/*
- * TIME_UTC is the only standardized time base value.
- */
 #define TIME_UTC 1
 
-/*
- * Note that XSI specifies CLOCKS_PER_SEC to be 1000000, rather than
- * 1000000000; the clock API is providing more precision than XSI specifies.
- */
 #define CLOCKS_PER_SEC ((clock_t)1000000000)
 
 #endif

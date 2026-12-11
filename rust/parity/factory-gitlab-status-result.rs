@@ -1,6 +1,3 @@
-//! Pure response mapping for the direct `/web/gitlab/status` route.
-//! Transport performs `GET /api/v4/user`; this module consumes that outcome.
-
 use std::borrow::Cow;
 
 use axum::http::StatusCode;
@@ -19,8 +16,6 @@ pub(super) struct StatusResponse {
     pub(super) body: Value,
 }
 
-/// Map the direct SDK's transport result to the route's JSON response.
-/// `access_token` is supplied by the caller; no configuration or I/O occurs here.
 pub(super) fn map_status(
     endpoint_host: &str,
     outcome: TransportOutcome<'_>,
@@ -98,7 +93,6 @@ pub(super) fn extract_error(status: StatusCode, body: &[u8]) -> String {
 }
 
 pub(super) fn fetch_json_text(bytes: &[u8]) -> Cow<'_, str> {
-    // Fetch decodes UTF-8 with replacement, rather than rejecting invalid bytes.
     String::from_utf8_lossy(bytes)
 }
 

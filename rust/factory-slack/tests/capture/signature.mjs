@@ -1,7 +1,3 @@
-// Captures verifySlackRequest from the original @mastra/slack package.
-// Usage: node signature.mjs <lab>/@mastra/slack/dist/index.js < signature.inputs.jsonl > ../fixtures/slack_signature.jsonl
-// Signature placeholders: "@sign:<secret>" and "@signUpper:<secret>" are
-// replaced by the HMAC over `signedBody ?? body` (upper-cased for the latter).
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";

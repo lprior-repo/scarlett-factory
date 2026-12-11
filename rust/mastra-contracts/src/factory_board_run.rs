@@ -1,4 +1,3 @@
-//! Pure state transitions for the durable per-card Factory board workflow.
 use serde::{Deserialize, Serialize};
 
 pub const FACTORY_BOARD_WORKFLOW_ID: &str = "factory-board";
@@ -141,9 +140,7 @@ pub struct RunEndInput<'a> {
     pub role_matches: bool,
     pub run_end_id: Option<&'a str>,
     pub runs_again: RunAgain,
-    /// A current phase outcome exists; applying it is outside this pure state transition.
     pub pending_outcome: Option<PhaseOutcome>,
-    /// This working phase has a runner goal or exit tool.
     pub can_probe: bool,
 }
 

@@ -1,7 +1,3 @@
-//! Replays `validateFactoryRuleDecision` / `validateFactoryRuleDecisions` (`@mastra/factory`
-//! `rules/validation.js`) over the JS-captured cases in `tests/fixtures/decision_validation.json`.
-//! Every row compares the full decoded output, or the exact error message, against JavaScript.
-
 use factory_board_workflow::transition::decision_validation::{
     validate_factory_rule_decision, validate_factory_rule_decisions,
 };

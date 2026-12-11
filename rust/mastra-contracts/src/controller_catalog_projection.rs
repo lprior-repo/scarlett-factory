@@ -1,40 +1,24 @@
-//! Pure projection of the shipped GatewayManager catalog and AgentController reducer.
-//!
-//! Provider authentication and environment-variable selection are inputs: this module does not
-//! inspect credentials, fetch gateways, or perform transport. Gateway order is retained; provider
-//! keys follow JavaScript own-key order (integer-index keys first, then insertion order).
-
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-/// A provider as returned by one gateway, with auth already resolved for its first model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct GatewayProvider {
-    /// Provider identifier returned by the gateway.
     pub id: String,
-    /// Model names in the provider's declared order.
     pub models: Vec<String>,
-    /// Release dates keyed by model name. Missing dates are omitted from model objects.
     pub release_dates: HashMap<String, String>,
-    /// Already-selected first API-key environment variable; empty values are omitted.
     pub api_key_env_var: Option<String>,
-    /// Result of the gateway manager's one auth check for this provider.
     pub has_api_key: bool,
 }
 
-/// Ordered provider results from one gateway.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct GatewayProviders {
-    /// Gateway identifier used in provider catalog keys.
     pub gateway_id: String,
-    /// Providers in the gateway's source enumeration order.
     pub providers: Vec<GatewayProvider>,
 }
 
-/// A catalog model emitted by GatewayManager before use-count projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct GatewayModel {
@@ -46,7 +30,6 @@ pub struct GatewayModel {
     pub api_key_env_var: Option<String>,
 }
 
-/// Controller projection of a typed gateway model, including its assigned use count.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControllerModel {
     pub id: String,
@@ -58,8 +41,6 @@ pub struct ControllerModel {
     pub use_count: Value,
 }
 
-/// Flattens ordered gateway provider catalogs. Duplicate catalog provider keys use the first
-/// gateway's full provider configuration, matching GatewayManager.mergeProviders.
 pub fn assemble_gateway_models(gateways: &[GatewayProviders]) -> Vec<GatewayModel> {
     let mut registry = HashMap::new();
     for gateway in gateways {
@@ -96,8 +77,6 @@ pub fn assemble_gateway_models(gateways: &[GatewayProviders]) -> Vec<GatewayMode
         })
         .collect()
 }
-/// Emits the gateway's JSON catalog shape. Optional release and environment fields stay absent
-/// rather than becoming JSON null.
 pub fn assemble_gateway_catalog(gateways: &[GatewayProviders]) -> Vec<Value> {
     assemble_gateway_models(gateways)
         .into_iter()
@@ -126,7 +105,6 @@ fn provider_key(gateway_id: &str, provider_id: &str) -> String {
         format!("{gateway_id}/{provider_id}")
     }
 }
-/// ECMAScript own-key enumeration puts array-index property names first, numerically.
 fn js_object_key_order(key: &str, insertion_position: usize) -> (u8, u32, usize) {
     let canonical = key == "0"
         || key
@@ -143,7 +121,6 @@ fn js_object_key_order(key: &str, insertion_position: usize) -> (u8, u32, usize)
     }
 }
 
-/// `mergeProviders` uses `key in registry` on a plain object, so inherited keys are skipped.
 fn is_object_prototype_property(key: &str) -> bool {
     matches!(
         key,
@@ -162,12 +139,6 @@ fn is_object_prototype_property(key: &str) -> bool {
     )
 }
 
-/// Applies AgentController.listAvailableModels' invalid-entry filtering, last-payload-wins
-/// deduplication (retaining first insertion position), and use-count assignment.
-///
-/// The typed input is the GatewayManager catalog contract: identifiers and required names are
-/// strings, and optional release/auth-environment fields are already resolved. This avoids
-/// inventing JavaScript coercion for values GatewayManager never emits.
 pub fn project_controller_models(
     catalog: &[GatewayModel],
     use_counts: &Map<String, Value>,
@@ -203,7 +174,6 @@ pub fn project_controller_models(
         .collect()
 }
 
-/// Emits the controller's model object while retaining omitted optional fields.
 pub fn controller_model_value(model: &ControllerModel) -> Value {
     let mut value = Map::from_iter([
         ("id".to_owned(), Value::String(model.id.clone())),

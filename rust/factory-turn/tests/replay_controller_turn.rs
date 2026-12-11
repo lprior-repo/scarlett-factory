@@ -1,12 +1,3 @@
-//! Replays `fixtures/controller_turn.json`, captured from the original
-//! `@mastra/core` AgentController turn against a stub OpenAI-compatible SSE
-//! provider. Each case's scripted steps are served to the Rust turn in order;
-//! the wire bodies it sends, the events it emits and the rows it stores must
-//! equal the capture after masking the listed dynamic fields on both sides; each
-//! masked field must have the expected shape. Ids are supplied by a queue
-//! holding the capture's ids in draw order, so a turn that draws a different
-//! number of ids fails.
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -33,7 +24,6 @@ const LIVE_HTTP_FIXTURE: &str =
     include_str!("../../parity/factory-live-controller-http-original.json");
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
-/// Serves the capture's scripted steps in order and records each request body.
 struct ScriptedProvider {
     steps: Vec<Value>,
     next: Cell<usize>,
@@ -82,7 +72,6 @@ impl ChatProvider for ScriptedProvider {
     }
 }
 
-/// Draws the capture's ids in order; running out means the turn drew extra.
 struct QueueIds {
     queue: Vec<String>,
     next: usize,
@@ -108,7 +97,6 @@ impl Clock for FixedClock {
     }
 }
 
-/// Runs the capture's `echo` tool: `{ "echoed": text }`, counting its runs.
 #[derive(Default)]
 struct EchoTools {
     runs: usize,
@@ -124,8 +112,6 @@ impl ToolRunner for EchoTools {
     }
 }
 
-/// The gates a case's turn parks, in capture order, and the decision each one
-/// is answered with.
 struct CaseApprovals {
     parks: Vec<(String, String, Value)>,
     decision: String,
@@ -154,7 +140,6 @@ fn case_approvals(case: &Value) -> CaseApprovals {
     }
 }
 
-/// Checks one parked gate against the capture's gate at the same position.
 fn check_gate(
     expected: Option<&(String, String, Value)>,
     call: &str,
@@ -184,9 +169,6 @@ fn check_gate(
     Ok(())
 }
 
-/// Answers every gate the turn parks, in capture order, with the case's
-/// decision. A mismatch is recorded and the gate is still answered, so the turn
-/// never stays parked on a responder that stopped early.
 fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(), FactoryError> {
     let mut failure: Option<FactoryError> = None;
     let mut answered = 0;
@@ -231,16 +213,11 @@ fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(
     }
 }
 
-/// How long the responder waits for the next gate before it fails the case.
 const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const GATE_THREAD: &str = "thread";
 const GATE_RUN: &str = "run";
 
-/// Runs one turn against the real `ParkingApprovalGate`. The turn runs on this
-/// thread while a scoped responder answers each gate it parks, waiting on the
-/// hub's condvar rather than sleeping. The hub closes when the turn ends, which
-/// releases a responder with no gate left to answer.
 fn run_gated<T>(
     case: &Value,
     turn: impl FnOnce(&mut ParkingApprovalGate) -> Result<T, FactoryError>,
@@ -270,8 +247,6 @@ impl RowSink for SavedRows {
     }
 }
 
-/// The dynamic fields the capture masks, by path from each event or row.
-/// `[]` steps through an array. Every other key is compared exactly.
 #[derive(Clone, Copy)]
 enum Dynamic {
     Time,
@@ -317,8 +292,6 @@ const ROW_MASKS: &[(&[&str], Dynamic)] = &[
     (&["content", "parts", "[]", "updatedAt"], Dynamic::Time),
 ];
 
-/// Replaces the value at `path` when it has the kind's shape. A value of
-/// another shape is left as it is, so the comparison fails on it.
 fn mask_at(value: &mut Value, path: &[&str], kind: Dynamic) {
     match path.split_first() {
         None => mask_leaf(value, kind),
@@ -340,7 +313,6 @@ fn mask_at(value: &mut Value, path: &[&str], kind: Dynamic) {
 fn mask_leaf(value: &mut Value, kind: Dynamic) {
     let shaped = match kind {
         Dynamic::Time => value.is_number() || value.as_str().is_some_and(is_iso_time),
-        // The port has no JS call stack, so its error stack is null.
         Dynamic::Stack => value.is_string() || value.is_null(),
         Dynamic::Url => value.as_str().is_some_and(|u| u.starts_with("http://")),
         Dynamic::Date => value.as_str().is_some_and(|d| d.ends_with(" GMT")),
@@ -355,8 +327,6 @@ fn mask_leaf(value: &mut Value, kind: Dynamic) {
     }
 }
 
-/// Whether `text` is a UTC ISO-8601 timestamp with milliseconds, as the capture
-/// writes it: every digit in place and each field within its range.
 fn is_iso_time(text: &str) -> bool {
     const SHAPE: &[u8] = b"dddd-dd-ddTdd:dd:dd.dddZ";
     let shaped = text.len() == SHAPE.len()
@@ -386,7 +356,6 @@ fn is_iso_time(text: &str) -> bool {
     )
 }
 
-/// Masks the dynamic fields of every event or row in `items`.
 fn normalize(items: &Value, masks: &[(&[&str], Dynamic)]) -> Value {
     let mut out = items.clone();
     if let Value::Array(list) = &mut out {
@@ -408,14 +377,8 @@ fn string_list(value: &Value) -> Result<Vec<String>, Box<dyn Error>> {
         .collect()
 }
 
-/// The ids the turn draws, in order. The capture records every draw, including
-/// the streamed message's id, which its partial row does not reuse.
-/// For masked cases (approval replay), extract the message IDs from the capture's
-/// events/rows so the Rust turn uses the same IDs as the capture.
 fn id_draws(case: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     if case["maskIds"].as_bool().unwrap_or(false) {
-        // Extract message IDs from the capture's events (message_start events)
-        // and rows. These are the IDs the Rust turn should use.
         let mut ids = Vec::new();
         if let Some(events) = case["events"].as_array() {
             for event in events {
@@ -426,7 +389,6 @@ fn id_draws(case: &Value) -> Result<Vec<String>, Box<dyn Error>> {
                 }
             }
         }
-        // Filter out duplicates (user message might appear multiple times).
         let mut seen = std::collections::HashSet::new();
         let mut unique = Vec::new();
         for id in ids {
@@ -440,7 +402,6 @@ fn id_draws(case: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     }
 }
 
-/// The turn configuration the capture's fixture records.
 fn turn_config(fixture: &Value) -> TurnConfig {
     let config_json = &fixture["config"];
     TurnConfig {
@@ -467,7 +428,6 @@ fn turn_config(fixture: &Value) -> TurnConfig {
     }
 }
 
-/// The `@mastra/core` AgentController default when `maxSteps` is unset.
 const JS_DEFAULT_MAX_STEPS: usize = 1000;
 
 fn case_config(fixture: &Value, case: &Value) -> Result<TurnConfig, Box<dyn Error>> {
@@ -493,11 +453,6 @@ fn check_tool_runs(case: &Value, runs: usize) -> TestResult {
     Ok(())
 }
 
-/// Compares the wire bodies, events and stored rows with the capture, and
-/// checks that every captured id was drawn.
-/// Drops the `state_changed` the capture emits when `yolo` is set up before
-/// the turn. The Rust turn takes yolo as config and does not emit it; this is
-/// the documented drop (see rust/MAP.md).
 fn without_yolo_setup(events: &Value) -> Value {
     let kept = events
         .as_array()
@@ -515,9 +470,6 @@ fn without_yolo_setup(events: &Value) -> Value {
     Value::Array(kept)
 }
 
-/// Normalizes uuid-shaped strings to distinct stable tokens by first-seen index.
-/// Each unique UUID gets its own token (`<u0>`, `<u1>`, ...), so identity relationships
-/// are preserved and updates targeting the wrong message/thread are caught.
 struct UuidNormalizer {
     seen: std::collections::HashMap<String, usize>,
     next: usize,
@@ -556,8 +508,6 @@ impl UuidNormalizer {
     }
 }
 
-/// Normalizes every UUID in `value` using the shared normalizer, so the same
-/// original UUID always maps to the same token across actual and expected.
 fn normalize_uuids(value: &Value, normalizer: &mut UuidNormalizer) -> Value {
     normalizer.normalize(value)
 }
@@ -596,8 +546,6 @@ fn check_outputs(
     Ok(())
 }
 
-/// Compares outputs with UUIDs masked. The queue ids are pre-seeded so each
-/// original id maps to one token regardless of encounter order.
 fn check_masked(
     case: &Value,
     bodies: &[Value],
@@ -642,7 +590,6 @@ fn check_masked(
     )
 }
 
-/// Compares outputs directly, with no masking.
 fn check_unmasked(
     case: &Value,
     bodies: &[Value],
@@ -669,8 +616,6 @@ fn check_unmasked(
     )
 }
 
-/// Replays a case's turns on one thread: its `input`, then its `second` message
-/// when it has one. The second turn reads the first turn's stored rows as history.
 fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     let config = case_config(fixture, case)?;
     let mut inputs = vec![case["input"].as_str().ok_or("input is not a string")?];
@@ -889,7 +834,6 @@ fn authenticated_signal_matches_live_http_capture() -> TestResult {
     Ok(())
 }
 
-/// A thread whose stored rows the capture recorded after turn one.
 struct StoredRows(Vec<Value>);
 
 impl ThreadHistory for StoredRows {
@@ -898,7 +842,6 @@ impl ThreadHistory for StoredRows {
     }
 }
 
-/// Ids are not part of the wire bodies, so any distinct sequence will do.
 #[derive(Default)]
 struct CountingIds(usize);
 
@@ -978,10 +921,6 @@ fn replays_thread_history() -> TestResult {
     Ok(())
 }
 
-/// Approve, decline, and suspend-then-respond turns captured from the real
-/// controller. The suspend capture stores a parked `call` row before the
-/// answer arrives; the replay parks on the real gate and a responder answers
-/// it, then compares the turn's events, bodies and stored rows.
 #[test]
 fn replays_approval_turns() -> TestResult {
     let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
@@ -996,7 +935,6 @@ fn replays_approval_turns() -> TestResult {
     Ok(())
 }
 
-/// What one approval turn produced, before the comparison with the capture.
 struct ApprovalRun {
     record: TurnRecord,
     bodies: Vec<Value>,
@@ -1028,7 +966,6 @@ impl ApprovalGate for LiveGate<'_> {
     }
 }
 
-/// Runs one captured approval turn with the given history and row sink.
 fn run_approval_case(
     fixture: &Value,
     case: &Value,
@@ -1095,7 +1032,6 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
     )
 }
 
-/// A row sink whose save fails: the turn must fail rather than drop its rows.
 struct FailingSink;
 
 impl RowSink for FailingSink {
@@ -1104,8 +1040,6 @@ impl RowSink for FailingSink {
     }
 }
 
-/// A thread history whose read fails: the turn must fail rather than run
-/// with an empty history.
 struct FailingHistory;
 
 impl ThreadHistory for FailingHistory {
@@ -1143,16 +1077,12 @@ fn failing_history_fails_the_turn() -> TestResult {
     Ok(())
 }
 
-/// Mutation proofs: deliberately corrupt the actual output and verify the
-/// comparison catches each corruption. Each mutation must fail; if any passes,
-/// the normalization or comparison is not asserting identity relationships.
 #[test]
 fn mutation_proofs_catch_identity_corruptions() -> TestResult {
     let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
     let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
-    let case = &cases[0]; // "approve"
+    let case = &cases[0];
 
-    // Run the case normally to get actual outputs.
     let mut sink = SavedRows::default();
     let run = run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink)?;
     let (events, rows, stored) = (run.record.events, run.record.rows, sink.0);
@@ -1162,7 +1092,6 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
     save_mutations(case, &bodies, &events, &rows, &stored, &ids)
 }
 
-/// Corrupts the captured events and approval rows; each corruption must fail.
 fn event_mutations(
     case: &Value,
     bodies: &[Value],
@@ -1171,7 +1100,6 @@ fn event_mutations(
     stored: &[Value],
     ids: &QueueIds,
 ) -> TestResult {
-    // Wrong message id: the tool update targets the user message.
     let user_id = events[1]["message"]["id"].clone();
     let mut wrong_message = events.to_vec();
     set_first_event(&mut wrong_message, "tool_input_start", "messageId", user_id);
@@ -1184,7 +1112,6 @@ fn event_mutations(
     let result = check_outputs(case, bodies, wrong_thread, rows.to_vec(), stored, ids);
     expect_rejected("mutation 2 (wrong thread uuid)", result)?;
 
-    // Shared message ids: the second message reuses the first's id.
     let mut shared = events.to_vec();
     let starts: Vec<usize> = shared
         .iter()
@@ -1207,7 +1134,6 @@ fn event_mutations(
     expect_rejected("mutation 6 (wrong tool name)", result)
 }
 
-/// Corrupts the stored rows; each corruption must fail.
 fn save_mutations(
     case: &Value,
     bodies: &[Value],
@@ -1234,7 +1160,6 @@ fn save_mutations(
     expect_rejected("mutation 5 (reordered save)", result)
 }
 
-/// Sets `field` on the first event of `kind`, if there is one.
 fn set_first_event(events: &mut [Value], kind: &str, field: &str, value: Value) {
     if let Some(event) = events.iter_mut().find(|event| event["type"] == json!(kind)) {
         event[field] = value;

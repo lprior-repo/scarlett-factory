@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_internal_thread.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `findInternalThread`).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use std::cell::RefCell;
 
@@ -17,7 +14,6 @@ use serde_json::Value;
 
 const FIXTURES: &str = include_str!("fixtures/slack_internal_thread.jsonl");
 
-/// Records each call and answers with the fixture's rows, as the store would.
 struct Listing {
     rows: Vec<StoredThread>,
     calls: RefCell<Vec<Vec<(String, String)>>>,
@@ -50,8 +46,6 @@ fn internal_thread_matches_original() {
     assert_eq!(cases, 4, "fixture row count changed");
 }
 
-/// Runs `find_internal_thread` on one fixture and asserts both the returned row
-/// and the metadata filters the lookup sent to the store.
 fn check_internal_thread_case(name: &str, input: &Value, expected: &Value) {
     let thread_json = &input["thread"];
     let thread = ChannelThread {

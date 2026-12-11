@@ -1,5 +1,3 @@
-//! Deferred decision event history for intake checks, matching the patched Factory oracle.
-
 use std::collections::HashSet;
 
 use chrono::{DateTime, SecondsFormat, Utc};

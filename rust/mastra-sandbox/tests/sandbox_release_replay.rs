@@ -1,10 +1,3 @@
-//! Focused replay of `integrations/github/sandbox-release.js` against the captured
-//! fixture `mastra-workspace/parity/sandbox_release.json`. The oracle captured the
-//! real `@mastra/factory` dist (the actual `peekSessionSandbox`/`evictSessionSandbox`
-//! memo helpers + synthetic sandbox ports); this rebuilds each scenario with the
-//! same inputs and asserts the observable result, the ordered lifecycle calls, the
-//! post-release memo state, and the exact detached create identity.
-
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,23 +26,16 @@ fn str_of<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
         .ok_or_else(|| format!("missing string {key}").into())
 }
 
-/// The ordered side effects one scenario produces: lifecycle/provider calls and
-/// the detached create identities, shared by the fake sandbox and provider.
 #[derive(Debug, Default)]
 struct CallLog {
     calls: Vec<String>,
     identities: Vec<Value>,
 }
 
-/// Lock the shared call log. The replay never panics while holding it, so poison
-/// recovery just reclaims the guard.
 fn lock(log: &Mutex<CallLog>) -> MutexGuard<'_, CallLog> {
     log.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// The method surface of one fake sandbox, mirroring the oracle's `buildSandbox`:
-/// `status` plus optional `destroy`/`_destroy`/`stop`/`_stop`, each `"ok"` (resolves)
-/// or `{message,status,code}` (throws).
 #[derive(Debug, Clone)]
 struct SandboxConfig {
     status: String,
@@ -77,8 +63,6 @@ struct FakeSandbox {
 }
 
 impl FakeSandbox {
-    /// Record the call (unless the method is absent) and return its outcome, as
-    /// the oracle's `buildSandbox` async methods do.
     fn record(&self, name: &str, outcome: &Option<Value>) -> Option<LifecycleCallOutcome> {
         let outcome = outcome.as_ref()?;
         lock(&self.log).calls.push(name.to_owned());
@@ -118,9 +102,6 @@ impl SandboxLifecycle for FakeSandbox {
     }
 }
 
-/// The oracle's `buildProvider`: records the `create` call and the exact identity
-/// (with the original's fixed `getRepositoryAccess: void 0` and `opts: {}`), then
-/// returns a synthetic sandbox.
 #[derive(Debug)]
 struct FakeProvider {
     created: SandboxConfig,
@@ -146,8 +127,6 @@ impl SandboxProvider for FakeProvider {
     }
 }
 
-/// Map a release result to the oracle's captured shape: `{ok:true}` or
-/// `{ok:false, message, status?, code?}` (undefined `status`/`code` are omitted).
 fn result_to_value(result: &Result<(), SandboxFailure>) -> Value {
     match result {
         Ok(()) => json!({ "ok": true }),

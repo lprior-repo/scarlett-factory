@@ -1,15 +1,11 @@
-//! Sender authorization for author-gated notification kinds (`isAuthorizedGithubSender`).
-
 use mastra_contracts::github_subscription_keys::resolve_authorized_bots;
 
 use crate::classify::Notification;
 use crate::identity::{GithubAppIdentity, is_factory_app_sender};
 use crate::js::js_trim;
 
-/// Permission levels that may trigger work through author-gated notifications.
 pub const AUTHORIZED_PERMISSIONS: [&str; 3] = ["admin", "maintain", "write"];
 
-/// Notification kinds whose sender must be authorized.
 pub const AUTHOR_GATED_KINDS: [&str; 6] = [
     "issue-comment-created",
     "review-comment-created",
@@ -19,10 +15,6 @@ pub const AUTHOR_GATED_KINDS: [&str; 6] = [
     "review-dismissed",
 ];
 
-/// Looks up a collaborator's permission level on a repository.
-///
-/// Returns `None` when the lookup fails, times out, or the login is not a collaborator.
-/// Callers own the timeout and cache; this trait only reports the resolved level.
 pub trait CollaboratorPermissions {
     fn collaborator_permission(
         &self,
@@ -32,7 +24,6 @@ pub trait CollaboratorPermissions {
     ) -> Option<String>;
 }
 
-/// The GitHub context sender authorization needs.
 pub struct GithubContext<'a> {
     pub identity: &'a GithubAppIdentity,
     pub slug: Option<&'a str>,
@@ -40,10 +31,6 @@ pub struct GithubContext<'a> {
     pub permissions: &'a dyn CollaboratorPermissions,
 }
 
-/// Whether the notification's sender may trigger it.
-///
-/// Non-gated kinds always pass. Factory's own App, and bots on the authorized list,
-/// pass without a collaborator lookup. Humans must hold admin, maintain, or write.
 pub fn is_authorized_sender(
     notification: &Notification<'_>,
     github: Option<&GithubContext<'_>>,
@@ -80,8 +67,6 @@ pub fn is_authorized_sender(
         .is_some_and(|permission| AUTHORIZED_PERMISSIONS.contains(&js_trim(&permission)))
 }
 
-/// Whether the sender is a bot: GitHub's `bot` sender type, or a `[bot]` login (`webhook.js`
-/// `isAuthorizedGithubSender`).
 pub fn is_bot_sender(notification: &Notification<'_>) -> bool {
     notification
         .metadata

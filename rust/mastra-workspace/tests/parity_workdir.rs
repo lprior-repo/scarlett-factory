@@ -1,5 +1,3 @@
-//! Parity with `sandbox/workdir.js`, against fixtures captured from the original JS (see rust/MAP.md).
-
 mod common;
 
 use common::{TestResult, array, fixture, str_of};

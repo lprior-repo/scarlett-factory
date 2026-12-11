@@ -1,13 +1,3 @@
-//! Observer output parsing: `parseObserverOutput` and `parseMultiThreadObserverOutput`
-//! (`@mastra/memory` `dist/src-CHDmfrJu.js:27591` and `:27488`), with `parseExtractedValues`
-//! (`:24541`), `stripExtractorSections` (`:24598`), `candidateValues` (`:24506`) and
-//! `parseMemorySectionXml` (`:27614`).
-//!
-//! Only inline extractors take part, as in the dist (`mode === "inline"`). Every inline extractor
-//! uses the default `z.string()` schema, so a value is a string or a zod `invalid_type` failure.
-//! The batched multi-thread caller must pass extractors with `required == false`, which is what
-//! `withoutRequiredSections` (`dist/src-CHDmfrJu.js:24608`) does before the batch call.
-
 use super::degenerate::detect_degenerate_repetition;
 use super::js_text::{is_js_space, js_trim};
 use super::observation_lines::{sanitize_observation_lines, sort_observations_by_time};
@@ -19,24 +9,17 @@ use super::section::{
 use super::thread_title::parse_thread_title;
 use serde_json::{Map, Value};
 
-/// `EXTRACTED_VALUES_TAG` (`dist/src-CHDmfrJu.js:24382`).
 const EXTRACTED_VALUES_TAG: &str = "extracted-values";
-/// Placeholder the prompt asks for inside `<extracted-values>`; a block starting with it is skipped.
 const EXTRACTED_VALUES_PLACEHOLDER: &str = "Write only the extracted values JSON object here.";
 
-/// A failure recorded while reading extractor values (`extractionFailures` in the dist).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractionFailure {
     pub slug: String,
     pub error: String,
 }
 
-/// Extracted values as `(slug, value)` pairs in insertion order, the order a JS object keeps.
-/// Setting an existing slug replaces its value in place.
 pub type ExtractedValues = Vec<(String, String)>;
 
-/// Output of `parseObserverOutput`. A text field is `None` where the dist leaves it `undefined`,
-/// which includes an empty or whitespace-only value.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ParsedObserverOutput {
     pub observations: String,
@@ -48,25 +31,20 @@ pub struct ParsedObserverOutput {
     pub degenerate: bool,
 }
 
-/// Output of `parseMultiThreadObserverOutput`: one entry per `<thread id="…">` block, keyed by
-/// first appearance. A repeated id replaces the earlier entry in place, as `Map.set` does.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MultiThreadObserverOutput {
     pub threads: Vec<(String, ParsedObserverOutput)>,
     pub degenerate: bool,
 }
 
-/// Lead characters of `UNCHANGED_PATTERN` (`dist/src-CHDmfrJu.js:24376`): `[\s\`'"*]`.
 fn is_unchanged_lead(ch: char) -> bool {
     is_js_space(ch) || matches!(ch, '`' | '\'' | '"' | '*')
 }
 
-/// Trailing characters of `UNCHANGED_PATTERN`: `[\s\`'"*.!]`.
 fn is_unchanged_tail(ch: char) -> bool {
     is_unchanged_lead(ch) || matches!(ch, '.' | '!')
 }
 
-/// `UNCHANGED_PATTERN` (`dist/src-CHDmfrJu.js:24376`): `^[\s\`'"*]*UNCHANGED[\s\`'"*.!]*$`, `i`.
 fn is_unchanged(value: &str) -> bool {
     let rest = value.trim_start_matches(is_unchanged_lead);
     let Some(head) = rest.get(..UNCHANGED_EXTRACTOR_VALUE.len()) else {
@@ -76,8 +54,6 @@ fn is_unchanged(value: &str) -> bool {
         && rest[head.len()..].chars().all(is_unchanged_tail)
 }
 
-/// A tag value through `candidateValues` (`dist/src-CHDmfrJu.js:24506`) with `z.string()`: the
-/// JSON-decoded value when the trimmed text is a JSON string literal, otherwise the trimmed text.
 fn tag_string_value(trimmed: &str) -> String {
     if trimmed.starts_with('"')
         && let Ok(decoded) = serde_json::from_str::<String>(trimmed)
@@ -87,7 +63,6 @@ fn tag_string_value(trimmed: &str) -> String {
     trimmed.to_owned()
 }
 
-/// Zod 4 `invalid_type` message for `z.string()` given a non-string JSON value.
 fn zod_string_error(value: &Value) -> String {
     let received = match value {
         Value::Null => "null",
@@ -109,7 +84,6 @@ fn set_value(values: &mut ExtractedValues, slug: &str, value: String) {
     }
 }
 
-/// `getStringExtractedValue` (`dist/src-CHDmfrJu.js:27584`): the trimmed value, or `None` if blank.
 fn extracted_string(values: &ExtractedValues, slug: &str) -> Option<String> {
     values
         .iter()
@@ -124,8 +98,6 @@ fn trimmed_non_empty(text: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// `parseExtractedValuesObject` (`dist/src-CHDmfrJu.js:24549`). `Ok(None)` skips the block; `Err`
-/// is a JSON syntax error or a non-object payload.
 fn parse_extracted_values_object(raw: &str) -> Result<Option<Map<String, Value>>, String> {
     let trimmed = js_trim(raw);
     if trimmed.is_empty() || trimmed.starts_with(EXTRACTED_VALUES_PLACEHOLDER) {
@@ -140,7 +112,6 @@ fn parse_extracted_values_object(raw: &str) -> Result<Option<Map<String, Value>>
     }
 }
 
-/// `parseExtractedValues` (`dist/src-CHDmfrJu.js:24541`), restricted to inline extractors.
 pub fn parse_extracted_values(
     output: &str,
     extractors: &[PromptExtractor<'_>],
@@ -214,8 +185,6 @@ pub fn parse_extracted_values(
     (values, failures)
 }
 
-/// `stripExtractorSections` (`dist/src-CHDmfrJu.js:24598`): removes the `<extracted-values>` block
-/// and each inline extractor's tag, with their leading blanks and trailing whitespace.
 pub fn strip_extractor_sections(output: &str, extractors: &[PromptExtractor<'_>]) -> String {
     let mut stripped = strip_tag_blocks(output, EXTRACTED_VALUES_TAG);
     for extractor in extractors.iter().filter(|e| e.inline) {
@@ -224,7 +193,6 @@ pub fn strip_extractor_sections(output: &str, extractors: &[PromptExtractor<'_>]
     stripped
 }
 
-/// Sections read by `parseMemorySectionXml` (`dist/src-CHDmfrJu.js:27614`). Empty text is `None`.
 struct MemorySections {
     observations: String,
     current_task: Option<String>,
@@ -256,7 +224,6 @@ fn parse_memory_section_xml(content: &str) -> MemorySections {
     }
 }
 
-/// `parseObserverOutput` (`dist/src-CHDmfrJu.js:27591`).
 pub fn parse_observer_output(
     output: &str,
     extractors: &[PromptExtractor<'_>],
@@ -287,9 +254,6 @@ pub fn parse_observer_output(
     }
 }
 
-/// Every `<thread id="…">…</thread>` block, as `/<thread\s+id="([^"]+)">([\s\S]*?)<\/thread>/gi`.
-/// ASCII lowercasing keeps every byte offset, so matches are located in the lowered copy and
-/// sliced from the original.
 fn thread_blocks(content: &str) -> Vec<(&str, &str)> {
     const OPEN: &str = "<thread";
     let lower = content.to_ascii_lowercase();
@@ -308,7 +272,6 @@ fn thread_blocks(content: &str) -> Vec<(&str, &str)> {
     blocks
 }
 
-/// One block whose `<thread` opener ends at `after_open`. Returns `(id, body, match_end)`.
 fn thread_block_at<'a>(
     content: &'a str,
     lower: &str,
@@ -339,9 +302,6 @@ fn thread_block_at<'a>(
     Some((id, body, body_start + close + "</thread>".len()))
 }
 
-/// Removes the first `<tag>` block from `observations` when the thread's own capture is non-empty,
-/// returning the trimmed capture. An empty capture leaves `observations` untouched, as the dist
-/// only calls `.replace` when `match[1]` is truthy.
 fn take_section(observations: &mut String, thread_content: &str, tag: &str) -> Option<String> {
     let body = first_tag_body(thread_content, tag).filter(|body| !body.is_empty())?;
     *observations = remove_first_tag_block(observations, tag);
@@ -359,7 +319,6 @@ fn insert_thread(
     }
 }
 
-/// `parseMultiThreadObserverOutput` (`dist/src-CHDmfrJu.js:27488`).
 pub fn parse_multi_thread_observer_output(
     output: &str,
     extractors: &[PromptExtractor<'_>],

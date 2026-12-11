@@ -1,14 +1,7 @@
-//! Native check of a planner task against the `#Task` contract.
-//!
-//! This is the compiled form of the retired `task-schema.cue`. Like a CUE definition it is closed
-//! at every level: unknown fields are rejected, missing required fields are reported, and a
-//! missing list counts as an empty one (so `MinItems` bounds apply to it).
-
 use regex::Regex;
 use serde_json::Value;
 
 enum Spec {
-    /// A string, optionally non-empty and/or matching an (unanchored-by-default) pattern.
     Text {
         non_empty: bool,
         pattern: Option<&'static str>,
@@ -24,8 +17,6 @@ enum Spec {
         min: usize,
     },
     Record(&'static [Field]),
-    /// A record that tolerates unknown fields. CUE leaves the elements of a list that is also
-    /// bounded with `list.MinItems` open, so `event_driven` and `unwanted` entries behave this way.
     OpenRecord(&'static [Field]),
 }
 
@@ -203,7 +194,6 @@ const TASK: Spec = Spec::Record(&[
     opt("anti_hallucination", &ANTI_HALLUCINATION),
 ]);
 
-/// Every way `task` fails the `#Task` contract, one `path: message` line each; empty when it conforms.
 pub fn validate_task(task: &Value) -> Vec<String> {
     let mut errors = Vec::new();
     check(&TASK, Some(task), "", &mut errors);
@@ -269,7 +259,6 @@ fn report(errors: &mut Vec<String>, path: &str, message: String) {
     });
 }
 
-/// Check `value` (absent when `None`) against `spec`.
 fn check(spec: &Spec, value: Option<&Value>, path: &str, errors: &mut Vec<String>) {
     let Some(value) = value else {
         match spec {
@@ -434,7 +423,6 @@ mod tests {
             validate_task(&task),
             ["ears.state_driven.0.extra: field not allowed"]
         );
-        // CUE leaves entries of MinItems-bounded lists open; the contract keeps that quirk.
         assert!(with(|t| t["ears"]["event_driven"][0]["extra"] = json!(1)).is_empty());
         assert!(with(|t| t["ears"]["unwanted"][0]["extra"] = json!(1)).is_empty());
     }

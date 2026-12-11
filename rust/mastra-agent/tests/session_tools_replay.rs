@@ -4,10 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/session_tools.json`, captured from the original JS
-//! (`tools/session-tools.js` via its installed dist; `titleFrom` and
-//! `unrunnableModelError` are module-private and were evaluated from their verbatim
-//! source). Capture method: rust/MAP.md ("mastra-agent tools (slice 3)").
 
 use std::collections::BTreeSet;
 

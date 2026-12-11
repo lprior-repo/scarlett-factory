@@ -1,11 +1,3 @@
-//! Native tool-approval routes for the Workflow Builder and Code Agent.
-//!
-//! Code Agent runs can suspend without any `requireApproval` tool: the built-in `ask_user` and
-//! `submit_plan` tools call `suspend()` and are registered for `code-agent` (Scarlett never sets
-//! `disableBuiltinTools`). The original's approve, decline and send paths resume such a run by
-//! `runId`, so the native not-found responses are correct only when no suspended run exists.
-//! The suspended-run lookup is NOT ported yet; it waits on ThreadMoveH2's park-snapshot reader.
-
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
@@ -17,16 +9,12 @@ use super::{Original, local_mutation_request, native_json, original};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
-/// Code Agent resolves model credentials per authenticated user before its network check.
 const CODE_AGENT: &str = "code-agent";
 
 #[derive(Clone, Copy)]
 enum Action {
-    /// `approve-tool-call` / `decline-tool-call` (stream) and their `-generate` twins.
     Resume(&'static str),
-    /// `approve-network-tool-call` / `decline-network-tool-call`.
     Network,
-    /// `send-tool-approval`.
     Send,
 }
 
@@ -119,7 +107,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             json!({"error":"Tenant model credential policy could not be resolved: the request has no authenticated user."}),
             &headers,
         ),
-        // Scarlett's native agents configure no memory store, so the network check always fails.
         Action::Network => native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Memory is required for the agent network to function properly. Please configure memory for the agent."}),
@@ -152,7 +139,6 @@ fn parse_route(path: &str) -> Option<(&str, Action)> {
     Some((agent_id, action))
 }
 
-/// Zod-style issues for each required field that is absent or of the wrong JSON type.
 fn field_issues(body: &Map<String, Value>, fields: &[(&str, Kind)]) -> Vec<Value> {
     fields
         .iter()

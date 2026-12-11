@@ -1,15 +1,7 @@
-//! Request auth for Factory routes: the port of `LocalFactoryAuth` (`local-auth.js`).
-//!
-//! A request is authenticated only when `factory_request_gate::local_request` accepts its host
-//! and origin. The accepted request is the single local user in the local organization. The
-//! organization is always set by `LocalFactoryAuth`, so `OrgRequired` is kept for the routes'
-//! `organization_required` branch and is unreachable under the local provider.
-
 use axum::extract::Request;
 
 use super::factory_request_gate;
 
-/// `LOCAL_FACTORY_USER.id` and `LOCAL_FACTORY_USER.organizationId` (`local-auth.js:3-7`).
 const LOCAL_USER_ID: &str = "local";
 const LOCAL_ORG_ID: Option<&str> = Some("local");
 
@@ -25,8 +17,6 @@ pub(crate) enum RequestAuthError {
     OrgRequired,
 }
 
-/// Resolve the viewer for a request. `AuthRequired` is the 401 `auth_required` branch;
-/// `OrgRequired` is the 403 `organization_required` branch (`routes.js:11-22`).
 pub(crate) fn resolve_request_auth(request: &Request) -> Result<RequestAuth, RequestAuthError> {
     if !factory_request_gate::local_request(request) {
         return Err(RequestAuthError::AuthRequired);

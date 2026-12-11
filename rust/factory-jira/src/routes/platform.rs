@@ -1,7 +1,3 @@
-//! `integrations/platform/jira/routes.js`: the Mastra Platform Jira routes.
-//! Connections come from the platform, and issues are resolved through the
-//! intake dispatch rather than the deployment credential.
-
 use serde_json::{Value, json};
 
 use super::{
@@ -15,18 +11,13 @@ use crate::intake::Dispatch;
 
 const AUTH_MESSAGE: &str = "Jira rejected the connected account. Reconnect it in Mastra Platform.";
 
-/// The Jira collaborator the platform routes read.
 pub trait PlatformJira {
     fn list_sources(&self, org_id: &str) -> Result<Vec<SourceRecord>, ReadError>;
-    /// The platform's connections, passed through as the SPA receives them.
     fn list_connections(&self) -> Result<Vec<Value>, ReadError>;
     fn get_issue(&self, dispatch: &Dispatch) -> Result<Option<IssueRecord>, ReadError>;
-    /// `jira.intake.resolveIntakeDispatch`; `None` when the host omits it.
     fn dispatch(&self) -> Option<&dyn IntakeDispatch>;
 }
 
-/// The platform route set. The Jira and intake collaborators are optional:
-/// a missing one disables the feature.
 pub struct PlatformRoutes<'a, A, J, I, W> {
     pub auth: &'a A,
     pub jira: Option<&'a J>,
@@ -35,7 +26,6 @@ pub struct PlatformRoutes<'a, A, J, I, W> {
     pub app_db_configured: bool,
 }
 
-/// The routes registered when the feature is enabled.
 pub struct ActivePlatform<'a, A, J, I, W> {
     auth: &'a A,
     jira: &'a J,
@@ -46,7 +36,6 @@ pub struct ActivePlatform<'a, A, J, I, W> {
 impl<'a, A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
     PlatformRoutes<'a, A, J, I, W>
 {
-    /// The enabled route set, or `None` when only `status` is registered.
     pub fn active(&self) -> Option<ActivePlatform<'a, A, J, I, W>> {
         let (jira, intake) = self.jira.zip(self.intake)?;
         self.auth.enabled().then_some(ActivePlatform {
@@ -57,7 +46,6 @@ impl<'a, A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
         })
     }
 
-    /// The paths this route set registers.
     pub fn paths(&self) -> Vec<&'static str> {
         let mut paths = vec!["GET /web/jira/status"];
         if self.active().is_some() {
@@ -74,7 +62,6 @@ impl<'a, A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
         })
     }
 
-    /// `GET /web/jira/status`.
     pub fn status(&self) -> RouteResult {
         let Some(active) = self.active() else {
             return Ok(Reply {
@@ -150,7 +137,6 @@ impl<'a, A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
 impl<A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
     ActivePlatform<'_, A, J, I, W>
 {
-    /// `GET /web/jira/projects`.
     pub fn projects(&self) -> RouteResult {
         let org_id = match resolve_org_tenant(self.auth) {
             Ok(org_id) => org_id,
@@ -165,7 +151,6 @@ impl<A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
         }
     }
 
-    /// `GET /web/jira/issues/:identifier`.
     pub fn issue(&self, query: &IssueQuery<'_>) -> RouteResult {
         let org_id = match resolve_org_tenant(self.auth) {
             Ok(org_id) => org_id,
@@ -215,9 +200,6 @@ impl<A: RouteAuth, J: PlatformJira, I: IntakeService, W: WorkItemLookup>
         }
     }
 
-    /// Fetches the issue through the dispatch and keeps it only when this
-    /// Factory project routes it: a label slice takes it, or a work item
-    /// already exists for the issue reference.
     fn find(
         &self,
         scope: &SourceScope<'_, I>,

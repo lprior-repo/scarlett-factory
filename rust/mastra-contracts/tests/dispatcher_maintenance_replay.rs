@@ -1,8 +1,3 @@
-//! Replays the maintenance passes of the original `rules/dispatcher.js` (`dispatcher_maintenance_original.json`,
-//! captured by a scripted store with a fake clock) against the `factory_dispatch_maintenance` module:
-//! the sweep cadence and its cutoff, the keep predicate for each binding fact set, and the reconcile
-//! throttle.
-
 use mastra_contracts::factory_dispatch_maintenance::{
     CardFacts, Phase, ReconcileClock, Runner, SessionFacts, SweepClock, Unreadable, keep_binding,
     works_open_card,
@@ -74,8 +69,6 @@ fn sweep_cadence_matches_original() -> TestResult {
     Ok(())
 }
 
-/// The card read the original performs for a binding, mapped onto `works_open_card`. A card value of
-/// `"throws"` is a failed read; `null` is a missing work item.
 fn card_read(card: &Value, role: &str) -> Result<bool, Unreadable> {
     if card.as_str() == Some("throws") {
         return Err(Unreadable);

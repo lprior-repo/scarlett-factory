@@ -1,5 +1,3 @@
-//! Browser acceptance for scoped custom endpoints against disposable PostgreSQL and a local model fixture.
-
 use super::{button, field, json, until, Client, Res, Session, Value};
 use base64::Engine as _;
 use reqwest::Method;
@@ -85,7 +83,6 @@ fn check_draft(s: &Session<'_>) -> Res<()> {
     let listing = format!("{DIALOG}//p[@role='status'][starts-with(., '2 models found in ')]");
     s.find(&listing)?;
     s.find(&button("Add alpha"))?;
-    // A listing from a different URL must not be offered as if it were current.
     s.fill(&field("Base URL"), EDITED_URL)?;
     s.wait_text("The settings changed after the last test. Test again to check them.")?;
     if s.count(&button("Add alpha"))? != 0 {
@@ -179,7 +176,6 @@ fn make_failure_provider(s: &Session<'_>, http: &Client, base: &str) -> Res<Stri
         );
     }
     let id = saved["id"].as_str().ok_or("saved endpoint missing id")?;
-    // A provider write refreshes the active pack picker without reloading the page.
     let model = format!("//code[normalize-space(.)='{id}/failed-model']");
     s.find(&model)?;
     Ok(model)

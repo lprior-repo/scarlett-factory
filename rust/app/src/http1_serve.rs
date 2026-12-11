@@ -1,16 +1,3 @@
-//! HTTP/1-only accept loop. The original is Node's `http` server, which speaks HTTP/1 only.
-//! `axum::serve` would negotiate HTTP/2 as well, so connections are driven by hyper's HTTP/1
-//! connection builder directly.
-//!
-//! An HTTP/2 prior-knowledge preface (`PRI * HTTP/2.0`) is answered with the exact bytes the
-//! original returned for it (recorded with `curl --http2-prior-knowledge` and raw sockets against
-//! the shipped lab; see `rust/parity/h2-preface-original-response.bin`). Hyper would answer that
-//! line with its own 400 and then reset the socket over the unread preface body, so it never
-//! reaches the client.
-//!
-//! The first request head of each connection is judged by `http1_front` before hyper parses it,
-//! so malformed heads get the bytes Node's default `clientError` writes.
-
 use std::convert::Infallible;
 use std::io;
 use std::pin::Pin;
@@ -34,8 +21,6 @@ const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
 const H2_PREFACE_RESPONSE: &[u8] = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Serves `service` on `listener` over HTTP/1 until `shutdown` resolves, then waits for open
-/// connections to finish their in-flight requests.
 pub(crate) async fn serve<S>(
     listener: TcpListener,
     service: S,
@@ -98,9 +83,6 @@ enum Probe {
     Http1(Vec<u8>),
 }
 
-/// Reads until the bytes either match the HTTP/2 preface or diverge from it. Every byte read is
-/// kept and replayed to hyper, so an HTTP/1 connection sees its full request. Each `read` suspends
-/// until the client sends more bytes; a short matching prefix never leaves the socket ready.
 async fn probe_h2_preface(stream: &mut TcpStream) -> io::Result<Probe> {
     let mut buffered = Vec::with_capacity(H2_PREFACE.len());
     loop {
@@ -117,8 +99,6 @@ async fn probe_h2_preface(stream: &mut TcpStream) -> io::Result<Probe> {
     }
 }
 
-/// Reads the first request head until `deadline` and returns the bytes hyper should parse.
-/// `None` means the connection was answered (or closed silently) and must not be served.
 async fn gate_request_head(
     stream: &mut TcpStream,
     mut buffered: Vec<u8>,
@@ -134,7 +114,6 @@ async fn gate_request_head(
             }
             None
         }
-        // Idle and half-sent heads both time out with 408 in the original.
         Err(_elapsed) => {
             answer_and_drain(stream, http1_front::REQUEST_TIMEOUT).await;
             None
@@ -142,8 +121,6 @@ async fn gate_request_head(
     }
 }
 
-/// Reads until `http1_front` decides the head. `Err` carries the response to write; an empty one
-/// means the peer closed before the head was complete.
 async fn read_gated(
     stream: &mut TcpStream,
     buffered: &mut Vec<u8>,
@@ -161,7 +138,6 @@ async fn read_gated(
     }
 }
 
-/// Replays `prefix` before reading from `inner`; writes go straight to `inner`.
 struct PrefixedIo {
     prefix: Vec<u8>,
     position: usize,
@@ -214,8 +190,6 @@ impl AsyncWrite for PrefixedIo {
     }
 }
 
-/// Writes `response`, closes the write side, and drains the read side until the client closes
-/// so the close does not reset the response.
 async fn answer_and_drain(stream: &mut TcpStream, response: &[u8]) {
     if stream.write_all(response).await.is_err() || stream.shutdown().await.is_err() {
         return;

@@ -1,5 +1,3 @@
-//! Initialization and additive upgrade for PostgreSQL workflow storage.
-
 use sqlx::{PgPool, Postgres, Transaction};
 
 const SNAPSHOT: &str = "mastra_workflow_snapshot";
@@ -7,14 +5,10 @@ const RUNS: &str = "mastra_workflow_runs";
 const ENTRIES: &str = "mastra_workflow_run_entries";
 const OWNERS: &str = "mastra_workflow_run_owners";
 
-/// Creates or upgrades the workflow tables in the adapter's fixed `public` schema.
 pub async fn initialize_public_workflow_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     initialize_workflow_schema_in(pool, "public").await
 }
 
-/// Creates or upgrades workflow tables in a named PostgreSQL schema.
-///
-/// This is also used by integration tests to keep DDL isolated from shared schemas.
 pub async fn initialize_workflow_schema_in(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
     if !valid_schema_name(schema) {
         return Err(sqlx::Error::Protocol(

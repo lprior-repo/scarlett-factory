@@ -1,16 +1,11 @@
-//! The roles a board's phases play (`boardFlow`): which phase triages, builds, and
-//! reviews. Order-dependent: `find` takes the first declared match, `findLast` the last.
-
 use super::board::{PhaseKind, TransitionBoard};
 
-/// A phase reference with its display title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseRef {
     pub phase: String,
     pub title: String,
 }
 
-/// The phase roles of one board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardFlow {
     pub initial_phase: String,
@@ -27,7 +22,6 @@ const REVIEW_CONTEXT: &str = "review";
 const REVIEW_SOURCE_TOOL: &str = "factory_review_source";
 const RECORD_VERDICT_TOOL: &str = "factory_record_review_verdict";
 
-/// Derives a board's phase roles (`boardFlow`).
 pub fn board_flow(board: &TransitionBoard) -> BoardFlow {
     let pull_request_review = first_key(board, |_, phase| grants(phase, REVIEW_SOURCE_TOOL));
     let self_review = first_key(board, |key, phase| {
@@ -69,7 +63,6 @@ pub fn board_flow(board: &TransitionBoard) -> BoardFlow {
     }
 }
 
-/// The working phase that hands the card off to review, where its build runs.
 fn build_phase(
     board: &TransitionBoard,
     handoff: &str,
@@ -85,7 +78,6 @@ fn build_phase(
     })
 }
 
-/// The completed and canceled phases: the source's closed phases, else the board's terminal ones.
 fn outcome_phases(board: &TransitionBoard) -> (Option<String>, Option<String>) {
     let terminals: Vec<&str> = board
         .phases

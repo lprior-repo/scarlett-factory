@@ -1,9 +1,3 @@
-//! The model catalog a caller may use: port of `buildProviderAccess`, `buildModelCatalog`
-//! and `withCodexFastModels` (plus `parseCodexModelSelection`) from `routes/config.js` and
-//! `@mastra/code-sdk/providers/model-ids`. The controller's model list, the gateway fetch,
-//! local credential storage, custom provider records, and reasoning capabilities are
-//! external reads behind `CatalogPorts`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -13,11 +7,9 @@ use crate::js_text::js_trim;
 use crate::locale_order::{catalog_order, collator};
 use crate::provider_ids::{credential_label, get_auth_provider_id};
 
-/// A failed external read (controller listing, gateway fetch, custom provider listing).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogError(pub String);
 
-/// A model as the controller lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelEntry {
     pub id: String,
@@ -27,14 +19,12 @@ pub struct ModelEntry {
     pub release_date: Option<String>,
 }
 
-/// A model the Mastra Gateway lists, before it is named `mastra/<name>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayModel {
     pub name: String,
     pub release_date: Option<String>,
 }
 
-/// An org or personal custom provider record. `user_id: None` is an organization record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomProviderRecord {
     pub provider_id: String,
@@ -62,7 +52,6 @@ pub enum TenantCredential {
     Other(String),
 }
 
-/// A tenant credential row. `provider` is the stored (auth) provider id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantRecord {
     pub scope: TenantScope,
@@ -70,7 +59,6 @@ pub struct TenantRecord {
     pub credential: TenantCredential,
 }
 
-/// Whose credentials decide access: the server-global local store, or a tenant's rows.
 #[derive(Debug, Clone, Copy)]
 pub enum Mode<'a> {
     Local,
@@ -83,20 +71,16 @@ pub enum Access {
     ApiKey,
 }
 
-/// Reads the catalog needs from outside this module.
 pub trait CatalogPorts {
     fn available_models(&self) -> Result<Vec<ModelEntry>, CatalogError>;
-    /// Only called for tenant callers when the controller lists no `mastra` model.
     fn gateway_models(&self) -> Result<Vec<GatewayModel>, CatalogError>;
     fn stored_credential(&self, provider_id: &str) -> Option<StoredCredential>;
     fn has_stored_api_key(&self, provider: &str) -> bool;
     fn gateway_api_key(&self) -> Option<String>;
     fn reasoning_options(&self, model_id: &str) -> Option<Value>;
-    /// A failure is swallowed by `buildModelCatalog`: custom models are then omitted.
     fn custom_providers(&self) -> Result<Vec<CustomProviderRecord>, CatalogError>;
 }
 
-/// One catalog entry as the Settings picker and `factory_switch_session_model` read it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogModel {
@@ -114,7 +98,6 @@ pub struct CatalogModel {
     pub credential_holder: Option<&'static str>,
 }
 
-/// `CODEX_FAST_MODELS`: OpenAI models with a Fast tier on Codex sign-in.
 const CODEX_FAST_MODELS: [&str; 11] = [
     "gpt-6.2-sol",
     "gpt-6.2-astra",
@@ -143,12 +126,10 @@ fn is_deployment_model_provider(provider: &str) -> bool {
     DEPLOYMENT_MODEL_PROVIDERS.contains(&provider)
 }
 
-/// `stripMastraGatewayPrefix`.
 fn strip_gateway_prefix(model_id: &str) -> &str {
     model_id.strip_prefix("mastra/").unwrap_or(model_id)
 }
 
-/// The `<model>` of a native `openai/<model>:fast` selection (`^openai/[^/:]+:fast$`).
 fn fast_selection_model(model_id: &str) -> Option<&str> {
     let model = strip_gateway_prefix(model_id)
         .strip_prefix("openai/")?
@@ -156,8 +137,6 @@ fn fast_selection_model(model_id: &str) -> Option<&str> {
     (!model.is_empty() && !model.contains(['/', ':'])).then_some(model)
 }
 
-/// `withCodexFastModels`: `:fast` selections are not catalog entries. Under Codex OAuth,
-/// each connected OpenAI model with a Fast tier gets a `<model>:fast` entry after it.
 pub fn with_codex_fast_models(models: Vec<CatalogModel>, codex_oauth: bool) -> Vec<CatalogModel> {
     let mut listed = Vec::with_capacity(models.len());
     for model in models {
@@ -180,8 +159,6 @@ pub fn with_codex_fast_models(models: Vec<CatalogModel>, codex_oauth: bool) -> V
     listed
 }
 
-/// `listCatalogModels`: tenants also see the Mastra Gateway's models when the controller
-/// lists none.
 fn list_catalog_models(
     ports: &impl CatalogPorts,
     mode: Mode<'_>,
@@ -291,7 +268,6 @@ fn access_from_models(
     access
 }
 
-/// `buildProviderAccess`: the access level each provider has under `mode`.
 pub fn build_provider_access(
     ports: &impl CatalogPorts,
     mode: Mode<'_>,
@@ -306,7 +282,6 @@ pub fn build_provider_access(
     ))
 }
 
-/// `tenantModelCredential`: who holds the credential a built-in model is billed to.
 fn tenant_model_credential(
     mode: Mode<'_>,
     provider: &str,
@@ -334,8 +309,6 @@ fn tenant_model_credential(
     }
 }
 
-/// `buildModelCatalog`: the models usable with `mode`'s credentials, built-in models first
-/// (sorted by provider, then id), then custom provider models not already listed.
 pub fn build_model_catalog(
     ports: &impl CatalogPorts,
     mode: Mode<'_>,
@@ -379,7 +352,6 @@ fn built_in_model(ports: &impl CatalogPorts, mode: Mode<'_>, model: &ModelEntry)
     }
 }
 
-/// The holder of a custom provider's models: org-wide records have no `user_id`.
 fn custom_holder(mode: Mode<'_>, record: &CustomProviderRecord) -> Option<&'static str> {
     match mode {
         Mode::Tenant(_) => Some(if record.user_id.is_none() {

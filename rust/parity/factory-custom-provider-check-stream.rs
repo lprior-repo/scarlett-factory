@@ -1,5 +1,3 @@
-//! Decode the OpenAI-compatible SSE response used by the one-message test.
-
 use reqwest::Response;
 use serde_json::Value;
 

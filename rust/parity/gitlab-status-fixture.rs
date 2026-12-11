@@ -1,10 +1,3 @@
-//! Loopback-only GitLab status oracle. Bind is fixed at 127.0.0.1:43933.
-//! Select a response profile with the base URL path prefix, for example
-//! http://127.0.0.1:43933/success; the SDK appends /api/v4/user.
-//! GET /health is readiness-only and omitted from the JSONL request log.
-//! Logs contain only method, path, and whether the expected synthetic
-//! private-token was supplied. No header values or request bodies are logged.
-
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

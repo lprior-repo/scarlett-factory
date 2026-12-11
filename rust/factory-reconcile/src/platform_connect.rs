@@ -1,8 +1,3 @@
-//! Transport/bootstrap equivalents of `integrations/platform/platform-connect.js`.
-//!
-//! Concrete Connect clients and HTTP transports enter through explicit ports. This keeps the
-//! proxy boundary and failure logging deterministic without introducing a network client here.
-
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -13,15 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use url::Url;
 
-/// The placeholder bearer provider clients use when Connect supplies the real platform credential.
 pub const CONNECT_PROXY_TOKEN: &str = "mastra-connect";
 
-/// A normalized Fetch `Headers` collection: lower-case names, trimmed values, sorted entries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeaderList(BTreeMap<String, String>);
 
 impl HeaderList {
-    /// Normalizes names and values before collecting Fetch entries into an object.
     pub fn from_entries(
         entries: impl IntoIterator<Item = (String, String)>,
     ) -> Result<Self, HeaderError> {
@@ -42,7 +34,6 @@ impl HeaderList {
                     trimmed.to_owned()
                 };
                 if name == "set-cookie" {
-                    // Headers yields separate Set-Cookie entries; Object.fromEntries keeps the last.
                     values.insert(name, value);
                 } else {
                     match values.entry(name) {
@@ -61,13 +52,11 @@ impl HeaderList {
         Ok(Self(values))
     }
 
-    /// An empty header collection.
     #[must_use]
     pub fn empty() -> Self {
         Self(BTreeMap::new())
     }
 
-    /// Looks up a header without regard to ASCII case.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
         if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -78,7 +67,6 @@ impl HeaderList {
         .map(String::as_str)
     }
 
-    /// Iterates normalized entries in the order exposed by Fetch `Headers.entries()`.
     pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
         self.0
             .iter()
@@ -110,7 +98,6 @@ fn is_header_value_char(character: char) -> bool {
     character <= '\u{00ff}' && !matches!(character, '\0' | '\r' | '\n')
 }
 
-/// Why a header list could not be represented as a Fetch `Headers` object.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeaderError {
     InvalidName(String),
@@ -128,7 +115,6 @@ impl Display for HeaderError {
 
 impl Error for HeaderError {}
 
-/// A Fetch input, retaining whether the source passed a string, URL, or Request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchInput {
     String(String),
@@ -146,7 +132,6 @@ impl FetchInput {
     }
 }
 
-/// The values of `init.body` relevant to the Connect proxy's JSON-only boundary.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum ProxyBody {
     #[default]
@@ -156,7 +141,6 @@ pub enum ProxyBody {
     NonString,
 }
 
-/// Optional values accepted by `connectProxyFetch`.
 #[derive(Clone, Debug, Default)]
 pub struct ProxyFetchInit {
     pub method: Option<String>,
@@ -165,36 +149,30 @@ pub struct ProxyFetchInit {
     pub signal: Option<AbortSignal>,
 }
 
-/// A cloneable abort signal that preserves identity across the client boundary.
 #[derive(Clone, Debug, Default)]
 pub struct AbortSignal(Arc<AtomicBool>);
 
 impl AbortSignal {
-    /// Creates a non-aborted signal.
     #[must_use]
     pub fn new() -> Self {
         Self(Arc::new(AtomicBool::new(false)))
     }
 
-    /// Marks the shared signal as aborted.
     pub fn abort(&self) {
         self.0.store(true, Ordering::Release);
     }
 
-    /// Reads the shared aborted state.
     #[must_use]
     pub fn is_aborted(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
 
-    /// Whether two handles refer to the same abort signal.
     #[must_use]
     pub fn is_same_signal(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-/// Options passed from the proxy to the Connect client's raw JSON request method.
 #[derive(Clone, Debug)]
 pub struct ConnectRequestInit {
     pub headers: HeaderList,
@@ -202,7 +180,6 @@ pub struct ConnectRequestInit {
     pub signal: Option<AbortSignal>,
 }
 
-/// A response returned by an injected transport. It is shared to preserve response identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlatformResponse {
     pub status: u16,
@@ -211,14 +188,12 @@ pub struct PlatformResponse {
 }
 
 impl PlatformResponse {
-    /// The Fetch `Response.ok` status predicate.
     #[must_use]
     pub fn is_ok(&self) -> bool {
         (200..=299).contains(&self.status)
     }
 }
 
-/// A Fetch failure, including non-Error JavaScript throws stringified at the adapter boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchFailure {
     Error { name: String, message: String },
@@ -249,7 +224,6 @@ impl Display for FetchFailure {
 
 impl Error for FetchFailure {}
 
-/// The request shape passed through the wrapped Fetch implementation.
 #[derive(Clone, Debug)]
 pub struct FetchInit {
     pub method: Option<String>,
@@ -259,14 +233,12 @@ pub struct FetchInit {
     pub redirect: Option<String>,
 }
 
-/// Input to a Fetch implementation, preserving the opaque response path.
 #[derive(Clone, Debug)]
 pub struct FetchRequest {
     pub input: FetchInput,
     pub init: Option<FetchInit>,
 }
 
-/// I/O port corresponding to the `fetch` implementation passed to ConnectClient.
 #[async_trait]
 pub trait PlatformFetch: Send + Sync {
     async fn fetch(
@@ -275,9 +247,6 @@ pub trait PlatformFetch: Send + Sync {
     ) -> Result<Arc<PlatformResponse>, Arc<FetchFailure>>;
 }
 
-/// The raw-call subset of `@mastra/connect`'s `ConnectClient` used by this integration.
-/// As in Connect's `fetchRaw`, implementations must validate the relative path and
-/// replace reserved request headers with the platform credential and context.
 #[async_trait]
 pub trait ConnectClient: Send + Sync {
     fn base_url(&self) -> &str;
@@ -290,7 +259,6 @@ pub trait ConnectClient: Send + Sync {
     ) -> Result<Arc<PlatformResponse>, Arc<FetchFailure>>;
 }
 
-/// Severity used by the platform stderr log format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogLevel {
     Info,
@@ -308,7 +276,6 @@ impl LogLevel {
     }
 }
 
-/// Structured line emitted by the platform failure logger.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlatformLogRecord {
     pub level: LogLevel,
@@ -316,7 +283,6 @@ pub struct PlatformLogRecord {
     pub fields: Vec<(String, Value)>,
 }
 
-/// Formats records using `platform/logging.js`'s stderr prefix and JSON metadata shape.
 pub fn format_platform_log(record: &PlatformLogRecord) -> Result<String, serde_json::Error> {
     let fields = record
         .fields
@@ -338,19 +304,16 @@ pub fn format_platform_log(record: &PlatformLogRecord) -> Result<String, serde_j
     ))
 }
 
-/// A non-fallible log port so diagnostic failures cannot replace a transport result or error.
 pub trait PlatformLogSink: Send + Sync {
     fn emit(&self, record: PlatformLogRecord);
 }
 
-/// Writes platform log records to stderr and records whether any write failed.
 #[derive(Debug, Default)]
 pub struct StderrPlatformLogSink {
     write_failed: AtomicBool,
 }
 
 impl StderrPlatformLogSink {
-    /// Whether formatting or writing a record has failed since construction.
     #[must_use]
     pub fn write_failed(&self) -> bool {
         self.write_failed.load(Ordering::Relaxed)
@@ -418,7 +381,6 @@ impl PlatformFetch for FailureLoggingFetch {
     }
 }
 
-/// Selects an already-constructed Connect client or creates one with wrapped Fetch logging.
 pub enum PlatformConnectClientInput<C, O> {
     Existing(C),
     Options {
@@ -428,7 +390,6 @@ pub enum PlatformConnectClientInput<C, O> {
     },
 }
 
-/// Returns existing clients unchanged; new clients receive Fetch failure logging.
 pub fn create_platform_connect_client<C, O, E>(
     input: PlatformConnectClientInput<C, O>,
     build: impl FnOnce(O, Arc<dyn PlatformFetch>) -> Result<C, E>,
@@ -443,7 +404,6 @@ pub fn create_platform_connect_client<C, O, E>(
     }
 }
 
-/// Errors produced before or during a Connect proxy request.
 #[derive(Debug)]
 pub enum ConnectProxyError {
     InvalidUrl,
@@ -483,7 +443,6 @@ impl Error for ConnectProxyError {
     }
 }
 
-/// Sends one JSON-only provider request through `ConnectClient.fetchRaw`.
 #[tracing::instrument(skip_all)]
 pub async fn connect_proxy_fetch<C: ConnectClient + ?Sized>(
     connect: &C,

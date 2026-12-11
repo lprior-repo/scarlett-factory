@@ -1,8 +1,5 @@
-//! Pure GitLab merge-request subscription key and URL helpers.
-
 use crate::js_whitespace;
 
-/// Trims JavaScript whitespace, lowercases the host, and removes one final dot.
 pub fn normalize_subscription_host(host: &str) -> String {
     let trimmed = host.trim_matches(js_whitespace).to_lowercase();
     match trimmed.strip_suffix('.') {
@@ -11,7 +8,6 @@ pub fn normalize_subscription_host(host: &str) -> String {
     }
 }
 
-/// Builds the storage key for a GitLab merge-request subscription.
 pub fn merge_request_target_key(host: &str, project_id: &str, change_request_id: &str) -> String {
     format!(
         "change-request:gitlab:{}:{project_id}:{change_request_id}",
@@ -19,7 +15,6 @@ pub fn merge_request_target_key(host: &str, project_id: &str, change_request_id:
     )
 }
 
-/// Builds the public GitLab merge-request URL, preserving project path casing.
 pub fn merge_request_url(
     host: &str,
     project_path: &str,

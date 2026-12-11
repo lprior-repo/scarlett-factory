@@ -1,19 +1,14 @@
-//! Side-effect boundary: wall clock, identifiers, and sleeping between retries.
-
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub trait Env {
-    /// Current time as an ISO-8601 UTC string with milliseconds.
     fn now_iso(&self) -> String;
-    /// A fresh UUID-shaped identifier.
     fn new_id(&self) -> String;
     fn sleep_ms(&self, ms: u64);
 }
 
-/// Real clock, random ids, and thread sleep.
 #[derive(Default)]
 pub struct SystemEnv {
     counter: AtomicU64,
@@ -42,7 +37,6 @@ impl Env for SystemEnv {
     }
 }
 
-/// Formats 128 bits as a version-4, RFC 4122 variant UUID string.
 pub fn uuid_v4_shape(bits: u128) -> String {
     let b = bits & !(0xf000 << 64) | (0x4000 << 64);
     let b = b & !(0xc000 << 48) | (0x8000 << 48);
@@ -57,7 +51,6 @@ pub fn uuid_v4_shape(bits: u128) -> String {
     )
 }
 
-/// Converts Unix milliseconds to `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 pub fn iso_from_unix_ms(ms: u64) -> String {
     let secs = ms / 1000;
     let millis = ms % 1000;
@@ -72,7 +65,6 @@ pub fn iso_from_unix_ms(ms: u64) -> String {
     )
 }
 
-/// Howard Hinnant's days-from-epoch to proleptic Gregorian date.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);

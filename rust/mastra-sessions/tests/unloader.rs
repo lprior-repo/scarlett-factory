@@ -119,7 +119,6 @@ fn in_use_session_is_never_due_and_has_activity_refreshed() {
     let mut ledger = UnloadLedger::new();
     ledger.track("s", 0);
     assert!(ledger.plan_sweep(5 * IDLE, IDLE_MS, |_| true).is_empty());
-    // activity refreshed at sweep time, so it is not idle yet
     assert!(
         ledger
             .plan_sweep(5 * IDLE + IDLE - 1, IDLE_MS, |_| false)
@@ -247,14 +246,12 @@ fn unload_when_idle_is_read_per_generation() {
 fn defer_running_refreshes_only_an_unchanged_stamp() {
     let mut ledger = UnloadLedger::new();
     let generation = ledger.track("s", 0);
-    // stamp unchanged since judged idle at 0: deferral refreshes it to 2*IDLE
     ledger.defer_running("s", generation, 0, 2 * IDLE);
     assert!(
         ledger
             .plan_sweep(2 * IDLE + IDLE - 1, IDLE_MS, |_| false)
             .is_empty()
     );
-    // stamp moved on since judged: deferral must not overwrite the newer activity
     ledger.touch("s", 3 * IDLE);
     ledger.defer_running("s", generation, 2 * IDLE, 9 * IDLE);
     assert!(

@@ -1,5 +1,3 @@
-//! Browser, viewport, LSP, shell, voice and observability sections of `settings.json`.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -13,12 +11,10 @@ use crate::js::{
 };
 use crate::stt::{DEFAULT_STT_PROVIDER, resolve_stt_model};
 
-/// `isValidDimension`: an integer in `1..=MAX_VIEWPORT_DIMENSION`.
 fn is_valid_dimension(value: Option<&Value>) -> bool {
     js_integer(value).is_some_and(|d| (1..=MAX_VIEWPORT_DIMENSION).contains(&d))
 }
 
-/// `parseStoredViewport`: `"window"`, a valid `{width,height}`, else the desktop preset.
 pub fn parse_stored_viewport(raw: Option<&Value>) -> Value {
     match raw {
         Some(Value::String(s)) if s == "window" => json!("window"),
@@ -35,7 +31,6 @@ pub fn parse_stored_viewport(raw: Option<&Value>) -> Value {
     }
 }
 
-/// `parseStagehandModel`: a provider-qualified `provider/model` id, trimmed; otherwise `None`.
 fn parse_stagehand_model(value: Option<&Value>) -> Option<String> {
     let model = js_trim(string_value(value)?);
     let separator = model.find('/')?;
@@ -45,7 +40,6 @@ fn parse_stagehand_model(value: Option<&Value>) -> Option<String> {
     Some(model.to_string())
 }
 
-/// `parseBrowserSettings`: validated browser section; absent optional fields are omitted.
 pub fn parse_browser_settings(raw: Option<&Value>) -> Obj {
     let raw = raw.filter(|v| is_object_like(Some(v)));
     let raw_stagehand = field(raw, "stagehand").filter(|v| is_object_like(Some(v)));
@@ -118,7 +112,6 @@ pub fn parse_browser_settings(raw: Option<&Value>) -> Obj {
     out
 }
 
-/// `parseShellPassthroughSettings`: the default mode applies only without a custom executable.
 pub fn parse_shell_passthrough_settings(raw: Option<&Value>) -> Obj {
     let raw = raw.filter(|v| is_object_like(Some(v)));
     let executable = trimmed_nonempty(field(raw, "executable"));
@@ -145,7 +138,6 @@ pub fn parse_shell_passthrough_settings(raw: Option<&Value>) -> Obj {
     out
 }
 
-/// `parseVoiceSettings`: engine and STT provider/model, resolved against the STT catalogue.
 pub fn parse_voice_settings(raw: Option<&Value>) -> Obj {
     let raw = raw.filter(|v| is_object_like(Some(v)));
     let enabled = match field(raw, "enabled") {
@@ -167,7 +159,6 @@ pub fn parse_voice_settings(raw: Option<&Value>) -> Obj {
     out
 }
 
-/// `parseLspSettings`: booleans and any object/array are kept; other values are unset.
 pub fn parse_lsp_setting(raw: Option<&Value>) -> Option<Value> {
     match raw {
         Some(v @ (Value::Bool(_) | Value::Object(_) | Value::Array(_))) => Some(v.clone()),
@@ -175,7 +166,6 @@ pub fn parse_lsp_setting(raw: Option<&Value>) -> Option<Value> {
     }
 }
 
-/// The `Date#toISOString` of the current time, used when `configuredAt` is missing.
 pub(crate) fn now_iso8601() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -201,7 +191,6 @@ pub(crate) fn now_iso8601() -> String {
     )
 }
 
-/// `VALID_PROJECT_ID = /^[a-zA-Z0-9_-]+$/`.
 fn is_valid_project_id(id: &str) -> bool {
     !id.is_empty()
         && id
@@ -209,7 +198,6 @@ fn is_valid_project_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// `parseObservabilitySettings`: `localTracing` plus resources with a valid `projectId`.
 pub fn parse_observability_settings(raw: Option<&Value>) -> Obj {
     let mut out = Obj::new();
     let local_tracing = field(raw, "localTracing") == Some(&Value::Bool(true));

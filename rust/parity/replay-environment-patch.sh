@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Replay Factory environment PATCH refusals and compare stateful PATCH/GET effects.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -148,8 +147,6 @@ run_refusals() {
         for name in missing-project-before-invalid-schema malformed-project-before-invalid-schema foreign-project-before-invalid-schema uppercase-repository; do
             grep -Fqx 'status = 404' "$http_dir/$name.toml"
         done
-        # These response details are oracle data from the shipped original. Keep the exact files in
-        # the recording; Main's verification pins any diagnostics whose issue wording is versioned.
     else
         "$recorder" app replay "$recording" --build "$wrapper" --json >"$root/refusals.native.json" || {
             cat -- "$root/refusals.native.json"; return 1;
@@ -160,14 +157,9 @@ run_refusals() {
     diff -u "$root/$stage.refusal-before.tsv" "$root/$stage.refusal-after.tsv"
 }
 
-# Scoped project existence precedes schema parsing; all other refusals are captured from the shipped
-# original and replayed byte-for-byte by Rust Anything. Avoid guessing version-dependent issue text.
 run_refusals original
 run_refusals native
 
-# Direct requests are deliberately stateful: record each PATCH and its following GET once, then
-# compare the original and native responses and durable effects. Updated timestamps are excluded
-# from cross-run equality; direct assertions below establish that successful writes advance them.
 run_sequence() {
     local label=$1 mode=$2
     local output_dir=$root/$label
@@ -197,13 +189,11 @@ run_sequence() {
     }
     step '{"workspaceSetupCommand":"  make setup  ","sandboxWorkingDirectory":"  /workspace/new  "}'
     step '{"workspaceSetupCommand":null,"sandboxWorkingDirectory":null}'
-    # An empty list is a valid no-op; the next complete reorder updates inclusion and commands.
     step '{"repositories":[]}'
     jq -e '.environment.workspaceSetupCommand == "make setup" and .environment.sandboxWorkingDirectory == "/workspace/new"' "$output_dir/1.get" >/dev/null
     jq -e '.environment.workspaceSetupCommand == null and .environment.sandboxWorkingDirectory == null' "$output_dir/2.get" >/dev/null
     jq -e '.environment.repositories | length == 6' "$output_dir/3.get" >/dev/null
     step '{"repositories":[{"projectRepositoryId":"e1000000-0000-4000-8000-000000000002","position":2,"inEnvironment":false,"setupCommand":"  echo second  ","teardownCommand":" echo done "},{"projectRepositoryId":"e1000000-0000-4000-8000-000000000001","position":1,"inEnvironment":true,"setupCommand":"  echo first  ","teardownCommand":null},{"projectRepositoryId":"e1000000-0000-4000-8000-000000000003","position":3},{"projectRepositoryId":"e1000000-0000-4000-8000-000000000004","position":4},{"projectRepositoryId":"e1000000-0000-4000-8000-000000000005","position":5},{"projectRepositoryId":"e1000000-0000-4000-8000-000000000006","position":6}]}'
-    # Supplying a settings patch prunes a stored key left by an old provider.
     sql -c "UPDATE factory_projects SET sandbox_settings='{\"retiredSetting\":true}'::jsonb WHERE id='$project'" >/dev/null
     request PATCH "$project" '{"settings":{"unknown":true},"workspaceSetupCommand":"must not save"}' \
         "$output_dir/stale-rejection"
@@ -217,7 +207,6 @@ run_sequence() {
     [[ $(sql -c "SELECT position || ':' || in_environment || ':' || COALESCE(setup_command,'<null>') || ':' || COALESCE(teardown_command,'<null>') FROM factory_project_repositories WHERE id='e1000000-0000-4000-8000-000000000002'") == '2:false:echo second:echo done' ]]
     jq -e '.environment.settings == {} and .environment.workspaceSetupCommand == "printf ready" and .environment.sandboxWorkingDirectory == null' "$output_dir/5.get" >/dev/null
 
-    # Check the PATCH response and stored value before a GET can normalize settings.
     sql -c "UPDATE factory_projects SET sandbox_settings='{\"retiredSetting\":true}'::jsonb WHERE id='$project'" >/dev/null
     request PATCH "$project" '{"workspaceSetupCommand":"  printf workspace  "}' "$output_dir/workspace-only"
     [[ $(<"$output_dir/workspace-only.status") == 200 ]]
@@ -240,7 +229,6 @@ compare_response "$root/original/stale-rejection" "$root/native/stale-rejection"
 compare_response "$root/original/workspace-only" "$root/native/workspace-only"
 diff -u "$root/original/workspace-only.tsv" "$root/native/workspace-only.tsv"
 
-# A late failure after changing the link must roll back both the link and the project.
 run_failure() {
     local label=$1 mode=$2
     local output_dir=$root/$label

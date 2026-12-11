@@ -1,5 +1,3 @@
-//! Replays `parity/om/tokens.json`, recorded from the bundled `tokenx` estimator in
-//! `@mastra/memory`, against `mastra_memory::om::tokens::estimate_token_count`.
 use std::error::Error;
 
 use mastra_memory::om::tokens::estimate_token_count;

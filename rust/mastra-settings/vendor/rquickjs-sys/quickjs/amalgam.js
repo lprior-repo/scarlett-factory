@@ -28,7 +28,7 @@ let source = "#if defined(QJS_BUILD_LIBC) && defined(__linux__) && !defined(_GNU
            + cutils_h
            + dtoa_h
            + list_h
-           + libunicode_h // exports lre_is_id_start, used by libregexp.h
+           + libunicode_h
            + libregexp_h
            + libunicode_table_h
            + quickjs_h

@@ -1,8 +1,3 @@
-//! Replays `parity/session_attach.json`, captured from the real `@mastra/core`
-//! `AgentController.createSession` over an in-memory store. Each scenario is a sequence
-//! of `createSession` calls on one controller; every call's bound thread (or refusal)
-//! is compared exactly. The capture script is recorded in `rust/MAP.md`.
-
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::PathBuf;
@@ -15,9 +10,7 @@ use serde_json::{Map, Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The controller's configured resource, used when a call names none.
 const DEFAULT_RESOURCE: &str = "res-default";
-/// Observable id of a thread storage generated (the capture maps generated ids to this).
 const GENERATED: &str = "<generated>";
 
 struct Live {
@@ -90,7 +83,6 @@ fn created_id(thread_id: Option<&str>) -> String {
     thread_id.map_or_else(|| GENERATED.to_owned(), str::to_owned)
 }
 
-/// Runs one `createSession` call against the registry. Returns the observable result.
 fn call(
     threads: &[ThreadRow],
     lives: &mut HashMap<String, Live>,

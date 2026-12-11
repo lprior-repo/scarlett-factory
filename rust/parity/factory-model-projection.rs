@@ -1,9 +1,3 @@
-//! Pure projection of shipped `routes/config.js` model-catalog candidates.
-//!
-//! The caller supplies the actual controller catalog, its provider-access result, tenant grant
-//! summaries, and custom provider records. This module deliberately performs no registry lookup,
-//! credential I/O, or HTTP work; it mirrors only `buildModelCatalog` and its credential helpers.
-
 use std::sync::LazyLock;
 
 use icu_collator::{Collator, CollatorBorrowed};

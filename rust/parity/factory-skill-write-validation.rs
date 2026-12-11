@@ -1,5 +1,3 @@
-//! Zod request checks followed by the runtime's shared SKILL.md metadata validation.
-
 use serde_json::Value;
 
 use super::factory_skill_overrides_read::{UnsupportedFrontmatter, validate_skill_markdown};
@@ -70,8 +68,6 @@ pub(super) fn create(body: &Value) -> Result<(&str, &str), ValidationError> {
 }
 
 pub(super) fn save<'a>(body: &'a Value, path_name: &str) -> Result<&'a str, ValidationError> {
-    // The HTTP route spreads body fields into a new object, even if the input
-    // is not an object. The path supplies the authoritative name and project id.
     let field = body.get("content");
     let Some(content) = field.and_then(Value::as_str) else {
         return Err(invalid_type("string", field));

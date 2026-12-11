@@ -1,9 +1,3 @@
-//! Port of `sandbox/session-sandbox.js`: the per-process memo of each session's sandbox,
-//! its checkout workdir, and the setup commands that already failed.
-//!
-//! The JS memo is process-global and keyed by session id. Here it is an owned value the
-//! host holds; sandbox identity is the sandbox id.
-
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -13,7 +7,6 @@ use mastra_workspace::workdir::{
     WorkdirError, derive_local_workdir, derive_remote_repo_dir, repo_dir_under,
 };
 
-/// What the memo needs to know about a sandbox to derive its workdir.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxSpec {
     pub id: String,
@@ -21,7 +14,6 @@ pub struct SandboxSpec {
     pub working_directory: Option<String>,
 }
 
-/// The result of one command run in a sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutput {
     pub stdout: String,
@@ -29,7 +21,6 @@ pub struct CommandOutput {
     pub exit_code: i32,
 }
 
-/// A sandbox the session can run commands in. The host implements this over its provider.
 pub trait SandboxHandle {
     type Error: std::error::Error;
 
@@ -37,7 +28,6 @@ pub trait SandboxHandle {
     fn execute(&self, command: &str) -> Result<CommandOutput, Self::Error>;
 }
 
-/// Failures resolving a session's workdir or running its probes.
 #[derive(Debug)]
 pub enum SandboxError<E> {
     Workdir(WorkdirError),
@@ -82,7 +72,6 @@ impl<E> From<WorkdirError> for SandboxError<E> {
     }
 }
 
-/// One memoized session sandbox. `workdir` is `None` until it resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
     pub spec: SandboxSpec,
@@ -91,7 +80,6 @@ pub struct SessionEntry {
     pub repos: Option<Vec<String>>,
 }
 
-/// One checkout a session's sandbox holds, with its path prefix in the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutRepo {
     pub slug: String,
@@ -99,21 +87,18 @@ pub struct LayoutRepo {
     pub prefix: String,
 }
 
-/// The workspace layout of a memoized session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionLayout {
     pub root: String,
     pub repos: Vec<LayoutRepo>,
 }
 
-/// The process memo of session sandboxes and their failed setup commands.
 #[derive(Debug, Default)]
 pub struct SessionSandboxes {
     entries: HashMap<String, SessionEntry>,
     failed_setup: HashMap<String, HashSet<String>>,
 }
 
-/// POSIX `path.dirname` for the absolute and relative paths the sandbox builds.
 pub fn dirname(path: &str) -> String {
     let stripped = path.trim_end_matches('/');
     if stripped.is_empty() {
@@ -126,7 +111,6 @@ pub fn dirname(path: &str) -> String {
     }
 }
 
-/// The layout of a memoized session, or `None` until its workdir resolved.
 pub fn session_layout(entry: &SessionEntry) -> Option<SessionLayout> {
     let workdir = entry.workdir.as_deref()?;
     let slugs: Vec<&str> = match &entry.repos {
@@ -163,7 +147,6 @@ pub fn session_layout(entry: &SessionEntry) -> Option<SessionLayout> {
     Some(SessionLayout { root, repos })
 }
 
-/// POSIX `path.basename` of a directory path.
 fn dirname_basename(path: &str) -> &str {
     let stripped = path.trim_end_matches('/');
     stripped.rsplit('/').next().unwrap_or(stripped)
@@ -174,14 +157,10 @@ impl SessionSandboxes {
         Self::default()
     }
 
-    /// The memoized entry for a session, if one was constructed.
     pub fn peek(&self, session_id: &str) -> Option<&SessionEntry> {
         self.entries.get(session_id)
     }
 
-    /// Get the session's memoized entry, constructing it on first access. The memo
-    /// derives a local workdir up front; remote workdirs resolve on first use.
-    /// `repos`, when given, replaces the memo's repository list.
     pub fn get_or_construct(
         &mut self,
         session_id: &str,
@@ -212,7 +191,6 @@ impl SessionSandboxes {
         Ok(entry)
     }
 
-    /// Drop a session's memo and its failed setup commands.
     pub fn evict(&mut self, session_id: &str) {
         self.entries.remove(session_id);
         self.failed_setup.remove(session_id);
@@ -231,14 +209,10 @@ impl SessionSandboxes {
             .is_some_and(|failed| failed.contains(command))
     }
 
-    /// Forget a session's failed setup commands, so a replacement sandbox runs them again.
     pub fn clear_failed_setup(&mut self, session_id: &str) {
         self.failed_setup.remove(session_id);
     }
 
-    /// Resolve the session's checkout root for `repo_full_name`, memoizing it on the
-    /// session entry when the sandbox is the memo's own. Another repository of the
-    /// session lives beside the memo's checkout, so it is answered from the memo's parent.
     pub fn resolve_session_workdir<H: SandboxHandle>(
         &mut self,
         session_id: &str,
@@ -263,7 +237,6 @@ impl SessionSandboxes {
         Ok(workdir)
     }
 
-    /// The memo, when it holds the same sandbox as `handle`.
     fn memo_for<H: SandboxHandle>(&self, session_id: &str, handle: &H) -> Option<&SessionEntry> {
         self.entries
             .get(session_id)
@@ -271,7 +244,6 @@ impl SessionSandboxes {
     }
 }
 
-/// Derive a workdir without a probe when possible, else one `pwd` in the sandbox's home.
 fn derive_workdir<H: SandboxHandle>(
     handle: &H,
     repo_full_name: &str,
@@ -295,7 +267,6 @@ fn derive_workdir<H: SandboxHandle>(
     Ok(repo_dir_under(&home, repo_full_name))
 }
 
-/// One `pwd` in the sandbox's default shell cwd: its home dir, by provider convention.
 fn probe_home<H: SandboxHandle>(handle: &H) -> Result<String, SandboxError<H::Error>> {
     let probe = handle.execute("pwd").map_err(SandboxError::Runner)?;
     let home = js_trim(&probe.stdout)

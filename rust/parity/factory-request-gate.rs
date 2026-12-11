@@ -1,15 +1,3 @@
-//! LocalFactoryAuth and Hono route-gate behavior for native-only proxy branches.
-//!
-//! LocalFactoryAuth gates loopback Host and Origin while ignoring bearer tokens
-//! (`@mastra/factory/dist/local-auth.js:8-27,37-56`). Factory auth responses
-//! come from its auth gate and per-route handlers (`@mastra/factory/dist/auth.js:657-684`);
-//! deployer CORS wraps routes before dispatch (`@mastra/deployer/dist/server/index.js:5141-5156`).
-//! Route methods come from Factory contracts and direct route-module registrations; Hono dispatches by method and
-//! returns its default 404 on a miss (`@mastra/factory/dist/routes/contracts.js:1115-1231,1319-1358,1366-1472,1480-1706`;
-//! `hono/dist/hono-base.js:13-15,261-270`). Some route registrations opt out
-//! of auth; skill catalog, session reads, and session-title use route-specific denials
-//! (`routes/skills.js:166-171`; `routes/source-control-sessions.js:359-364,443-450,130-136`).
-
 use std::borrow::Cow;
 
 use axum::body::Body;
@@ -274,9 +262,6 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
     }
-    // Hono tries every registered route for the request method, so a parameter route such as
-    // `intake-routes/{route_id}` must not shadow a literal sibling (`intake-routes/reorder`)
-    // that accepts the method (`hono/dist/hono-base.js:261-270`).
     let path = request.uri().path();
     let method = request.method().as_str();
     let allows = |route: &Route| {
@@ -302,8 +287,6 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if allowed.is_some() {
         return None;
     }
-    // Preserve the deployer GET catch-all for SPA paths when the route method misses.
-    // Source: node_modules/@mastra/deployer/dist/server/index.js:5226-5281.
     if super::factory_route_registry::should_serve_spa_fallback(
         request.method(),
         request.uri().path(),
@@ -314,11 +297,6 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     Some(not_found(request))
 }
 
-// Paths without a registered route still pass the original's global auth gate before Hono's 404:
-// `createFactoryAuthGate` is mounted with `app.use("*")` (`@mastra/factory/dist/auth.js:657-699`).
-// The /api webhook exemptions are handled before this gate by factory_mastra_api_gate.
-// Returns `None` when the request continues to the router fallback.
-// Hono's auth gate answers GET /login before any route or SPA fallback (auth.js:659-665).
 pub(super) fn login_redirect(request: &Request) -> Option<Response> {
     if *request.method() != Method::GET || request.uri().path() != "/login" {
         return None;
@@ -375,7 +353,6 @@ fn unmatched(request: &Request) -> Option<Response> {
     Some(unauthorized(AuthMode::Standard, request.headers()))
 }
 
-// `sanitizeReturnTo` (`@mastra/factory/dist/auth.js:16-21`).
 fn sanitize_return_to(raw: &str) -> &str {
     if raw.starts_with('/') && !raw.starts_with("//") && !raw.starts_with("/\\") {
         raw
@@ -384,7 +361,6 @@ fn sanitize_return_to(raw: &str) -> &str {
     }
 }
 
-// JavaScript `encodeURIComponent`.
 fn encode_uri_component(raw: &str) -> String {
     let mut encoded = String::with_capacity(raw.len());
     for byte in raw.bytes() {
@@ -413,12 +389,9 @@ enum AuthMode {
 fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
-        // Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:359-364,443-450.
         "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
             Some(AuthMode::AuthRequired)
         }
-        // Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:603-630;
-        // its handler calls resolveOrgTenant, so a request without a tenant gets auth_required.
         "/web/user-sessions/{session_id}" if matches!(method, "GET" | "HEAD" | "DELETE") => {
             Some(AuthMode::AuthRequired)
         }
@@ -429,11 +402,7 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         | "/web/config/model-packs"
         | "/web/config/custom-providers"
         | "/web/config/providers"
-        // config.js:1257-1262 registers it with requiresAuth: false; without a tenant the
-        // credential lookup yields no keys (provider-credentials.js:130-137).
         | "/web/config/models"
-        // Integration status routes answer their own auth (`auth_required` when configured);
-        // see factory-status-voice.rs.
         | "/web/github/status"
         | "/web/linear/status"
         | "/web/jira/status"
@@ -467,8 +436,6 @@ pub(super) fn local_request(request: &Request) -> bool {
     if !local_host(request) {
         return false;
     }
-    // Node combines repeated Origin headers before Headers.get; the resulting comma-separated
-    // value is not a URL (local-auth.js:19-27).
     let mut origins = request.headers().get_all(header::ORIGIN).iter();
     let Some(origin) = origins.next() else {
         return true;
@@ -510,7 +477,6 @@ fn ipv4_loopback(host: &str) -> bool {
 
 fn route_matches(pattern: &str, path: &str) -> bool {
     let mut patterns = pattern.split('/');
-    // Hono matches decoded path segments; a segment that does not decode stays raw.
     let mut paths = path.split('/').map(|segment| {
         crate::factory_spa::percent_decode(segment).unwrap_or(Cow::Borrowed(segment))
     });
@@ -537,7 +503,6 @@ fn add_gate_cors(headers: &HeaderMap, response: &mut HeaderMap) {
     let Some(second) = origins.next() else {
         return;
     };
-    // Hono's Headers.get comma-joins repeated values; the CORS middleware echoes that value.
     let combined = std::iter::once(second).chain(origins).fold(
         first.as_bytes().to_vec(),
         |mut combined, origin| {

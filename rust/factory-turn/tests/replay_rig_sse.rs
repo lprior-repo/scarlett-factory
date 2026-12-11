@@ -1,8 +1,3 @@
-//! Decodes hand-authored SSE replies through rig's Messages and Responses
-//! decoders. No captured stream reply exists for the original, so each reply
-//! follows the provider's documented event sequence, and the test checks that
-//! rig classifies every frame as a known event in that order with its text.
-
 use factory_turn::rig_boundary::{decode_anthropic_sse, decode_responses_sse};
 use rig_core::providers::openai::responses_api::streaming::ResponsesEvent;
 use rig_core::wire::WireEvent;

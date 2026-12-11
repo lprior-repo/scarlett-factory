@@ -1,7 +1,3 @@
-//! The tools a turn may call. The registry is rig's insertion-ordered
-//! `ToolSet`, whose definitions feed the provider request; the handlers stay
-//! this crate's and run behind rig's dynamic tools.
-
 use std::future::ready;
 
 use rig_agent::tool::ToolSet as RigToolSet;
@@ -12,26 +8,19 @@ use serde_json::Value;
 
 use crate::FactoryError;
 
-/// The tools of one turn, in registration order.
 pub type ToolSet = RigToolSet;
 
-/// Runs one tool. The input is the model's `tool_use` input, unchanged.
 pub trait ToolHandler: Send + Sync {
     fn call(&self, input: &Value) -> Result<Value, FactoryError>;
 }
 
-/// A tool as the provider sees it, plus the handler that runs it.
 pub struct Tool {
     pub name: String,
     pub description: String,
-    /// The JSON Schema of the input. The caller supplies it; the original
-    /// derives it from a Zod schema, which this crate does not reproduce.
     pub input_schema: Value,
     pub handler: Box<dyn ToolHandler>,
 }
 
-/// Registers `tools` in the given order. A name may appear once: a second
-/// registration would replace the first in rig's registry.
 pub fn tool_set(tools: Vec<Tool>) -> Result<ToolSet, FactoryError> {
     let mut set = ToolSet::default();
     for tool in tools {
@@ -60,7 +49,6 @@ pub fn tool_set(tools: Vec<Tool>) -> Result<ToolSet, FactoryError> {
     Ok(set)
 }
 
-/// The text a model sees when it names a tool that is not registered.
 pub fn unknown_tool_message(name: &str, available: &[&str]) -> String {
     format!(
         "Tool \"{name}\" not found. Available tools: {}. Call tools by their exact name only — never add prefixes, namespaces, or colons.",

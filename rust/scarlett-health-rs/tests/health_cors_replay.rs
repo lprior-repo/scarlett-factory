@@ -4,10 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/health_cors.json`, captured from the original JS: `GET /health` and
-//! `OPTIONS /health` through `createHonoServer` from the installed `@mastra/deployer`, with
-//! the factory's auth-enabled server config (`auth` set, `cors` = the MCP CORS options), via
-//! `app.request` under Node 20. Capture method: rust/MAP.md ("health and CORS").
 
 use axum::body::to_bytes;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};

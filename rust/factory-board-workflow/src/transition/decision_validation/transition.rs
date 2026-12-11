@@ -1,5 +1,3 @@
-//! `transition`, `routeEvent` and `signalActivity` decision shapes.
-
 use serde_json::{Map, Value};
 
 use super::fields::{

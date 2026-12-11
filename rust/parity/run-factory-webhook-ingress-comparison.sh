@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
-# Compares original (Node) and native GitHub webhook ingress over the same cases.
-# Lab: PostgreSQL runs as the host (non-root) user in its own netns, reachable only
-# through a unix socket; the app lab runs as uid 0 in its own userns+netns so the
-# GitHub API fixture can bind 443 for api.github.com (mapped via /etc/hosts).
 set -euo pipefail
 SECRET=oracle-github-secret
-# Configured custom bot, with a blank entry and mixed case to exercise trimming and lowercasing.
 AUTHORIZED_BOTS='Ops-Bot[bot], ,ops-extra[bot]'
 SCRIPT=$(realpath -e -- "$0")
 CASES=$(dirname "$SCRIPT")/webhook-ingress-cases.txt
 FIXTURE=$(dirname "$SCRIPT")/github-api-fixture.py
-DB=${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+DB=scarlett_rust_parity
 
 run_inner() {
   local server='' fixture=''
@@ -110,7 +105,6 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
 fi
 LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX"); chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
-# Original runs from a copy of the shipped app with runtime .env* files excluded (dotenv would load them).
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
 ln -s "$APP_SRC/node_modules" "$LAB/app/node_modules"
 APP=$LAB/app
@@ -124,7 +118,6 @@ openssl x509 -req -in "$LAB/leaf.csr" -CA "$LAB/ca.pem" -CAkey "$LAB/ca-key.pem"
 printf '127.0.0.1 localhost\n127.0.0.1 api.github.com\n' >"$LAB/hosts"
 printf 'hosts: files dns\n' >"$LAB/nsswitch.conf"
 
-# PostgreSQL: non-root (host uid), own netns, unix socket only.
 bwrap --unshare-net --die-with-parent --ro-bind / / --bind "$LAB" "$LAB" --dev /dev --proc /proc -- \
   postgres -D "$LAB/pgdata" -k "$LAB/pgsock" -c listen_addresses= >"$LAB/pg.log" 2>&1 &
 PG=$!
@@ -137,9 +130,7 @@ for _ in $(seq 100); do
 done
 (( ready )) || { cat "$LAB/pg.log" >&2; exit 1; }
 
-# App lab: uid 0 in its own userns+netns (binds 443 for the fixture), PG reached via socket.
-mkdir -p "$LAB/tmp"
-bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --uid 0 --gid 0 --cap-add ALL \
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 --cap-add ALL \
   --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
   --proc /proc --dev /dev \
   --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf \

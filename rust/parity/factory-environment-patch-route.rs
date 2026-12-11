@@ -1,5 +1,3 @@
-//! The local Factory project environment PATCH route.
-
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
@@ -28,8 +26,6 @@ pub(super) async fn handle(
     match factory_environment::exists(&storage.pool, LOCAL, id).await {
         Ok(true) => {}
         Ok(false) => return not_found(request.headers()),
-        // The original handler returns an ordinary server failure on a storage
-        // lookup exception; it does not delegate that request to another runtime.
         Err(error) => return internal(&error, request.headers()),
     }
 
@@ -76,8 +72,6 @@ pub(super) async fn handle(
             }); count]}),
             &parts.headers,
         ),
-        // Invalid stored settings cannot be merged into the Factory schema;
-        // the shipped handler reports invalid_environment (environment/handlers.js:181-184).
         Ok(Write::UseOriginal) => response(
             StatusCode::BAD_REQUEST,
             "invalid_environment",

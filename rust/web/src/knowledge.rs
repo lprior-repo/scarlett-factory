@@ -30,7 +30,6 @@ impl Page {
         self.display_label.as_deref().unwrap_or(&self.name)
     }
 
-    /// `None` when the store reported zero children; `Some` for a count or an unknown count.
     fn children_label(&self) -> Option<String> {
         match (self.child_count, self.child_count_capped) {
             (Some(0), _) => None,
@@ -299,7 +298,6 @@ fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element
                             let cursor = cursor.clone();
                             spawn(async move {
                                 let result = load_tree(&project_id, parent.as_deref(), Some(&cursor)).await;
-                                // Discard the page if the user moved to another level meanwhile.
                                 if parent_id(&path.read()) != parent { return; }
                                 match result {
                                     Ok(level) => more.write().extend(level),

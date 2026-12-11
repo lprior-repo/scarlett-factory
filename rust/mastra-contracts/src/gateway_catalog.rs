@@ -1,9 +1,3 @@
-//! Provider catalog inputs for the pinned Mastra Gateway.
-//!
-//! The v1 registry is the ordered OpenRouter list bundled by
-//! `@mastra/core@1.87.0-alpha.12`. A v2 client uses the GET request plan
-//! and supplies the resulting status and body after transport.
-
 use std::time::Duration;
 
 use serde_json::Value;
@@ -12,14 +6,12 @@ const OPENROUTER_CATALOG: &str = include_str!("gateway_openrouter.tsv");
 const DEFAULT_BASE: &str = "https://gateway-api.mastra.ai";
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 
-/// A model name and its bundled release date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GatewayModel {
     pub name: &'static str,
     pub release_date: &'static str,
 }
 
-/// Iterate v1 entries, preserving the upstream registry's order.
 pub fn openrouter_models() -> impl Iterator<Item = GatewayModel> {
     OPENROUTER_CATALOG.lines().filter_map(|line| {
         let (name, release_date) = line.split_once('\t')?;
@@ -27,9 +19,6 @@ pub fn openrouter_models() -> impl Iterator<Item = GatewayModel> {
     })
 }
 
-/// Effective gateway configuration after resolving configured values over environment values.
-///
-/// Intentionally not `Debug`: credentials must not be logged.
 #[derive(Default)]
 pub struct CatalogConfig<'a> {
     pub version: Option<&'a str>,
@@ -38,15 +27,11 @@ pub struct CatalogConfig<'a> {
     pub custom_fetch: bool,
 }
 
-/// The v1 catalog needs no network, even if no gateway key is configured.
 pub enum CatalogSource<'a> {
     Bundled,
     Remote(GatewayModelsGet<'a>),
 }
 
-/// A v2 `/v1/models` GET. The transport sets a Bearer value with `key` and applies `timeout`.
-///
-/// Intentionally not `Debug`: credentials must not be logged.
 pub struct GatewayModelsGet<'a> {
     pub url: String,
     pub key: &'a str,
@@ -76,10 +61,6 @@ impl std::fmt::Display for CatalogError {
 
 impl std::error::Error for CatalogError {}
 
-/// Choose the bundled catalog or plan an authenticated v2 GET without making a request.
-///
-/// # Errors
-/// Returns [`CatalogError::MissingKey`] when v2 is selected without a key.
 pub fn catalog_source(config: CatalogConfig<'_>) -> Result<CatalogSource<'_>, CatalogError> {
     let use_v2 = config.version == Some("v2")
         || config
@@ -110,11 +91,6 @@ pub fn catalog_source(config: CatalogConfig<'_>) -> Result<CatalogSource<'_>, Ca
     }))
 }
 
-/// Return the v2 IDs that can be used through chat, retaining response order and duplicates.
-///
-/// # Errors
-/// Non-2xx statuses are errors regardless of payload. A successful response must be valid JSON
-/// with an array in `data`; unrecognized rows inside that array are ignored.
 pub fn decode_v2_catalog_response(status: u16, body: &str) -> Result<Vec<String>, CatalogError> {
     if !(200..300).contains(&status) {
         return Err(CatalogError::Http(status));

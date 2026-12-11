@@ -1,16 +1,10 @@
-//! Observer system prompt. Port of `buildObserverSystemPrompt`, `buildObserverOutputFormat` and
-//! `buildExtractorOutputSections` in `@mastra/memory` dist `src-CHDmfrJu.js` (lines 24611, 26723,
-//! 26792). The large static templates live in `prompt_consts.rs`, generated from the same dist.
-
 use super::prompt_consts::{
     CURRENT_TASK_INSTRUCTIONS, OBSERVER_EXTRACTION_INSTRUCTIONS, OBSERVER_GUIDELINES,
     SUGGESTED_RESPONSE_INSTRUCTIONS, THREAD_TITLE_INSTRUCTIONS,
 };
 
-/// The `UNCHANGED` sentinel a required inline section writes when nothing changed (dist 24375).
 pub const UNCHANGED_EXTRACTOR_VALUE: &str = "UNCHANGED";
 
-/// An extractor as the prompt sees it: JS `extractor.{slug, mode === "inline", instructions, required}`.
 #[derive(Debug, Clone, Copy)]
 pub struct PromptExtractor<'a> {
     pub slug: &'a str,
@@ -19,8 +13,6 @@ pub struct PromptExtractor<'a> {
     pub required: bool,
 }
 
-/// Built-in extractors as composed for Scarlett's observer (dist 24432 `Extractor`, 33378-33401):
-/// current-task and suggested-response (continuation hints on), thread-title (threadTitle on).
 pub fn built_in_extractors() -> [PromptExtractor<'static>; 3] {
     [
         PromptExtractor {
@@ -44,7 +36,6 @@ pub fn built_in_extractors() -> [PromptExtractor<'static>; 3] {
     ]
 }
 
-/// `buildExtractorOutputSections` (dist 24611). Empty when no inline extractor is active.
 fn build_extractor_output_sections(extractors: &[PromptExtractor<'_>]) -> String {
     let inline: Vec<&PromptExtractor<'_>> = extractors.iter().filter(|e| e.inline).collect();
     if inline.is_empty() {
@@ -80,8 +71,6 @@ fn build_extractor_output_sections(extractors: &[PromptExtractor<'_>]) -> String
     format!("{header}\n{sections}")
 }
 
-/// `buildObserverOutputFormat` (dist 26723). `extractors == None` is JS `undefined`: the default
-/// current-task and suggested-response sections are described instead of the active extractors.
 fn build_observer_output_format(extractors: Option<&[PromptExtractor<'_>]>) -> String {
     let sections = build_extractor_output_sections(extractors.unwrap_or(&[]));
     let tail = if !sections.is_empty() {
@@ -139,10 +128,6 @@ Hint for the agent's immediate next message. Examples:
 
 const OPENING: &str = "You are the memory consciousness of an AI assistant. Your observations will be the ONLY information the assistant has about past interactions with this user.\n\nExtract observations that will help the assistant remember:\n\n";
 
-/// Build the complete observer system prompt (dist 26792).
-///
-/// `instruction` is JS `this.observationConfig.instruction`: an empty string is falsy and adds nothing.
-/// `extractors == None` is JS `undefined`; see `build_observer_output_format`.
 pub fn build_observer_system_prompt(
     multi_thread: bool,
     instruction: Option<&str>,
@@ -230,7 +215,6 @@ pub fn build_observer_system_prompt(
     out
 }
 
-/// dist 26798-26800 (multi-thread's `multiThreadSections` join).
 fn join_sections(sections: &[&str]) -> String {
     match sections {
         [only] => (*only).to_owned(),

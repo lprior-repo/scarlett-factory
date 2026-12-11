@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Private oracle for the Factory work-item starter-count GET; loopback + disposable DB only.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -36,7 +35,6 @@ project=d5000000-0000-4000-8000-000000000001
 base="$url/web/factory/projects/$project/work-items/starters"
 printf 'Private work-item starters oracle: %s\n' "$root"
 
-# Warm the installed schema before loading the dedicated starter projects.
 cd "$lab"
 env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PORT=4128 HOST=127.0.0.1 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev >"$root/original.log" 2>&1 &
 server=$!
@@ -65,13 +63,11 @@ native="$root/run-native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
 inputs="$source_dir/work-item-starters-replay-inputs.jsonl"
-# Capture original bodies only after fixtures are stable; no provider calls or dispatcher actions occur.
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$root" --name work-item-starters --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$native" --json >"$root/replay.json" || { cat "$root/replay.json"; exit 1; }
 count=$(wc -l <"$inputs")
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$root/replay.json" >/dev/null
 
-# Keep property order honest as well as the JSON value.
 setsid "$native" >"$root/native.log" 2>&1 &
 server=$!
 trap stop_server EXIT

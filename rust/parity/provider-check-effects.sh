@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# This hook is only for fresh Factory parity databases in a network namespace.
 set -euo pipefail
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
       ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then

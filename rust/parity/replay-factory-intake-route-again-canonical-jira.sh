@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare original and native Route Again fill-only refresh for a canonical Jira origin.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -238,7 +237,6 @@ for request in fill resolved repeat; do
     cmp "$proof/original.$request.status" "$proof/native.$request.status"
     cmp "$proof/original.$request.json" "$proof/native.$request.json"
 done
-# The second receipt has no missing provider metadata; compare every card/source field and stamp.
 jq -S '{card,work,source}' "$proof/original.after-fill.json" > "$proof/original.first-entities.json"
 jq -S '{card,work,source}' "$proof/original.after-repeat.json" > "$proof/original.repeat-entities.json"
 cmp "$proof/original.first-entities.json" "$proof/original.repeat-entities.json"

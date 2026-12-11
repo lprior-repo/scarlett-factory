@@ -1,5 +1,3 @@
-//! Native Rust implementations of discrete Mastra CLI, Factory, Core, and MCP value contracts.
-
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
@@ -97,7 +95,6 @@ pub mod workspace;
 pub mod workspace_line_tools;
 pub mod workspace_platform_options;
 
-/// Mastra Platform's EU region aliases.
 pub fn is_eu_region(region: Option<&str>) -> bool {
     region.is_some_and(|value| {
         let value = value.trim_matches(js_whitespace);
@@ -109,7 +106,6 @@ pub fn is_eu_region(region: Option<&str>) -> bool {
     })
 }
 
-/// The opaque MCP task-store key, independent of any server or storage adapter.
 pub fn task_key_of(task_id: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(task_id.as_bytes()))
 }

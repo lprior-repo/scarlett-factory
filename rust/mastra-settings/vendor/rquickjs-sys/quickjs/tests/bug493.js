@@ -1,4 +1,3 @@
-// Iterator.prototype.map must not leak the original item
 function* gen() {
     for (let i = 0; i < 5; i++) {
         yield { index: i };

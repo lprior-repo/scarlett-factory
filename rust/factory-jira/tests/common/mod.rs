@@ -1,19 +1,12 @@
-//! Shared replay oracle: the original `scopeJiraSourcesToProject` label rules
-//! and fixture value decoders. The intake label rules are not ported; this
-//! transcribes `bindingLabelSlice`/`bindingTakesIssue` from
-//! `storage/domains/intake/base.js` (lines 170-200) and stands in for them.
-
 use std::cmp::Ordering;
 
 use factory_jira::binding_scope::{IntakeBindingRules, LabelSlice, SourceBinding};
 use serde_json::Value;
 
-/// Oracle: `normalizeIntakeLabel` is `label.trim().toLowerCase()`.
 fn normalize(label: &str) -> String {
     label.trim().to_lowercase()
 }
 
-/// Oracle: `inPrecedenceOrder` sorts by createdAt, then factoryProjectId.
 fn precedes(left: &SourceBinding, right: &SourceBinding) -> bool {
     match left.created_at_ms.cmp(&right.created_at_ms) {
         Ordering::Equal => left.factory_project_id <= right.factory_project_id,
@@ -70,7 +63,6 @@ impl IntakeBindingRules for Oracle {
     }
 }
 
-/// Days since 1970-01-01 (proleptic Gregorian), Howard Hinnant's algorithm.
 pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
@@ -81,7 +73,6 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Parses the fixed `YYYY-MM-DDTHH:MM:SS.sssZ` form into epoch milliseconds.
 pub fn epoch_ms(iso: &str) -> i64 {
     let num = |range: std::ops::Range<usize>| -> i64 {
         iso.get(range)

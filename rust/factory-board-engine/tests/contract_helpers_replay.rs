@@ -2,8 +2,6 @@
 #![allow(clippy::panic)]
 #![allow(clippy::unnecessary_unwrap)]
 #![allow(clippy::vec_init_then_push)]
-//! Replays contract helper functions captured from the original (Node 20) against the Rust port.
-//! Each case is an input and its expected output; the Rust implementation must match.
 
 use std::error::Error;
 

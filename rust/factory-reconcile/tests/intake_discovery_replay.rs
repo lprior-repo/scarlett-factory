@@ -1,7 +1,3 @@
-//! Replays the `intake-discovery.js` scenarios captured from the installed JS (see `rust/MAP.md`)
-//! against [`IntakeDiscovery`], with fake base sweep, projects, intake config, issue sources and
-//! ingest. Every summary, error and call log is compared exactly.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -33,7 +29,6 @@ impl Harness {
         lock(&self.log).push(entry);
     }
 
-    /// A failure as the fixture records it: a message, or `{raw}` for a thrown non-Error value.
     fn failure(value: &Value) -> Result<(), String> {
         Err(error_text(value))
     }
@@ -45,7 +40,6 @@ impl Harness {
         }
     }
 
-    /// The scenario's table under `key`; an absent table has no entries.
     fn table(&self, key: &str) -> Option<&Map<String, Value>> {
         self.scenario.get(key).and_then(Value::as_object)
     }
@@ -100,7 +94,6 @@ fn error_text(value: &Value) -> String {
     }
 }
 
-/// The base sweep's counts as the fixture's `reconcile` object gives them.
 fn reconcile_summary(value: &Value) -> Result<ReconcileSummary, String> {
     let count = |key: &str| -> Result<usize, String> {
         value
@@ -214,7 +207,6 @@ impl Handle {
     }
 }
 
-/// One board source. Its `byCursor` table maps the cursor (`""` for the first page) to a page.
 struct Source {
     harness: Arc<Harness>,
     project_id: String,
@@ -321,7 +313,6 @@ impl IntakeIngest for Handle {
     }
 }
 
-/// `discovery.run()` as the fixture records it: the summary with `observed` added, or the error.
 fn summary_json(summary: &factory_reconcile::intake_discovery::DiscoverySummary) -> Value {
     let errors = summary
         .base

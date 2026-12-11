@@ -1,4 +1,3 @@
--- Load after factory-intake-order-fixtures.sql; keep every change inside its fixture scope.
 BEGIN;
 UPDATE factory_intake_route_locks SET intake_order = '["alpha","work","new","zebra"]'
 WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000001';
@@ -12,8 +11,6 @@ WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000002' AND position =
 UPDATE factory_intake_routes SET board_key = 'work', phase_key = 'landing'
 WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000005' AND position = 0;
 
--- Both the oldest issue and the tied early pull requests must be considered. Over 200
--- newer untouched cards keep them out of a bounded scan even when it filters first.
 UPDATE factory_work_items SET title = CASE
     WHEN right(id::text,12)::int = 6 OR right(id::text,12)::int BETWEEN 12 AND 203 THEN 'Quiet ' || id
     ELSE 'Match ' || id END
@@ -41,14 +38,12 @@ FROM (SELECT id, right(id::text,12)::int AS n FROM factory_board_items
       WHERE id::text LIKE 'e3120000-%' AND right(id::text,12)::int <= 203) card
 WHERE b.id = card.id;
 
--- An attached issue predates the primary PR and must not decide its placement facts.
 INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider, integration_id, source_type,
     external_id, labels, role, metadata, created_at, updated_at)
 SELECT gen_random_uuid(), org_id, factory_project_id, work_item_id, provider, integration_id, 'issue',
     'earlier-attachment', '[]', 'attached', '{}', created_at - interval '1 day', updated_at
 FROM factory_work_item_sources WHERE work_item_id = 'e3110000-0000-4000-8000-000000000002';
 
--- Project 2 has a custom Review board. Project 5 still uses the retired built-in one.
 UPDATE factory_work_items SET factory_project_id = 'e3100000-0000-4000-8000-000000000002'
 WHERE id = 'e3110000-0000-4000-8000-000000000204';
 UPDATE factory_work_item_sources SET factory_project_id = 'e3100000-0000-4000-8000-000000000002'

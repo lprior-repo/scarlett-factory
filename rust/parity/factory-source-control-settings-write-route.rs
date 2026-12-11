@@ -1,5 +1,3 @@
-//! Native POST handler for source-control repository setup and teardown commands.
-
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};

@@ -1,6 +1,3 @@
-//! Parity with `environment/session-environment.js` (`resolveProjectEnvironment`),
-//! against the output the original produced for the same storage rows.
-
 mod common;
 
 use common::{TestResult, array, fixture, str_of};
@@ -43,7 +40,6 @@ fn repo(id: &str, slug: &str, default_branch: &str) -> Repository {
     }
 }
 
-/// The JS `environment` object: optional fields are omitted when unset, as `JSON.stringify` does.
 fn environment_json(environment: &ProjectEnvironment) -> Value {
     let repos: Vec<Value> = environment.repos.iter().map(repo_json).collect();
     let mut out = Map::new();

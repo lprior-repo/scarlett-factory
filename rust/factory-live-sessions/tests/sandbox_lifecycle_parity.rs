@@ -1,8 +1,3 @@
-//! Replays `parity/sandbox_lifecycle.json`, captured from the real `@mastra/core`
-//! `LocalSandbox` lifecycle: each scenario runs `start`, `stop`, `destroy` or `reset` steps
-//! and records the returned outcome or error, the status after the step, every hook call
-//! with the status it observed, and whether the working directory exists.
-
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -20,7 +15,6 @@ fn load() -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
 }
 
-/// Stands in for `LocalSandbox`: the working directory exists once a start has created it.
 #[derive(Default)]
 struct FakeProvider {
     created: bool,
@@ -44,7 +38,6 @@ impl Provider for FakeProvider {
     }
 }
 
-/// Records each hook call as the fixture does, and fails `onStart` when the scenario says so.
 #[derive(Default)]
 struct Recorder {
     fail_on_start: Option<String>,
@@ -77,7 +70,6 @@ impl Hooks for Recorder {
     }
 }
 
-/// Runs one step and returns its observable output in the fixture's shape.
 fn step(
     lifecycle: &mut Lifecycle,
     provider: &mut FakeProvider,

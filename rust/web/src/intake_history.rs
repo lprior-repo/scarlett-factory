@@ -1,5 +1,3 @@
-//! Intake history, diagnostics, and filing items again after the rules change.
-
 use std::collections::HashSet;
 
 use dioxus::dioxus_core::Task;

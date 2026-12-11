@@ -1,5 +1,3 @@
-//! One agent turn: user signal, provider call with retries, stream reduction, and run end.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -26,22 +24,18 @@ use crate::stream::Recorder;
 
 const RESPONSES_PATH: &str = "/v1/responses";
 
-/// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
 pub struct Turn {
     pub events: Vec<Value>,
     pub messages: Vec<Value>,
 }
 
-/// Live-run bookkeeping the host owns (`LiveRunRegistry` in `factory-live-sessions`).
-/// The turn registers at `agent_start` and reports its end through the guard.
 pub trait RunLifecycle {
     type Guard: RunGuard;
     fn begin_run(&self, thread: &str, run_id: &str) -> Self::Guard;
 }
 
 pub trait RunGuard {
-    /// `agent_end`; `suspended` keeps the run registered until resume or abort.
     fn agent_end(&mut self, suspended: bool);
 }
 
@@ -177,7 +171,6 @@ impl<P: Provider, E: Env> ReplySource for Adapter<'_, P, E> {
 }
 
 impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
-    /// Runs one user turn on a thread with no prior history.
     pub fn run_turn(
         &self,
         thread: &str,

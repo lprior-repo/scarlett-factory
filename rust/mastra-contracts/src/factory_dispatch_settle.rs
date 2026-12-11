@@ -1,21 +1,12 @@
-//! What `#dispatchDecision` writes back for one attempt that did not complete: the settlement of
-//! a superseded, postponed or failed attempt, with its backoff, terminal flag, delivery-generation
-//! advance and sanitized error text. The store writes themselves live in `mastra-pg`.
-
 use crate::factory_dispatch_errors::{FailureCode, retry_at_ms, sanitize_dispatch_error};
 use crate::factory_dispatch_policy::{
     Settlement, advances_delivery_generation, failure_is_terminal, postpone_until_ms,
 };
 
-/// Why an attempt did not complete, as raised by the dispatcher's collaborators.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttemptError {
-    /// The card moved on before the decision could act.
     Superseded,
-    /// The decision could not act yet and did nothing.
     Postponed { available_at_ms: Option<i64> },
-    /// A dispatch failure. `rule_rejected_settled` is a board rule rejection that settled the
-    /// decision already, which is terminal regardless of attempts.
     Failed {
         code: FailureCode,
         rule_rejected_settled: bool,
@@ -24,7 +15,6 @@ pub enum AttemptError {
 }
 
 impl AttemptError {
-    /// An error that is not a typed dispatch failure: it maps to `FailureCode::Unknown`.
     pub fn plain(message: impl Into<String>) -> Self {
         Self::Failed {
             code: FailureCode::Unknown,
@@ -34,7 +24,6 @@ impl AttemptError {
     }
 }
 
-/// A failed attempt as written to the decision row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub terminal: bool,
@@ -44,7 +33,6 @@ pub struct Failure {
     pub last_error: String,
 }
 
-/// The write an attempt settles to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Settled {
     Superseded,
@@ -52,8 +40,6 @@ pub enum Settled {
     Failed(Failure),
 }
 
-/// Settles an attempt that ended in `error` after `attempts` claims, with `executed` telling
-/// whether the effect had already run. `cycle_now_ms` anchors backoff and postponement.
 pub fn settle_attempt(
     error: AttemptError,
     attempts: i64,

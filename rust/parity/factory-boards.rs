@@ -1,18 +1,3 @@
-//! Stored Factory board read: the projection `GET /projects/:id/boards/:boardKey` returns.
-//!
-//! Mirrors `@mastra/factory` routes/boards.js `#resolve`, `#boardKey`, `#respond`, and the
-//! `details` and phase shapes from boards/stored-board.js, boards/project-boards.js,
-//! skills/app-skills.js and storage/domains/boards/base.js. Read-only; the caller owns auth,
-//! routing, and `canEdit`.
-//!
-//! Not reproduced (vendor behaviour this module does not perform; no parity is claimed for them):
-//! - `describe()` seeds a missing Work board and runs `BOARD_MIGRATIONS`, which can rewrite rows.
-//!   A missing Work row is reported as `BoardGet::WorkNotSeeded`; the write path must seed it.
-//! - `defineBoard()` validation of stored rows. Rows the vendor rejects surface there as
-//!   `Board '<key>' could not be loaded: ...` problems, which this module never produces.
-//! - The `compileBoardDefinition` fallback that runs a board without its code behaviour.
-//! - Legacy `role` fields on runners; only `runner.context` is read.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +7,6 @@ use sqlx::{PgPool, Row};
 
 pub const WORK_BOARD_KEY: &str = "work";
 
-/// Factory's own skills (workspace.js `FACTORY_SKILL_NAMES`). Scarlett passes no code skills.
 pub(super) const FACTORY_SKILL_NAMES: &[&str] = &[
     "configure-factory-rules",
     "factory-build",
@@ -35,7 +19,6 @@ pub(super) const FACTORY_SKILL_NAMES: &[&str] = &[
     "factory-triage",
 ];
 
-/// Skills that only load in the `review` context (workspace.js `REVIEW_ONLY_FACTORY_SKILLS`).
 const REVIEW_ONLY_SKILLS: &[&str] = &[
     "factory-gitlab-rereview",
     "factory-gitlab-review",
@@ -44,8 +27,6 @@ const REVIEW_ONLY_SKILLS: &[&str] = &[
     "factory-self-review",
 ];
 
-/// Work's code phases in declaration order (boards/work.js). `next` is both the declared
-/// `nextPhases` returned as `codeBehaviour` and the moves code can make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CodePhase {
     pub key: &'static str,
@@ -86,11 +67,8 @@ const WORK_CODE_PHASES: &[CodePhase] = &[
     },
 ];
 
-/// Work's `sourceClosed`: the phase a completed source moves to, and the one a closed source moves to.
 const WORK_SOURCE_CLOSED: [&str; 2] = ["done", "canceled"];
 
-/// Skills a project created for its own boards, and whether a local `SKILL.md` exists.
-/// The caller supplies both: they come from project storage and the app's filesystem.
 pub struct SkillEnv<'a> {
     pub project_skills: &'a BTreeSet<String>,
     pub local_skill_exists: &'a (dyn Fn(&str) -> bool + Sync),
@@ -116,10 +94,8 @@ pub struct PhaseProjection {
     pub next_phases: Option<Vec<String>>,
     #[serde(default)]
     pub auto_start: bool,
-    /// Stored rule group with renamed fields applied (`author.trusted` reads as `item.trusted`).
     #[serde(default)]
     pub auto_start_when: Value,
-    /// Stored exit tool; its `autoApproveWhen` rule group is renamed like `auto_start_when`.
     #[serde(default)]
     pub exit_tool: Value,
     #[serde(default)]
@@ -142,13 +118,11 @@ pub struct BoardProjection {
     pub phases: Vec<PhaseProjection>,
     pub revision: i32,
     pub source: BoardSource,
-    /// Present only for code boards (Work); the declared moves, in declaration order.
     pub code_behaviour: Option<&'static [CodePhase]>,
     pub problems: Vec<String>,
 }
 
 impl BoardProjection {
-    /// The vendor's `board` object of the 200 body. `canEdit` is the caller's to add.
     pub fn to_json(&self) -> Value {
         let phases: Vec<Value> = self
             .phases
@@ -196,9 +170,6 @@ impl BoardProjection {
     }
 }
 
-/// Outcome of a board GET. Each non-`Found` variant maps to the vendor's error body, where:
-/// `InvalidProjectId` and `ProjectNotFound` are 404 `Project not found`;
-/// `InvalidBoardKey` and `BoardNotFound` are 404 `board_not_found` (the latter with its message).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BoardGet {
     Found(BoardProjection),
@@ -206,8 +177,6 @@ pub enum BoardGet {
     ProjectNotFound,
     InvalidBoardKey,
     BoardNotFound,
-    /// The project has no Work row. The vendor writes it on `describe()`, so this read cannot
-    /// produce a board; the seed path must run first.
     WorkNotSeeded,
 }
 
@@ -227,8 +196,6 @@ struct BoardRecord {
     phases: Vec<PhaseProjection>,
 }
 
-/// Reads one stored board of one project, in the order the vendor route checks: project id
-/// syntax, project existence, board key length, then the board itself.
 pub async fn read_board(
     pool: &PgPool,
     org_id: &str,
@@ -260,7 +227,6 @@ pub async fn read_board(
     Ok(BoardGet::Found(project_record(record, env)))
 }
 
-/// Lowercased UUID, or `None` when the text is not 8-4-4-4-12 hex digits.
 fn normalize_project_id(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     if bytes.len() != 36 {
@@ -280,7 +246,6 @@ fn normalize_project_id(raw: &str) -> Option<String> {
     Some(raw.to_ascii_lowercase())
 }
 
-/// The vendor's `z.string().min(1).max(128)`, which counts UTF-16 code units.
 pub(super) fn valid_board_key(key: &str) -> bool {
     let units = key.encode_utf16().count();
     (1..=128).contains(&units)
@@ -379,8 +344,6 @@ fn next_phases_of(value: Option<Value>) -> Result<Option<Vec<String>>, String> {
     }
 }
 
-/// Vendor `currentRuleGroup`: `null` passes through; otherwise every member's field is renamed
-/// and nested groups recurse. A group without a `conditions` list is malformed (the vendor throws).
 pub(super) fn current_rule_group(group: Value) -> Result<Value, String> {
     match group {
         Value::Null => Ok(Value::Null),
@@ -414,7 +377,6 @@ fn current_rule_member(member: Value) -> Result<Value, String> {
     Ok(Value::Object(map))
 }
 
-/// Vendor `RENAMED_FIELDS`. A stored condition naming an old field reads as the new one.
 fn renamed_field(field: &str) -> Option<&'static str> {
     match field {
         "author.trusted" => Some("item.trusted"),
@@ -422,7 +384,6 @@ fn renamed_field(field: &str) -> Option<&'static str> {
     }
 }
 
-/// Vendor `toPhaseRecord` `exitTool`: only an `autoApproveWhen` that is set gets renamed.
 pub(super) fn current_exit_tool(mut exit_tool: Value) -> Result<Value, String> {
     if let Some(rules @ Value::Object(_)) = exit_tool.get_mut("autoApproveWhen") {
         *rules = current_rule_group(std::mem::take(rules))?;
@@ -430,8 +391,6 @@ pub(super) fn current_exit_tool(mut exit_tool: Value) -> Result<Value, String> {
     Ok(exit_tool)
 }
 
-/// The board as the vendor projects it: Work gets its code behaviour and source; every other board
-/// is `stored` with only skill problems.
 fn project_record(record: BoardRecord, env: &SkillEnv<'_>) -> BoardProjection {
     let BoardRecord {
         key,
@@ -460,8 +419,6 @@ fn project_record(record: BoardRecord, env: &SkillEnv<'_>) -> BoardProjection {
     }
 }
 
-/// Vendor `allowedNextPhases` (`storedNextPhases`): a declared list wins; otherwise a terminal
-/// phase moves nowhere and any other moves to every other phase.
 pub(super) fn stored_next_phases<'a>(
     phase: &'a PhaseProjection,
     phases: &'a [PhaseProjection],
@@ -477,8 +434,6 @@ pub(super) fn stored_next_phases<'a>(
     }
 }
 
-/// Vendor `mergeCodeBehaviour` problems for Work against its stored row (the merge itself is
-/// not needed for the projection: code behaviour is the declared list and skills read the row).
 pub(super) fn work_code_problems(board: &str, phases: &[PhaseProjection]) -> Vec<String> {
     let mut problems = Vec::new();
     for code in WORK_CODE_PHASES {
@@ -526,7 +481,6 @@ pub(super) fn work_code_problems(board: &str, phases: &[PhaseProjection]) -> Vec
     problems
 }
 
-/// Vendor `missingPhases` wording: one phase is named singular, several plural.
 fn phase_list(keys: &[&str], singular: &str, plural: &str) -> String {
     match keys {
         [only] => format!("phase \"{only}\" {singular}"),
@@ -540,7 +494,6 @@ fn phase_list(keys: &[&str], singular: &str, plural: &str) -> String {
     }
 }
 
-/// Vendor `findBoardSkillProblems` for one board's working phases, in phase order.
 pub(super) fn skill_problems<'a>(
     board: &str,
     phases: impl IntoIterator<Item = &'a PhaseProjection>,

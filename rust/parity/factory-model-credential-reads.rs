@@ -1,8 +1,3 @@
-//! Model catalog's read-only view of an initialized Factory credential domain.
-//!
-//! The caller must already have resolved a tenant. Domain initialization and
-//! OAuth refresh are separate from these reads; no secret leaves this module.
-
 use super::factory_js_text::is_whitespace;
 use super::factory_model_projection::{
     AccessLevel, AccessName, CredentialKind, CredentialScope, TenantCredentialGrant,
@@ -60,8 +55,6 @@ pub(super) struct CredentialCatalog {
     pub(super) status: Vec<CredentialStatus>,
 }
 impl CredentialCatalog {
-    /// Select user credentials before organization credentials, matching the
-    /// Factory route. A blank user key therefore blocks organization fallback.
     pub(super) fn access_for(&self, provider: &str) -> AccessLevel {
         let record = self
             .status
@@ -91,9 +84,7 @@ pub(super) struct CredentialStatus {
     pub(super) provider: String,
     pub(super) scope: CredentialScope,
     pub(super) kind: Option<CredentialKind>,
-    /// `None` exactly when the stored API-key `key` is not a string.
     pub(super) api_key_nonblank: Option<bool>,
-    /// OAuth refresh failure is reported separately; it does not revoke OAuth access.
     pub(super) refresh_failed: bool,
 }
 

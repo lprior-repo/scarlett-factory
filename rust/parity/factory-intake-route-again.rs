@@ -1,5 +1,3 @@
-//! Route Again refiles only when the project's current intake-order rules find a placement.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -163,7 +161,6 @@ async fn pending_arrival(
     if !is_uuid(id) {
         return Ok(None);
     }
-    // SQL NULL and falsey JSON arrivals both count as missing to the original route.
     sqlx::query_as(
         "SELECT arrival, resolved_at IS NOT NULL, source_key, title FROM factory_intake_decisions
          WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::text::uuid
@@ -201,7 +198,6 @@ pub(super) async fn resolve(
         },
         async { Ok(decision_facts(pool, LOCAL, project, arrival, &boards, keeps_review).await?) },
     )?;
-    // Unlike fresh ingress, Route Again must never use the route-list fallback.
     let mut saved = order.board_keys;
     saved.retain(|key| keys.contains(key));
     let order = order_for(&rules, &saved, &boards);
@@ -250,7 +246,6 @@ pub(super) enum SourceOwnership {
 }
 
 pub(super) fn retains_jira_alias(arrival: &Value) -> bool {
-    // An open event can reopen a closed source. That provider write is not a receipt-only action.
     arrival["metadata"]["state"].as_str() != Some("open")
 }
 
@@ -264,7 +259,6 @@ impl<'a> Source<'a> {
     pub(super) fn from_arrival(arrival: &'a Value) -> Option<Self> {
         let source = arrival["source"].as_str()?;
         let (integration, kind) = source_type(source);
-        // Pull-request provenance, Linear aliases, and explicit placement have separate effects.
         if kind == "pull-request"
             || arrival["skipRules"] == true
             || arrival.get("attachTo").is_some()
@@ -285,8 +279,6 @@ impl<'a> Source<'a> {
         connection: &mut PgConnection,
         project: &str,
     ) -> Result<SourceOwnership, sqlx::Error> {
-        // Lookup uses the stored key, but the original compares against the projected *origin*.
-        // With a different integration id it returns without filing or resolving the arrival.
         let alias: Option<bool> = sqlx::query_scalar(
             "SELECT CASE WHEN count(*) > 0 THEN count(*) = 1 AND bool_and(
                 CASE WHEN $3 = 'jira' AND $4 = 'issue' AND s.provider = $3
@@ -323,7 +315,6 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// An existing origin stays put when dispatch's initial placement was requested on Work.
     pub(super) async fn canonical_jira_origin(
         &self,
         connection: &mut PgConnection,
@@ -340,7 +331,6 @@ impl<'a> Source<'a> {
         {
             return Ok(None);
         }
-        // Board-owned facts would require a different write and can change card revision.
         if arrival["metadata"].as_object().is_some_and(|metadata| {
             metadata
                 .keys()

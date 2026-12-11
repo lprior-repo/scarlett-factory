@@ -1,5 +1,3 @@
-//! Reroute changes placement directly, without requesting a governed transition.
-
 use chrono::{SecondsFormat, SubsecRound, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
@@ -38,8 +36,6 @@ impl PlannedMove {
         })
     }
 
-    /// A planned move as the replay oracle names it: the card's stored revision and raw board, and
-    /// the destination board and initial phase.
     pub(super) fn id(&self) -> &str {
         &self.id
     }
@@ -61,8 +57,6 @@ impl PlannedMove {
     }
 
     pub(super) fn can_move(&self, boards: &[RegisteredBoard]) -> bool {
-        // Recheck the installed boards, not the original rule: reroute uses the
-        // destination that was planned, including its then-initial phase.
         boards.iter().any(|board| {
             board.arrival.id == self.to && board.arrival.phase_kinds.contains_key(&self.to_phase)
         }) && boards.iter().any(|board| {
@@ -178,7 +172,6 @@ pub(super) async fn move_card(
     .await?;
     tx.commit().await?;
 
-    // The original invalidates the board after committing placement, then retires decisions.
     bump_board_version(pool, org, project).await?;
     feed.touch(project);
     supersede(pool, org, project, &planned.id, feed).await?;
@@ -203,7 +196,6 @@ pub(super) async fn supersede(
     .bind(card)
     .fetch_all(pool)
     .await?;
-    // Each decision rechecks its observed status and settles its receipts atomically.
     for (id, status) in pending {
         let changed: bool = sqlx::query_scalar(
             "WITH retired AS (UPDATE factory_deferred_decisions SET status = 'superseded', \

@@ -16,7 +16,6 @@ enum Work<'a> {
     FinishLogical(&'a str, usize),
 }
 
-/// Translate Mastra vector filters into Turbopuffer's nested tuple wire format.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

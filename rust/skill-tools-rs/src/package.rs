@@ -1,5 +1,3 @@
-//! Package a validated skill folder as a `.skill` archive (port of `package_skill.py`).
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -89,8 +87,6 @@ fn utc_time(seconds: i64) -> DateTime {
         .unwrap_or_default()
 }
 
-/// Zip entries carry local wall-clock time (what `zipfile` records). One `date -f`
-/// call converts every mtime; if `date` is unavailable the UTC time is used.
 fn local_times(seconds: &[Option<i64>]) -> Vec<DateTime> {
     let fallback = || {
         seconds

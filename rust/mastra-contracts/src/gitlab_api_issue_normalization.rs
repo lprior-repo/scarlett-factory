@@ -1,17 +1,5 @@
-//! Pure GitLab API issue normalization.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/api.js` (`normalizeIssue`, 280–288).
-//! The API client calls this on each element returned by `listIssues` and on the
-//! issue selected by `getIssue`; endpoint selection, 404 handling, and transport
-//! are outside this projection.
-
 use serde_json::{Map, Value};
 
-/// Converts GitLab's mixed `labels` entries into names and preserves object entries
-/// separately as `labelDetails`, leaving all other issue fields unchanged.
-///
-/// GitLab issue responses are objects whose `labels` field is an array, null, or
-/// absent. Null and absent labels normalize to an empty array, as in the source.
 pub fn normalize_issue(response: Value) -> Result<Map<String, Value>, &'static str> {
     let mut issue = match response {
         Value::Object(issue) => issue,

@@ -1,6 +1,3 @@
-//! Replays `parity/om/clock.json`, captured from the pinned `@mastra/memory` dist by `parity/om/gen_om_clock.mjs`
-//! with `Date` frozen, against the clock-dependent `lastObservedAt` sites of `mastra_memory::om::buffering`:
-//! `AsyncBufferObservationStrategy.process` and the resource-scope `wrapObservations` boundary.
 use std::error::Error;
 
 use mastra_memory::om::buffering::{

@@ -1,8 +1,3 @@
-//! Replays the thread step of `ObservationStrategy.persist` against
-//! `fixtures/persist-plan-dist-vectors.json`. Each `expected` is produced by the dist's own
-//! `setThreadOMMetadata`/`resolveThreadTitleUpdate` (see `dump-persist-plan-vectors.mjs`), never
-//! typed by hand.
-
 use std::{
     error::Error,
     future::Future,
@@ -22,8 +17,6 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Private cluster URL that `rust/parity/pg-lab-test.sh` exports; scratch databases are created
-/// under its admin database.
 fn pg_test_url() -> Result<String, Box<dyn Error>> {
     std::env::var("SCARLETT_PG_TEST_URL").map_err(|_| {
         io::Error::other(
@@ -32,7 +25,6 @@ fn pg_test_url() -> Result<String, Box<dyn Error>> {
         .into()
     })
 }
-/// `mastra_threads` as `@mastra/pg` creates it (same DDL as `mastra-pg/tests/thread_store.rs`).
 const SCHEMA: &str = r#"
 CREATE TABLE public.mastra_threads (
     id text NOT NULL PRIMARY KEY,
@@ -51,7 +43,6 @@ fn vectors() -> Result<Vec<Value>, serde_json::Error> {
     serde_json::from_str(include_str!("fixtures/persist-plan-dist-vectors.json"))
 }
 
-/// `metadataKeyPath: false` is `None`, the dist's skipped slot.
 fn slots(list: &Value) -> Result<Vec<ExtractorSlot<'_>>, Box<dyn Error>> {
     list.as_array()
         .ok_or("extractors")?
@@ -86,7 +77,6 @@ fn messages(list: &Value) -> Result<Vec<TemporalMessage>, Box<dyn Error>> {
         .collect()
 }
 
-/// The `processed.extractors` override takes the place of the config list when present.
 fn resolved_extractors(case: &Value) -> &Value {
     case["processed"]
         .get("extractors")
@@ -94,7 +84,6 @@ fn resolved_extractors(case: &Value) -> &Value {
 }
 
 fn extracted_values(case: &Value) -> Vec<(String, Value)> {
-    // An absent `extractedValues` is `undefined` to the dist, which reads no values.
     case["processed"]["extractedValues"]
         .as_object()
         .into_iter()
@@ -147,7 +136,6 @@ fn plan_matches_dist_for_every_vector() -> TestResult {
     Ok(())
 }
 
-/// Runs `body` against a fresh database with the recorded schema, then drops it.
 async fn with_database<F, Fut>(body: F) -> TestResult
 where
     F: FnOnce(PgPool) -> Fut,

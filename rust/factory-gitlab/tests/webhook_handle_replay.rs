@@ -1,23 +1,3 @@
-//! Replays `fixtures/webhook_handle.json`, captured from the original
-//! `handleGitLabWebhook` (see `rust/MAP.md`, "factory-gitlab capture method").
-//!
-//! The direct route is the thin entrypoint: it authenticates the shared secret
-//! and the `X-Gitlab-Token`, parses the delivery, then runs the shared
-//! [`process_gitlab_webhook`](factory_gitlab::webhook::process_gitlab_webhook)
-//! composition — the same supported-event gate, rule ingest and session
-//! dispatch the Platform Connect handler runs. These cases pin the auth gate,
-//! the `object_kind` gate, rule ingestion and ingest-failure propagation.
-//!
-//! Every case carries `controller = None` (the direct route's default
-//! dependencies mount no controller), so dispatch is skipped and the remaining
-//! ports are never exercised; they are wired to inert dummies to satisfy the
-//! shared composition's bounds. Controller-mounted dispatch cases live in
-//! `webhook_process.json`.
-//!
-//! ```text
-//! cargo test -p factory-gitlab --test webhook_handle_replay
-//! ```
-
 use std::error::Error;
 use std::sync::Arc;
 
@@ -61,7 +41,6 @@ fn header<'a>(headers: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(Value::as_str)
 }
 
-/// Inert `SubscriptionStore`: never reached with `controller = None`.
 struct NoStore;
 
 impl SubscriptionStore for NoStore {
@@ -90,7 +69,6 @@ impl SubscriptionStore for NoStore {
     }
 }
 
-/// Inert member-access surface.
 struct NoMembers;
 
 impl GitLabMemberAccess for NoMembers {
@@ -104,7 +82,6 @@ impl GitLabMemberAccess for NoMembers {
     }
 }
 
-/// Inert session state; never reached with `controller = None`.
 struct NoState;
 
 impl SessionState for NoState {
@@ -117,8 +94,6 @@ impl SessionState for NoState {
     }
 }
 
-/// Inert controller/session pair; the `controller = None` field means neither
-/// is ever called.
 struct NoSession;
 
 impl ControllerSession for NoSession {
@@ -159,7 +134,6 @@ impl SessionController for NoController {
     }
 }
 
-/// Inert session lookup.
 struct NoLookup;
 
 impl SessionLookup for NoLookup {
@@ -168,7 +142,6 @@ impl SessionLookup for NoLookup {
     }
 }
 
-/// Inert tenant primer.
 struct NoPrimer;
 
 impl TenantCredentialPrimer for NoPrimer {
@@ -177,7 +150,6 @@ impl TenantCredentialPrimer for NoPrimer {
     }
 }
 
-/// Inert console: the composition's diagnostics are not compared here.
 struct NoConsole;
 
 impl WebhookConsole for NoConsole {
@@ -185,7 +157,6 @@ impl WebhookConsole for NoConsole {
     fn warn(&self, _message: &str) {}
 }
 
-/// Inert target-error journal.
 struct NoJournal;
 
 impl TargetErrorJournal for NoJournal {
@@ -234,8 +205,6 @@ fn handle_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
         };
         let result =
             handle_gitlab_webhook(secret, headers, body.as_bytes(), &mut webhook, &mut journal);
-        // The composition holds `&mut recorder` for the webhook's lifetime;
-        // dropping it releases the borrow so the ingest count is readable.
         drop(webhook);
 
         if let Some(expected_error) = case["expect"]["error"].as_str() {

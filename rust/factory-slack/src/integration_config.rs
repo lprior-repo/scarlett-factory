@@ -1,18 +1,9 @@
-//! The configuration decisions of `SlackIntegration` (`integrations/slack/integration.js`):
-//! the constructor's required-credential checks, the merged tool settings, the
-//! OIDC gate shared by `routes()` and `diagnostics()`, the status object, and
-//! the `repoBackedSessions` flag `channels()` sets.
-//!
-//! The Chat SDK channels, the connect routes, the agent tools, and the output
-//! processor are wiring to other slices and are not ported here.
-
 use serde_json::Value;
 
 use crate::tool_settings::{
     SlackToolSettings, default_slack_tool_settings, parse_slack_tool_settings,
 };
 
-/// The Slack transport. Mirrors the `mode` values the integration accepts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     #[default]
@@ -20,8 +11,6 @@ pub enum Mode {
     Socket,
 }
 
-/// The integration config. Each credential is `None` when unset; JS
-/// truthiness applies (an empty string counts as unset).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlackIntegrationConfig {
     pub mode: Mode,
@@ -31,21 +20,17 @@ pub struct SlackIntegrationConfig {
     pub app_token: Option<String>,
     pub bot_token: Option<String>,
     pub oidc_redirect_base_url: Option<String>,
-    /// The granted tool settings object, merged over the defaults.
     pub tools: Option<Value>,
 }
 
-/// Why the constructor refuses the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigError {
     SigningSecretRequired,
     AppTokenRequired,
     BotTokenRequired,
-    /// The merged tool settings fail the schema.
     InvalidTools,
 }
 
-/// The `diagnostics()` status object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Diagnostics {
     pub configured: bool,
@@ -54,21 +39,16 @@ pub struct Diagnostics {
     pub repo_backed_sessions: bool,
 }
 
-/// JS truthiness for an optional string: unset and empty are both falsy.
 fn truthy(value: &Option<String>) -> bool {
     value.as_deref().is_some_and(|text| !text.is_empty())
 }
 
-/// The OIDC connect flow is offered only with a client id, a client secret,
-/// and a redirect base URL (`routes()` and `diagnostics()`).
 pub fn oidc_configured(config: &SlackIntegrationConfig) -> bool {
     truthy(&config.client_id)
         && truthy(&config.client_secret)
         && truthy(&config.oidc_redirect_base_url)
 }
 
-/// `Object.entries(value)` as the JS spread sees it: an object's own entries,
-/// a string's or array's indexed elements, and nothing for other values.
 fn js_entries(value: &Value) -> Vec<(String, Value)> {
     match value {
         Value::Object(object) => object
@@ -89,9 +69,6 @@ fn js_entries(value: &Value) -> Vec<(String, Value)> {
     }
 }
 
-/// The tool settings: `Object.entries(tools ?? {})` spread over the defaults,
-/// then validated by the schema. The schema strips unknown keys, so indexed
-/// keys from a string or array are ignored, not rejected.
 pub fn resolve_tool_settings(granted: Option<&Value>) -> Result<SlackToolSettings, ConfigError> {
     let mut merged = default_slack_tool_settings().to_json();
     if let (Some(granted), Some(object)) = (granted, merged.as_object_mut()) {
@@ -102,8 +79,6 @@ pub fn resolve_tool_settings(granted: Option<&Value>) -> Result<SlackToolSetting
     parse_slack_tool_settings(&merged).ok_or(ConfigError::InvalidTools)
 }
 
-/// The constructor's checks, in the order the JS makes them, then the tool
-/// settings. Returns the validated tool settings on success.
 pub fn validate_config(config: &SlackIntegrationConfig) -> Result<SlackToolSettings, ConfigError> {
     match config.mode {
         Mode::Webhook => {
@@ -123,8 +98,6 @@ pub fn validate_config(config: &SlackIntegrationConfig) -> Result<SlackToolSetti
     resolve_tool_settings(config.tools.as_ref())
 }
 
-/// The `diagnostics()` object. `repo_backed_sessions` is the flag `channels()`
-/// records (see [`repo_backed_sessions`]).
 pub fn diagnostics(config: &SlackIntegrationConfig, repo_backed_sessions: bool) -> Diagnostics {
     Diagnostics {
         configured: true,
@@ -134,9 +107,6 @@ pub fn diagnostics(config: &SlackIntegrationConfig, repo_backed_sessions: bool) 
     }
 }
 
-/// `channels()`: `sourceControls ?? (sourceControlOwner ? [owner] : [])`, and
-/// the flag is set when that list is non-empty. `source_controls` is the
-/// length of the `sourceControls` array, or `None` when it is absent.
 pub fn repo_backed_sessions(source_controls: Option<usize>, owner_present: bool) -> bool {
     source_controls.unwrap_or(usize::from(owner_present)) > 0
 }

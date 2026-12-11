@@ -104,8 +104,6 @@ function test_popen()
     std.writeFile(fname, content);
     assert(std.loadFile(fname), content);
 
-    // popen pipe is unidirectional so mode should
-    // be either read or write but not both
     let caught = false;
     try {
         std.popen(cmd, "rw");
@@ -115,7 +113,6 @@ function test_popen()
     }
     assert(caught);
 
-    /* execute shell command */
     f = std.popen(cmd + " " + fname, "r");
     str = f.readAsString();
     f.close();
@@ -128,9 +125,6 @@ function test_popen()
 function test_os()
 {
     var fd, fpath, fname, fdir, buf, buf2, i, files, err, fdate, st, link_path;
-
-    // XXX(bnoordhuis) disabled because stdio is not a tty on CI
-    //assert(os.isatty(0));
 
     fdir = "test_tmp_dir";
     fname = "tmp_file.txt";
@@ -258,23 +252,21 @@ function test_os_exec()
         env: { FOO: "hello" },
     } );
     assert(pid >= 0);
-    os.close(fds[1]); /* close the write end (as it is only in the child)  */
+    os.close(fds[1]);
     f = std.fdopen(fds[0], "r");
     assert(f.getline(), "hello");
     assert(f.getline(), null);
     f.close();
     [ret, status] = os.waitpid(pid, 0);
     assert(ret, pid);
-    assert(status & 0x7f, 0); /* exited */
-    assert(status >> 8, 0); /* exit code */
+    assert(status & 0x7f, 0);
+    assert(status >> 8, 0);
 
     pid = os.exec(["cat"], { block: false } );
     assert(pid >= 0);
     os.kill(pid, os.SIGTERM);
     [ret, status] = os.waitpid(pid, 0);
     assert(ret, pid);
-    // Flaky on cygwin for unclear reasons, see
-    // https://github.com/quickjs-ng/quickjs/issues/184
     if (!isCygwin) {
         assert(status & 0x7f, os.SIGTERM);
     }
@@ -293,7 +285,6 @@ function test_timeout()
 {
     var th, i;
 
-    /* just test that a timer can be inserted and removed */
     th = [];
     for(i = 0; i < 3; i++)
         th[i] = os.setTimeout(function () { }, 1000);
@@ -310,7 +301,7 @@ function test_timeout_order()
     function a() { s += "a"; os.setTimeout(c, 300); }
     function b() { s += "b"; }
     function c() { s += "c"; }
-    function d() { assert(s, "abc"); } // not "acb"
+    function d() { assert(s, "abc"); }
 }
 
 function test_stdio_close()

@@ -1,4 +1,3 @@
-# Verbatim SQL from session-title-fixtures.sql. Usage: . sql/session-title-fixtures.sh; session_title_fixtures_sql | psql ...
 session_title_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic local session-title fixtures; load after project-storage and session-row fixtures.

@@ -1,8 +1,3 @@
-// Captures `swapBufferedToActive` and `appendBufferedObservations` from the pinned @mastra/pg dist
-// against a disposable Postgres, as JSON for the Rust replay test. The store is the real
-// `PostgresStore`; each case seeds one observational-memory row, drives the swap or append, and
-// records the row before and after, plus the swap result.
-// Usage: node gen_om_swap.mjs <path-to-@mastra/pg/dist/index.js> <connection-string> <out-dir>
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,8 +6,6 @@ const [pgArg, connArg, outArg] = process.argv.slice(2);
 const out = resolve(outArg);
 mkdirSync(out, { recursive: true });
 
-// Freeze the clock the dist reads (`new Date()` with no arguments) so the no-timestamp fallback
-// is reproducible. Only the no-argument constructor and `now` are pinned; parsing is unchanged.
 const FIXED_NOW = "2026-12-01T12:00:00.000Z";
 const RealDate = Date;
 globalThis.Date = class extends RealDate {
@@ -51,7 +44,6 @@ function chunk(id, cycleId, messageTokens, tokenCount, observations, lastObserve
 	};
 }
 
-// Each scenario seeds a record, then runs one operation. `kind` is "swap" or "append".
 const scenarios = [
 	{
 		name: "swap: over-boundary chunk accepted within overshoot",
@@ -139,7 +131,6 @@ async function readRow(id) {
 
 const outputs = [];
 for (const [index, scenario] of scenarios.entries()) {
-	// The store returns the earliest row at equal generation, so each scenario gets its own key.
 	THREAD = `thread-swap-${index}`;
 	RESOURCE = `resource-swap-${index}`;
 	const id = await seed(scenario, index);

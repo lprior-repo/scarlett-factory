@@ -1,26 +1,20 @@
-//! V8's `DateStringTokenizer` (`src/date/dateparser.h`): the token stream both the ES5 and the
-//! legacy parser read, with V8's keyword table.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     MonthName,
     AmPm,
     TimeZoneName,
     TimeSeparator,
-    /// A word outside the keyword table (V8's `INVALID` keyword type).
     Garbage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Token {
-    /// `len` counts the digits written, leading zeros included.
     Number {
         value: i64,
         len: usize,
     },
     Symbol(char),
     Space,
-    /// `len` counts the word's UTF-16 units.
     Keyword {
         kind: Kind,
         value: i64,
@@ -31,7 +25,6 @@ pub(super) enum Token {
 }
 
 impl Token {
-    /// The value and digit count of a number token.
     pub(super) fn number(self) -> Option<(i64, usize)> {
         match self {
             Self::Number { value, len } => Some((value, len)),
@@ -39,7 +32,6 @@ impl Token {
         }
     }
 
-    /// `+1` for `+`, `-1` for `-`.
     pub(super) fn sign(self) -> Option<i64> {
         match self {
             Self::Symbol('+') => Some(1),
@@ -68,7 +60,6 @@ impl Token {
         matches!(self, Self::Keyword { kind, .. } if kind == wanted)
     }
 
-    /// The `Z` designator (V8 `IsKeywordZ`).
     pub(super) fn is_keyword_z(self) -> bool {
         matches!(
             self,
@@ -81,7 +72,6 @@ impl Token {
     }
 }
 
-/// Three-character prefixes; only month names may be longer than their prefix.
 const KEYWORDS: [(&str, Kind, i64); 27] = [
     ("jan", Kind::MonthName, 1),
     ("feb", Kind::MonthName, 2),
@@ -112,8 +102,6 @@ const KEYWORDS: [(&str, Kind, i64); 27] = [
     ("t", Kind::TimeSeparator, 0),
 ];
 
-/// V8's `KeywordTable::Lookup`: the lower-cased word's first three characters must name an entry, and
-/// a longer word matches only a month name.
 fn keyword(word: &str, len: usize) -> Token {
     let prefix: String = word.chars().take(3).collect();
     let found = KEYWORDS
@@ -129,7 +117,6 @@ fn keyword(word: &str, len: usize) -> Token {
     }
 }
 
-/// ECMAScript `WhiteSpace` and `LineTerminator`.
 fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -138,7 +125,6 @@ fn is_js_whitespace(c: char) -> bool {
     )
 }
 
-/// Milliseconds from a fraction, reading its first three significant digits (V8 `ReadMilliseconds`).
 pub(super) fn read_milliseconds(value: i64, len: usize) -> i64 {
     match len {
         1 => value * 100,
@@ -148,7 +134,6 @@ pub(super) fn read_milliseconds(value: i64, len: usize) -> i64 {
     }
 }
 
-/// Reads one token ahead, as V8's tokenizer does.
 pub(super) struct Scanner {
     chars: Vec<char>,
     at: usize,
@@ -184,7 +169,6 @@ impl Scanner {
         hit
     }
 
-    /// Consumes the next token if it is a number accepted by `ok`, returning its value.
     pub(super) fn take_number(
         &mut self,
         len: Option<usize>,
@@ -226,7 +210,6 @@ impl Scanner {
         Token::Unknown
     }
 
-    /// Digits after the leading zeros; the value keeps the first nine significant digits.
     fn number(&mut self) -> Token {
         let start = self.at;
         while self.ch() == Some('0') {
@@ -265,7 +248,6 @@ impl Scanner {
         Token::Space
     }
 
-    /// A parenthesised comment, through its matching `)` or the end of input.
     fn parentheses(&mut self) -> Token {
         let mut depth = 0_i32;
         loop {

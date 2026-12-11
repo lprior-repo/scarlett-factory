@@ -1,5 +1,3 @@
-//! Storing the boards Factory hasn't stored in a project, and the board migrations that follow.
-
 use std::rc::Rc;
 
 use super::cache::Inner;
@@ -11,9 +9,6 @@ use super::types::{
 use crate::project_boards::is_untouched_review_seed;
 use crate::review_board::REVIEW_BOARD_KEY;
 
-/// `BOARD_MIGRATIONS` of `dist/boards/work-migrations.js`: the key each is recorded under and the
-/// board it fills in (`None` for those that read the project's retired settings). The storage
-/// applies them; the port is only what the cache hands it.
 const BOARD_MIGRATIONS: [(&str, Option<&str>); 4] = [
     ("work-phase-runners-v1", Some("work")),
     ("self-review-switch-v1", None),
@@ -22,8 +17,6 @@ const BOARD_MIGRATIONS: [(&str, Option<&str>); 4] = [
 ];
 
 impl Inner {
-    /// Stores the boards Factory hasn't stored in the project yet, once per process. A failure is
-    /// logged and retried on the next load; the boards it didn't store aren't served meanwhile.
     pub(super) async fn seed(self: &Rc<Self>, scope: &Scope, key: &str) {
         if self.state.borrow().seeded.contains(key) {
             return;
@@ -71,7 +64,6 @@ impl Inner {
             storage.adopt_seed(scope.clone(), review, options).await?;
         }
         let migrated = self.migrate(scope, seeded).await;
-        // `await this.#migrate(...)`: the original resumes a turn after the migrations settle.
         YieldNow::default().await;
         migrated
     }
@@ -106,7 +98,6 @@ impl Inner {
         })
     }
 
-    /// The board migrations of the boards Factory stores here that the project hasn't had yet.
     async fn migrate(
         self: &Rc<Self>,
         scope: &Scope,
@@ -165,7 +156,6 @@ impl Inner {
             .collect()
     }
 
-    /// Read through the migration transaction's `ops`, so card moves can't slip in unseen.
     async fn migration_context(
         self: &Rc<Self>,
         scope: &Scope,

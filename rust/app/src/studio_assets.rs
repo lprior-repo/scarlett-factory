@@ -1,21 +1,9 @@
-//! Default Factory SPA directory when `MASTRACODE_UI_DIST` is unset.
-//!
-//! Mirrors the original `resolveFactoryUIDevDist` (`node_modules/mastra/dist/index.js:1082`):
-//! a project-local `<mastra public>/factory/index.html` wins. Otherwise the SPA is the
-//! `dist/factory` of the pinned Mastra CLI, packaged by `scripts/build-studio-assets.sh`:
-//!   1. `<exe>/../share/scarlett/studio` (installed by `--out <prefix>/share/scarlett/studio`);
-//!   2. `${XDG_CACHE_HOME:-$HOME/.cache}/scarlett/studio` (the script's default output).
-//!
-//! Nothing here runs Node or the network, and Cargo builds do not package the SPA.
-//! `None` means no SPA is mounted.
-
 use std::path::{Path, PathBuf};
 
 use crate::launch_environment;
 
 const PROJECT_PUBLIC_FACTORY: &str = "src/mastra/public/factory";
 
-/// Returns the SPA directory to serve when no explicit override is configured.
 pub(crate) fn default_dist(project_root: &Path) -> Option<PathBuf> {
     resolve(
         project_root,

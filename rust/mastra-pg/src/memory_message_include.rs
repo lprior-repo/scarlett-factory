@@ -1,16 +1,8 @@
-//! Include windows: for each requested id, its neighbours inside the target's own thread.
-//! Neighbours are chosen by the raw `createdAt` column alone, as Mastra's PG store does: the
-//! previous side is `createdAt <= target` and the next side `createdAt > target`, each cut to
-//! the nearest rows by `(createdAt, id)`. The target itself counts as one previous row, so a
-//! window of N previous rows fetches N+1. The list's `resourceId` scopes both the target
-//! lookup and the neighbour rows.
-
 use sqlx::{PgPool, QueryBuilder};
 
 use crate::memory_messages::{MESSAGE_COLUMNS, MemoryMessage, RAW_CREATED_AT, message_from_row};
 use crate::memory_threads::{MESSAGES, MemoryThreadError};
 
-/// One `include` entry of a list request.
 #[derive(Clone, Copy, Debug)]
 pub struct IncludeSpec<'a> {
     pub id: &'a str,
@@ -18,7 +10,6 @@ pub struct IncludeSpec<'a> {
     pub with_next: i64,
 }
 
-/// Window messages for every spec whose target exists (and matches `resource_id`, if given).
 pub(crate) async fn include_windows(
     pool: &PgPool,
     specs: &[IncludeSpec<'_>],
@@ -62,7 +53,6 @@ async fn window_around(
     Ok(out)
 }
 
-/// Rows of the target's thread at or before (or strictly after) the target, nearest first.
 async fn neighbours(
     pool: &PgPool,
     target: &MemoryMessage,

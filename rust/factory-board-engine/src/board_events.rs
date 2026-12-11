@@ -1,24 +1,15 @@
-//! Board event decisions (`@mastra/factory` factory-contract): how a card's labels, assignees and
-//! trust are folded from events, which events move a card, and which route definitions are
-//! rejected. Every function here is pure; the only inputs are the event and route facts.
-
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-/// Labels Factory sets and clears itself; changing them is bookkeeping and never a change.
 const FACTORY_MANAGED_LABELS: [&str; 2] = ["status: needs approval", "status: auto-triaged"];
 
-/// Events whose label or assignee changes are reported as update events.
 const UPDATE_EVENTS: [&str; 2] = ["work_item.updated", "pull_request.updated"];
 
-/// Activity on a card: it notifies the card's session and never moves the card.
 const ACTIVITY_EVENTS: [&str; 2] = ["work_item.commented", "work_item.edited"];
 
-/// The event a stored route may still name to file new cards on the legacy path.
 const LEGACY_ARRIVAL_EVENT: &str = "work_item.created";
 
-/// Every event a route's `on` may name: the status events, then the legacy arrival event.
 const ROUTE_EVENTS: [&str; 12] = [
     "work_item.opened",
     "work_item.reopened",
@@ -34,7 +25,6 @@ const ROUTE_EVENTS: [&str; 12] = [
     LEGACY_ARRIVAL_EVENT,
 ];
 
-/// Facts a route's `when` can test about what changed; only update events carry them.
 const CHANGE_RULE_FIELDS: [&str; 4] = [
     "event.labels.added",
     "event.labels.removed",
@@ -42,7 +32,6 @@ const CHANGE_RULE_FIELDS: [&str; 4] = [
     "event.assignees.removed",
 ];
 
-/// Facts a route's `when` can test about the event.
 const EVENT_RULE_FIELDS: [&str; 6] = [
     "event.type",
     "event.reason",
@@ -52,20 +41,16 @@ const EVENT_RULE_FIELDS: [&str; 6] = [
     "event.assignees.removed",
 ];
 
-/// Facts about the card an event would move; a new item has no card yet.
 const CARD_MOVE_RULE_FIELDS: [&str; 1] = ["card.phase"];
 
-/// The key a pull request's untrusted-author list is stored under in card metadata.
 pub const UNTRUSTED_PULL_REQUESTS_KEY: &str = "untrustedPullRequests";
 
-/// A set of added and removed names. Lists keep the spelling the event reported.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub added: Vec<String>,
     pub removed: Vec<String>,
 }
 
-/// An update event: a label or assignee change on a work item or pull request.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateEvent {
@@ -87,7 +72,6 @@ pub struct UpdateEvent {
     pub pull_request_trusted: Option<bool>,
 }
 
-/// The event a route's `when` reads facts from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteEvent {
@@ -101,7 +85,6 @@ pub struct RouteEvent {
     pub assignees: Option<Change>,
 }
 
-/// One level of a route's `when` condition tree. A leaf names a `field`; a group nests conditions.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum RuleCondition {
@@ -109,13 +92,11 @@ pub enum RuleCondition {
     Field { field: String },
 }
 
-/// A route's `when` group, whose conditions may nest further groups.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RuleGroup {
     pub conditions: Vec<RuleCondition>,
 }
 
-/// The kind of new card a route files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArrivalKind {
@@ -124,7 +105,6 @@ pub enum ArrivalKind {
 }
 
 impl ArrivalKind {
-    /// The kind's name as a route's `source.kind` condition spells it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Issue => "issue",
@@ -133,16 +113,12 @@ impl ArrivalKind {
     }
 }
 
-/// Reads a JSON value that is present, `null` included. A field the JSON omits stays `None` through
-/// `#[serde(default)]`, so `null` and absence are distinct, as they are in the original's `!== void 0`.
 pub(crate) fn present_value<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
 
-/// `Number.prototype.toString` for a finite number. JSON numbers are read as `f64`, as the
-/// original's `JSON.parse` does, so integers past 2^53 lose precision the same way.
 pub(crate) fn js_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
@@ -150,9 +126,6 @@ pub(crate) fn js_number(value: f64) -> String {
     ryu_js::Buffer::new().format_finite(value).to_owned()
 }
 
-/// The string a JavaScript template literal renders for a JSON value: `null`, booleans, numbers,
-/// strings as they are, arrays joined by commas (a `null` element renders as nothing), and any
-/// object as `[object Object]`.
 pub fn js_string(value: &Value) -> String {
     match value {
         Value::Null => "null".to_owned(),
@@ -176,9 +149,6 @@ pub fn js_string(value: &Value) -> String {
     }
 }
 
-/// A work item's source as the helpers read it. Every field is any JSON value the provider or
-/// store sent; `None` is a field the JSON omitted, and a `null` counts as absent where the original
-/// uses `??`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestSource {
@@ -194,14 +164,11 @@ pub struct PullRequestSource {
     pub metadata: Option<Value>,
 }
 
-/// Whether a card's author is trusted: a write-access author, or Factory's own pull request.
 pub fn author_trusted(metadata: Option<&Map<String, Value>>) -> bool {
     let flag = |key: &str| metadata.and_then(|m| m.get(key)) == Some(&Value::Bool(true));
     flag("authorTrusted") || flag("factoryAuthored")
 }
 
-/// The `<provider>:<externalId>` key a pull request source is listed under, rendered as the
-/// original's template literal does; a source without an external id renders `undefined`.
 pub fn pull_request_trust_key(source: &PullRequestSource) -> String {
     let external_id = source
         .external_id
@@ -214,7 +181,6 @@ pub fn pull_request_trust_key(source: &PullRequestSource) -> String {
     format!("{provider}:{external_id}")
 }
 
-/// Whether a pull request attached to the card was opened by a trusted author.
 pub fn trusted_pull_request_source(
     metadata: Option<&Map<String, Value>>,
     source: &PullRequestSource,
@@ -230,12 +196,10 @@ pub fn trusted_pull_request_source(
     !listed
 }
 
-/// The close reason for a provider's closed-state fact.
 pub fn close_reason(canceled: bool) -> &'static str {
     if canceled { "canceled" } else { "completed" }
 }
 
-/// Whether an event may move a card that is, or isn't, finished.
 pub fn event_moves_card(kind: &str, finished: bool) -> bool {
     match kind {
         "work_item.reopened" => finished,
@@ -244,8 +208,6 @@ pub fn event_moves_card(kind: &str, finished: bool) -> bool {
     }
 }
 
-/// The kinds of new card a route files: issues on `work_item.opened`, pull requests on
-/// `pull_request.opened` (unless it moves cards only), and both on `work_item.created`.
 pub fn arrival_kinds(on: &[String], pull_request_opened_moves_only: bool) -> Vec<ArrivalKind> {
     let has = |event: &str| on.iter().any(|name| name == event);
     let mut kinds = Vec::new();
@@ -259,8 +221,6 @@ pub fn arrival_kinds(on: &[String], pull_request_opened_moves_only: bool) -> Vec
     kinds
 }
 
-/// Folds several changes, oldest first, into the net change: a name added then removed (or
-/// removed then added back) cancels out.
 pub fn combine_changes<'a>(changes: impl IntoIterator<Item = &'a Change>) -> Change {
     #[derive(PartialEq, Eq)]
     enum Side {
@@ -307,7 +267,6 @@ pub fn combine_changes<'a>(changes: impl IntoIterator<Item = &'a Change>) -> Cha
     }
 }
 
-/// The change between two lists, compared case-insensitively, keeping each list's own spelling.
 pub fn list_change(before: &[String], after: &[String]) -> Change {
     let had: HashSet<String> = before.iter().map(|v| v.to_lowercase()).collect();
     let has: HashSet<String> = after.iter().map(|v| v.to_lowercase()).collect();
@@ -348,8 +307,6 @@ fn is_update_event(kind: &str) -> bool {
     UPDATE_EVENTS.contains(&kind)
 }
 
-/// The update event for a change of labels and assignees, or `None` when nothing changed. Changes
-/// to only Factory-managed labels produce no event.
 pub fn update_event_facts(
     kind: &str,
     labels: Option<Change>,
@@ -369,8 +326,6 @@ pub fn update_event_facts(
     })
 }
 
-/// One update event standing for several, oldest first, or `None` when they cancel out or the
-/// first is not an update event.
 pub fn combine_updates(events: &[UpdateEvent]) -> Option<UpdateEvent> {
     let first = events.first()?;
     if !is_update_event(&first.kind) {
@@ -392,7 +347,6 @@ pub fn combine_updates(events: &[UpdateEvent]) -> Option<UpdateEvent> {
     Some(combined)
 }
 
-/// The facts a route's `when` reads from an event, keyed by the names the rules use.
 pub fn event_rule_facts(event: &RouteEvent) -> Map<String, Value> {
     let mut facts = Map::new();
     facts.insert("event.type".into(), Value::String(event.kind.clone()));
@@ -434,8 +388,6 @@ fn names_field(group: &RuleGroup, fields: &[&str]) -> bool {
     })
 }
 
-/// Why a route's `on` and `when` can't be saved together, or `None`. Each route event is named
-/// once, activity is refused, and each fact is paired with an event that carries it.
 pub fn route_events_problem(on: &[String], when: Option<&RuleGroup>) -> Option<String> {
     if on.is_empty() {
         return Some("`on` must name at least one event.".into());

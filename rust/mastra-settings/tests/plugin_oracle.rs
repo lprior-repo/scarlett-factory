@@ -1,6 +1,3 @@
-//! Replays `rust/parity/plugin-registry-inputs.jsonl` (materialized as files under a temp root)
-//! against `rust/parity/plugin-registry-original.jsonl`, recorded from the shipped loader.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -10,7 +7,6 @@ use mastra_settings::plugin_entry::{PluginStatus, plugin_status};
 use mastra_settings::plugin_registry::{Scope, load_registry_text, merge_registries};
 use serde_json::Value;
 
-/// Mtime pinned on every materialized file; `plugin-registry-record.mjs` pins the same instant.
 fn pinned_mtime() -> SystemTime {
     UNIX_EPOCH + Duration::from_millis(1_767_225_600_500)
 }
@@ -48,7 +44,6 @@ fn materialize(root: &Path, files: &serde_json::Map<String, Value>) -> Result<()
     Ok(())
 }
 
-/// `(id, scope, status, error)` as the recorder prints it.
 type Row = (String, String, String, Option<String>);
 
 fn run_case(
@@ -99,7 +94,6 @@ fn run_case(
     Ok(rows)
 }
 
-/// The recorder's row for the same case.
 fn expected_rows(case: &Value) -> Result<Vec<Row>, String> {
     let plugins = case
         .get("plugins")

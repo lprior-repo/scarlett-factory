@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the warmed Factory lab's loopback-only namespace.
-# Skips project-storage-fixtures.sql: this replay owns every installation and intake setting it reads.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -46,7 +44,6 @@ cases=$recording/rust/app-cases/http
 expect() {
     jq -e "$1" "$2" >/dev/null || { printf 'Intake catalog expectation failed: %s\n' "$2" >&2; head -c 2000 -- "$2" >&2; printf '\n' >&2; exit 1; }
 }
-# Replay-owned rows, in insertion order; the byte comparison below covers every other row the original returns.
 expect '[.sources[] | select(.id | startswith("d9200000-")) | [.integrationId, .id, .name, .type, .metadata.defaultBranch]] == [
     ["github","d9200000-0000-4000-8000-000000000001","acme/one","repository","main"],
     ["github","d9200000-0000-4000-8000-000000000002","acme/two","repository","release"],
@@ -65,7 +62,6 @@ expect '. == {items:[], nextCursor:null, failures:[]}' "$cases/items-disabled-gi
 expect '. == {items:[], nextCursor:null, failures:[]}' "$cases/items-enabled-empty-selection.body"
 
 "$recorder" app replay "$recording"
-# Restore the fixture state the recording started from, so native-only replay sees the same settings.
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$fixtures"
 report=$recording/replay.json
 native=$recording/run-without-node

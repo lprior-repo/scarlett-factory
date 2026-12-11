@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run only against the warmed disposable database inside an unshared loopback namespace.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -159,7 +158,6 @@ for mode in original native; do
         AND metadata::jsonb->>'decisionId'='78100000-0000-4000-8000-000000000010'
         AND targets::jsonb->0->>'type'='rule_decision' AND targets::jsonb->0->>'id'='78100000-0000-4000-8000-000000000010'") == 1 ]]
     [[ $(sql -c "SELECT count(*) FROM audit_events WHERE metadata::jsonb->>'decisionId' LIKE '78100000-0000-4000-8000-%'") == 2 ]]
-    # Inject faults only around the attempted mutation, then prove the entire DB snapshot is unchanged.
     sql <<'SQL'
 CREATE FUNCTION parity_block_decision_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'decision action receipt fault'; END $$;

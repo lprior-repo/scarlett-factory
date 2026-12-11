@@ -1,37 +1,19 @@
-//! Google Gemini enum compatibility, grounded in the pinned upstream
-//! `packages/schema-compat/src/provider-compats/google.ts` implementation
-//! (`inferLiteralTypes`: lines 109–127; `appendDescription`: 129–131;
-//! note state: 133–135; `toGeminiEnum`: 136–180).
-//!
-//! The caller owns one `GeminiEnumState` per schema-node identity and reuses it
-//! when normalizing that same node. This mirrors the upstream module-level
-//! `WeakSet`: `toGeminiEnum` marks the node at line 179, and the later nullable
-//! collapse checks/propagates that mark at lines 445 and 462. A fresh state
-//! represents a fresh node; this single-node API does not track object identity.
-
 use serde_json::{Map, Value};
 
 use crate::js_json::write_js_value;
 
-/// Per-node handoff that records whether enum normalization added an allowed-values note.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct GeminiEnumState {
     carries_allowed_values_note: bool,
 }
 
 impl GeminiEnumState {
-    /// Whether a prior normalization of this node added its allowed-values note.
     #[must_use]
     pub const fn carries_allowed_values_note(self) -> bool {
         self.carries_allowed_values_note
     }
 }
 
-/// Convert one JSON Schema node's enum to the shape Gemini accepts.
-///
-/// Reuse `state` for repeated normalization of the same node. Repeating this
-/// operation is idempotent after an enum is removed, and the state remains set
-/// so a later wrapper/collapse can preserve the note, matching upstream handoff.
 pub fn to_gemini_enum(node: &mut Value, state: &mut GeminiEnumState) {
     let Some(schema) = node.as_object_mut() else {
         return;

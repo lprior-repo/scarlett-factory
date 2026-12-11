@@ -5,8 +5,6 @@ use std::{
     process::{self},
 };
 
-// WASI logic lifted from https://github.com/bytecodealliance/javy/blob/61616e1507d2bf896f46dc8d72687273438b58b2/crates/quickjs-wasm-sys/build.rs#L18
-
 const WASI_SDK_VERSION_MAJOR: usize = 24;
 const WASI_SDK_VERSION_MINOR: usize = 0;
 
@@ -24,7 +22,6 @@ fn download_wasi_sdk() -> PathBuf {
 
     println!("SDK tar: {archive_path:?}");
 
-    // Download archive if necessary
     if !archive_path.try_exists().unwrap() {
         let file_suffix = match (env::consts::OS, env::consts::ARCH) {
             ("linux", "x86") | ("linux", "x86_64") => "x86_64-linux",
@@ -61,7 +58,6 @@ fn download_wasi_sdk() -> PathBuf {
 
     let mut test_binary = wasi_sdk_dir.clone();
     test_binary.extend(["bin", "wasm-ld"]);
-    // Extract archive if necessary
     if !test_binary.try_exists().unwrap() {
         println!("Extracting WASI SDK archive {archive_path:?}");
         let output = process::Command::new("tar")
@@ -154,8 +150,6 @@ fn main() {
     builder
         .extra_warnings(false)
         .flag_if_supported("-Wno-implicit-const-int-float-conversion")
-        //.flag("-Wno-array-bounds")
-        //.flag("-Wno-format-truncation")
         ;
 
     match env::var("CARGO_CFG_SANITIZE").as_deref() {
@@ -194,16 +188,10 @@ fn main() {
         }
     }
 
-    // wasm32-unknown-unknown takes the same emscripten-flavoured config as
-    // wasi, but ships no libc: headers and the prebuilt libc.a come from
-    // vendor/wasi-libc (see scripts/vendor-wasm-libc.sh), and the OS tail
-    // (clock, stdio, abort) is supplied by wasm-shim/shim.c.
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let is_wasm_unknown = target_arch == "wasm32" && target_os == "unknown";
 
     if target_os == "wasi" || is_wasm_unknown {
-        // pretend we're emscripten - there are already ifdefs that match
-        // also, wasi doesn't ahve FE_DOWNWARD or FE_UPWARD
         defines.push(("EMSCRIPTEN".into(), Some("1")));
         defines.push(("FE_DOWNWARD".into(), Some("0")));
         defines.push(("FE_UPWARD".into(), Some("0")));
@@ -243,7 +231,6 @@ fn main() {
         bindgen_cflags.push(sysroot);
     }
 
-    // generating bindings
     bindgen(
         out_dir,
         out_dir.join("quickjs.bind.h"),
@@ -260,18 +247,12 @@ fn main() {
     }
 
     if is_wasm_unknown {
-        // The shim goes into libquickjs.a rather than its own archive: lld
-        // resolves an archive to a fixpoint, so every definition here is
-        // picked up before libc.a is reached and the matching libc.a member
-        // (and whatever WASI import it would have needed) is never
-        // extracted.
         println!("cargo:rerun-if-changed=wasm-shim/shim.c");
         builder.file("wasm-shim/shim.c");
     }
 
     builder.compile("libquickjs.a");
 
-    // Emitted after `compile` so `-lquickjs` precedes `-lc` on the link line.
     if is_wasm_unknown {
         println!("cargo:rerun-if-changed=vendor/wasi-libc/lib/libc.a");
         let vendor_lib = Path::new("vendor/wasi-libc/lib")
@@ -344,10 +325,6 @@ where
     let target = env::var("TARGET").unwrap();
     let host = env::var("HOST").unwrap();
 
-    // When cross-compiling with the `macro` feature, sys also gets built for the host.
-    // If LIBCLANG_PATH points at the cross toolchain (e.g. Android NDK), that host build
-    // generates mismatched bindings, so reuse the bundled binding for the host instead.
-    // `update-bindings` still regenerates.
     if target == host && env::var("CARGO_FEATURE_UPDATE_BINDINGS").is_err() {
         let bundled = Path::new("src")
             .join("bindings")
@@ -364,8 +341,6 @@ where
     }
 
     let mut cflags = add_cflags;
-
-    //format!("-I{}", out_dir.parent().display()),
 
     for (name, value) in defines {
         cflags.push(if let Some(value) = value {
@@ -404,7 +379,6 @@ where
         .write_to_file(&bindings_file)
         .expect("Couldn't write bindings");
 
-    // Special case to support bundled bindings
     if env::var("CARGO_FEATURE_UPDATE_BINDINGS").is_ok() {
         let dest_dir = Path::new("src").join("bindings");
         fs::create_dir_all(&dest_dir).unwrap();

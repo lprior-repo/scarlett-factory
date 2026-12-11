@@ -1,5 +1,3 @@
-//! Mastra memory thread rows: save, read, update and delete with run-fence checks.
-
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use thiserror::Error;
@@ -9,7 +7,6 @@ use crate::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert
 pub(crate) const THREADS: &str = "public.mastra_threads";
 pub(crate) const MESSAGES: &str = "public.mastra_messages";
 pub(crate) const FENCES: &str = "public.mastra_memory_run_fences";
-/// Shared projection: createdAt/updatedAt prefer the timezone column, as Mastra's reader does.
 pub(crate) const THREAD_COLUMNS: &str = r#"id, "resourceId", title, metadata,
     to_char(COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
     to_char(COALESCE("updatedAtZ" AT TIME ZONE 'UTC', "updatedAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at"#;
@@ -24,7 +21,6 @@ pub struct MemoryThread {
     pub updated_at: String,
 }
 
-/// Input for `save_thread`; timestamps are ISO-8601 strings with offset.
 #[derive(Clone, Copy, Debug)]
 pub struct NewMemoryThread<'a> {
     pub id: &'a str,
@@ -53,7 +49,6 @@ pub enum MemoryThreadError {
     Collation(String),
 }
 
-/// Upserts a thread. Same id under another resource is a mismatch, never a move.
 pub async fn save_thread(
     pool: &PgPool,
     thread: NewMemoryThread<'_>,
@@ -94,7 +89,6 @@ pub async fn save_thread(
     Ok(saved)
 }
 
-/// Reads one thread; `resource_id` narrows the match when given.
 pub async fn get_thread_by_id(
     pool: &PgPool,
     thread_id: &str,
@@ -111,8 +105,6 @@ pub async fn get_thread_by_id(
     row.as_ref().map(thread_from_row).transpose()
 }
 
-/// Reads a setting directly from thread metadata. An absent key (or thread)
-/// returns `None`; a key explicitly set to JSON null returns `Some(Value::Null)`.
 pub async fn get_thread_setting(
     pool: &PgPool,
     thread_id: &str,
@@ -130,7 +122,6 @@ pub async fn get_thread_setting(
         .flatten())
 }
 
-/// Updates title and/or shallow-merges metadata into the stored object.
 pub async fn update_thread(
     pool: &PgPool,
     thread_id: &str,
@@ -154,7 +145,6 @@ pub async fn update_thread(
     Ok(updated)
 }
 
-/// Sets title (when given) and stamps updatedAt to now. Metadata is replaced only when given.
 async fn write_thread(
     tx: &mut Transaction<'_, Postgres>,
     thread_id: &str,
@@ -194,7 +184,6 @@ async fn lock_thread(
     thread_from_row(&row)
 }
 
-/// Existing non-object metadata is discarded, matching Mastra's merge.
 fn merge_metadata(existing: Option<&Value>, patch: &Value) -> Value {
     let mut merged = match existing {
         Some(Value::Object(map)) => map.clone(),
@@ -206,7 +195,6 @@ fn merge_metadata(existing: Option<&Value>, patch: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// Removes the thread, its messages, and matching rows in every `memory_messages*` vector table.
 pub async fn delete_thread(pool: &PgPool, thread_id: &str) -> Result<(), MemoryThreadError> {
     let mut tx = pool.begin().await?;
     let sql = format!("DELETE FROM {MESSAGES} WHERE thread_id = $1");

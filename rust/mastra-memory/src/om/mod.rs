@@ -1,4 +1,3 @@
-//! Observational-memory helpers ported from `@mastra/memory`.
 pub mod buffering;
 pub mod config;
 pub mod config_routes;

@@ -1,8 +1,3 @@
-//! Replays `parity/om/swap.json`, captured from `swapBufferedToActive` and
-//! `appendBufferedObservations` in the pinned `@mastra/pg` dist by `parity/om/gen_om_swap.mjs`
-//! against a real Postgres, against `mastra_memory::om::buffering`.
-//! Each case's `before` row is the stored chunk list the Rust side parses; its `after` row is what
-//! the dist wrote back. The clock is the injected `now_ms`, frozen to the fixture's `FIXED_NOW`.
 use std::error::Error;
 
 use mastra_memory::om::buffering::{
@@ -16,7 +11,6 @@ const FIXED_NOW: &str = "2026-12-01T12:00:00.000Z";
 const MESSAGE_TOKENS_THRESHOLD: f64 = 1000.0;
 const ACTIVATION_RATIO: f64 = 0.6;
 
-/// Epoch milliseconds for the `YYYY-MM-DDTHH:MM:SS.mmmZ` form the dist writes.
 fn iso_ms(text: &str) -> Option<i64> {
     let field = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     if text.len() != 24 || text.get(4..5)? != "-" || text.get(23..24)? != "Z" {
@@ -29,7 +23,6 @@ fn iso_ms(text: &str) -> Option<i64> {
     let minute = field(14..16)?;
     let second = field(17..19)?;
     let millis = field(20..23)?;
-    // Howard Hinnant's `days_from_civil`, proleptic Gregorian.
     let y = if month <= 2 { year - 1 } else { year };
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
     let yoe = y - era * 400;
@@ -153,7 +146,6 @@ fn swap_matches_dist_on_real_postgres() -> Result<(), Box<dyn Error>> {
             result["observations"].as_str().unwrap_or(""),
         )?;
 
-        // The stored row after the swap: observation total, pending tokens, cursor, and chunk count.
         ensure(
             name,
             "observationTokenCount",
@@ -236,7 +228,6 @@ fn append_matches_dist_on_real_postgres() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
-            // The id and createdAt come from the dist's clock and random id; the rest is the input.
             let new_chunk = NewChunk {
                 id: stored["id"].as_str().ok_or("stored chunk needs an id")?,
                 cycle_id,
@@ -252,7 +243,6 @@ fn append_matches_dist_on_real_postgres() -> Result<(), Box<dyn Error>> {
                 current_task: input["currentTask"].as_str(),
                 thread_title: None,
             };
-            // Value equality, not debug text: PG jsonb reorders object keys.
             let rust_stored = stored_chunk_json(&new_chunk);
             if rust_stored != *stored {
                 return Err(

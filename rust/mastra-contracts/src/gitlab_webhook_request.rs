@@ -1,8 +1,3 @@
-//! Pure verification and parsing contract for direct GitLab webhook ingress.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`,
-//! `parseGitLabWebhook` (40–99).
-
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -10,7 +5,6 @@ use url::Url;
 
 use crate::{gitlab_url, js_whitespace};
 
-/// The request headers consulted by the pinned ingress parser.
 #[derive(Clone, Copy, Default)]
 pub struct GitLabWebhookHeaders<'a> {
     pub event: Option<&'a str>,
@@ -22,7 +16,6 @@ pub struct GitLabWebhookHeaders<'a> {
     pub instance: Option<&'a str>,
 }
 
-/// Normalized GitLab delivery from authenticated HTTP or the Platform event log.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedGitLabWebhook {
     pub event: String,
@@ -31,7 +24,6 @@ pub struct ParsedGitLabWebhook {
     pub payload: Value,
 }
 
-/// A stable, data-free refusal from webhook request parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitLabWebhookRequestError {
     SecretNotConfigured,
@@ -43,7 +35,6 @@ pub enum GitLabWebhookRequestError {
 }
 
 impl GitLabWebhookRequestError {
-    /// HTTP status selected by the pinned ingress parser.
     pub const fn status(self) -> u16 {
         match self {
             Self::SecretNotConfigured | Self::MissingToken | Self::InvalidToken => 401,
@@ -51,7 +42,6 @@ impl GitLabWebhookRequestError {
         }
     }
 
-    /// Pinned public error code, without incorporating request or secret data.
     pub const fn code(self) -> &'static str {
         match self {
             Self::SecretNotConfigured | Self::MissingToken | Self::InvalidToken => "unauthorized",
@@ -59,7 +49,6 @@ impl GitLabWebhookRequestError {
         }
     }
 
-    /// Pinned public message, without incorporating request or secret data.
     pub const fn message(self) -> &'static str {
         match self {
             Self::SecretNotConfigured => "GitLab webhook secret is not configured",
@@ -72,10 +61,6 @@ impl GitLabWebhookRequestError {
     }
 }
 
-/// Authenticates and parses an already-bounded raw request body.
-///
-/// Validation order matches the pinned route: configured secret, normalized
-/// event, normalized token, token verification, JSON syntax, then object shape.
 pub fn parse_gitlab_webhook(
     secret: &str,
     headers: GitLabWebhookHeaders<'_>,
@@ -89,8 +74,6 @@ pub fn parse_gitlab_webhook(
     if !verify_gitlab_token(token, secret) {
         return Err(GitLabWebhookRequestError::InvalidToken);
     }
-    // Request.text() removes a UTF-8 BOM and substitutes invalid UTF-8 before
-    // both JSON parsing and hashing the delivery ID.
     let raw_body = raw_body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw_body);
     let body_text = String::from_utf8_lossy(raw_body);
     let payload: Value =
@@ -114,9 +97,6 @@ pub fn parse_gitlab_webhook(
     })
 }
 
-/// Projects deliveries from the Platform event log, which have a stable ID
-/// and a body but no original HTTP headers. Returns only supported events;
-/// this does not authenticate a direct webhook request.
 pub fn parse_gitlab_platform_event(body: Value, delivery_id: &str) -> Option<ParsedGitLabWebhook> {
     let event = match body.as_object()?.get("object_kind")?.as_str()? {
         "issue" => "Issue Hook",

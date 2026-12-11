@@ -1,9 +1,3 @@
-//! Automatic camera solve from footage (port of `blender-video-editing/scripts/track_camera.py`):
-//! detect and track features at the start and end of the shot, drop short tracks, solve, drop
-//! high-error tracks, re-solve, then set up the 3D scene. Motion-tracking operators need a Clip
-//! Editor, so the program only runs in a live Blender session with a window (blender-mcp or the
-//! UI). `--print-program` emits it for that route; a background run reports an error.
-
 use anyhow::{Result, bail};
 use serde_json::Value;
 
@@ -15,17 +9,13 @@ use crate::py::{
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Footage path; `//` is relative to the open .blend.
     pub clip: String,
-    /// Focal length in mm; default: refined by the solver.
     pub focal: Option<f64>,
-    /// Sensor width in mm.
     pub sensor: Option<f64>,
     pub threshold: f64,
     pub min_distance: i64,
     pub min_frames: i64,
     pub max_error: f64,
-    /// Nodal pans: rotation-only solve.
     pub tripod: bool,
     pub setup_scene: bool,
 }
@@ -44,29 +34,24 @@ fn check(o: &Options) -> Result<()> {
     Ok(())
 }
 
-/// `bpy.context.temp_override(**ctx)`.
 fn override_ctx() -> Expr {
     name("bpy")
         .attr("context")
         .method("temp_override", vec![crate::py::dstar(name("ctx"))])
 }
 
-/// `bpy.ops.clip.<op>(<args>)` as a statement.
 fn clip_op(op: &str, args: Vec<Arg>) -> Stmt {
     Stmt::Expr(name("bpy").attr("ops").attr("clip").method(op, args))
 }
 
-/// `RuntimeError(<msg>)`.
 fn runtime_error(msg: &str) -> Expr {
     call("RuntimeError", vec![pos(s(msg))])
 }
 
-/// `tr.objects.active.tracks`.
 fn active_tracks() -> Expr {
     name("tr").attr("objects").attr("active").attr("tracks")
 }
 
-/// `(ok, err) = _solve(ctx, mc)`.
 fn solve_into_ok_err() -> (Expr, Expr) {
     (
         tuple(vec![name("ok"), name("err")]),
@@ -74,7 +59,6 @@ fn solve_into_ok_err() -> (Expr, Expr) {
     )
 }
 
-/// `_clip_area()`: the window and its largest area, to borrow as a Clip Editor.
 fn def_clip_area(b: &mut Block) {
     b.def("_clip_area", &[], |d| {
         let windows = name("bpy")
@@ -114,7 +98,6 @@ fn def_clip_area(b: &mut Block) {
     });
 }
 
-/// `_solve(ctx, clip)`: runs the solver in the Clip Editor context; returns (valid, average error).
 fn def_solve(b: &mut Block) {
     b.def("_solve", &["ctx", "clip"], |d| {
         d.with_(override_ctx(), None, |g| {
@@ -140,8 +123,6 @@ fn def_solve(b: &mut Block) {
     });
 }
 
-/// Live program: configure the clip and solver, track from both ends, solve, prune, re-solve,
-/// set up the scene, and emit the result. The Clip Editor area is restored in a `finally`.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     def_clip_area(&mut b);
@@ -166,7 +147,6 @@ pub fn program(o: &Options) -> Block {
     b.set("sc", name("bpy").attr("context").attr("scene"));
     b.assign(name("sc").attr("active_clip"), name("mc"));
     b.set("tr", name("mc").attr("tracking"));
-    // Sensor first: focal is stored in pixels, so a later sensor change rescales the mm value.
     if let Some(sensor) = o.sensor {
         b.assign(
             name("tr").attr("camera").attr("sensor_width"),
@@ -236,7 +216,6 @@ pub fn program(o: &Options) -> Block {
                 ),
             );
             t.with_(override_ctx(), None, |g| {
-                // Features entering late in the shot are tracked too, so both ends are seeded.
                 g.for_(
                     tuple(vec![name("frame"), name("backwards")]),
                     tuple(vec![
@@ -274,7 +253,6 @@ pub fn program(o: &Options) -> Block {
             t.assign(ok_err, solve);
             t.set("removed", int(0));
             t.if_(name("ok").and(name("err").gt(float(o.max_error * 0.5))), |g| {
-                // Second pass without the worst tracks.
                 g.set("n0", call("len", vec![pos(active_tracks())]));
                 g.with_(override_ctx(), None, |w| {
                     w.push(clip_op("select_all", vec![kw("action", s("SELECT"))]));
@@ -368,15 +346,11 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// Live-session source for `--print-program`: the program without `sys.exit`, so a failed call
-/// reports through the result line and Blender keeps running.
 pub fn live_source(o: &Options) -> Result<String> {
     check(o)?;
     Ok(blender::live_source(program(o)))
 }
 
-/// `track-camera` without `--print-program`: the Clip Editor needs a live window, so a
-/// background run always fails.
 pub fn run(o: &Options) -> Result<Value> {
     check(o)?;
     bail!(

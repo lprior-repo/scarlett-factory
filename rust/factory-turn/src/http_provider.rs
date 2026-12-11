@@ -1,16 +1,3 @@
-//! The HTTP adapter behind `ChatProvider`: one POST per request to
-//! `{base_url}/chat/completions`, with the original's bearer auth and JSON body.
-//! A 2xx answer is read lazily as server-sent events, one parsed chunk per
-//! event, ending at `data: [DONE]`. A non-2xx answer is returned whole as
-//! `ChatReply::Status`, as the controller expects. Only transport failures are
-//! errors.
-//!
-//! Retries follow the original's `retryWithExponentialBackoffRespectingRetryHeaders`
-//! (`@mastra/core`): a 408, 409, 429 or 5xx answer is posted again with the same
-//! body, at most twice, after a delay that starts at 2000 ms and doubles, unless
-//! the `retry-after-ms` or `retry-after` header gives a shorter wait. An HTTP-date
-//! `retry-after` is read against the clock (see `retry.rs`).
-
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
@@ -27,7 +14,6 @@ use crate::http_transport::{
 use crate::retry::{RetryPolicy, now_epoch_ms};
 use crate::{FactoryError, ResolvedEndpoint};
 
-/// How often a stream waiting on the network checks the cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 pub struct HttpChatProvider {
@@ -159,7 +145,6 @@ impl SseChunks {
         }
     }
 
-    /// Takes one line. An event completes at its blank line.
     fn feed(&mut self, line: &str) -> Option<Result<Value, FactoryError>> {
         self.event_bytes = match self.event_bytes.checked_add(line.len()) {
             Some(bytes) if bytes <= MAX_SSE_EVENT_BYTES => bytes,
@@ -229,7 +214,6 @@ impl Iterator for SseChunks {
     }
 }
 
-/// The parsed JSON of one event's data. Data that is not JSON is an error.
 fn event_value(data: &str) -> Result<Value, FactoryError> {
     serde_json::from_str(data).map_err(|e| FactoryError::new(format!("stream chunk: {e}")))
 }

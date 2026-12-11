@@ -1,4 +1,3 @@
-# Verbatim SQL from work-item-filter-options-fixtures.sql. Usage: . sql/work-item-filter-options-fixtures.sh; work_item_filter_options_fixtures_sql | psql ...
 work_item_filter_options_fixtures_sql() {
   cat <<'SQL'
 -- Dedicated board for filter menus. Load only after disposable storage is initialized.

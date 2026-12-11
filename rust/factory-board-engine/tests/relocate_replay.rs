@@ -1,6 +1,3 @@
-//! Replays `boards/relocate.js` `moveCardToBoard` captured from the original (node 20) against the
-//! Rust port. The store is a recorder: each row's writes must match the original's exactly.
-
 use std::cell::RefCell;
 use std::error::Error;
 
@@ -15,7 +12,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/relocate.json");
 
-/// Records the writes a move makes and answers each update with the row's `store` mode.
 struct Recorder {
     mode: String,
     calls: RefCell<Vec<Value>>,

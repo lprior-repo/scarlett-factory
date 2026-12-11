@@ -1,13 +1,3 @@
-// Captures the REAL FactoryStartCoordinator (@mastra/factory dist/rules/start-coordinator.js)
-// running against recording fakes, and writes tests/fixtures/start_coordinator_capture.json.
-//
-//   MASTRA_LAB=<dir containing node_modules/@mastra/factory> node capture_start_coordinator.mjs [out.json]
-//
-// Every port call (sourceControl.*, storage.*, controller.*, session.*, credentials.*, boards.*,
-// boardEngine.*, console.warn/error) is journaled in call order WITH its arguments and its
-// return or throw. Only the real JS decides what is called; the fakes answer from a scenario
-// "world". The fixture keeps, per scenario: the constructor-time config, the clock, the
-// request exactly as passed to prepare(), the journal, and the outcome.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -33,8 +23,6 @@ const version = JSON.parse(readFileSync(`${PKG}/package.json`, "utf8")).version;
 const NOW_MS = 1_800_000_000_000;
 Date.now = () => NOW_MS;
 
-// One error object thrown more than once is recorded with the same `identity`: the code under test
-// compares caught errors with `!==`.
 const identities = new WeakMap();
 const errorView = (e) => ({ name: e.name, message: e.message });
 const thrownView = (e) => (identities.has(e) ? { ...errorView(e), identity: identities.get(e) } : errorView(e));
@@ -44,8 +32,6 @@ const snap = (x) =>
     : JSON.parse(JSON.stringify(x, (_k, v) => (v instanceof Error ? errorView(v) : v)));
 const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 const iso = (s) => new Date(s);
-
-// ---------------------------------------------------------------- world ----
 
 const T0 = "2024-01-01T00:00:00.000Z";
 const T1 = "2024-02-01T00:00:00.000Z";
@@ -129,8 +115,6 @@ function baseInput() {
   };
 }
 
-// --------------------------------------------------------------- runner ----
-
 function makeFakes(world, config, cur) {
   function shape(args) {
     return args.length === 1 ? snap(args[0]) : snap(args);
@@ -138,13 +122,11 @@ function makeFakes(world, config, cur) {
   function port(name, impl, view = (a) => a, retView = (r) => r) {
     return (...args) => {
       const shown = shape(view(args));
-      // a lone `undefined` argument has no JSON form: record it as such
       const entry = shown === undefined ? { name, argsUndefined: true } : { name, args: shown };
       cur.journal.push(entry);
       const n = (cur.counts.get(name) ?? 0) + 1;
       cur.counts.set(name, n);
       const spec = world.fail[name];
-      // `total` counts the port's calls across the whole scenario, not per prepare call
       const at = spec?.total ? (spec.seen = (spec.seen ?? 0) + 1) : n;
       try {
         if (spec && (spec.on === undefined || spec.on.includes(at))) {
@@ -214,7 +196,6 @@ function makeFakes(world, config, cur) {
       setSetting: aport("session.thread.setSetting", () => undefined),
     },
   };
-  // a session thread id other than the session id, when the world says so
   if (world.threadId) session.thread.requireId = port("session.thread.requireId", () => world.threadId);
 
   const controller = {
@@ -290,10 +271,6 @@ async function runCall(coordinator, cur, input, nowMs) {
   return { nowMs, input: recorded, journal, outcome };
 }
 
-// A scenario is its world/config/input mutation plus an optional sequence of calls. Each call may
-// change the world or the input before it runs and moves the clock to `at` (ms since the first
-// call's clock). The credential stores, the coordinator and the fakes live across the whole
-// sequence, as the module-level stores of the real code do; every scenario starts a fresh set.
 async function runScenario(name, mutate, sequence = [{}]) {
   const world = baseWorld();
   const config = baseConfig();
@@ -326,8 +303,6 @@ async function runScenario(name, mutate, sequence = [{}]) {
   }
   return { name, config, calls };
 }
-
-// ------------------------------------------------------------ scenarios ----
 
 const ghIssueSource = { integrationId: "github", type: "issue", externalId: "1" };
 const prSource = { integrationId: "github", type: "pull-request", externalId: "2" };
@@ -425,7 +400,6 @@ const SCENARIOS = [
   ["request_context_user_kept", ({ i }) => { i.requestContext = { user: { workosId: "other", organizationId: "org-x" }, extra: 1 }; }],
   ["request_context_user_replaced_when_not_object", ({ i }) => { i.requestContext = { user: "nobody" }; }],
   ["request_context_user_null_replaced", ({ i }) => { i.requestContext = { user: null, keep: true }; }],
-  // memory isolation
   ["trusted_existing_shared", ({ w }) => { w.thread = { resourceId: "project-123" }; }],
   ["trusted_existing_other_resource", ({ w }) => { w.thread = { resourceId: "resource-elsewhere" }; }],
   ["trusted_existing_without_resource", ({ w }) => { w.thread = {}; }],
@@ -456,7 +430,6 @@ const SCENARIOS = [
   ["stored_item_ignores_input_external_source", (ctx) => { withStored(ctx, storedItem()); ctx.i.workItem.input.externalSource = ghIssueSource; }],
   ["stored_item_base_branch", (ctx) => { withStored(ctx, storedItem({ workItem: { metadata: { baseBranch: "release" }, sources: [] } })); ctx.i.workItem.input.externalSource = prSource; }],
   ["stored_item_missing_falls_back_to_input", ({ i }) => { i.workItem.id = "item-9"; i.workItem.input.metadata = { repository: "acme/app" }; }],
-  // review of attached pull requests
   ["review_attached_pr_without_boards", (ctx) => { withStored(ctx, storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }] } })); ctx.i.workItem.role = "review"; }],
   ["review_attached_pr_in_review_phase", (ctx) => { withStored(ctx, storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }] } })); ctx.i.workItem.role = "review"; ctx.c.hasBoards = true; }],
   ["review_attached_pr_in_build_phase", (ctx) => { withStored(ctx, storedItem({ stages: ["execute"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }] } })); ctx.i.workItem.role = "review"; ctx.c.hasBoards = true; }],
@@ -468,7 +441,6 @@ const SCENARIOS = [
   ["develop_role_attached_pr_not_untrusted", (ctx) => { withStored(ctx, storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request", metadata: {} }] } })); ctx.c.hasBoards = true; }],
   ["stored_item_no_stage_review_role", (ctx) => { withStored(ctx, storedItem({ stages: [], workItem: { metadata: {}, sources: [{ sourceType: "pull-request" }] } })); ctx.i.workItem.role = "review"; ctx.c.hasBoards = true; }],
   ["stored_item_default_board_name", (ctx) => { const it = storedItem({ stages: ["pr-review"], workItem: { metadata: {}, sources: [{ sourceType: "pull-request" }] } }); delete it.board; withStored(ctx, it); ctx.i.workItem.role = "review"; ctx.c.hasBoards = true; }],
-  // repository resolution
   ["repository_signal_slug", ({ w, i }) => { tenRepoWorld(w); i.workItem.input.metadata = { repository: "acme/other" }; w.session.projectRepositoryId = "repo-2"; }],
   ["repository_mismatch", ({ w, i }) => { tenRepoWorld(w); i.workItem.input.metadata = { repository: "acme/other" }; }],
   ["repository_chosen_by_run", (ctx) => { tenRepoWorld(ctx.w); withStored(ctx, storedItem({ metadata: { repository: "acme/other", repositoryChoice: { slug: "acme/other" } } })); }],
@@ -528,7 +500,6 @@ const SCENARIOS = [
   ["mismatch_chosen_by_run_instruction_filed_elsewhere", (ctx) => { tenRepoWorld(ctx.w); withStored(ctx, storedItem({ metadata: { repository: "acme/other", repositoryChoice: { slug: "acme/other" } } })); }],
   ["chosen_by_run_own_slug_link_without_repository", (ctx) => { tenRepoWorld(ctx.w); ctx.w.session.projectRepositoryId = "repo-9"; ctx.w.links["repo-9"] = link("repo-9", "gh-gone"); withStored(ctx, storedItem({ metadata: { repository: "acme/other", repositoryChoice: { slug: "acme/other" } } })); }],
   ["chosen_by_run_own_slug_link_missing_repository_id", (ctx) => { tenRepoWorld(ctx.w); ctx.w.session.projectRepositoryId = "repo-9"; ctx.w.links["repo-9"] = link("repo-9", "gh-1"); withStored(ctx, storedItem({ metadata: { repository: "acme/other", repositoryChoice: { slug: "acme/other" } } })); }],
-  // storage and board transition
   ["prepared_replayed", ({ w }) => { w.prepared.replayed = true; }],
   ["prepared_without_replayed_flag", ({ w }) => { delete w.prepared.replayed; }],
   ["prepared_expected_binding", (ctx) => { ctx.i.workItem.id = "item-9"; ctx.i.expectedBindingId = "binding-0"; ctx.w.storedItem = storedItem(); }],

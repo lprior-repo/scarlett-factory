@@ -1,6 +1,3 @@
-// UI native-only smoke test reporter.
-// Analyzes captured browser requests and generates a gap report.
-
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;

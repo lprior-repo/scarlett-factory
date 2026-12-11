@@ -1,7 +1,3 @@
-//! Port of `tools/permissions.js`: which Factory tools get an explicit `allow` on a new session.
-
-/// Factory tools that run without asking. They fall into the SDK's `mcp` category, whose default
-/// policy is `ask`, so each needs an explicit per-session `allow`.
 pub const FACTORY_TOOLS_WITHOUT_APPROVAL: [&str; 22] = [
     "factory_list_work_items",
     "factory_inspect_work_item",
@@ -27,9 +23,6 @@ pub const FACTORY_TOOLS_WITHOUT_APPROVAL: [&str; 22] = [
     "factory_sandbox_port_url",
 ];
 
-/// The tools to set to `allow`, in order. Empty when the session is not in a Factory project,
-/// when an explicit `mcp` category policy is set, or for tools that already have a rule:
-/// a person's own choices always win.
 pub fn plan_factory_tool_grants<'a>(
     in_factory_project: bool,
     mcp_category_set: bool,

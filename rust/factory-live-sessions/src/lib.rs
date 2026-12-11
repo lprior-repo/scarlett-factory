@@ -1,16 +1,3 @@
-//! Native Rust port of the in-process live-session lifecycle of `@mastra/factory`
-//! `dist`: the organization seed of a session (`session/org-seed.js`), the registry
-//! of materialized sessions and their parked/running state (`session/live-sessions.js`),
-//! and the memoized session sandbox with its setup gates (`sandbox/session-sandbox.js`).
-//!
-//! Thread attach decisions of `@mastra/core` `AgentController.createSession` (`session_attach`),
-//! the session state store (`session_state`) and the idle session unloader (`session_unloader`).
-//!
-//! Not ported here (host-owned, see `rust/MAP.md`): the AgentController create/delete
-//! calls, the async retirement coordinator, and feed touching.
-//!
-//! Sandbox provider start/stop/destroy/reset ordering and hooks: `sandbox_lifecycle`.
-
 pub mod live_runs;
 pub mod live_session_controller;
 pub mod live_sessions;

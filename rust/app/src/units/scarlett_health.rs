@@ -1,5 +1,3 @@
-//! Adapter from the wired HTTP routes to the native health library.
-
 use std::collections::HashMap;
 use std::future::{Ready, ready};
 

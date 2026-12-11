@@ -1,16 +1,7 @@
-//! Request-head gate in front of hyper's HTTP/1 parser. The original is Node's `http` server,
-//! whose llhttp parser decides which request heads reach a route; hyper accepts some of those
-//! heads and rejects others, so the first request head of each connection is judged here and
-//! hyper only sees heads that pass. Rejections are the bytes Node's default `clientError` writes.
-//! Limits and accepted shapes were measured against the shipped lab with raw sockets.
-
 use std::time::Duration;
 
-/// Node's default `headersTimeout`.
 pub(crate) const HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Largest request head, terminator included, that the original accepted. 16408 bytes passed and
-/// 16409 returned 431 in the same probe.
 pub(crate) const MAX_HEAD_BYTES: usize = 16_408;
 
 pub(crate) const BAD_REQUEST: &[u8] = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n";
@@ -19,7 +10,6 @@ pub(crate) const HEADER_OVERFLOW: &[u8] =
 pub(crate) const REQUEST_TIMEOUT: &[u8] =
     b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n";
 
-/// The methods Node's `http.METHODS` lists; matching is case-sensitive.
 const METHODS: &[&[u8]] = &[
     b"ACL",
     b"BIND",
@@ -59,16 +49,11 @@ const METHODS: &[&[u8]] = &[
 ];
 
 pub(crate) enum Verdict {
-    /// The head is not complete; more bytes are needed.
     Incomplete,
-    /// Bytes for hyper: the request line and headers as hyper must see them, followed by any
-    /// body bytes that were already read.
     Accept(Vec<u8>),
-    /// Bytes to answer with before closing the connection.
     Reject(&'static [u8]),
 }
 
-/// Judges the buffered start of a connection's first request.
 pub(crate) fn inspect(buffered: &[u8]) -> Verdict {
     let mut position = skip_leading_crlf(buffered);
     let mut request_line: Option<RequestLine<'_>> = None;
@@ -91,7 +76,6 @@ pub(crate) fn inspect(buffered: &[u8]) -> Verdict {
             }
             break;
         }
-        // The blank line that ends the head still needs two more bytes.
         if line.end + 2 > MAX_HEAD_BYTES {
             return Verdict::Reject(HEADER_OVERFLOW);
         }
@@ -113,8 +97,6 @@ pub(crate) fn inspect(buffered: &[u8]) -> Verdict {
             content_length_seen = true;
         } else if header.name.eq_ignore_ascii_case(b"transfer-encoding") {
             transfer_encoding_seen = true;
-            // Node reads a request without a chunked final coding as having no body, so that
-            // header is dropped before hyper sees it.
             if !ends_with_chunked(header.value) {
                 continue;
             }
@@ -135,11 +117,9 @@ pub(crate) fn inspect(buffered: &[u8]) -> Verdict {
 
 struct Line<'a> {
     content: &'a [u8],
-    /// Offset just past the line's CRLF.
     end: usize,
 }
 
-/// Leading CRLF pairs before a request line are ignored, as Node ignores them.
 fn skip_leading_crlf(buffered: &[u8]) -> usize {
     let mut position = 0;
     while buffered.get(position..position + 2) == Some(b"\r\n") {
@@ -148,8 +128,6 @@ fn skip_leading_crlf(buffered: &[u8]) -> usize {
     position
 }
 
-/// Returns the next CRLF-terminated line at or after `from`. A bare CR or LF is a protocol error.
-/// `Ok(None)` means the line is not terminated yet.
 fn next_line(buffered: &[u8], from: usize) -> Result<Option<Line<'_>>, ()> {
     let Some(rest) = buffered.get(from..) else {
         return Ok(None);
@@ -177,7 +155,6 @@ struct RequestLine<'a> {
 enum Version {
     Http10,
     Http11,
-    /// `HTTP/2.0` on an HTTP/1 request line, or no version at all. Node answers both and closes.
     Closing,
 }
 
@@ -212,7 +189,6 @@ struct Header<'a> {
 }
 
 fn parse_header(line: &[u8]) -> Option<Header<'_>> {
-    // Obsolete line folding (a line starting with whitespace) is rejected.
     if matches!(line.first(), Some(b' ' | b'\t')) {
         return None;
     }
@@ -272,9 +248,6 @@ fn ends_with_chunked(value: &[u8]) -> bool {
         .is_some_and(|coding| trim_ows(coding).eq_ignore_ascii_case(b"chunked"))
 }
 
-/// Builds the bytes for hyper: the request line with `HTTP/1.0` where the original closed after
-/// an unversioned or `HTTP/2.0` request line, the kept headers, and the bytes already read after
-/// the head.
 fn rewrite_head(request_line: RequestLine<'_>, headers: &[&[u8]], rest: &[u8]) -> Vec<u8> {
     let mut head = Vec::with_capacity(MAX_HEAD_BYTES + rest.len());
     head.extend_from_slice(request_line.method);

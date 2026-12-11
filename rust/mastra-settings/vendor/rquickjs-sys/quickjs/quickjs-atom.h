@@ -25,8 +25,7 @@
 
 #ifdef DEF
 
-/* Note: first atoms are considered as keywords in the parser */
-DEF(null, "null") /* must be first */
+DEF(null, "null")
 DEF(false, "false")
 DEF(true, "true")
 DEF(if, "if")
@@ -55,7 +54,6 @@ DEF(finally, "finally")
 DEF(function, "function")
 DEF(debugger, "debugger")
 DEF(with, "with")
-/* FutureReservedWord */
 DEF(class, "class")
 DEF(const, "const")
 DEF(enum, "enum")
@@ -64,7 +62,6 @@ DEF(extends, "extends")
 DEF(import, "import")
 DEF(super, "super")
 DEF(using, "using")
-/* FutureReservedWords when parsing strict mode code */
 DEF(implements, "implements")
 DEF(interface, "interface")
 DEF(let, "let")
@@ -76,9 +73,7 @@ DEF(static, "static")
 DEF(yield, "yield")
 DEF(await, "await")
 
-/* empty string */
 DEF(empty_string, "")
-/* identifiers */
 DEF(keys, "keys")
 DEF(size, "size")
 DEF(length, "length")
@@ -156,7 +151,7 @@ DEF(new_target, "new.target")
 DEF(this_active_func, "this.active_func")
 DEF(home_object, "<home_object>")
 DEF(computed_field, "<computed_field>")
-DEF(static_computed_field, "<static_computed_field>") /* must come after computed_fields */
+DEF(static_computed_field, "<static_computed_field>")
 DEF(class_fields_init, "<class_fields_init>")
 DEF(brand, "<brand>")
 DEF(hash_constructor, "#constructor")
@@ -188,7 +183,6 @@ DEF(toJSON, "toJSON")
 DEF(maxByteLength, "maxByteLength")
 DEF(zip, "zip")
 DEF(zipKeyed, "zipKeyed")
-/* class names */
 DEF(Object, "Object")
 DEF(Array, "Array")
 DEF(Error, "Error")
@@ -206,7 +200,6 @@ DEF(ForInIterator, "ForInIterator")
 DEF(RegExp, "RegExp")
 DEF(ArrayBuffer, "ArrayBuffer")
 DEF(SharedArrayBuffer, "SharedArrayBuffer")
-/* must keep same order as class IDs for typed arrays */
 DEF(Uint8ClampedArray, "Uint8ClampedArray")
 DEF(Int8Array, "Int8Array")
 DEF(Uint8Array, "Uint8Array")
@@ -224,9 +217,9 @@ DEF(BigInt, "BigInt")
 DEF(WeakRef, "WeakRef")
 DEF(FinalizationRegistry, "FinalizationRegistry")
 DEF(Map, "Map")
-DEF(Set, "Set") /* Map + 1 */
-DEF(WeakMap, "WeakMap") /* Map + 2 */
-DEF(WeakSet, "WeakSet") /* Map + 3 */
+DEF(Set, "Set")
+DEF(WeakMap, "WeakMap")
+DEF(WeakSet, "WeakSet")
 DEF(Iterator, "Iterator")
 DEF(IteratorConcat, "Iterator Concat")
 DEF(IteratorHelper, "Iterator Helper")
@@ -258,9 +251,7 @@ DEF(CallSite, "CallSite")
 DEF(DisposableStack, "DisposableStack")
 DEF(AsyncDisposableStack, "AsyncDisposableStack")
 DEF(SuppressedError, "SuppressedError")
-/* private symbols */
 DEF(Private_brand, "<brand>")
-/* symbols */
 DEF(Symbol_toPrimitive, "Symbol.toPrimitive")
 DEF(Symbol_iterator, "Symbol.iterator")
 DEF(Symbol_match, "Symbol.match")
@@ -277,4 +268,4 @@ DEF(Symbol_asyncIterator, "Symbol.asyncIterator")
 DEF(Symbol_dispose, "Symbol.dispose")
 DEF(Symbol_asyncDispose, "Symbol.asyncDispose")
 
-#endif /* DEF */
+#endif

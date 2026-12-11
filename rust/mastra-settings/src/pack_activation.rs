@@ -1,16 +1,3 @@
-//! Shared model-pack resolution and activation (`onboarding/pack-activation.js`).
-//!
-//! Stable public API (also used by `SessionRowsMulti` for `hydrateFactorySession` model resolution):
-//! - [`list_resolvable_mode_packs`] / [`list_valid_mode_pack_ids`]: builtin packs plus saved custom
-//!   packs (`custom:<name>`).
-//! - [`resolve_mode_pack_arg`]: a `--pack` argument to a canonical pack id.
-//! - [`resolve_pack_selection`]: the model, subagent models and fallback route for a pack and mode.
-//! - [`activate_mode_pack_in_settings`]: the settings mutation /models → Activate performs.
-//! - [`resolve_mode_pack_models`]: a pack's models with `modePackOverrides` applied.
-//!
-//! Model ids are read as non-empty strings; a truthy non-string model id has no native equivalent
-//! and is treated as unset.
-
 use serde_json::{Map, Value};
 
 use crate::js::{Obj, js_trim, spread_into, string_value};
@@ -19,14 +6,12 @@ use crate::packs::{
     ModePack, list_builtin_mode_packs, resolve_mode_pack_fallback_chain, saved_custom_pack,
 };
 
-/// Outcome of [`resolve_mode_pack_arg`]; `Unknown` carries the message the JS CLI prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModePackArg {
     Resolved(String),
     Unknown(String),
 }
 
-/// A fallback route entry (`modelRoute.entries[]`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteEntry {
     pub id: String,
@@ -36,17 +21,14 @@ pub struct RouteEntry {
     pub memory_model_id: Option<String>,
 }
 
-/// What activating a pack in a mode applies to a session (`resolvePackSelection`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackSelection {
     pub model_id: String,
-    /// `explore`, `plan`, `execute` in that order; only the modes the pack sets are present.
     pub subagent_models: Vec<(&'static str, String)>,
     pub model_route: Vec<RouteEntry>,
 }
 
 impl PackSelection {
-    /// The JS `resolvePackSelection` result as JSON (absent optional fields are omitted).
     pub fn to_json(&self) -> Value {
         let mut out = Obj::new();
         out.insert("modelId".to_owned(), Value::String(self.model_id.clone()));
@@ -95,14 +77,12 @@ fn saved_custom_packs(settings: &Settings) -> &[Value] {
         .unwrap_or_default()
 }
 
-/// `models[mode]` when it is a non-empty string.
 fn mode_model(models: &Obj, mode: &str) -> Option<String> {
     string_value(models.get(mode))
         .filter(|model| !model.is_empty())
         .map(str::to_owned)
 }
 
-/// Every pack id that can be activated: builtins plus saved custom packs.
 pub fn list_resolvable_mode_packs(settings: &Settings) -> Result<Vec<ModePack>, SettingsError> {
     let mut packs = list_builtin_mode_packs();
     for saved in saved_custom_packs(settings) {
@@ -111,7 +91,6 @@ pub fn list_resolvable_mode_packs(settings: &Settings) -> Result<Vec<ModePack>, 
     Ok(packs)
 }
 
-/// The valid `--pack` values, in display order.
 pub fn list_valid_mode_pack_ids(settings: &Settings) -> Result<Vec<String>, SettingsError> {
     Ok(list_resolvable_mode_packs(settings)?
         .into_iter()
@@ -119,8 +98,6 @@ pub fn list_valid_mode_pack_ids(settings: &Settings) -> Result<Vec<String>, Sett
         .collect())
 }
 
-/// Resolve a `--pack` argument. Accepts a builtin id, `custom:<name>`, or a bare custom name; a
-/// builtin id wins a collision with a custom name.
 pub fn resolve_mode_pack_arg(settings: &Settings, raw: &str) -> Result<ModePackArg, SettingsError> {
     let input = js_trim(raw);
     let valid = list_valid_mode_pack_ids(settings)?;
@@ -139,7 +116,6 @@ pub fn resolve_mode_pack_arg(settings: &Settings, raw: &str) -> Result<ModePackA
     )))
 }
 
-/// A pack's models with `modePackOverrides[id]` applied. Custom packs carry their models as saved.
 pub fn resolve_mode_pack_models(settings: &Settings, pack: &ModePack) -> Obj {
     let mut out = pack.models.clone();
     if pack.id.starts_with("custom:") || pack.id == "custom" {
@@ -152,15 +128,12 @@ pub fn resolve_mode_pack_models(settings: &Settings, pack: &ModePack) -> Obj {
     out
 }
 
-/// Resolve what activating `pack_id` in `mode_id` applies. `None` when the pack is unknown or
-/// the pack has no model for that mode.
 pub fn resolve_pack_selection(
     settings: &Settings,
     pack_id: &str,
     mode_id: &str,
 ) -> Result<Option<PackSelection>, SettingsError> {
     let packs = list_resolvable_mode_packs(settings)?;
-    // JS builds a `Map` by id, so a later duplicate overwrites an earlier one.
     let Some(pack) = packs.iter().rev().find(|pack| pack.id == pack_id) else {
         return Ok(None);
     };
@@ -213,9 +186,6 @@ pub fn resolve_pack_selection(
     }))
 }
 
-/// Mutate settings the way /models → Activate does: the global default pack becomes `pack_id`,
-/// custom packs supply `modeDefaults`, and the per-agent subagent overrides are cleared. The
-/// caller persists with `save_settings`.
 pub fn activate_mode_pack_in_settings(
     settings: &mut Settings,
     pack_id: &str,
@@ -224,9 +194,7 @@ pub fn activate_mode_pack_in_settings(
         "activeModelPackId".to_owned(),
         Value::String(pack_id.to_owned()),
     );
-    // JS lists packs only on the custom branch, so a malformed saved pack cannot break a builtin.
     let mode_defaults = if pack_id.starts_with("custom:") {
-        // JS `Array.prototype.find`: the first match wins here, unlike the map lookups above.
         list_resolvable_mode_packs(settings)?
             .into_iter()
             .find(|pack| pack.id == pack_id)

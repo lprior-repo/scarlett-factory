@@ -1,4 +1,3 @@
-//! Test-specific fields of the intake draft schema.
 use super::{
     Draft, EVENTS, Issues, Map, Value, array_limit, enum_string, is_whitespace, optional_bool,
     parse_draft_fields, string_limit, type_error, uuid,

@@ -1,15 +1,9 @@
-//! The retired Review board (`dist/boards/review.js`, `reviewBoard`), served only to projects that
-//! still use it. Its definition is the seed every release stored for it; `review_board` compiles
-//! that definition, so the two cannot drift apart.
-
 use crate::board::{Board, BoardResult};
 use crate::stored_board::{StoredBoard, StoredPhase, compile_stored_board};
 use crate::work_seed::{names, phase, runner, working};
 
-/// The key the Review board is stored under.
 pub const REVIEW_BOARD_KEY: &str = "review";
 
-/// `boardDefinitionOf(reviewBoard)`.
 pub fn review_seed() -> StoredBoard {
     let reviewing = StoredPhase {
         tools: names(&["factory_record_review_verdict", "factory_review_source"]),
@@ -48,7 +42,6 @@ pub fn review_seed() -> StoredBoard {
     }
 }
 
-/// `reviewBoard`, compiled from its definition.
 pub fn review_board() -> BoardResult<Board> {
     compile_stored_board(&review_seed(), None)
 }

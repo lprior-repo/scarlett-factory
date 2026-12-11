@@ -1,9 +1,3 @@
-//! `bind-mesh`: skin meshes to an armature (automatic, proxy, envelope or group-only weights),
-//! then clean the weights for engine export. Blender does the weighting; Rust owns the argument
-//! checks, the output path and the report shape.
-//!
-//! Residual: the weighting, proxy remesh and cleanup (`BODY`, `CLEANUP`) are Blender-side Python.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -16,22 +10,16 @@ pub const METHODS: [&str; 4] = ["auto", "proxy", "envelope", "empty"];
 
 #[derive(Debug, Clone, Args)]
 pub struct BindArgs {
-    /// Armature object name.
     #[arg(long)]
     pub armature: String,
-    /// Mesh object names (default: selected meshes, else all visible meshes).
     #[arg(long, num_args = 1..)]
     pub meshes: Vec<String>,
-    /// auto (bone heat, falls back to proxy), proxy, envelope, or empty (groups only).
     #[arg(long, default_value = "auto", value_parser = METHODS)]
     pub method: String,
-    /// Maximum bone influences per vertex after cleanup.
     #[arg(long, default_value_t = 4)]
     pub limit: u32,
-    /// Remove weights below this value during cleanup.
     #[arg(long, default_value_t = 0.01)]
     pub clean: f64,
-    /// Save the .blend here after binding (default: not saved).
     #[arg(long)]
     pub save: Option<PathBuf>,
 }
@@ -67,7 +55,6 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &BindArgs) 
     run_program(exe, blend, user_prefs, &program)
 }
 
-/// Weight cleanup shared with `rig-check --fix`: clean, limit influences, normalise.
 pub const CLEANUP: &str = r##"
 def _ctx(ob):
     return bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob],
@@ -100,7 +87,6 @@ def cleanup(ob, limit=4, clean=0.01):
         bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
 "##;
 
-/// Binding flow: parent with the chosen method, proxy-weight fallback, cleanup, report.
 const BODY: &str = r##"
 def _parent(meshes, arm, kind):
     select_only(meshes + [arm], active=arm)

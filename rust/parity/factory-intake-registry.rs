@@ -1,5 +1,3 @@
-//! PostgreSQL board registry shared by catalog reads and arrival routing.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -239,7 +237,6 @@ pub(super) struct RegistrySnapshot {
 }
 
 impl RegistrySnapshot {
-    /// A project can own the Review key even if its definition fails compilation.
     pub(super) fn keeps_review_placements(&self) -> bool {
         self.retired_review_in_use || self.stored.iter().any(|board| board.key == REVIEW)
     }
@@ -288,7 +285,6 @@ pub(super) async fn registry_snapshot(
         .is_some_and(|current| current.work_known() && current.complete())
     {
         drop(connection);
-        // The original logs a failed seed/migration and compiles the rows still available.
         if let Err(error) = prepare(pool, scope, split, marker).await {
             prepared = false;
             eprintln!("Could not prepare stored boards for project {project}: {error}");
@@ -298,7 +294,6 @@ pub(super) async fn registry_snapshot(
     snapshot(&mut connection, scope, split, prepared).await
 }
 
-/// A run refusal may read an already prepared registry but may not migrate it.
 pub(super) async fn ready_registry_snapshot(
     connection: &mut PgConnection,
     org: &str,
@@ -314,8 +309,6 @@ pub(super) async fn ready_registry_snapshot(
     let split = Split::status(connection).await?;
     snapshot(connection, scope, split, true).await.map(Some)
 }
-/// Whether cards stored on `review` stay there (base.js `reviewBoardInUse`), read on the caller's connection so a
-/// transaction sees its own locks. Does not seed or migrate; callers hold a prepared project.
 pub(super) async fn review_placements_kept(
     connection: &mut PgConnection,
     org: &str,
@@ -328,8 +321,6 @@ pub(super) async fn review_placements_kept(
         .keeps_review_placements())
 }
 
-/// Whether a project's stored Review placements stay on Review, read without preparing its
-/// registry: an unprepared project has no board of its own under the key yet.
 pub(super) async fn keeps_review_placements(
     connection: &mut PgConnection,
     org: &str,
@@ -368,9 +359,6 @@ async fn snapshot(
     })
 }
 
-/// Whether cards stored on `review` stay there (`reviewBoardInUse`, base.js:825-835): the project
-/// stores a board of its own under the key (`ownReviewBoard`, project-boards.js:24-42), or the
-/// retired Review board still holds an open card (`readReviewBoardInUse`, legacy-review.js:21-54).
 pub(super) async fn review_board_in_use(
     connection: &mut PgConnection,
     org: &str,
@@ -388,7 +376,6 @@ pub(super) async fn review_board_in_use(
     Ok(split.review_in_use(connection, scope).await?)
 }
 
-/// Reads Work without seeding or migrating; the caller has checked the project is ready.
 pub(super) async fn load_work_board(
     connection: &mut PgConnection,
     org: &str,
@@ -399,7 +386,6 @@ pub(super) async fn load_work_board(
         .pop())
 }
 
-/// The stored Review row the registry hides while it is the untouched seed. Detail still returns it.
 pub(super) async fn hidden_review_board(
     pool: &PgPool,
     org: &str,
@@ -414,8 +400,6 @@ pub(super) async fn hidden_review_board(
     )
 }
 
-/// Insert an ordinary custom definition after registry preparation. Only the scoped board-key
-/// conflict is a duplicate; a later phase or version failure rolls the entire write back.
 pub(super) async fn create_custom_board(
     pool: &PgPool,
     org: &str,
@@ -429,8 +413,6 @@ pub(super) async fn create_custom_board(
     Ok(created)
 }
 
-/// The insert half of {@link create_custom_board}, for callers that write more in the same
-/// transaction.
 pub(super) async fn insert_custom_board(
     connection: &mut PgConnection,
     org: &str,
@@ -469,8 +451,6 @@ pub(super) async fn insert_custom_board(
     Ok(created)
 }
 
-/// Acquires the scoped board row before loading its phase definition. All native board
-/// definition writers take the same row lock before replacing or deleting these phases.
 pub(super) async fn lock_board_definition(
     connection: &mut PgConnection,
     org: &str,
@@ -494,7 +474,6 @@ pub(super) async fn lock_board_definition(
         .pop())
 }
 
-/// Replaces a locked board in place and invalidates its project's definition cache.
 pub(super) async fn replace_locked_board(
     connection: &mut PgConnection,
     org: &str,
@@ -562,9 +541,6 @@ pub(super) async fn registry(
     Ok(registry_snapshot(pool, org, project).await?.compile())
 }
 
-/// Startup preload: stores and migrates every project's boards before the first request, as
-/// Mastra Factory's `projectBoards.preload()` does. Failures are logged and the boards load on
-/// first use, so startup never aborts here.
 pub(crate) async fn preload(pool: &PgPool) {
     const PRELOAD_CONCURRENCY: usize = 8;
     let projects: Vec<(String, String)> = match sqlx::query_as(
@@ -630,8 +606,6 @@ async fn prepare(
         retry_concurrent(|| seed_work(pool, scope, false)).await?;
     }
     if !before.as_ref().is_some_and(Version::complete) {
-        // Old rows without a marker get the Work rewrites; a previously kept marker that
-        // didn't include Work means there is no old seeded Work to rewrite.
         let migrate_work = before
             .as_ref()
             .is_none_or(|marker| marker.seeded_boards.is_none() || marker.work_known());
@@ -690,8 +664,6 @@ async fn version_row(
         .bind(scope.org).bind(scope.project).fetch_optional(connection).await
 }
 
-/// Unlike metrics, reading a Work definition does not require an unedited board
-/// or a project with no custom boards. It does require the stored migrations.
 pub(super) async fn work_definition_ready(
     pool: &PgPool,
     org: &str,

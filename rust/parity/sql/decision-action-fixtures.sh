@@ -1,4 +1,3 @@
-# Verbatim SQL from decision-action-fixtures.sql. Usage: . sql/decision-action-fixtures.sh; decision_action_fixtures_sql | psql ...
 decision_action_fixtures_sql() {
   cat <<'SQL'
 -- Disposable local-only fixtures for replay-factory-decision-actions.sh.

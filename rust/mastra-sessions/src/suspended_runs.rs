@@ -1,25 +1,11 @@
-//! Reads a stored agentic-loop workflow snapshot the way Mastra's run registry does, to find the
-//! suspended runs of a thread and the approval-gated tool calls each one is parked on.
-//!
-//! Mirrors `listSuspendedRuns` and `#getSuspendedToolCalls` in `@mastra/core`
-//! (run-registry-CCh16a_c.js:94416 and :93046), plus the snapshot helpers
-//! `getSnapshotMemoryInfo` (stream-DuYKlc4x.js:1785) and `#getSnapshotAgentId` (:93028).
-//! The storage row is the caller's; every function here takes the parsed snapshot.
-
 use serde_json::Value;
 
-/// An approval-gated tool call parked in a suspended run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApprovalCall {
     pub tool_call_id: String,
     pub tool_name: Option<String>,
 }
 
-/// Approval-gated tool calls in one stored snapshot, in step order.
-///
-/// Each suspended step's payload contributes its `requireToolApproval` call, or a
-/// `type: "approval"` payload's own call. Foreach iterations replace the step payload when any
-/// are suspended. A call without a string id is dropped: an approval can only target a known id.
 pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
     let mut calls = Vec::new();
     let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
@@ -92,8 +78,6 @@ fn push_approval_call(payload: &Value, calls: &mut Vec<ApprovalCall>) {
     }
 }
 
-/// The controller agent a stored run belongs to: the first suspended step's `__agentId`, else the
-/// workflow input's `agentId`.
 pub fn agent_id(snapshot: &Value) -> Option<&str> {
     let context = snapshot.get("context")?;
     let suspended_marker = context.as_object()?.values().find_map(|step| {
@@ -113,9 +97,6 @@ pub fn agent_id(snapshot: &Value) -> Option<&str> {
     }
 }
 
-/// The memory info a stored run was started with: the first suspended step's stream state's
-/// message-list memory info, else the workflow input's. A suspended stream state with no memory
-/// info yields none, without falling back to the input.
 pub fn memory_info(snapshot: &Value) -> Option<&Value> {
     let context = snapshot.get("context")?.as_object()?;
     let stream_state = context.values().find_map(|step| {
@@ -139,11 +120,6 @@ pub fn memory_info(snapshot: &Value) -> Option<&Value> {
     }
 }
 
-/// Whether a stored suspended run is one the listing returns for this thread, resource and agent.
-///
-/// `row_resource_id` is the workflow row's own `resourceId`; the run's resource is that, falling
-/// back to the memory info's (`run.resourceId ?? memoryInfo?.resourceId`). An absent `thread_id`
-/// or `resource_id` filter matches every run.
 pub fn belongs_to_thread(
     snapshot: &Value,
     row_resource_id: Option<&str>,
@@ -174,7 +150,6 @@ pub fn belongs_to_thread(
     thread_matches && resource_matches
 }
 
-/// JavaScript truthiness for a JSON value.
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

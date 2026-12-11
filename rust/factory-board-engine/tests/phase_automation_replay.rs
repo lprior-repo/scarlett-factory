@@ -1,6 +1,3 @@
-//! Replays `boards/phase-automation.js` outcomes captured from the original (node 20) against
-//! the Rust port. Rule verdicts come from the captured `rules` table; any lookup miss fails.
-
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -16,7 +13,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/phase_automation.json");
 
-/// Looks up captured verdicts by (group, facts) and counts lookups the table cannot answer.
 struct Replay<'a> {
     rules: &'a [Value],
     misses: Cell<usize>,

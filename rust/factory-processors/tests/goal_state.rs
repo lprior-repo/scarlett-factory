@@ -14,11 +14,6 @@ fn signal_json(signal: &GoalSignal) -> Value {
     })
 }
 
-/// Runs one oracle vector. A JS TypeError from the dist maps to `{"error": "TypeError"}`.
-///
-/// Input encoding: `carry` absent = key unset, `{"cleared": true}` = key set to `undefined`,
-/// `{"value": X}` = key set to `X`. `store` absent = no thread store, `{"read": X}` = `getState`
-/// returns `X`, `{}` = returns `undefined`.
 fn run_vector(input: &Value) -> Value {
     let carry = match input.get("carry") {
         None => Carry::Absent,

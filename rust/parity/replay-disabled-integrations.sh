@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the disposable lab without Linear, Jira, or Slack configured.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -37,8 +36,6 @@ record() {
         --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
-# Every input, including the custom-Host cases, is recorded against the original
-# and compared with the native replay below; no native-only expectation is used.
 record "$recording/native" "$inputs"
 cases=$recording/native/rust/app-cases/http
 jq -e '.reason == "missing_config" and .diagnostics == {linearAppConfigured:false,factoryAuthEnabled:true,appDbConfigured:true}' "$cases/linear-status-absent-loopback.body" >/dev/null

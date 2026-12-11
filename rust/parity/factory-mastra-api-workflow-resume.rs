@@ -1,10 +1,3 @@
-//! Native bodies for the resume, time-travel and restart routes that act on a processor run.
-//!
-//! Shapes follow `@mastra/core/dist/run-registry-D9D7r98x.cjs`: a resumed step records
-//! `resumedAt` and carries `resumePayload` only when resume data was sent (`:4005-4011`);
-//! time travel and restart replay every step with the run input as its output
-//! (`:4655-4657`, `:5240-5242`). Stream events are the `workflow-step-*` pairs in step order.
-
 use axum::{
     body::Body,
     http::{HeaderMap, StatusCode},
@@ -29,7 +22,6 @@ const OTHER_STEPS: [&str; 8] = [
     "processor:mastracode-account-start-notice",
 ];
 
-/// Routes whose native shape is verified for a run in this status.
 pub(super) fn handles(route: &str, snapshot: &Value) -> bool {
     let status = snapshot["status"].as_str();
     match route {
@@ -41,14 +33,11 @@ pub(super) fn handles(route: &str, snapshot: &Value) -> bool {
     }
 }
 
-/// Everything a resumed or replayed run response is built from.
 struct Replay<'a> {
     run_id: &'a str,
     workflow_id: &'a str,
     input: Value,
-    /// The stored `processor:task-state` `startedAt`, echoed for the resumed step.
     task_started_at: Value,
-    /// `resumeData` from the request; `None` omits `resumePayload` as the original does.
     resume_data: Option<Value>,
     now: i64,
 }
@@ -62,8 +51,6 @@ impl Replay<'_> {
     }
 }
 
-/// Native response for a resume, time-travel or restart route on a run in `snapshot`.
-/// `body` is the parsed request body, `None` when the request sent none.
 pub(super) fn native_response(
     route: &str,
     workflow_id: &str,
@@ -88,8 +75,6 @@ pub(super) fn native_response(
     }
 }
 
-/// The resumed run: the remaining steps execute through the processor hook over the stored
-/// input, then the resumed task-state record is recorded with its resume fields.
 fn resume_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
     let mut run = dev::workflow::engine::run_steps(
         &OTHER_STEPS,
@@ -109,7 +94,6 @@ fn resume_async(replay: &Replay<'_>) -> Value {
     dev::workflow::engine::response(replay.run_id, resume_run(replay))
 }
 
-/// The resumed task-state record: it completes with no output and echoes the stored start.
 fn task_state_record(replay: &Replay<'_>) -> Value {
     let mut task = Map::new();
     task.insert("endedAt".to_owned(), json!(replay.now));
@@ -121,7 +105,6 @@ fn task_state_record(replay: &Replay<'_>) -> Value {
     Value::Object(task)
 }
 
-/// `time-travel-async` and `restart-async`: every step replays with the run input as output.
 fn replay_run(replay: &Replay<'_>) -> dev::workflow::engine::StepRun<'static> {
     dev::workflow::engine::run_steps(
         &all_steps(),
@@ -173,9 +156,6 @@ fn step_fields(id: &str, call_id: &str, fields: Map<String, Value>) -> Value {
     Value::Object(event)
 }
 
-/// One step record in the original's key order. `stepInfo` spreads the stored record before
-/// the fresh fields, so the stored `processor:task-state` keeps `status` in the leading slot;
-/// fresh records place it after `startedAt`. Resume fields precede the result tail.
 fn step_record(
     replay: &Replay<'_>,
     stored: bool,
@@ -203,9 +183,6 @@ fn step_record(
     record
 }
 
-/// Streams a run's steps: each start and result carries the executed record's `startedAt`,
-/// `endedAt` and `output`. Only task-state is stored, so it alone takes the stored status
-/// slot, and on resume it also carries the resume fields.
 fn step_events(
     run: &dev::workflow::engine::StepRun<'_>,
     replay: &Replay<'_>,
@@ -256,7 +233,6 @@ fn step_events(
     events
 }
 
-/// Streams the events of a stream route as one RS-framed response.
 fn stream_response(route: &str, replay: &Replay<'_>, headers: &HeaderMap) -> Response {
     let events = match route {
         "resume-stream" => {

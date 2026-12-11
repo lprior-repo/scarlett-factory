@@ -59,8 +59,6 @@ JS_LIBC_EXTERN int js_module_set_import_meta(JSContext *ctx, JSValueConst func_v
 JS_LIBC_EXTERN JSModuleDef *js_module_loader(JSContext *ctx,
                                              const char *module_name, void *opaque,
                                              JSValueConst attributes);
-// like js_module_loader but does not load .so objects and the file reader
-// is pluggable; js_module_loader is implemented in terms of js_module_load
 JS_LIBC_EXTERN JSModuleDef *js_module_load(JSContext *ctx, const char *module_name,
                                            void *opaque, JSValueConst attributes,
                                            JSLoadFileFunc *load_file);
@@ -73,15 +71,11 @@ JS_LIBC_EXTERN void js_std_promise_rejection_tracker(JSContext *ctx,
                                                      JSValueConst reason,
                                                      bool is_handled,
                                                      void *opaque);
-// Defaults to JS_NewRuntime, no-op if compiled without worker support.
-// Call before creating the first worker thread.
 JS_LIBC_EXTERN void js_std_set_worker_new_runtime_func(JSRuntime *(*func)(void));
-// Defaults to JS_NewContext, no-op if compiled without worker support.
-// Call before creating the first worker thread.
 JS_LIBC_EXTERN void js_std_set_worker_new_context_func(JSContext *(*func)(JSRuntime *rt));
 
 #ifdef __cplusplus
-} /* extern "C" { */
+}
 #endif
 
-#endif /* QUICKJS_LIBC_H */
+#endif

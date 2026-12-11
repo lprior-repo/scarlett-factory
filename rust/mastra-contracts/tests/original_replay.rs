@@ -43,8 +43,6 @@ fn commands(value: &Value) -> Option<Vec<&str>> {
     }
 }
 
-// Translate the original recorder's wire only at the test boundary. Errors on inputs that
-// cannot be expressed in the typed Rust API are counted separately, not compared as results.
 fn invoke(name: &str, args: &[Value]) -> Option<Value> {
     let first = args.first();
     let text = first.and_then(Value::as_str);

@@ -1,7 +1,3 @@
-//! Replays `fixtures/jira_status_stub.json` (captured from
-//! `routes/surface.js` `assembleFactoryApiRoutes`) against the ported
-//! absent-integration status stub.
-
 use factory_jira::routes::surface::JiraStatusStub;
 use serde_json::Value;
 

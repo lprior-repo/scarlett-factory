@@ -1,5 +1,3 @@
-//! Run state for a card, driven by move requests answered by the transition service.
-
 use mastra_contracts::factory_board_run::{
     CardRunState, InvokeSkill, PauseInput, PhaseOutcome, RunAgain, RunEndInput, RunState, WorkKind,
     after_run_end, after_run_pause, board_run_id, description,
@@ -13,7 +11,6 @@ use crate::ports::{
 };
 use crate::states::{MoveFacts, state_after_move};
 
-/// Sends a card's move through the transition service and records its run state.
 pub struct Engine<'a> {
     pub work_items: &'a dyn WorkItems,
     pub boards: &'a dyn Boards,
@@ -24,9 +21,6 @@ pub struct Engine<'a> {
 }
 
 impl Engine<'_> {
-    /// Answer a move: the transition result, plus the run state it leaves behind.
-    /// A card that exists but has no run gets one started (empty payload) before
-    /// the transition, as the original's ask did; a transition error leaves it so.
     pub fn request_move(&self, request: &MoveRequest) -> Result<Value, String> {
         let run_id = board_run_id(&request.work_item_id);
         if self
@@ -38,7 +32,6 @@ impl Engine<'_> {
         }
         self.ensure_run(&run_id)?;
         let result = self.transitions.transition(request)?;
-        // A state error after an answered move is swallowed: the move stands.
         if let Ok(Some(next)) = self.move_state(request, &run_id, &result) {
             self.store.put(&run_id, to_payload(&next)?)?;
         }
@@ -98,7 +91,6 @@ impl Engine<'_> {
         )
     }
 
-    /// The `invokeSkill` decision an accepted move carries, if any.
     fn invoke_skill_decision(result: &Value) -> Option<&Value> {
         result
             .get("decisions")
@@ -110,8 +102,6 @@ impl Engine<'_> {
             })
     }
 
-    /// Tells the card's run that a session run of it ended. Returns whether a phase
-    /// outcome moved the card. A card that is gone gets no run and no write.
     pub fn run_ended(&self, end: &RunEnd) -> Result<bool, String> {
         let Some(item) = self.work_items.get(&end.org_id, &end.work_item_id)? else {
             return Ok(false);
@@ -131,7 +121,6 @@ impl Engine<'_> {
         self.outcomes.apply(end, self)
     }
 
-    /// Tells the card's run that its session stopped for a person's answer.
     pub fn run_paused(&self, pause: &RunPause) -> Result<(), String> {
         let Some(item) = self.work_items.get(&pause.org_id, &pause.work_item_id)? else {
             return Ok(());
@@ -166,7 +155,6 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Ends the run of a card that was deleted.
     pub fn card_deleted(&self, work_item_id: &str) -> Result<(), String> {
         self.store.delete(&board_run_id(work_item_id))
     }
@@ -220,7 +208,6 @@ impl Engine<'_> {
         ))
     }
 
-    /// The card's run state as the card reports it, or `None` without a run.
     pub fn describe(&self, work_item_id: &str) -> Result<Option<Value>, String> {
         let state = self.load(&board_run_id(work_item_id))?;
         description(&state)
@@ -236,7 +223,6 @@ impl Engine<'_> {
     }
 }
 
-/// The card's only stage, when it sits in exactly one.
 fn single_stage(item: &Value) -> Option<&str> {
     match item.get("stages")?.as_array()?.as_slice() {
         [stage] => stage.as_str(),

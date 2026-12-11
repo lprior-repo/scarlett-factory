@@ -52,7 +52,6 @@ fn deeply_nested_filter_reports_the_innermost_invalid_operator() {
         Value::Object(Map::from_iter([("metadata".into(), child)]))
     });
     let result = validate(&filter, DEFAULT_OPERATORS);
-    // Consume the test input iteratively too; serde_json's value destructor is recursive.
     while let Value::Object(mut object) = filter {
         let Some(child) = object.remove("metadata") else {
             break;

@@ -1,10 +1,7 @@
-//! Stable identity for cached reasoning messages with JSON provider metadata.
-
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-/// Hash JavaScript UTF-16 code units, not the UTF-8 bytes of a Rust string.
 pub fn hash_identity_value(value: &str) -> String {
     let (h1, h2) = value
         .encode_utf16()
@@ -26,7 +23,7 @@ fn base36(mut value: u64) -> String {
     if value == 0 {
         return "0".to_owned();
     }
-    let mut bytes = [0; 11]; // A 53-bit integer fits in eleven base-36 digits.
+    let mut bytes = [0; 11];
     let len = bytes
         .iter_mut()
         .rev()
@@ -59,7 +56,6 @@ fn is_identity_field(field: &str) -> bool {
     })
 }
 
-/// Collect distinct identities from the provider blocks, in key order.
 pub fn get_reasoning_identity_keys(sources: &[Value]) -> BTreeSet<String> {
     sources
         .iter()

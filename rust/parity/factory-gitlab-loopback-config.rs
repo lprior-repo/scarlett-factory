@@ -1,5 +1,3 @@
-//! Opt-in configuration parsing for disposable loopback GitLab comparisons.
-
 use reqwest::Url;
 
 use super::factory_js_text;
@@ -11,13 +9,10 @@ pub(super) struct GitLabLoopbackConfig {
     pub(super) endpoint_host: String,
 }
 
-/// Parse a process-provided base URL into an explicitly loopback-only config.
-/// Invalid or unsupported values stay on the existing (non-native) path.
 pub(super) fn parse_gitlab_loopback_config(raw_base_url: &str) -> Option<GitLabLoopbackConfig> {
     let base_url = raw_base_url
         .trim_matches(factory_js_text::is_whitespace)
         .trim_end_matches('/');
-    // URL canonicalization can erase empty userinfo; check the input authority first.
     let (_, rest) = base_url.split_once("://")?;
     let authority = rest.split(['/', '\\', '?', '#']).next()?;
     if authority.contains('@') {

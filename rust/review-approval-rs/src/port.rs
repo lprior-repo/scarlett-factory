@@ -1,8 +1,5 @@
-//! Pull-request approval eligibility for Scarlett's merge worker.
-
 #![forbid(unsafe_code)]
 
-/// Port of `approvesCurrentHead` (`scripts/review-approval/eligibility.ts:1`).
 pub fn approves_current_head(
     review_verdict: Option<String>,
     open_pull_request_number: Option<f64>,

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the three pinned GitHub integration-readiness recordings against the native candidate.
 set -euo pipefail
 
 if (($# != 2)); then

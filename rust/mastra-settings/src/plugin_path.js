@@ -1,6 +1,3 @@
-// `node:path` for plugin modules, POSIX semantics. Plugins run without a process object, so
-// `resolve` only accepts paths that are already absolute.
-
 function requireString(value, name) {
 	if (typeof value !== "string") {
 		throw new TypeError(`The "${name}" argument must be of type string. Received ${typeof value}`);

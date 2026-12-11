@@ -126,7 +126,6 @@ replay() {
     if [[ $method == HEAD ]]; then args+=(--head); else args+=(-X "$method"); fi
     while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
     status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
-    # With --head curl writes the header block to -o; a HEAD response has no body.
     [[ $method != HEAD ]] || : >"$LAB/body"
     jq -nc --arg stage "$stage" --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
       {$stage,$name,$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key=="content-type" or .key=="vary" or (.key|startswith("access-control-"))))|from_entries)}'

@@ -14,10 +14,6 @@ pub enum WorkflowHeaderWriteError {
     Fence(#[from] WorkflowWriteFenceError),
 }
 
-/// Updates a journal-backed run header when its stored header status satisfies the guard.
-///
-/// `None` expected statuses means no guard; an empty slice never matches, as in Mastra.
-/// The returned projection intentionally excludes `resourceId`.
 pub async fn update_workflow_run_header(
     pool: &PgPool,
     workflow_name: &str,

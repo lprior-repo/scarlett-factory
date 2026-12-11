@@ -1,8 +1,5 @@
-//! JSON.stringify for plain JSON values at the Mastra wire boundary.
-
 use serde_json::{Map, Value};
 
-/// Writes an object with canonical array-index keys first, then ordinary insertion order.
 pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
     let mut indices: Vec<_> = map
         .iter()
@@ -38,7 +35,6 @@ pub fn array_index(key: &str) -> Option<u32> {
     key.parse().ok().filter(|index| *index != u32::MAX)
 }
 
-/// Appends the JavaScript serialization of a deserialized, depth-bounded JSON value.
 pub fn write_js_value(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
@@ -62,7 +58,6 @@ pub fn write_js_value(value: &Value, out: &mut String) {
     }
 }
 
-/// Appends a JSON string, with the same control-character escapes as JavaScript.
 pub fn write_js_string(text: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');

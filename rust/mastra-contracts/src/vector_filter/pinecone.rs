@@ -4,8 +4,6 @@ const SUPPORTED: &[&str] = &[
     "$and", "$or", "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin", "$all", "$exists",
 ];
 
-/// Translate a Pinecone metadata filter without recursive descent.
-/// `None` represents JavaScript `undefined`; `Some(Value::Null)` represents `null`.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

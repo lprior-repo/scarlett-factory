@@ -1,7 +1,3 @@
-// Runtime dump of the resolved ObservationalMemory config Scarlett's Factory builds
-// (@mastra/code-sdk agents/memory.js getDynamicMemory, scope "thread"). Run from the
-// installed package root, which must contain @mastra/code-sdk, @mastra/core, @mastra/memory:
-//   cd <pkg-root> && node --input-type=module -e "$(cat dump-scarlett-om-config.mjs)"
 import { getDynamicMemory } from "@mastra/code-sdk/agents/memory";
 import { RequestContext } from "@mastra/core/request-context";
 

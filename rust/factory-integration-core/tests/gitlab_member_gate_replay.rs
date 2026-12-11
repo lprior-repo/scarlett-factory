@@ -1,7 +1,3 @@
-//! Replays `fixtures/gitlab_member_gate.jsonl`, captured from the installed
-//! `@mastra/factory` GitLab webhook dispatch, against the Rust member gate.
-//! Each row compares the trust decision and the exact provider calls.
-
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -17,7 +13,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURES: &str = include_str!("fixtures/gitlab_member_gate.jsonl");
 
-/// How a fixture row's member lookup behaves.
 #[derive(Clone)]
 enum Access {
     Level(i64),
@@ -43,8 +38,6 @@ impl Access {
     }
 }
 
-/// Records each provider call in the order the fixture names them. The
-/// fixture's connection (`conn_active`) and lookup behavior come from the row.
 struct FakeGitLab {
     access: Access,
     calls: Mutex<Vec<Value>>,
@@ -79,8 +72,6 @@ impl GitLabMemberAccess for FakeGitLab {
             Access::Null => Ok(None),
             Access::Failed => Err(Failure("provider rejected".into())),
             Access::Timeout => {
-                // Sleep past the gate's timeout; the gate must refuse without
-                // waiting for this to finish.
                 thread::sleep(Duration::from_secs(6));
                 Ok(Some(40))
             }

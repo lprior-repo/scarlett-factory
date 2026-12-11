@@ -1,19 +1,3 @@
-//! Typed card search for `unstartedCards` (no `closing` pull requests): the vendor's
-//! `searchTerms` (`work-items/search-terms.js`), `searchableCard` and `matchesSearch`, with
-//! `cardSearch` (`work-items/card-search.js`), `workItemNumber` (`work-items/card-number.js`),
-//! `sourceKeyFromReference` and `normalizedUrl` (`work-items/card-reference.js`).
-//!
-//! The query is prepared once in `CardSearch::new`. `matches` reads the unversioned projected card
-//! body (`factory-work-item-wire.rs` field locations) by reference and never copies it; no term
-//! means no card is read.
-//!
-//! JavaScript semantics kept exact:
-//! - `\s`, `trim` and `split` use the ECMAScript whitespace and line terminator set.
-//! - `.` in `/[?#].*$/` does not cross a line terminator, so a query cut only applies when no line
-//!   terminator follows the `?` or `#`.
-//! - Lowercasing is Unicode full lowercasing, as `String.prototype.toLowerCase`.
-//! - Numbers render with the JavaScript `Number` string form, as `#${number}` does.
-
 use super::factory_js_text::is_whitespace;
 use serde_json::Value;
 
@@ -25,18 +9,14 @@ fn is_js_alphanumeric(byte: u8) -> bool {
     matches!(byte, b'0'..=b'9' | b'a'..=b'z')
 }
 
-/// The leading run of ASCII digits (`\d+` without its tail check).
 fn leading_digits(text: &str) -> &str {
     &text[..text.bytes().take_while(u8::is_ascii_digit).count()]
 }
 
-/// `(?:[/?#]|$)`: the text ends, or a path, query or anchor begins.
 fn ends_segment(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with(['/', '?', '#'])
 }
 
-/// `normalizedUrl`: trim, drop from the first `?` or `#` that no line terminator follows, drop
-/// trailing slashes, lowercase.
 fn normalized_url(url: &str) -> String {
     let trimmed = url.trim_matches(is_whitespace);
     let from = trimmed
@@ -50,7 +30,6 @@ fn normalized_url(url: &str) -> String {
     trimmed[..cut].trim_end_matches('/').to_lowercase()
 }
 
-/// `inner` is `outer` or a page under it: `…/pull/3/files` under `…/pull/3`, never `…/pull/30`.
 fn is_at_or_under(inner: &str, outer: &str) -> bool {
     inner == outer
         || inner
@@ -58,7 +37,6 @@ fn is_at_or_under(inner: &str, outer: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The text after `scheme://host/` of an `http(s)` link, or None when the link has no host or path.
 fn after_host(link: &str) -> Option<&str> {
     let rest = link
         .strip_prefix("https://")
@@ -67,8 +45,6 @@ fn after_host(link: &str) -> Option<&str> {
     (slash > 0).then(|| &rest[slash + 1..])
 }
 
-/// `^https?:\/\/[^/\s]+\/(.+?)<marker>(\d+)(?:[/?#]|$)` over `body`, the text after the host's
-/// slash: the shortest non-empty group followed by a marker and a number.
 fn gitlab_reference<'a>(body: &'a str, markers: &[&str]) -> Option<(&'a str, &'a str)> {
     for (at, _) in body.char_indices().skip(1) {
         let Some(marker) = markers
@@ -86,7 +62,6 @@ fn gitlab_reference<'a>(body: &'a str, markers: &[&str]) -> Option<(&'a str, &'a
     None
 }
 
-/// `^https?:\/\/[^/\s]+\/([^/\s]+\/[^/\s]+)\/(?:issues|pull)\/(\d+)(?:[/?#]|$)`.
 fn github_reference(body: &str) -> Option<String> {
     let mut parts = body.splitn(4, '/');
     let (owner, repo, kind, rest) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
@@ -98,7 +73,6 @@ fn github_reference(body: &str) -> Option<String> {
         .then(|| format!("{owner}/{repo}#{digits}"))
 }
 
-/// `[a-z][a-z0-9]*-\d+` followed by `(?:[/?#]|$)`, returning the key.
 fn tracker_key(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     if !bytes.first()?.is_ascii_alphabetic() {
@@ -120,8 +94,6 @@ fn tracker_key(text: &str) -> Option<&str> {
     ends_segment(&text[end..]).then(|| &text[..end])
 }
 
-/// `^https?:\/\/[^/\s]+\/(?:[^\s]*\/)?(?:issue|browse)\/(<tracker key>)(?:[/?#]|$)`. The optional
-/// group is greedy, so the last `issue/` or `browse/` that begins a segment decides the key.
 fn tracker_reference(body: &str) -> Option<String> {
     let segment_starts = body.match_indices('/').map(|(at, _)| at + 1);
     segment_starts
@@ -136,8 +108,6 @@ fn tracker_reference(body: &str) -> Option<String> {
         })
 }
 
-/// `sourceKeyFromReference` for a `http(s)` link: the key of the issue or pull request it names.
-/// Shorthand and bare tracker identifiers never reach here: every link term starts with a scheme.
 fn source_key(link: &str) -> Option<String> {
     let body = after_host(link)?;
     if let Some((group, number)) = gitlab_reference(body, &["/-/merge_requests/"]) {
@@ -149,8 +119,6 @@ fn source_key(link: &str) -> Option<String> {
     github_reference(body).or_else(|| tracker_reference(body))
 }
 
-/// `CARD_LINK`: `/factories/<project>/cards/<card id>` with a UUID, nothing else after it but a
-/// path, query or anchor.
 fn card_id(link: &str) -> Option<&str> {
     let rest = after_host(link)?.strip_prefix("factories/")?;
     let slash = rest.find('/')?;
@@ -171,7 +139,6 @@ fn is_uuid(text: &str) -> bool {
         })
 }
 
-/// `^(?:[a-z0-9-]+\.)+[a-z]{2,}\/`: a bare link, the host and path written without a scheme.
 fn is_bare_link(word: &str) -> bool {
     let Some(slash) = word.find('/') else {
         return false;
@@ -188,7 +155,6 @@ fn is_bare_link(word: &str) -> bool {
         && tld.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
 
-/// `^(?:[\w.-]+(?:\/[\w.-]+)+)?[#!]\d+$`: `#12`, `owner/repo#12`, `group/project!7`.
 fn is_numbered_reference(word: &str) -> bool {
     let Some(at) = word.find(['#', '!']) else {
         return false;
@@ -205,7 +171,6 @@ fn is_numbered_reference(word: &str) -> bool {
         && (prefix.is_empty() || (prefix.contains('/') && prefix.split('/').all(segment_ok)))
 }
 
-/// `#12` in `#12 ` or `#12.`, not `#123`: a word of the vendor's `searchTerm` kind `reference`.
 fn has_whole(text: &str, word: &str) -> bool {
     let mut from = 0;
     while let Some(found) = text[from..].find(word) {
@@ -221,15 +186,10 @@ fn has_whole(text: &str, word: &str) -> bool {
     false
 }
 
-/// What one query word asks of a card.
 enum Kind {
-    /// Any word: the card's id or branch equals it, or its searchable text contains it.
     Word,
-    /// `#12`, `owner/repo#12`, `group/project!7`: the card's text names it as a whole number.
     Reference,
-    /// A Factory card's page: the card id, or the text.
     Card { id: String },
-    /// A pasted link or shorthand: its source key, a link at or under it, or the text.
     Link {
         url: String,
         source_key: Option<String>,
@@ -242,7 +202,6 @@ struct Term {
 }
 
 impl Term {
-    /// `searchTerm`: `word` is already lowercased.
     fn new(word: &str) -> Self {
         let link = if word.starts_with("http://") || word.starts_with("https://") {
             Some(word.to_owned())
@@ -269,13 +228,11 @@ impl Term {
     }
 }
 
-/// A prepared search: the lowercased query words as terms, parsed once.
 pub(super) struct CardSearch {
     terms: Vec<Term>,
 }
 
 impl CardSearch {
-    /// `searchWords` then `searchTerm` for each word. An empty query keeps every card.
     pub(super) fn new(query: &str) -> Self {
         let lowered = query.to_lowercase();
         let terms = lowered
@@ -286,7 +243,6 @@ impl CardSearch {
         Self { terms }
     }
 
-    /// Whether the card answers every term. `card` is the projected card body, read in place.
     pub(super) fn matches(&self, card: &Value) -> bool {
         self.matches_with_closing_sources(card, &[])
     }
@@ -300,18 +256,13 @@ impl CardSearch {
     }
 }
 
-/// `searchableCard` for one card: lowercased and normalized once per search, never per term.
 struct Searchable {
-    /// Title, `#number`, source id and every source key, joined by single spaces.
     text: String,
-    /// Card id, session branches, and source head branches.
     ids: Vec<String>,
     source_keys: Vec<String>,
-    /// Card and source URLs, normalized.
     links: Vec<String>,
 }
 
-/// Non-empty strings, lowercased; anything else is absent, as `lowercased` filters it.
 fn lowered<'a>(values: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String> {
     values
         .into_iter()
@@ -321,8 +272,6 @@ fn lowered<'a>(values: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String>
         .collect()
 }
 
-/// `cardSearch` → `workItemNumber`: the first non-null of the work item's number facts, then the
-/// card's own `cardNumber`. Only a JSON number counts.
 fn work_number(card: &Value) -> Option<f64> {
     let facts = card.get("workItem").and_then(|work| work.get("metadata"));
     [
@@ -414,7 +363,6 @@ impl Searchable {
         }
     }
 
-    /// `matchesTerm`.
     fn matches_term(&self, term: &Term) -> bool {
         let word = term.word.as_str();
         if self.ids.iter().any(|id| id.as_str() == word) {

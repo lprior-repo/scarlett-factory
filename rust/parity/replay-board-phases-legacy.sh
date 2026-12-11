@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Private oracle for the Factory board-phases GET in MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run
-# (legacy work_items store, project cards served from it); loopback + disposable DB only.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -33,7 +31,6 @@ project=d5000000-0000-4000-8000-000000000001
 base="$url/web/factory/projects/$project/boards/work/phases"
 printf 'Private legacy board-phases oracle: %s\n' "$root"
 
-# Dry-run init refuses any migrated board row, so clear them before warming the legacy schema.
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF to_regclass('factory_board_items') IS NOT NULL THEN DELETE FROM factory_board_items; END IF; END \$\$"
 cd "$lab"
 env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PORT=4128 HOST=127.0.0.1 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev >"$root/original.log" 2>&1 &
@@ -60,7 +57,6 @@ native="$root/run-native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
 inputs="$source_dir/board-phases-legacy-inputs.jsonl"
-# Capture original bodies only after fixtures are stable; no provider calls or dispatcher actions occur.
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$root" --name board-phases-legacy --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$native" --json >"$root/replay.json" || { cat "$root/replay.json"; exit 1; }
 count=$(wc -l <"$inputs")

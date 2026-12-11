@@ -1,8 +1,3 @@
-//! Plugin root and entry resolution, and the per-record status from `loader.js`
-//! (`resolvePluginRoot`, `resolvePluginEntryPath`, `importPluginModule`, `loadPluginRecord`).
-//!
-//! Entry checks run natively; the module is evaluated by `plugin_modules::load_plugin`.
-
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -17,11 +12,9 @@ use super::plugin_url::plugin_entry_href;
 pub enum PluginStatus {
     Blocked,
     Inactive,
-    /// `status: "load failed"`, with the loader's message.
     LoadFailed {
         error: String,
     },
-    /// `status: "active"`: the entry evaluated and its exports validated.
     Active {
         instructions: Option<String>,
         tool_names: Vec<String>,
@@ -30,7 +23,6 @@ pub enum PluginStatus {
     },
 }
 
-/// Lexical `path.resolve` for absolute paths: drops `.`, pops `..` without leaving the root.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -46,7 +38,6 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// `path.resolve(base, rel)`: an absolute `rel` wins, otherwise `rel` joins onto `base`.
 fn resolve(base: &Path, rel: &str) -> PathBuf {
     let rel = Path::new(rel);
     if rel.is_absolute() {
@@ -56,13 +47,10 @@ fn resolve(base: &Path, rel: &str) -> PathBuf {
     }
 }
 
-/// `isInsideDirectory`: equal to the root or below it.
 fn is_inside(target: &Path, root: &Path) -> bool {
     normalize(target).starts_with(normalize(root))
 }
 
-/// `resolvePluginRoot`. Only `github` records are contained to the scope root; `local` records
-/// may point anywhere. `scope_root` is `getPluginRoot(scope)` for the record's scope.
 fn resolve_plugin_root(plugin: &MergedPlugin, scope_root: &Path) -> Result<PathBuf, String> {
     let scope_root = normalize(scope_root);
     let plugin_root = resolve(&scope_root, &plugin.record.path);
@@ -76,7 +64,6 @@ fn resolve_plugin_root(plugin: &MergedPlugin, scope_root: &Path) -> Result<PathB
     Ok(plugin_root)
 }
 
-/// `resolvePluginEntryPath`: the entry must stay inside the plugin root.
 fn resolve_entry_path(plugin: &MergedPlugin, scope_root: &Path) -> Result<PathBuf, String> {
     let plugin_root = resolve_plugin_root(plugin, scope_root)?;
     let entry = resolve(&plugin_root, &plugin.record.entry);
@@ -89,8 +76,6 @@ fn resolve_entry_path(plugin: &MergedPlugin, scope_root: &Path) -> Result<PathBu
     Ok(entry)
 }
 
-/// Node's `path.extname`: the suffix of the final segment from its last dot. A leading dot
-/// (`.ts`) or a `..` segment has no extension.
 fn node_extname(path: &Path) -> &str {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return "";
@@ -101,7 +86,6 @@ fn node_extname(path: &Path) -> &str {
     }
 }
 
-/// libuv's message for the errnos a plugin entry can realistically hit.
 fn errno_text(errno: i32) -> Option<(&'static str, &'static str)> {
     Some(match errno {
         1 => ("EPERM", "operation not permitted"),
@@ -114,8 +98,6 @@ fn errno_text(errno: i32) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Formats an I/O error the way Node's `fs` does: `CODE: text, syscall 'path'`, with the path
-/// omitted for `read`.
 fn fs_error(err: &io::Error, syscall: &str, path: Option<&Path>) -> String {
     let Some((code, text)) = err.raw_os_error().and_then(errno_text) else {
         return err.to_string();
@@ -126,8 +108,6 @@ fn fs_error(err: &io::Error, syscall: &str, path: Option<&Path>) -> String {
     }
 }
 
-/// The `.ts` check and the `readFileSync` step of `importPluginModule`. Opening a directory
-/// succeeds, so the read probe is what produces Node's `EISDIR`.
 fn check_entry_readable(entry: &Path) -> Result<(), String> {
     let extension = node_extname(entry);
     if extension != ".ts" {
@@ -142,8 +122,6 @@ fn check_entry_readable(entry: &Path) -> Result<(), String> {
         .map_err(|err| fs_error(&err, "read", None))
 }
 
-/// The loader's per-record status. Order follows `loadPlugins`: blocked, inactive, then the
-/// `loadPluginRecord` steps. `project_root` is `options.projectRoot`, the context's `cwd`.
 pub fn plugin_status(
     plugin: &MergedPlugin,
     scope_root: &Path,
@@ -159,7 +137,6 @@ pub fn plugin_status(
         .unwrap_or_else(|error| PluginStatus::LoadFailed { error })
 }
 
-/// The `loadPluginRecord` steps from entry resolution through the loader's result.
 fn evaluate(
     plugin: &MergedPlugin,
     scope_root: &Path,
@@ -200,7 +177,6 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// `resolveExistingAssetDirs`: the directory when it exists, otherwise nothing.
 fn existing_asset_dirs(plugin_root: &Path, dirname: &str) -> Vec<String> {
     let dir = plugin_root.join(dirname);
     if dir.is_dir() {

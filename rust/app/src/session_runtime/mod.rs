@@ -1,6 +1,3 @@
-//! Native controller session runtime: the session registry, per-session state, and the
-//! org seed that runs when a session is created.
-
 mod live;
 mod registry;
 mod send_message;

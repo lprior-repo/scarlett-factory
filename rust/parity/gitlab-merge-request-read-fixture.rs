@@ -1,5 +1,3 @@
-//! Synthetic loopback GitLab merge-request read endpoint; binds only 127.0.0.1:43935.
-//! Logs method, request-target, and exact synthetic-header matches without logging values.
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

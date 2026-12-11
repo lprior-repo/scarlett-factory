@@ -1,12 +1,9 @@
-//! Absolute journal operations between two JSON workflow states.
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{iter::Enumerate, slice};
 
 use crate::vector_filter::{ObjectFields, array_index as canonical_array_index};
 
-/// A numeric array index or a literal object key, including keys made of digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Segment<'a> {
@@ -14,7 +11,6 @@ pub enum Segment<'a> {
     Index(usize),
 }
 
-/// Journal values borrow the new state; keys can borrow either state.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum PatchOp<'a> {
@@ -27,7 +23,6 @@ pub enum PatchOp<'a> {
     },
 }
 
-/// Owned form accepted by the JSON-portable patch application boundary.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum OwnedPatchOp {
@@ -47,7 +42,6 @@ pub enum OwnedSegment {
     Index(usize),
 }
 
-/// A patch path cannot be represented faithfully by a dense JSON value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatchApplyError {
     NonPortableArrayPath,
@@ -223,11 +217,6 @@ fn empty_container(next: &OwnedSegment) -> Value {
     }
 }
 
-/// Apply JSON-portable Core journal operations, consuming set values.
-///
-/// A nonempty path requires an object or array root. Array paths use canonical
-/// indices and may replace elements or append, but cannot introduce gaps. An
-/// array delete represents the resulting JavaScript hole as JSON `null`.
 pub fn apply_state_patch(root: Value, ops: Vec<OwnedPatchOp>) -> Result<Value, PatchApplyError> {
     apply_owned_ops(root, ops)
 }
@@ -277,7 +266,6 @@ impl<'a> Iterator for Children<'a> {
                 removals,
                 updates,
             } => {
-                // Emit this object's removals before descending into any changed key.
                 if let Some((key, _)) = removals.find(|(key, _)| !next.contains_key(*key)) {
                     return Some((Segment::Key(key), Change::Delete));
                 }
@@ -325,8 +313,6 @@ fn expand<'a>(
     None
 }
 
-/// Compute the ordered `diffState` journal. Shortened arrays are replaced in full;
-/// growing arrays use absolute indices. Input numbers are compared as JS numbers.
 #[must_use]
 pub fn diff_state<'a>(previous: &'a Value, next: &'a Value) -> Vec<PatchOp<'a>> {
     let mut ops = Vec::new();

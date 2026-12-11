@@ -1,5 +1,3 @@
-//! One module per ported Blender skill script.
-
 pub mod batch_process;
 pub mod decal;
 pub mod export_asset;

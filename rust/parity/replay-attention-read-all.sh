@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Captures POST /attention/read-all and the database snapshot after each case.
-# The server must use the same disposable database in this network namespace.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -41,7 +39,6 @@ reset() {
     sql -f <(. "$source_dir/sql/attention-read-all-fixtures.sh"; attention_read_all_fixtures_sql) >/dev/null
 }
 
-# Include earlier windows in a continuation chain, not merely the current write.
 snapshot() {
     sql <<'SQL' | jq -S --slurpfile windows "$windows" '
         walk(if type == "string" and test("^[0-9]{4}-.*Z$") then
@@ -76,7 +73,6 @@ SQL
 
 enc() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
 
-# post PROJECT BEFORE STEPFILE: one POST, recording status, body, and normalized state.
 post() {
     local project=$1 before=$2 step=$3
     local t0 t1 code body snap
@@ -104,7 +100,6 @@ post() {
     printf '%s\n' "$body"
 }
 
-# drain PROJECT PREFIX: follow nextCursor until hasMore=false, one file per request.
 drain() {
     local project=$1 prefix=$2 before= n=0 body
     reset
@@ -118,38 +113,29 @@ drain() {
     done
 }
 
-# Single full read-all on project 001 with no cursor: the one-request result, recorded as is.
 reset
 post "$project" "" "$out/trap-001-single-post.json" >/dev/null
 
-# Continuation: 260 failed rows and 30 proposed rows. The first request must stop at
-# the scan limit with a nextCursor, and the second must finish with hasMore=false.
 drain "$large" drain-003
 
-# Continuation resumed from the middle of the automation-failed population (decision 100).
 reset
 post "$large" "$(enc '["2026-01-01T01:40:00.000Z","d7600000-0000-4000-8000-000000000100"]')" \
     "$out/legacy-array-cursor-003.json" >/dev/null
 
-# Kind filter: restart only the proposed kind; failed receipts must stay as they were.
 reset
 post "$project" "$(enc '{"automation-proposed":null}')" "$out/kind-proposed-only.json" >/dev/null
 
-# Legacy array cursor resumes automation-failed from the position of decision 150.
 reset
 post "$project" "$(enc '["2026-02-01T02:30:00.000Z","d7100000-0000-4000-8000-000000000150"]')" \
     "$out/legacy-array-cursor.json" >/dev/null
 
-# Object cursor for automation-failed alone, from the same position.
 reset
 post "$project" "$(enc '{"automation-failed":["2026-02-01T02:30:00.000Z","d7100000-0000-4000-8000-000000000150"]}')" \
     "$out/object-failed-cursor.json" >/dev/null
 
-# Parked (agent-waiting) kind with no live sessions: a no-op.
 reset
 post "$project" "$(enc '{"agent-waiting":null}')" "$out/agent-waiting-no-live-sessions.json" >/dev/null
 
-# Invalid cursors: each must answer 400 invalid_cursor and write nothing.
 reset
 for bad in "not-base64-json!!" "$(enc '{}')" "$(enc '{"bogus-kind":null}')" "$(enc '[]')" \
     "$(enc '{"automation-failed":"x"}')"; do
@@ -157,13 +143,10 @@ for bad in "not-base64-json!!" "$(enc '{}')" "$(enc '{"bogus-kind":null}')" "$(e
     post "$project" "$bad" "$out/$name.json" >/dev/null
 done
 
-# Unknown or malformed project: the route resolves the project before any work.
 reset
 post "$missing" "" "$out/project-missing.json" >/dev/null
 post "not-a-uuid" "" "$out/project-malformed.json" >/dev/null
 
-# Isolation: the second project's failed and proposed rows, and the other org's
-# receipts, must stay unchanged by a read-all on project 001.
 reset
 post "$isolated" "" "$out/isolated-project-read-all.json" >/dev/null
 

@@ -1,7 +1,3 @@
-//! Replays `parity/session_state.json`, captured from the real `@mastra/core`
-//! `AgentController` session `state`: each scenario creates a session, subscribes to its
-//! `state_changed` events, and runs `get`, `set`, `setIf` or `update` steps in order.
-
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -29,7 +25,6 @@ fn event_json(event: &StateChanged) -> Value {
     json!({ "state": event.state, "changedKeys": event.changed_keys })
 }
 
-/// Runs one step and returns its observable output in the fixture's shape.
 fn step(state: &mut SessionState, op: &Value) -> Result<Value, Box<dyn Error>> {
     let mut events = Vec::new();
     let mut emit = |event: StateChanged| events.push(event_json(&event));

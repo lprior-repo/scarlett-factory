@@ -1,23 +1,12 @@
-//! Jira intake JQL construction and minimal Atlassian Document Format conversion.
-//!
-//! The functions intentionally mirror the original Factory helpers: JQL labels
-//! are sanitized/deduplicated in order, and ADF is flattened for display rather
-//! than round-tripped as a rich-text format.
-
 use serde_json::{Value, json};
 
-/// A project slice owned by a Jira intake binding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JiraIntakeScope {
-    /// Jira project id or key.
     pub project_id: String,
-    /// Included labels, or `None` when this binding includes unlabeled issues.
     pub include: Option<Vec<String>>,
-    /// Labels owned by older bindings and therefore excluded from this slice.
     pub exclude: Vec<String>,
 }
 
-/// Expand plain project ids into unfiltered Jira scopes.
 pub fn unfiltered_jira_scopes(project_ids: &[String]) -> Vec<Value> {
     project_ids
         .iter()
@@ -31,8 +20,6 @@ pub fn unfiltered_jira_scopes(project_ids: &[String]) -> Vec<Value> {
         .collect()
 }
 
-/// Construct the Jira intake query, returning `None` when explicit scopes
-/// contain no usable project.
 pub fn build_intake_jql(
     scopes: Option<&[JiraIntakeScope]>,
     labels: Option<&[String]>,
@@ -150,12 +137,10 @@ fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
     })
 }
 
-/// Flatten an ADF document or fragment to the original Factory's display text.
 pub fn adf_to_text(node: &Value) -> String {
     collapse_blank_lines(&render(node)).trim().to_owned()
 }
 
-/// Wrap plain text in the minimal ADF document used for Jira comments.
 pub fn text_to_adf(text: &str) -> Value {
     let content = text
         .split('\n')

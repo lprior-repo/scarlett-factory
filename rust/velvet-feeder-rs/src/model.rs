@@ -155,7 +155,6 @@ pub(crate) fn now() -> String {
 }
 
 pub(crate) fn prefix(text: &str, mut units: usize) -> &str {
-    // Factory strings use UTF-16 lengths. Rust sends complete Unicode scalars.
     for (at, ch) in text.char_indices() {
         let Some(remaining) = units.checked_sub(ch.len_utf16()) else {
             return text.get(..at).unwrap_or_default();

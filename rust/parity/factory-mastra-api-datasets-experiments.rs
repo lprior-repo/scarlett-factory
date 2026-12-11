@@ -1,5 +1,3 @@
-//! Dataset experiment handlers (split from factory-mastra-api-datasets.rs).
-
 use super::*;
 
 pub(super) async fn create_experiment(
@@ -879,7 +877,6 @@ pub(super) async fn update_experiment_result(
     }
 }
 
-/// Zod-equivalent body issues for the trigger route (datasets-F0EduyNl.cjs L312-360), in schema order.
 fn create_experiment_body_issues(value: &Value) -> Vec<Value> {
     let mut issues = Vec::new();
     if let Some(start) = value.get("start").filter(|start| !start.is_boolean()) {
@@ -915,7 +912,6 @@ fn create_experiment_body_issues(value: &Value) -> Vec<Value> {
     issues
 }
 
-/// Mirrors resolveTarget (manager-BUIpgltB.js L58) against the native registries.
 fn target_exists(target_type: &str, target_id: &str) -> bool {
     match target_type {
         "agent" => super::super::factory_mastra_api_agents::agent_is_registered(target_id),
@@ -924,7 +920,6 @@ fn target_exists(target_type: &str, target_id: &str) -> bool {
     }
 }
 
-/// Unique unresolvable run-level scorer ids, in first-occurrence order (assertExperimentScorersExist, L1152).
 fn missing_scorer_ids(value: &Value) -> Vec<&str> {
     let mut missing: Vec<&str> = Vec::new();
     for id in value

@@ -1,11 +1,5 @@
-//! Pure card-state transitions shared by every work-item write path. Each function mirrors one
-//! lab helper in node_modules/@mastra/factory/dist/storage/domains/work-items/base.js, so the
-//! patch route, the create route and run-start preparation stamp and merge cards one way.
-
 use serde_json::{Map, Value, json};
 
-/// base.js:303 `applyStageTransition`: stamp the open entry of each exited stage, then push an
-/// entry for each entered stage. `None` when the stored history is not an array of objects.
 pub(super) fn apply_stage_transition(
     mut history: Value,
     old_stages: &[Value],
@@ -36,8 +30,6 @@ pub(super) fn apply_stage_transition(
     Some(history)
 }
 
-/// base.js:303 with no prior stages: the history a card is created with (`prepareRunStart`
-/// passes `create.stages` as the entered set).
 pub(super) fn initial_stage_history(stages: &[Value], by: &str, now: &str) -> Value {
     Value::Array(
         stages
@@ -47,17 +39,12 @@ pub(super) fn initial_stage_history(stages: &[Value], by: &str, now: &str) -> Va
     )
 }
 
-/// A JS spread that throws, or yields a key or value PG `jsonb` cannot store.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SpreadError {
-    /// base.js:324 `Object.entries(null)` throws.
     NullSessions,
-    /// A non-BMP character spreads into lone surrogates, which `jsonb` rejects.
     LoneSurrogate,
 }
 
-/// JS `{...value}` as own entries: object fields, array indices, UTF-16 units of a string.
-/// Other primitives spread to nothing.
 fn spread_entries(value: &Value) -> Result<Vec<(String, Value)>, SpreadError> {
     Ok(match value {
         Value::Object(fields) => fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -79,8 +66,6 @@ fn spread_entries(value: &Value) -> Result<Vec<(String, Value)>, SpreadError> {
     })
 }
 
-/// base.js:324 `stampSessions`: `Object.fromEntries(Object.entries(sessions).map(([r, s]) =>
-/// [r, {...s, startedBy}]))`.
 pub(super) fn stamp_sessions(
     incoming: &Value,
     by: &str,
@@ -97,7 +82,6 @@ pub(super) fn stamp_sessions(
     Ok(stamped)
 }
 
-/// base.js:330 `applyUpdate`, sessions branch: `{...current.sessions, ...stampSessions(input.sessions)}`.
 pub(super) fn merge_sessions(
     current: &Value,
     incoming: &Value,
@@ -116,7 +100,6 @@ mod tests {
 
     #[test]
     fn exit_stamps_only_the_open_entry_of_the_left_stage() {
-        // base.js:303-322: the reverse search stops at the first open entry for an exited stage.
         let history = json!([
             {"stage": "build", "enteredAt": "t0", "by": "a", "exitedAt": "t1", "exitedBy": "a"},
             {"stage": "build", "enteredAt": "t2", "by": "b"},
@@ -136,7 +119,6 @@ mod tests {
 
     #[test]
     fn stage_kept_by_both_sides_is_neither_exited_nor_reentered() {
-        // base.js:307 skips stages present in newStages; :317 pushes only stages not in oldStages.
         let history = json!([{"stage": "intake", "enteredAt": "t0", "by": "a"}]);
         let next = apply_stage_transition(
             history.clone(),
@@ -151,7 +133,6 @@ mod tests {
 
     #[test]
     fn initial_history_enters_every_stage_once() {
-        // base.js:303 with empty old stages: one entry per new stage, in order.
         let next = initial_stage_history(&[json!("intake"), json!("build")], "lewis", NOW);
         assert_eq!(
             next,
@@ -164,7 +145,6 @@ mod tests {
 
     #[test]
     fn stamp_sessions_adds_started_by_and_keeps_fields() {
-        // base.js:324-328.
         let incoming = json!({"coder": {"threadId": "t", "sessionId": "s"}});
         assert_eq!(
             stamp_sessions(&incoming, "lewis").map(Value::Object),
@@ -174,7 +154,6 @@ mod tests {
 
     #[test]
     fn stamp_sessions_spreads_every_value_like_object_spread() {
-        // Expected values are the output of base.js:324 run under node 24 on the same inputs.
         let cases = [
             (json!({"dev": null}), json!({"dev": {"startedBy": "lewis"}})),
             (json!({"dev": 5}), json!({"dev": {"startedBy": "lewis"}})),
@@ -216,12 +195,10 @@ mod tests {
 
     #[test]
     fn stamp_sessions_rejects_null_and_lone_surrogates() {
-        // base.js:324: Object.entries(null) throws.
         assert_eq!(
             stamp_sessions(&Value::Null, "lewis"),
             Err(SpreadError::NullSessions)
         );
-        // A non-BMP character spreads into lone surrogates, which PG jsonb rejects.
         assert_eq!(
             stamp_sessions(&json!({"dev": "😀"}), "lewis"),
             Err(SpreadError::LoneSurrogate)
@@ -234,7 +211,6 @@ mod tests {
 
     #[test]
     fn merge_sessions_replaces_only_supplied_roles() {
-        // base.js:330-345 sessions branch: `{...current.sessions, ...stamped}`.
         let current = json!({"coder": {"threadId": "old"}, "reviewer": {"threadId": "r"}});
         let incoming = json!({"coder": {"threadId": "new"}});
         assert_eq!(
@@ -248,7 +224,6 @@ mod tests {
 
     #[test]
     fn merge_sessions_spreads_current_like_object_spread() {
-        // base.js:333 spreads `current.sessions` whatever its type; expected values from node 24.
         let incoming = json!({"dev": {"x": 1}});
         let cases = [
             (Value::Null, json!({"dev": {"x": 1, "startedBy": "lewis"}})),

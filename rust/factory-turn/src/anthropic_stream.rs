@@ -1,14 +1,9 @@
-//! Reduces a streamed Anthropic Messages reply to the unary message body that
-//! `turn_wire::parse_step` consumes. Each event is reported to a [`StepObserver`] as it is
-//! framed. Text blocks are ported; a tool-use block or any other content is an error.
-
 use rig_core::http_client::framing::SseFramer;
 use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::step_observer::StepObserver;
 
-/// Accumulates a Messages SSE body fed in chunks of any size.
 pub struct AnthropicStreamReducer {
     framer: SseFramer,
     message: Value,
@@ -32,7 +27,6 @@ impl AnthropicStreamReducer {
         }
     }
 
-    /// Feeds one body chunk. Events in it are reported in order.
     pub fn push(&mut self, chunk: &[u8], observer: &impl StepObserver) -> Result<(), FactoryError> {
         let events: Vec<_> = self.framer.push(chunk).collect();
         for event in events {
@@ -113,9 +107,6 @@ impl AnthropicStreamReducer {
         }
     }
 
-    /// The reduced body: the message with its text blocks. A stream that ends before
-    /// `message_stop` is reported to the observer as `stream.ended` and reduces without a stop
-    /// reason, which `parse_step` rejects.
     pub fn finish(mut self, observer: &impl StepObserver) -> Value {
         if !self.stopped {
             observer.event(&json!({"type": "stream.ended"}));

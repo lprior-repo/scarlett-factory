@@ -1,9 +1,3 @@
-//! Mesh decal conforming to a surface without z-fighting (port of
-//! `blender-texturing/scripts/decal.py`): a subdivided plane placed at the closest surface point,
-//! shrinkwrapped a fixed offset above it, parented to the target, with an alpha material and no
-//! shadow. The gap to the target is measured and the grid refined when flat triangles dip over a
-//! convex crease. Blender applies the geometry; Rust validates options and builds the program.
-
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -17,31 +11,19 @@ use crate::py::{
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Object the decal conforms to.
     pub target: String,
-    /// World point near the surface where the decal is placed.
     pub at: [f64; 3],
-    /// Image file (`//` is blend-relative); when absent a flat `color` is used.
     pub image: Option<String>,
-    /// Linear RGB used when there is no image.
     pub color: [f64; 3],
-    /// Width in metres; height follows the image aspect.
     pub size: f64,
-    /// Degrees about the surface normal.
     pub rotation: f64,
-    /// Metres above the surface.
     pub offset: f64,
-    /// Starting grid subdivisions; doubles (up to 128) while the gap is too small.
     pub subdiv: i64,
-    /// Object name; default `DC_<image stem>` or `DC_Decal`.
     pub name: Option<String>,
-    /// Save the .blend after the decal is built.
     pub save: Option<String>,
-    /// Open .blend to edit (default: Blender's empty scene).
     pub blend: Option<PathBuf>,
 }
 
-/// `os.path.splitext(os.path.basename(image))[0]`.
 fn image_stem(image: &str) -> String {
     let base = image.rsplit(['/', '\\']).next().unwrap_or(image);
     match base.rfind('.') {
@@ -50,7 +32,6 @@ fn image_stem(image: &str) -> String {
     }
 }
 
-/// The object name the decal is created under.
 pub fn decal_name(o: &Options) -> String {
     o.name.clone().unwrap_or_else(|| match &o.image {
         Some(img) => format!("DC_{}", image_stem(img)),
@@ -58,7 +39,6 @@ pub fn decal_name(o: &Options) -> String {
     })
 }
 
-/// `_material(name, image, color)`: alpha-driven Principled material, or a flat base colour.
 fn def_material(b: &mut Block) {
     b.def("_material", &["name", "image", "color"], |d| {
         d.set(
@@ -105,7 +85,6 @@ fn def_material(b: &mut Block) {
                         .method("new", vec![pos(s("ShaderNodeTexImage"))])),
                 );
                 t.assign(name("tex").attr("image"), name("image"));
-                // no smeared border pixels
                 t.assign(name("tex").attr("extension"), s("CLIP"));
                 t.assign(
                     name("tex").attr("location"),
@@ -144,18 +123,15 @@ fn def_material(b: &mut Block) {
                 );
             },
         );
-        // sorts correctly in EEVEE; glTF exports alpha from the Alpha link
         d.assign(name("mat").attr("surface_render_method"), s("DITHERED"));
         d.assign(name("mat").attr("use_backface_culling"), boolean(true));
         d.ret(name("mat"));
     });
 }
 
-/// `_grid(me, subdiv, w, h)`: a UV'd grid of `subdiv` segments per side, scaled to `w` x `h`.
 fn def_grid(b: &mut Block) {
     b.def("_grid", &["me", "subdiv", "w", "h"], |d| {
         d.set("bm", call("bmesh.new", vec![]));
-        // calc_uvs only fills an existing layer
         d.expr(
             name("bm")
                 .attr("loops")
@@ -186,8 +162,6 @@ fn def_grid(b: &mut Block) {
     });
 }
 
-/// `_gaps(ob, target)`: world distance to the target at each evaluated triangle's centroid and at
-/// points lerped towards its corners (where flat triangles over a convex crease dip closest).
 fn def_gaps(b: &mut Block) {
     b.def("_gaps", &["ob", "target"], |d| {
         d.set(
@@ -263,7 +237,6 @@ fn def_gaps(b: &mut Block) {
     });
 }
 
-/// The Blender program: place, shrinkwrap, measure, refine, report. Emits the result dict.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     b.import("math");
@@ -384,7 +357,6 @@ pub fn program(o: &Options) -> Block {
             .attr("objects")
             .method("link", vec![pos(name("ob"))]),
     );
-    // orient +Z to the surface normal, spin about it, sit `offset` above the surface
     b.set(
         "rot",
         name("nrm")
@@ -439,7 +411,6 @@ pub fn program(o: &Options) -> Block {
         ]),
         tuple(vec![boolean(true), boolean(true), boolean(true)]),
     );
-    // don't jump to far faces behind the target
     b.assign(
         name("sw").attr("project_limit"),
         call("max", vec![pos(name("w")), pos(name("h"))]),
@@ -476,7 +447,6 @@ pub fn program(o: &Options) -> Block {
         "gaps",
         call("_gaps", vec![pos(name("ob")), pos(name("tgt"))]),
     );
-    // flat tris dip over convex creases: refine until the gap is safe or the grid is 128
     b.while_(
         call(
             "min",
@@ -539,7 +509,6 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// The initial result dict; gap entries are measured after the grid settles.
 fn helpers_dict(o: &Options) -> Expr {
     use crate::py::dict;
     dict(vec![

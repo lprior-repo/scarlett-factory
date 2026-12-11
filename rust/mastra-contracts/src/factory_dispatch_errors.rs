@@ -1,6 +1,3 @@
-//! Dispatch failure classification, retry timing, and error sanitizing for Factory decisions and
-//! pending starts. Ported from `rules/dispatch-errors.js` and the failure helpers in `rules/dispatcher.js`.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -11,7 +8,6 @@ pub const MAX_ATTEMPTS: i64 = 5;
 const RUN_INCOMPLETE_MAX_ATTEMPTS: i64 = 2;
 const REDACTED: &str = "[redacted]";
 
-/// Every failure code a dispatch can settle with. `Unknown` is what a non-dispatch error maps to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FailureCode {
     SessionUnavailable,
@@ -44,11 +40,9 @@ pub enum FailureCode {
     RunAwaitingInput,
 }
 
-/// Retry policy and operator label for one failure code (`FAILURE_METADATA`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FailureMetadata {
     pub can_retry: bool,
-    /// `None` is the JS default (`autoRetry` unset), which is treated as retryable automatically.
     pub auto_retry: Option<bool>,
     pub label: &'static str,
 }
@@ -85,7 +79,6 @@ impl FailureCode {
         Self::RunAwaitingInput,
     ];
 
-    /// The stable wire string stored in `failure_code`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::SessionUnavailable => "session_unavailable",
@@ -119,7 +112,6 @@ impl FailureCode {
         }
     }
 
-    /// Parses a stored `failure_code`; `None` for strings no dispatch can produce.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|code| code.as_str() == value)
     }
@@ -178,7 +170,6 @@ impl FailureCode {
     }
 }
 
-/// `isTerminalFailure`: a failure settles for good once attempts run out, or the code forbids a retry.
 pub fn is_terminal_failure(attempts: i64, code: FailureCode) -> bool {
     let limit = match code {
         FailureCode::RunIncomplete => RUN_INCOMPLETE_MAX_ATTEMPTS,
@@ -188,7 +179,6 @@ pub fn is_terminal_failure(attempts: i64, code: FailureCode) -> bool {
     attempts >= limit || !metadata.can_retry || metadata.auto_retry == Some(false)
 }
 
-/// `retryAt`: exponential backoff from one second, capped at one minute, in epoch milliseconds.
 pub fn retry_at_ms(now_ms: i64, attempts: i64) -> i64 {
     let exponent = (attempts - 1).clamp(0, 20) as u32;
     let delay = (1_000_i64 << exponent).min(MAX_BACKOFF_MS);
@@ -224,7 +214,6 @@ fn has_ascii(token: &str, predicate: fn(&char) -> bool) -> bool {
     token.chars().any(|c| c.is_ascii() && predicate(&c))
 }
 
-/// `looksLikeSecret`: mixed case and a digit, with a 16+ character alphanumeric run.
 fn looks_like_secret(token: &str) -> bool {
     let mut run = 0usize;
     let mut long_run = false;
@@ -242,7 +231,6 @@ fn looks_like_secret(token: &str) -> bool {
         && long_run
 }
 
-/// `/^[A-Za-z][a-z]+$/`: a capitalised dictionary-like path segment.
 fn is_plain_word(piece: &str) -> bool {
     let mut chars = piece.chars();
     matches!(chars.next(), Some(first) if first.is_ascii_alphabetic())
@@ -250,7 +238,6 @@ fn is_plain_word(piece: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase())
 }
 
-/// `isGroupedKey`: four or more `-`/`_` groups, each mixing upper, lower and digit characters.
 fn is_grouped_key(token: &str) -> bool {
     let groups: Vec<&str> = token.split(['-', '_']).collect();
     groups.len() >= 4
@@ -277,7 +264,6 @@ fn redact_secret_run(token: &str, grouped: &Regex) -> String {
         .into_owned()
 }
 
-/// Truncates to `MAX_ERROR_LENGTH` UTF-16 code units, never splitting a character.
 fn truncate_utf16(text: String) -> String {
     let mut units = 0usize;
     for (index, c) in text.char_indices() {
@@ -289,8 +275,6 @@ fn truncate_utf16(text: String) -> String {
     text
 }
 
-/// `sanitizeDispatchError`: redacts key-shaped tokens and credential pairs from a dispatch error
-/// message, then bounds it to 512 UTF-16 code units. Fails only if a built-in pattern is malformed.
 pub fn sanitize_dispatch_error(message: &str) -> Result<String, regex::Error> {
     let patterns = patterns().map_err(Clone::clone)?;
     let redacted = patterns.key_token.replace_all(message, REDACTED);

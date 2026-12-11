@@ -1,9 +1,3 @@
-//! Replays `fixtures/routed_model_defaults.json`, captured from the original
-//! `routed-model-defaults.js` and `credential-policy.js`, against
-//! `routed_model_defaults` and `credential_policy`. The scenario inputs below
-//! mirror the capture script; the fixture holds the outputs and the ordered
-//! dependency reads the original made.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
@@ -25,7 +19,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const FIXTURE: &str = include_str!("fixtures/routed_model_defaults.json");
 const PROJECT_ID: &str = "7c1d2e3f-4a5b-4c6d-8e7f-901234567890";
 
-/// The fake storage every scenario reads through; records reads in order.
 #[derive(Default)]
 struct Fake {
     sessions: HashMap<String, SourceSession>,
@@ -81,7 +74,6 @@ impl ModelDefaults for Fake {
     }
 }
 
-/// The controller a scenario runs under; records thread-setting writes.
 struct Ctrl {
     session_id: Option<String>,
     resource_id: Option<String>,
@@ -179,7 +171,6 @@ fn user_principal() -> Value {
     json!({ "id": "u1", "organizationId": "org_1" })
 }
 
-/// One scenario's inputs. `context` is false for the absent request context.
 struct Case {
     context: bool,
     user: Option<Value>,
@@ -224,7 +215,6 @@ fn principal_case(ctrl: Option<Ctrl>, fake: Fake) -> Case {
     }
 }
 
-/// Requests with no authenticated principal.
 fn anonymous_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let p = || with_projects(vec![project(CredentialScope::User)]);
@@ -277,12 +267,10 @@ fn anonymous_scenario(name: &str) -> Option<Case> {
     Some(case)
 }
 
-/// Principal requests whose session resolves to the principal's own defaults.
 fn personal_scenario(name: &str) -> Option<Case> {
     personal_defaults_scenario(name).or_else(|| personal_failure_scenario(name))
 }
 
-/// Personal defaults present, absent, or in a factory-scope project.
 fn personal_defaults_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let p = || with_projects(vec![project(CredentialScope::User)]);
@@ -310,7 +298,6 @@ fn personal_defaults_scenario(name: &str) -> Option<Case> {
     Some(case)
 }
 
-/// Project or personal reads that throw, and the factory-scope project case.
 fn personal_failure_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let p = || with_projects(vec![project(CredentialScope::User)]);
@@ -356,7 +343,6 @@ fn personal_failure_scenario(name: &str) -> Option<Case> {
     Some(case)
 }
 
-/// Hybrid-scope personal defaults and a principal resource with no session row.
 fn fallback_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let case = match name {
@@ -385,7 +371,6 @@ fn fallback_scenario(name: &str) -> Option<Case> {
     Some(case)
 }
 
-/// Principal requests refused on ownership, organisation, or a missing project.
 fn session_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let p = || with_projects(vec![project(CredentialScope::User)]);
@@ -545,7 +530,6 @@ fn session_route_matches_the_original() -> TestResult {
     Ok(())
 }
 
-/// The principal, controller, fake rows and context flag for one captured route.
 fn route_case(name: &str) -> Result<(Option<Value>, Option<Ctrl>, Fake, bool), String> {
     match name {
         "stored-default" => Ok(stored_route(Some(json!({ "kind": "default" })))),
@@ -585,7 +569,6 @@ fn stored_route(stored: Option<Value>) -> (Option<Value>, Option<Ctrl>, Fake, bo
     )
 }
 
-/// The `{message, error}` warnings a read or route raised, in order.
 fn warnings_json(warnings: &[RoutedWarning]) -> Value {
     Value::Array(
         warnings
@@ -595,9 +578,6 @@ fn warnings_json(warnings: &[RoutedWarning]) -> Value {
     )
 }
 
-/// The memoized read: two calls on one context read the dependencies once, and
-/// only the performing call reports the warning. Sequential and concurrent
-/// captures are the same here because the Rust read is synchronous.
 #[test]
 fn memoized_reads_match_the_original() -> TestResult {
     let fixture: Value = serde_json::from_str(FIXTURE)?;
@@ -646,7 +626,6 @@ fn memoized_reads_match_the_original() -> TestResult {
     Ok(())
 }
 
-/// The `(key, value)` writes the route stamped on the controller, as captured.
 fn stamps(ctrl: Option<&Ctrl>) -> Vec<Value> {
     ctrl.map(|c| {
         c.sets

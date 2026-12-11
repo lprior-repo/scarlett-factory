@@ -1,17 +1,11 @@
-//! POSIX TZ footers (`EST5EDT,M3.2.0,M11.1.0`), the rules a zone keeps applying after its last tabulated transition.
-//! Offsets are seconds east of UTC; the footer's own offsets are west-positive, as POSIX writes them.
-
 use super::civil::{
     DAY_MS, civil_from_days, days_from_civil, first_day_of_month, is_leap, month_length,
 };
 use super::zone_footers::{ZONE_FOOTERS, ZONE_TRANSITIONS};
 
-/// Local time of a rule's transition when the footer gives none: 02:00.
 const DEFAULT_TRANSITION_SECONDS: i64 = 7200;
-/// The largest hour count a POSIX footer may carry: the TZif extended-rule bound.
 const MAX_POSIX_HOURS: i64 = 167;
 
-/// A zone's standard offset and, when it observes daylight time, its daylight offset and transitions.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PosixZone {
     standard: i64,
@@ -33,18 +27,12 @@ struct Transition {
 
 #[derive(Debug, PartialEq, Eq)]
 enum DateRule {
-    /// `Mm.w.d`: weekday `weekday` (0 = Sunday) of week `week` (5 = last) of month `month`.
     MonthWeekday { month: i64, week: i64, weekday: i64 },
-    /// `Mm>dd.d`: weekday `weekday` (0 = Sunday) on or after day `day` of month `month`. Written by the footer generator
-    /// for rules POSIX's week form cannot express.
     MonthDayOnOrAfter { month: i64, day: i64, weekday: i64 },
-    /// `Jn`: day `n` of 1..=365, where February 29 is never counted.
     Julian { day: i64 },
-    /// `n`: zero-based day 0..=365, where February 29 is counted.
     ZeroBased { day: i64 },
 }
 
-/// The footer for the zone `name`, generated from the ICU in Node by `fixtures/gen-zone-footers.mjs`.
 pub fn footer(name: &str) -> Option<PosixZone> {
     ZONE_FOOTERS
         .binary_search_by_key(&name, |&(zone, _)| zone)
@@ -52,8 +40,6 @@ pub fn footer(name: &str) -> Option<PosixZone> {
         .and_then(|index| PosixZone::parse(ZONE_FOOTERS[index].1))
 }
 
-/// The offset of a zone whose rules no footer expresses, at `ms` from 2038-01-01 through 2100-01-01: the last table
-/// entry at or before `ms`. `None` for other zones, for instants before 2038, and from 2100 on, where the footer applies.
 pub fn explicit_offset(name: &str, ms: i64) -> Option<i64> {
     if ms >= days_from_civil(2100, 1, 1) * DAY_MS {
         return None;
@@ -67,7 +53,6 @@ pub fn explicit_offset(name: &str, ms: i64) -> Option<i64> {
 }
 
 impl PosixZone {
-    /// Parses a footer; `None` when the text is not a POSIX TZ string this module evaluates.
     pub fn parse(footer: &str) -> Option<Self> {
         let mut cursor = Cursor::new(footer);
         cursor.name()?;
@@ -94,14 +79,11 @@ impl PosixZone {
         })
     }
 
-    /// Offset from UTC in seconds at the instant `ms` (epoch milliseconds). The transitions are those of the instant's
-    /// UTC year; no zone's transitions fall near a year boundary, so this matches the zone's rule in every year.
     pub fn offset_at(&self, ms: i64) -> i64 {
         let Some(daylight) = &self.daylight else {
             return self.standard;
         };
         let year = civil_from_days(ms.div_euclid(DAY_MS)).0;
-        // The start transition is a local time on standard time, the end one on daylight time.
         let start = daylight.start.utc_ms(year, self.standard);
         let end = daylight.end.utc_ms(year, daylight.offset);
         let in_daylight = if start < end {
@@ -118,7 +100,6 @@ impl PosixZone {
 }
 
 impl Transition {
-    /// Epoch milliseconds of this transition in `year`, whose local clock runs at `local_offset` seconds from UTC.
     fn utc_ms(&self, year: i64, local_offset: i64) -> i64 {
         let days = self.date.day_count(year);
         days * DAY_MS + (self.local_seconds - local_offset) * 1000
@@ -126,7 +107,6 @@ impl Transition {
 }
 
 impl DateRule {
-    /// Day count since 1970-01-01 of this rule's date in `year`.
     fn day_count(&self, year: i64) -> i64 {
         let jan1 = days_from_civil(year, 1, 1);
         match *self {
@@ -136,7 +116,6 @@ impl DateRule {
                 weekday,
             } => {
                 let first = first_day_of_month(year, month);
-                // 1970-01-01 was a Thursday (4).
                 let first_weekday = (first + 4).rem_euclid(7);
                 let mut day = 1 + (weekday - first_weekday).rem_euclid(7) + 7 * (week - 1);
                 let length = month_length(year, month);
@@ -162,7 +141,6 @@ impl DateRule {
     }
 }
 
-/// Byte cursor over a footer.
 struct Cursor<'a> {
     rest: &'a [u8],
 }
@@ -192,7 +170,6 @@ impl<'a> Cursor<'a> {
         (self.bump()? == byte).then_some(())
     }
 
-    /// A zone abbreviation: alphabetic (at least three letters) or `<...>`-quoted.
     fn name(&mut self) -> Option<()> {
         if self.peek() == Some(b'<') {
             self.bump();
@@ -223,7 +200,6 @@ impl<'a> Cursor<'a> {
         Some(value)
     }
 
-    /// `[+|-]hh[:mm[:ss]]` as seconds, the sign applied. Hours may exceed 24 in rules.
     fn signed_time(&mut self) -> Option<i64> {
         let sign = match self.peek() {
             Some(b'-') => {

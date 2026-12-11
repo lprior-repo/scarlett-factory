@@ -1,6 +1,3 @@
-//! Replays `parity/om/reflection_apply.json`, captured from the pinned `@mastra/memory` dist by
-//! `parity/om/gen_om_reflection_apply.mjs`, against `mastra_memory::om::reflection_apply`: the generation
-//! rollover decision after a reflection write, and the buffered-activation text.
 use std::error::Error;
 
 use mastra_memory::om::reflection_apply::{

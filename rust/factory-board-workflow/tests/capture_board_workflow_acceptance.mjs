@@ -1,4 +1,3 @@
-// MASTRA_LAB=$HOME/.cache/scarlett-VelvetIntegrate-lab node capture_board_workflow_acceptance.mjs
 import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

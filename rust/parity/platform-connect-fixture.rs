@@ -1,19 +1,3 @@
-//! Loopback-only Mastra Platform stub for the connect-tools oracle. Bind is fixed at 127.0.0.1:44207.
-//! The two GETs the original Platform client makes for connect-tools are `/v2/projects/{id}/connections`
-//! and `/v2/integrations`. The Factory's `x-mastra-project-id` header selects the scripted answer, so one
-//! stub serves every case without restarts:
-//! - `platform-fixture-project`: connections `[]`, catalog `[]` (the zero-connection success case).
-//! - `platform-fixture-listed`: one connection, so the native path declines and the original answers.
-//! - `platform-fixture-catalog-fail`: connections `[]`, catalog answers 500.
-//! - `platform-fixture-unauthorized`, `-forbidden`, `-conflict`, `-server-error`, `-unsupported`: a Platform
-//!   error status with the body that each mapping reads (`token expired`, a token-bearing detail to redact).
-//! - `platform-fixture-bad-json`: a 200 with a non-JSON body. `-close`: the socket drops with no answer.
-//! - `-hang`: connections answer only after 20s, past the Factory's 15s Platform timeout.
-//! - `platform-fixture-mcp`: one active `fixturemcp` connection served by `/v2/connections/conn-mcp-1/mcp`, a
-//!   JSON-RPC streamable-HTTP endpoint that needs its `mcp-session-id`; the catalog lists `fixturemcp` with `capabilities.mcp`.
-//! GET /health is readiness-only and omitted from the JSONL request log. The log holds only method,
-//! path (no query), and whether the expected synthetic bearer token was sent; no header values or bodies.
-
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -147,7 +131,6 @@ fn rpc_response(stream: &mut TcpStream, session: Option<&str>, body: &[u8]) -> s
     stream.write_all(body)
 }
 
-/// The JSON-RPC `id` of a request body, copied as written (the client sends numbers).
 fn rpc_id(body: &str) -> &str {
     body.split_once(r#""id":"#)
         .and_then(|(_, rest)| rest.split([',', '}']).next())
@@ -275,7 +258,6 @@ fn connections_answer(stream: &mut TcpStream, project: &str) -> std::io::Result<
             br#"{"code":"unsupported_credential_type"}"#,
         ),
         "platform-fixture-bad-json" => json_response(stream, "200 OK", b"<html>"),
-        // The socket closes with no response, which the Factory sees as a transport failure.
         "platform-fixture-close" => Ok(()),
         "platform-fixture-hang" => {
             thread::sleep(HANG);

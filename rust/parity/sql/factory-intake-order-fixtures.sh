@@ -1,4 +1,3 @@
-# Verbatim SQL from factory-intake-order-fixtures.sql. Usage: . sql/factory-intake-order-fixtures.sh; factory_intake_order_fixtures_sql | psql ...
 factory_intake_order_fixtures_sql() {
   cat <<'SQL'
 -- Disposable isolated parity database only. Every synthetic row is confined to the e310 prefix.

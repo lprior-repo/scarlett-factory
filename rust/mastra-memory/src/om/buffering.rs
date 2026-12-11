@@ -1,17 +1,7 @@
-//! Async buffering and activation for observational memory, as pure state transitions.
-//!
-//! Port of `@mastra/memory` `dist/src-CHDmfrJu.js:33265-33319` (`isAsyncObservationEnabled`,
-//! `shouldTriggerAsyncObservation`) and of the PG adapter in `@mastra/pg` `dist/index.js:15934-16125`
-//! (`appendBufferedObservations`, `activateBufferedObservations`), which is what the shipped
-//! original runs. Locks, SQL, and the in-process coordinator maps stay with the caller. Everything
-//! here decides or computes from values the caller passes in. Timestamps are epoch milliseconds,
-//! parsed by the caller with the JS `Date` parser.
-
 use serde_json::{Map, Value};
 
 use super::thresholds::js_round;
 
-/// One persisted entry of `bufferedObservationChunks`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BufferedChunk {
     pub id: String,
@@ -25,16 +15,12 @@ pub struct BufferedChunk {
     pub current_task: Option<String>,
 }
 
-/// A persisted chunk that cannot be read as a `BufferedChunk`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MalformedChunk {
     pub index: usize,
     pub field: &'static str,
 }
 
-/// `JSON.parse` of the column, then `Array.isArray(parsed) ? parsed : []`: anything that is not an
-/// array reads as no chunks. An element missing a required field is an error, because the JS
-/// reads that field unconditionally when it activates.
 pub fn parse_buffered_chunks<F>(
     raw: &Value,
     parse_ms: F,
@@ -101,9 +87,6 @@ where
     })
 }
 
-/// `refreshedWeights` in `activateBufferedObservations`: a chunk whose id appears in `refreshed`
-/// takes that entry's `messageTokens`, even when it is `undefined`. Later entries win, as in a
-/// JS `Map` built from an array.
 pub fn apply_refreshed_message_tokens(
     chunks: &mut [BufferedChunk],
     refreshed: &[(&str, Option<f64>)],
@@ -115,8 +98,6 @@ pub fn apply_refreshed_message_tokens(
     }
 }
 
-/// `isBufferedChunkCoveredByCursor`: a chunk observed at or before the cursor (within 1 ms) is
-/// already in the active observations.
 pub fn is_buffered_chunk_covered_by_cursor(
     chunk_last_observed_ms: i64,
     cursor_ms: Option<i64>,
@@ -124,8 +105,6 @@ pub fn is_buffered_chunk_covered_by_cursor(
     cursor_ms.is_some_and(|cursor| cursor >= chunk_last_observed_ms - 1)
 }
 
-/// The dedupe in `appendBufferedObservations`: the append is skipped when a persisted chunk has
-/// the same `cycleId`, or when the new chunk is already covered by the record's cursor.
 pub fn should_append_buffered_chunk(
     existing: &[BufferedChunk],
     cycle_id: Option<&str>,
@@ -136,25 +115,16 @@ pub fn should_append_buffered_chunk(
     !duplicate && !is_buffered_chunk_covered_by_cursor(last_observed_at_ms, cursor_ms)
 }
 
-/// Inputs to `shouldTriggerAsyncObservation` that the JS reads from the record and the in-process
-/// coordinator maps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TriggerInput {
     pub current_tokens: f64,
-    /// `observationConfig.bufferTokens`, resolved to an absolute count. `None` disables buffering.
     pub buffer_tokens: Option<f64>,
     pub message_tokens_threshold: Option<f64>,
-    /// `record.lastBufferedAtTokens ?? 0`.
     pub db_boundary_tokens: f64,
-    /// The in-process `lastBufferedBoundary` for this key, `?? 0`.
     pub mem_boundary_tokens: f64,
-    /// An observation op is running, or an async buffer is already in flight for this key.
     pub in_flight: bool,
 }
 
-/// `shouldTriggerAsyncObservation`: fires when the token count crosses a new `bufferTokens`
-/// interval past the last buffered boundary. Once the count reaches the ramp point
-/// (`threshold - 1.1 * bufferTokens`), the interval halves.
 pub fn should_trigger_async_observation(input: TriggerInput) -> bool {
     let buffer = match input.buffer_tokens {
         Some(b) if b > 0.0 => b,
@@ -176,7 +146,6 @@ pub fn should_trigger_async_observation(input: TriggerInput) -> bool {
     (input.current_tokens / effective).floor() > (last_boundary / effective).floor()
 }
 
-/// `messageTokensThreshold`, `activationRatio`, and `forceMaxActivation` as the activation reads them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActivationPolicy {
     pub message_tokens_threshold: f64,
@@ -184,8 +153,6 @@ pub struct ActivationPolicy {
     pub force_max_activation: bool,
 }
 
-/// How many leading chunks to activate, from the `selectChunksToActivate` branch in
-/// `activateBufferedObservations`. Returns 0 only for an empty slice.
 pub fn select_chunk_count(
     message_tokens: &[f64],
     pending_message_tokens: f64,
@@ -236,31 +203,22 @@ pub fn select_chunk_count(
     chosen.min(message_tokens.len())
 }
 
-/// The result of one activation, with everything the adapter needs to write the record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activation {
     pub chunks_activated: usize,
-    /// Activated observations joined with `\n\n`.
     pub observations: String,
-    /// `Math.round(sum tokenCount)`, added to `observationTokenCount`.
     pub observation_tokens: f64,
-    /// `Math.round(sum messageTokens)`, subtracted from `pendingMessageTokens` (floored at 0).
     pub message_tokens: f64,
     pub pending_message_tokens_after: f64,
     pub message_count: usize,
     pub cycle_ids: Vec<String>,
     pub message_ids: Vec<String>,
-    /// The boundary timestamp: the caller's `lastObservedAt`, else the newest activated chunk's.
     pub boundary_ms: i64,
-    /// `max(record cursor, boundary)`, written to `lastObservedAt` and `lastObservedAtZ`.
     pub new_cursor_ms: i64,
     pub suggested_continuation: Option<String>,
     pub current_task: Option<String>,
 }
 
-/// Activates the leading chunks of `chunks` (already refreshed with `apply_refreshed_message_tokens`).
-/// Returns `None` when there are no chunks, which the JS reports as an empty result.
-/// `now_ms` is the injected clock read the JS takes as its fallback boundary.
 pub fn activate(
     chunks: &[BufferedChunk],
     pending_message_tokens: f64,
@@ -284,7 +242,6 @@ pub fn activate(
     let observation_tokens = js_round(observation_sum);
     let message_tokens = js_round(message_sum);
     let latest = chunks.get(n.saturating_sub(1))?;
-    // The JS reads `new Date()` when the latest chunk has no `lastObservedAt`.
     let boundary_ms = input_last_observed_ms
         .or(latest.last_observed_at_ms)
         .unwrap_or(now_ms);
@@ -313,13 +270,10 @@ pub fn activate(
     })
 }
 
-/// The separator the PG adapter writes between active observations: `\n\n--- message boundary (<iso>) ---\n\n`.
 pub fn message_boundary(iso_at: &str) -> String {
     format!("\n\n--- message boundary ({iso_at}) ---\n\n")
 }
 
-/// `getMaxMessageTimestamp`: the latest `createdAt` among the messages, skipping absent and epoch (falsy) values,
-/// or `now_ms` when none is set. Inputs are epoch milliseconds, `None` when the message has no `createdAt`.
 pub fn max_message_timestamp_ms(created_ms: &[Option<i64>], now_ms: i64) -> i64 {
     created_ms
         .iter()
@@ -330,8 +284,6 @@ pub fn max_message_timestamp_ms(created_ms: &[Option<i64>], now_ms: i64) -> i64 
         .unwrap_or(now_ms)
 }
 
-/// `AsyncBufferObservationStrategy.process`: empty observations are stamped `now_ms` (`new Date()`); otherwise the
-/// stamp is one millisecond after the newest message (`maxTs + 1`).
 pub fn async_buffer_last_observed_at_ms(
     observations: &str,
     created_ms: &[Option<i64>],
@@ -343,14 +295,10 @@ pub fn async_buffer_last_observed_at_ms(
     max_message_timestamp_ms(created_ms, now_ms) + 1
 }
 
-/// `wrapObservations` in resource scope: the boundary written before a new thread section is `lastObservedAt`,
-/// or `now_ms` (`new Date()`) when absent.
 pub fn resource_section_boundary_ms(last_observed_ms: Option<i64>, now_ms: i64) -> i64 {
     last_observed_ms.unwrap_or(now_ms)
 }
 
-/// `activeObservations`: when the existing text is non-empty, the boundary and then the activated
-/// observations are appended. Otherwise the activated observations are the whole text.
 pub fn merge_active_observations(
     existing: Option<&str>,
     boundary: &str,
@@ -362,7 +310,6 @@ pub fn merge_active_observations(
     }
 }
 
-/// A new buffered chunk, as `appendBufferedObservations` receives it.
 pub struct NewChunk<'a> {
     pub id: &'a str,
     pub cycle_id: Option<&'a str>,
@@ -377,8 +324,6 @@ pub struct NewChunk<'a> {
     pub thread_title: Option<&'a str>,
 }
 
-/// A rounded token count as `JSON.stringify` writes it: an integral value is an integer, with no
-/// `.0`, so the stored bytes and the `jsonb` readback match the dist.
 fn js_json_number(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.0e15 {
         Value::from(value as i64)
@@ -387,9 +332,6 @@ fn js_json_number(value: f64) -> Value {
     }
 }
 
-/// The JSON object the PG adapter appends to `bufferedObservationChunks` (`@mastra/pg` `dist/index.js:15934-15946`).
-/// Token counts are rounded at write time, `messageTokens` defaults to 0, and absent optional
-/// fields are omitted, as `JSON.stringify` drops `undefined`.
 pub fn stored_chunk_json(chunk: &NewChunk<'_>) -> Value {
     let mut obj = Map::new();
     obj.insert("id".to_owned(), Value::from(chunk.id));
@@ -479,8 +421,6 @@ mod tests {
 
     #[test]
     fn trigger_halves_the_interval_past_the_ramp_point() {
-        // Ramp point is 40000 - 1100 = 38900. Above it the interval is 500, so 38950 vs 38450 fires.
-        // With the full 1000 interval, floor(38.95) == floor(38.45) and it would not.
         assert!(should_trigger_async_observation(trigger(38950.0, 38450.0)));
     }
 
@@ -500,13 +440,10 @@ mod tests {
 
     #[test]
     fn selection_prefers_under_when_the_over_boundary_leaves_too_little() {
-        // floor = 500, target = 1200 - 500 = 700. Boundary 2 is 600 (under). Boundary 3 is 900
-        // (over, overshoot 200 <= 475), but remaining 300 < 500, so the under boundary wins.
         assert_eq!(
             select_chunk_count(&[300.0, 300.0, 300.0, 300.0], 1200.0, policy()),
             2
         );
-        // Boundary 3 is 1500 (over, overshoot 300 <= 475), remaining 200 < 500, so under (1000) wins.
         assert_eq!(
             select_chunk_count(&[500.0, 500.0, 500.0, 200.0], 1700.0, policy()),
             2
@@ -571,7 +508,6 @@ mod tests {
             5000,
             None
         ));
-        // Cursor 1001 covers a chunk observed at 1000 (cursor >= chunk - 1).
         assert!(!should_append_buffered_chunk(
             &existing,
             Some("c2"),
@@ -601,8 +537,6 @@ mod tests {
         b.current_task = Some("task".to_owned());
         let chunks = vec![a, b];
 
-        // Target 900 - 500 = 400. Only chunk a (300.6) is activated, since the over boundary leaves
-        // 299.2 < 500 remaining.
         let out = activate(&chunks, 900.0, policy(), None, None, 0).ok_or("chunks present")?;
         assert_eq!(out.chunks_activated, 1);
         assert_eq!(out.observations, "obs-a");

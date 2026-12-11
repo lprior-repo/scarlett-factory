@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Differentially replay refusal-only Route again requests against the shipped and native handlers.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -163,7 +162,6 @@ jq -e '. == {error:"intake_not_routed",message:"No board\u0027s intake rules mat
 }
 jq -e '.total == 10 and .passed == .total and .fallback.names == []' "$proof/native-replay.json" >/dev/null
 
-# Snapshot only after each server is healthy, so startup housekeeping cannot appear as route effects.
 for mode in original native; do
     prepare
     start "$mode"

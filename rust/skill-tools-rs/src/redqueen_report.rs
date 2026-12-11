@@ -1,5 +1,3 @@
-//! Read-only Red Queen views: show, findings, lineage, verdict, landscape, carnage, allocation, replay.
-
 use anyhow::Result;
 use serde_json::Value;
 
@@ -28,7 +26,6 @@ pub fn show(task_id: &str) -> Result<()> {
     let blackboard = load()?;
     if !task_id.is_empty() {
         let task = crate::redqueen_board::get_task(&blackboard, task_id)?;
-        // Nushell printed the YAML with its own trailing newline, leaving a blank line.
         println!("{}\n", yaml(&task));
         return Ok(());
     }
@@ -263,7 +260,6 @@ pub fn verdict(task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Deterministic next-generation allocation rules.
 pub fn allocate(task_id: &str) -> Result<()> {
     let task = read_task(task_id)?;
     println!("ALLOCATION ADVICE (deterministic rules)");
@@ -328,7 +324,6 @@ pub fn allocate(task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// How much damage has been inflicted across all dimensions.
 pub fn carnage(task_id: &str) -> Result<()> {
     let task = read_task(task_id)?;
     let all = list_of(&task, "findings");
@@ -408,7 +403,6 @@ pub fn carnage(task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Run ALL done_when checks, reporting which generation each came from ("defeat ALL predecessors").
 pub fn lineage_replay(task_id: &str) -> Result<()> {
     let task = read_task(task_id)?;
     let checks = list_of(&task, "done_when");
@@ -477,7 +471,6 @@ pub fn lineage_replay(task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Auto-promote severity for dimensions with consecutive survivors.
 pub fn escalate(task_id: &str) -> Result<()> {
     let task = read_task(task_id)?;
     println!();

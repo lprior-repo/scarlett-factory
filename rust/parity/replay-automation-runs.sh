@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the shipped automation-run route with the native front door in a disposable DB.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -101,7 +100,6 @@ normalize() {
     .audit |= map(del(.occurred_at))
   ' "$1"
 }
-# Warm migrations under the original, then record/replay only safe refusal requests.
 start original; stop
 sql -f <(. "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql)
 mkdir "$root/recording"
@@ -115,7 +113,6 @@ jq -e '.total == 3 and .passed == .total and .fallback.names == []' "$root/tool-
 stop
 for mode in original native; do
   if [[ $mode == original ]]; then sql -f <(. "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql); else
-    # Keep the Work registry seeded by the original, but reset the card revisions and writes.
     sql -c "UPDATE factory_board_items SET revision=2 WHERE id='$item';
       DELETE FROM audit_events WHERE metadata::jsonb->>'requestId' LIKE '8b000000-0000-4000-8000-%';
       DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'external-orchestrator:8b000000-0000-4000-8000-%';

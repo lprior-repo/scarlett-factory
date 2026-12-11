@@ -1,5 +1,3 @@
-//! Submit an item or a simulated status event without changing intake rules or cards.
-
 use std::rc::Rc;
 
 use dioxus::prelude::*;

@@ -1,5 +1,3 @@
-//! Native read of the Factory Overview in the disposable lab.
-
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -41,7 +39,6 @@ pub(super) async fn get(
 
 fn resolve_window(query: Option<&str>, now_ms: i64) -> Option<Window> {
     let query = query.unwrap_or_default();
-    // Match Hono's first occurrence. Let it handle malformed URL encoding.
     if query.as_bytes().iter().enumerate().any(|(i, byte)| {
         *byte == b'%'
             && !query
@@ -71,8 +68,6 @@ fn resolve_window(query: Option<&str>, now_ms: i64) -> Option<Window> {
     Some(Window { start_ms, end_ms })
 }
 
-/// The original accepts Date.parse forms outside of ISO 8601. Delegate those
-/// with a zone suffix when chrono cannot prove the same interpretation.
 fn timestamp(raw: Option<&str>, inclusive_day: bool) -> Option<Option<i64>> {
     let Some(raw) = raw else {
         return Some(None);

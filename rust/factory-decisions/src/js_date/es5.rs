@@ -1,13 +1,8 @@
-//! V8's `ParseES5DateTime`: the ISO-8601 date-time strings. Anything it does not accept is handed to
-//! the legacy reader, starting from the first token it could not use.
-
 use super::compose::{Fields, is_day, is_hour, is_minute, is_month, is_second};
 use super::token::{Kind, Scanner, Token, read_milliseconds};
 
 pub(super) enum Es5Exit {
-    /// The whole input is an ES5 date-time string.
     Done,
-    /// Parsing stopped at this token; the legacy reader continues from it.
     Unhandled(Token),
     Invalid,
 }
@@ -30,7 +25,6 @@ pub(super) fn parse_es5(scanner: &mut Scanner, fields: &mut Fields) -> Es5Exit {
     Es5Exit::Done
 }
 
-/// `[(+|-)yyyyyy | yyyy][-MM[-DD]]`. A negative zero year is handed on with its sign token, as V8 does.
 fn date_part(scanner: &mut Scanner, fields: &mut Fields) -> Result<(), Es5Exit> {
     if let Some(sign) = scanner.peek().sign() {
         let sign_token = scanner.next_token();
@@ -55,7 +49,6 @@ fn date_part(scanner: &mut Scanner, fields: &mut Fields) -> Result<(), Es5Exit> 
     Ok(())
 }
 
-/// Reads a two-digit field that passes `ok`; otherwise hands the next token on.
 fn field_or_hand_on(
     scanner: &mut Scanner,
     ok: fn(i64) -> bool,
@@ -68,7 +61,6 @@ fn field_or_hand_on(
     Ok(())
 }
 
-/// `T HH:mm[:ss[.sss…]][Z | ±HH:mm | ±HHmm]`, which must end the input. Hour 24 is only midnight.
 fn time_part(scanner: &mut Scanner, fields: &mut Fields) -> Result<(), Es5Exit> {
     scanner.next_token();
     let (hour, _) = scanner
@@ -101,7 +93,6 @@ fn time_part(scanner: &mut Scanner, fields: &mut Fields) -> Result<(), Es5Exit> 
     }
 }
 
-/// A two-digit minute or second; after hour 24 it must be zero.
 fn take_time_field(
     scanner: &mut Scanner,
     ok: fn(i64) -> bool,
@@ -113,7 +104,6 @@ fn take_time_field(
         .ok_or(Es5Exit::Invalid)
 }
 
-/// `Z`, or a sign with `HHmm` or `HH:mm`.
 fn zone_part(scanner: &mut Scanner, fields: &mut Fields) -> Result<(), Es5Exit> {
     if scanner.peek().is_keyword_z() {
         scanner.next_token();

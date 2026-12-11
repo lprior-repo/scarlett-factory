@@ -1,6 +1,3 @@
-//! Replays `parity/om/reflector_output.json`, captured from the pinned `@mastra/memory` dist by
-//! `parity/om/gen_om_reflector_output.mjs`, against `mastra_memory::om::reflector_output`: the
-//! reflector output parse, observation-group reconciliation and range combination.
 use std::error::Error;
 
 use mastra_memory::om::reflector_output::{
@@ -71,8 +68,6 @@ fn parse_matches_original_for_every_case() -> TestResult {
         for (got, want) in parsed.extraction_failures.iter().zip(expected_failures) {
             assert_eq!(got.slug, str_field(want, "slug")?, "{name}: failure slug");
             match want["error"].as_str() {
-                // The original's message is V8 JSON.parse wording, so only a non-null
-                // reflector-owned message is compared verbatim; the rest must be present.
                 Some(exact) => assert_eq!(got.error, exact, "{name}: failure error"),
                 None => assert!(!got.error.is_empty(), "{name}: failure error is empty"),
             }

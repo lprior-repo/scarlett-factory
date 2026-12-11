@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record a legacy dry-run board delete refusal from the original, then replay it native-only.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -54,7 +53,6 @@ stop_original() {
   [[ -z $server ]] || wait "$server" 2>/dev/null || true
   server=''
 }
-# Initialize vendor schemas first: the fixtures insert into factory_projects.
 start_original
 stop_original
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-work-item-legacy-delete-fixtures.sh"; factory_work_item_legacy_delete_fixtures_sql)
@@ -63,7 +61,6 @@ DELETE FROM work_items WHERE id = '$CARD';
 DELETE FROM factory_boards WHERE org_id = 'local' AND factory_project_id = '$PROJECT' AND board_key = '$BOARD';
 DELETE FROM factory_board_phases WHERE org_id = 'local' AND factory_project_id = '$PROJECT' AND board_key = '$BOARD';
 SQL
-# Create the custom board through the original in legacy mode, then place one stored card on it.
 start_original
 project_url=http://127.0.0.1:4127/web/factory/projects/$PROJECT
 curl -fsS --max-time 10 -H 'Accept: application/json' "$project_url/boards" >/dev/null
@@ -100,6 +97,5 @@ if ! "$RECORDER" app replay "$recording" --build "$native_wrapper" --json > "$LA
   exit 1
 fi
 jq -e '.total == 1 and .passed == .total and .fallback.cases == 0' "$LAB/replay.json" >/dev/null
-# A refused delete must leave the stored card untouched.
 psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM work_items WHERE id='$CARD' AND board='$BOARD'" | grep -qx 1
 printf 'legacy board delete dry-run replay: passed\n'

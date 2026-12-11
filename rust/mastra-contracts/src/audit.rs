@@ -1,5 +1,3 @@
-//! Validation of the Factory audit-page response.
-
 use serde_json::Value;
 
 pub fn is_wire_audit_page(value: &Value) -> bool {

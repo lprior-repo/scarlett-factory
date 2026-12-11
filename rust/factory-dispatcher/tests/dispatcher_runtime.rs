@@ -1,10 +1,3 @@
-//! Dispatcher runtime behavior against a real PostgreSQL server: the two-worker claim race, wake
-//! coalescing, and expired-lease recovery after a kill. The pure state-machine tests below run
-//! everywhere; the PostgreSQL-backed tests need `SCARLETT_PG_TEST_URL`.
-//!
-//! Run the ignored tests with
-//! `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
-
 use factory_dispatcher::Dispatcher;
 use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_policy::{LEASE_MS, SlotsInUse};

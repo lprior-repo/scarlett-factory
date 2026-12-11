@@ -1,5 +1,3 @@
-//! Encode portable workflow JSON without emitting PostgreSQL's unsupported NUL escape.
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;

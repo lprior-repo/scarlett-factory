@@ -1,8 +1,3 @@
-//! Hair grooming: a surface becomes live hair curves (Generate, Interpolate, Clump, Curl, Droop,
-//! Noise and Profile modifiers from Blender's bundled hair assets), or a groom becomes game hair
-//! cards (ribbons along well-spaced strands plus a Cycles-rendered color / root-tip / ID atlas).
-//! Argument handling is native Rust; the Blender work is emitted at runtime as `bpy` calls.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -15,7 +10,6 @@ use crate::py::{
     tuple,
 };
 
-/// Blender's bundled hair node-group assets, loaded on demand from `procedural_hair_node_assets.blend`.
 const ASSETS: &[&str] = &[
     "Generate Hair Curves",
     "Interpolate Hair Curves",
@@ -27,7 +21,6 @@ const ASSETS: &[&str] = &[
     "Set Hair Curve Profile",
 ];
 
-/// Atlas base color (`color` default of `render_atlas`), linear RGB.
 const ATLAS_COLOR: [f64; 3] = [0.12, 0.07, 0.04];
 
 #[derive(Debug, Clone)]
@@ -83,7 +76,6 @@ fn vec3(x: Expr, y: Expr, z: Expr) -> Expr {
     tuple(vec![x, y, z])
 }
 
-/// `ids` map from interface socket name (and `name:type`) to identifier, for `ob` inputs.
 fn interface_ids(b: &mut Block, var: &str, group: Expr) {
     b.set(var, dict(vec![]));
     b.for_(name("i"), group.attr("interface").attr("items_tree"), |t| {
@@ -113,7 +105,6 @@ fn interface_ids(b: &mut Block, var: &str, group: Expr) {
     });
 }
 
-/// Helpers shared by both programs, emitted as `def`s.
 fn def_common(b: &mut Block) {
     b.import("os");
     b.import("random");

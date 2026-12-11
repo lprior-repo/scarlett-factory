@@ -1,4 +1,3 @@
-// Generated from the shipped app; checked in from the shipped app.
 const ROUTES: &[Route] = &[
     Route { method: "ALL", path: "/api/mcp" },
     Route { method: "ALL", path: "/api/mcp/:serverId/mcp" },

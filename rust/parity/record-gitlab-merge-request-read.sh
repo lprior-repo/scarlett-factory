@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record the original GitLab merge-request read route using a synthetic loopback API only.
 set -euo pipefail
 if (($# != 3)); then
   echo "usage: $0 ISOLATED_LAB RECORDER GITLAB_MERGE_REQUEST_FIXTURE" >&2
@@ -47,7 +46,6 @@ done
 [[ -x $recorder ]] || { echo 'Recorder must be executable.' >&2; exit 2; }
 recording=$(mktemp -d "$lab/gitlab-merge-request-read-oracle.XXXXXX")
 mkdir -p "$recording/home" "$recording/tmp"
-# The pre-existing Factory/project schema is required; all rows added here are synthetic.
 psql "$expected_db" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000001' AND org_id = 'local') THEN
@@ -165,8 +163,6 @@ for profile in "${profiles[@]}"; do
   fi
   printf 'Recorded %s status=%s outbound_requests=%s\n' "$name" "$status" "$count"
 done
-# Store errors are request-time faults: boot the original, rename the link table once it answers,
-# request, then restore it. The original's status and body are the oracle for the native replay.
 store_dir=$recording/store-error-oracle
 mkdir "$store_dir"
 printf '%s\n' "/web/gitlab/projects/e2000000-0000-4000-8000-000000000042/prs/42?factoryProjectId=a1000000-0000-4000-8000-000000000001" >"$store_dir/path"

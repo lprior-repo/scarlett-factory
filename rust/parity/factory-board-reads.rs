@@ -1,5 +1,3 @@
-//! Project board catalog and stored definition reads.
-
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
@@ -23,8 +21,6 @@ use super::factory_sandbox_env_read::project_exists;
 use super::factory_skill_originals::resolve_local_root;
 use super::factory_starter_counts::{self, Board, Phase};
 
-/// Work's `sourceClosed` (boards/work.js): a completed source moves to `done`, a closed one to
-/// `canceled`.
 const WORK_COMPLETED: &str = "done";
 const WORK_CANCELED: &str = "canceled";
 const REVIEW_BOARD_KEY: &str = "review";
@@ -33,35 +29,25 @@ const CODE_AGENT_ID: &str = "code-agent";
 const TOOL_REVIEW_SOURCE: &str = "factory_review_source";
 const TOOL_RECORD_VERDICT: &str = "factory_record_review_verdict";
 
-/// A `review` card whose stages are not all finished keeps the legacy review board in use.
 const REVIEW_IN_USE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
      WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = $3 \
      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
      WHERE s.stage NOT IN ('done', 'canceled')))";
 
-/// Why the front door gives this read to the reference server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegateReason {
-    /// A legacy `work_items` row the vendor's `ensureReady` copies first.
     SplitMigrationPending,
-    /// The project has no Work row; the vendor's `describe()` writes it on this read.
     WorkNotSeeded,
-    /// The Work registry has not yet finished seeding and migrating.
     WorkNotReady,
-    /// The narrow Work definition read does not model these problems.
     BoardProblems,
-    /// The registry couldn't finish seeding or migrating the project.
     RegistryNotReady,
-    /// A stored row this slice cannot project the way the vendor does.
     UnsupportedRow(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum BoardRead {
     Native(Value),
-    /// 404 `Project not found`: the id is not a UUID, or no such project in the org.
     ProjectNotFound,
-    /// 404 response returned by the board detail route.
     BoardNotFound(Value),
     Delegate(DelegateReason),
 }
@@ -76,7 +62,6 @@ pub enum BoardCatalogError {
     Registry(#[from] RegistryError),
 }
 
-/// Reads the project catalog or one of its stored definitions.
 pub(super) async fn get(
     pool: &PgPool,
     org_id: &str,
@@ -90,8 +75,6 @@ pub(super) async fn get(
     }
 }
 
-/// The board whose phase keys a phases read lists. The original's phases route
-/// reads only the merged phase list, so board problems do not delegate it.
 pub(super) async fn get_for_phases(
     pool: &PgPool,
     org_id: &str,
@@ -117,7 +100,6 @@ async fn work_detail(
     };
     let mut get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
     if matches!(get, BoardGet::WorkNotSeeded) {
-        // The original's describe() seeds a missing Work row, then reads it.
         if !registry_snapshot(pool, org_id, project_id).await?.prepared {
             return Ok(delegate(DelegateReason::RegistryNotReady));
         }
@@ -142,7 +124,6 @@ async fn work_detail(
     Ok(BoardRead::Native(detail_response(&board, true)))
 }
 
-/// The detail envelope shared by stored board reads and writes.
 pub(super) fn detail_response(board: &BoardProjection, can_edit: bool) -> Value {
     json!({"board": board.to_json(), "canEdit": can_edit})
 }
@@ -175,7 +156,6 @@ async fn custom_detail(
         .find(|board| board.key == board_key)
     else {
         if board_key == REVIEW_BOARD_KEY {
-            // The registry hides an untouched Review seed; the original still returns its stored row.
             if let Some(hidden) = hidden_review_board(pool, org_id, project_id).await? {
                 return hidden_review_detail(hidden, review_in_use);
             }
@@ -209,8 +189,6 @@ async fn custom_detail(
     )))
 }
 
-/// The untouched Review seed the registry hides. The original's detail returns its stored row with
-/// no problems: its definition is builtin while the retired Review board is in use.
 fn hidden_review_detail(
     stored: StoredBoard,
     review_in_use: bool,
@@ -252,7 +230,6 @@ pub(super) async fn stored_skill_problems<'c>(
     Ok(skill_problems(&board.key, ordered, &skills.env(&exists)))
 }
 
-/// The dry-run split mode keeps legacy rows and is served only by the original (base.js:905-922).
 pub(super) fn split_requires_original() -> bool {
     std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
 }
@@ -316,16 +293,12 @@ fn unsupported(reason: impl Into<String>) -> DelegateReason {
     DelegateReason::UnsupportedRow(reason.into())
 }
 
-/// Why a stored row does not become a board here: the original's problem text, or a row this read
-/// does not model, which the reference server answers.
 enum StoredRefusal {
     Problem(String),
     Unsupported(DelegateReason),
 }
 
 impl StoredRefusal {
-    /// Problem texts are reported natively where they are rendered; any other caller hands the
-    /// read to the reference server.
     fn into_delegate(self) -> DelegateReason {
         match self {
             Self::Problem(_) => DelegateReason::BoardProblems,
@@ -340,8 +313,6 @@ fn compilation_unsupported(key: &str) -> StoredRefusal {
     )))
 }
 
-/// The original's detail for a stored row that does not compile: the row as stored, with its
-/// problem text and no skill problems.
 fn refused_detail(stored: &StoredBoard, message: String) -> Value {
     json!({
         "board": {
@@ -359,7 +330,6 @@ fn refused_detail(stored: &StoredBoard, message: String) -> Value {
     })
 }
 
-/// Phases in the original's key order; the stored jsonb value sorts keys by length.
 fn stored_phases(phases: &Value) -> Value {
     const ORDER: [&str; 11] = [
         "key",
@@ -664,8 +634,6 @@ fn flow_phases<'a>(
         .collect()
 }
 
-/// A phase as the vendor's `boardFlow` reads it. `next` is the declared move list, already
-/// checked to name only phases of the board.
 struct FlowPhase<'a> {
     key: &'a str,
     working: bool,
@@ -701,18 +669,15 @@ impl<'a> FlowPhase<'a> {
         }
     }
 
-    /// The vendor's `grants`: a working review phase that holds `tool`.
     fn grants(&self, tool: &str) -> bool {
         self.working && self.context == REVIEW_CONTEXT && self.tools.contains(&tool)
     }
 
-    /// A phase reaches itself or a declared move; dynamic policy remains with the original.
     fn allows(&self, to: &str) -> bool {
         self.key == to || self.next.contains(&to)
     }
 }
 
-/// Indices into the phase list for each flow role, as the vendor's `boardFlow` finds them.
 #[derive(Default)]
 struct Flow {
     triage: Option<usize>,
@@ -754,7 +719,6 @@ fn board_flow(phases: &[FlowPhase<'_>]) -> Flow {
     }
 }
 
-/// Factory's board flow, including the first two terminal phases when there is no source-close mapping.
 fn flow_json(phases: &[&PhaseProjection], flow: &Flow, closed: bool) -> Value {
     let mut out = Map::new();
     for (name, index) in [
@@ -807,9 +771,6 @@ fn phase_entry(phase: &PhaseProjection, flow: &FlowPhase<'_>, phases: &[PhasePro
     Value::Object(entry)
 }
 
-/// The fields the vendor adds only to working phases. Each is emitted when its stored value is
-/// truthy in the vendor's sense (`phase.skill ? ...`), so an empty array still counts for
-/// `outcomes` and `tools`.
 fn working_fields(
     phase: &PhaseProjection,
     flow: &FlowPhase<'_>,
@@ -829,7 +790,6 @@ fn working_fields(
         entry.insert("skill".to_owned(), skill.clone());
     }
     if let Some(goal) = runner.get("goal") {
-        // The compiler rebuilds this object in declaration order, unlike PostgreSQL jsonb.
         let mut compiled = Map::new();
         compiled.insert("objective".to_owned(), goal["objective"].clone());
         if let Some(max_runs) = goal.get("maxRuns") {
@@ -887,7 +847,6 @@ fn working_fields(
     entry.insert("outcomes".to_owned(), Value::Array(outcomes));
 }
 
-/// The catalog emits compiled rules in schema order; detail keeps the stored JSON order.
 fn compiled_rule_json(rule: &Value) -> Value {
     if let Some(children) = rule.get("conditions").and_then(Value::as_array) {
         let conditions = children.iter().map(compiled_rule_json).collect();
@@ -902,12 +861,10 @@ fn compiled_rule_json(rule: &Value) -> Value {
     Value::Object(leaf)
 }
 
-/// A stored outcome, projected to the three fields the vendor returns.
 fn stored_outcome(item: &Value) -> Value {
     json!({ "key": item["key"], "label": item["label"], "to": item["to"] })
 }
 
-/// Moves are already deduplicated when the declared phase list is built.
 fn transitions(next: &[&str]) -> Value {
     Value::Array(
         next.iter()

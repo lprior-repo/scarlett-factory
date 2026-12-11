@@ -1,5 +1,3 @@
-//! Portable eval review page and optional feedback server (port of `generate_review.py`).
-
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -19,9 +17,7 @@ const TEXT_SUFFIXES: [&str; 12] = [
     ".txt", ".md", ".json", ".yaml", ".yml", ".csv", ".log", ".html", ".css", ".js", ".py", ".rs",
 ];
 
-/// Largest feedback body the server accepts.
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
-/// Largest request line plus headers the server accepts.
 const MAX_HEAD_BYTES: usize = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -182,7 +178,6 @@ fn respond_error(stream: &mut TcpStream, status: u16, reason: &str) {
     );
 }
 
-/// Read the request line and headers; `None` when the peer sent nothing usable.
 fn read_head(reader: &mut BufReader<&mut TcpStream>) -> Option<(String, Vec<(String, String)>)> {
     let mut total = 0usize;
     let mut line = String::new();
@@ -295,7 +290,6 @@ fn handle(mut stream: TcpStream, html_path: &Path, feedback_path: &Path) {
     }
 }
 
-/// Serve the review page and feedback API until the process is stopped.
 pub fn serve(listener: &TcpListener, html_path: &Path, feedback_path: &Path) {
     for stream in listener.incoming().flatten() {
         handle(stream, html_path, feedback_path);

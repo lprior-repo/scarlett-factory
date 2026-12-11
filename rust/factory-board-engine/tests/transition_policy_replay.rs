@@ -1,6 +1,3 @@
-//! Replays `boards/transition-policy.js` (zod schema) captured from the original (node 20).
-//! Each row is a policy result; `absent` marks an undefined result rather than JSON `null`.
-
 use std::error::Error;
 
 use factory_board_engine::transition_policy::parse_policy_result;

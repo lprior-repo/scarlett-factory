@@ -1,6 +1,3 @@
-//! Project sidebar and card activity for the explicitly quiescent Factory lab.
-//! Active runs and parked sessions live in the controller, not PostgreSQL.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -26,8 +23,6 @@ const HOUR_MS: i64 = 3_600_000;
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 
-// Legacy work-item migration, card attachment, and follows belong to the original.
-// listShared joins the whole collection even if nothing in the view is card-backed.
 const NEEDS_ORIGINAL: &str = "SELECT to_regclass('work_items') IS NOT NULL OR EXISTS (\
     SELECT 1 FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
@@ -36,8 +31,6 @@ const NEEDS_ORIGINAL: &str = "SELECT to_regclass('work_items') IS NOT NULL OR EX
         AND (w.id IS NULL OR b.board IS DISTINCT FROM 'work')) OR EXISTS (\
     SELECT 1 FROM factory_work_item_subscriptions WHERE org_id = $1 AND factory_project_id = $2)";
 
-// Project membership uses the original text scope and primary repository link. The connection
-// filters by integration, but the linked installation and repository are not read here.
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.user_id, \
     s.branch, s.title, s.visibility IS NOT DISTINCT FROM 'private' AS private, \
     s.created_at, s.updated_at, \
@@ -50,7 +43,6 @@ const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_reposit
         AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1) \
     LIMIT $4";
 
-// Uppercase project ids match the project row but no scoped rows, so only stored raw-text rows need the original.
 const RAW_SCOPE_STORED: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
     WHERE org_id = $1 AND factory_project_id = $2) \
     OR EXISTS (SELECT 1 FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2) \
@@ -123,7 +115,6 @@ enum OwnerFilter<'a> {
 }
 
 fn query<'a>(pairs: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<Query<'a>> {
-    // Hono takes the first occurrence of each scalar; only pin/window are repeatable.
     let first = |key| {
         pairs
             .iter()
@@ -255,8 +246,6 @@ pub(super) async fn get(
         return Ok(Read::Delegate);
     }
     if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // The project lookup is UUID-typed, but every read below is scoped by the raw text.
-        // Nothing stored under an uppercase scope means the original renders the empty view.
         let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
             .bind(LOCAL)
             .bind(project_id)
@@ -390,8 +379,6 @@ fn cold_activity<'a>(
     cards: &'a [Value],
     awaiting: &HashSet<String>,
 ) -> Option<ColdActivity<'a>> {
-    // The original indexes newest-first and replaces double attachments with the last card.
-    // Index even cards without a decision before filtering, since one can own that session.
     let placements = cards.iter().try_fold(HashMap::new(), |mut index, card| {
         let id = card.get("id")?.as_str()?;
         let refs = session_refs(card)?;
@@ -412,8 +399,6 @@ fn cold_activity<'a>(
         .filter(|card| awaiting.contains(*card))
         .map(|card| (card, "waiting"))
         .collect();
-    // In a quiescent controller only a waiting decision can surface a card.
-    // A decision awaiting a person does not itself hold a session.
     Some(ColdActivity {
         running_session_ids: [],
         parked_session_ids: [],
@@ -546,8 +531,6 @@ impl Session {
     }
 }
 
-// The oracle's default en-US localeCompare has ascending byte order on this subset
-// (hyphen, colon, digits, lower-case letters). Delegate any other identifier alphabet.
 fn ascii_collation(text: &str) -> bool {
     text.bytes()
         .all(|byte| matches!(byte, b'-' | b':' | b'0'..=b'9' | b'a'..=b'z'))
@@ -660,7 +643,6 @@ impl GroupKey<'_> {
 }
 
 impl Query<'_> {
-    // Oracle `sessionRowsView`: a row matches on its own owner, source, status and update time.
     fn matches(&self, session: &Session, status: &str, updated: i64, cutoff: Option<i64>) -> bool {
         let owner = match self.owner {
             OwnerFilter::All => true,
@@ -702,13 +684,11 @@ struct CardLink<'a> {
     value: &'a Value,
     id: &'a str,
     thread_id: &'a str,
-    // The card's lead session, shown as the row itself rather than as a child.
     lead: bool,
     rank: i64,
     phase_label: Option<String>,
 }
 
-// One visible session with its status and, when a card holds it, the card it renders under.
 struct Entry<'a> {
     session: &'a Session,
     status: &'static str,
@@ -742,7 +722,6 @@ impl<'a> Entry<'a> {
     }
 }
 
-// Work's terminal stages: `done` and `canceled` in factory-boards.rs `WORK_CODE_PHASES`.
 const WORK_TERMINAL: [&str; 2] = ["done", "canceled"];
 
 fn settled(card: &Value) -> bool {
@@ -757,7 +736,6 @@ fn settled(card: &Value) -> bool {
         })
 }
 
-// Pull requests and their related-card fallback are not ported yet, so any card carrying one delegates.
 fn has_change_request(card: &Value) -> bool {
     card.get("source")
         .and_then(Value::as_str)
@@ -772,8 +750,6 @@ fn has_change_request(card: &Value) -> bool {
             })
 }
 
-/// Oracle `cardThreadSession`: the session of the first visited context, else the first session
-/// filed under a well-known key, else the first session in key order.
 fn card_lead<'a>(
     card: &Value,
     sessions: &'a Map<String, Value>,
@@ -788,8 +764,6 @@ fn card_lead<'a>(
         .or_else(|| sessions.values().next().and_then(session_ref))
 }
 
-/// One card's lead session, and each other session's position among the card's contexts with
-/// that context's label (oracle `cardRank` and `phaseLabel`).
 struct Lane<'a> {
     lead: &'a str,
     contexts: HashMap<&'a str, (usize, String)>,
@@ -880,11 +854,9 @@ fn session_entries<'a>(
     Some(entries)
 }
 
-// Oracle `oneRowPerCard`: a card's sessions collapse into one unit shown under its lead.
 struct Unit<'a> {
     lead: &'a Entry<'a>,
     members: Vec<(&'a Entry<'a>, bool)>,
-    /// Non-lead sessions that pass the query, in card order; filled only with children revealed.
     children: Vec<(&'a Entry<'a>, bool)>,
     status: &'static str,
     pinned: bool,
@@ -921,8 +893,6 @@ impl<'a> Unit<'a> {
             .map_or(lead.session.updated_at.timestamp_millis(), |time| {
                 time.timestamp_millis()
             });
-        // Oracle `cardRow` with children revealed: the row keeps the lead's own status and pin, and
-        // `filterSessionRows` keeps it when the row or any child matches, each on its own fields.
         let (pinned, children, matches) = if query.children {
             let mut children: Vec<(&'a Entry<'a>, bool)> = members
                 .iter()
@@ -1050,7 +1020,6 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
     let matching_count = matching.len();
     matching.sort_unstable_by(|a, b| query.order(a, b));
 
-    // Remember the first matching unit of each group, not a key sort.
     let mut order: Vec<GroupKey<'a>> = Vec::new();
     let mut by_group: HashMap<GroupKey<'a>, Vec<&Unit<'a>>> = HashMap::new();
     for unit in matching {
@@ -1073,7 +1042,6 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
                 .iter()
                 .position(|unit| unit.holds(query.open, query.children));
             let rows: Vec<Row<'a>> = match open_index {
-                // Oracle `windowedGroup`: the first `limit` units, then the open unit appended.
                 Some(index) if index >= limit => members
                     .iter()
                     .take(limit)
@@ -1111,8 +1079,6 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
     }
 }
 
-// Work board phases that hold a session context (oracle `contextPhases`). Intake, done and
-// canceled hold none, so they never contribute a context and are not listed.
 #[derive(Clone, Copy)]
 struct Phase {
     id: &'static str,
@@ -1144,7 +1110,6 @@ struct SessionRef<'a> {
     thread_id: &'a str,
 }
 
-/// One session a card holds, keyed by the context it serves (oracle `cardContextSessions`).
 struct CardContextSession<'a> {
     label: String,
     reference: SessionRef<'a>,
@@ -1161,8 +1126,6 @@ fn session_ref(value: &Value) -> Option<SessionRef<'_>> {
     })
 }
 
-/// Oracle `contextSession`. The work board has no `plan` phase, so a planner still filed under
-/// the legacy `plan` key stands in for `work` until the card gets a `work` session.
 fn context_session<'a>(sessions: &'a Map<String, Value>, context: &str) -> Option<SessionRef<'a>> {
     let legacy_planner = context == "work";
     let value = sessions
@@ -1171,7 +1134,6 @@ fn context_session<'a>(sessions: &'a Map<String, Value>, context: &str) -> Optio
     session_ref(value)
 }
 
-/// Oracle `contextLabel`: a context named after its one phase, else its well-known name.
 fn context_label(context: &str) -> String {
     let named: Vec<&Phase> = WORK_PHASES
         .iter()
@@ -1199,8 +1161,6 @@ fn capitalize(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Oracle `visitedContexts`: contexts holding a session, the current stage first, then the
-/// stage history from most recent to oldest.
 fn visited_contexts(
     card: &Value,
     sessions: &Map<String, Value>,
@@ -1233,8 +1193,6 @@ fn visited_contexts(
     contexts
 }
 
-/// Oracle `cardContextSessions`: one session per context, the visited contexts first, then the
-/// rest in filing order. A session filed under two keys is listed once, under the first.
 fn card_context_sessions<'a>(
     card: &'a Value,
     column_stage: &str,
@@ -1263,8 +1221,6 @@ fn card_context_sessions<'a>(
     Some(out)
 }
 
-/// Oracle `cardSessionIndex`: session id to (card id, thread id). Within a card the `plan` key is
-/// visited last and the first occurrence of a session wins. A session filed under two cards delegates.
 fn card_session_index(cards: &[Value]) -> Option<HashMap<&str, (&str, &str)>> {
     let mut index: HashMap<&str, (&str, &str)> = HashMap::new();
     for card in cards {

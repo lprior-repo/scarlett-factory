@@ -1,5 +1,3 @@
-//! Validate a portable skill folder (port of `quick_validate.py`).
-
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -26,7 +24,6 @@ fn name_regex() -> &'static Regex {
     })
 }
 
-/// Returns the validation errors; an empty list means the skill is valid.
 pub fn validate_skill(path: &Path) -> Result<Vec<String>> {
     let mut errors = Vec::new();
     let skill_file = skill_md_path(path);

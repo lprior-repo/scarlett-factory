@@ -65,7 +65,6 @@ pub(super) fn queue_time(iso: &str, now: &Date) -> String {
         return format!("{hours:.0}h");
     }
     let then = Date::new(&JsValue::from_f64(timestamp));
-    // Full local days need not be 24 hours at a clock change.
     let offset = (then.get_timezone_offset() - now.get_timezone_offset()) * 60_000.0;
     let days = ((elapsed + offset) / 86_400_000.0).floor();
     if days < 7.0 {

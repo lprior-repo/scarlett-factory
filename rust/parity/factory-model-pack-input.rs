@@ -1,5 +1,3 @@
-//! Validation and normalization shared by Factory and personal model packs.
-
 use std::collections::HashSet;
 
 use serde_json::{Value, json};

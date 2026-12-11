@@ -1,7 +1,3 @@
-//! Replays `fixtures/github_token_refresh_capture.jsonl` (captured from the original JS under
-//! Node 20) against `github_token_refresh::GithubRequestState`. Each row runs its ops in order on a
-//! fresh request state and records each read; a resolver's call count is checked too.
-
 use factory_github::session_pat_refresh::PatKind;
 use factory_reconcile::github_token_refresh::{GithubRequestState, MISSING_WORKSPACE};
 use serde_json::{Value, json};
@@ -25,7 +21,6 @@ fn rows() -> Result<Vec<Value>, Box<dyn Error>> {
         .collect()
 }
 
-/// The op argument: a missing entry or JSON `null` is `undefined`, which clears the slot.
 fn arg(op: &[Value]) -> Option<&Value> {
     op.get(1).filter(|v| !v.is_null())
 }
@@ -39,7 +34,6 @@ fn text_arg(arg: Option<&Value>) -> Option<String> {
     arg?.as_str().map(str::to_owned)
 }
 
-/// Runs one op, pushing any read onto `outputs`. A resolver counts its calls in `calls`.
 fn run_op(
     state: &mut GithubRequestState<String>,
     op: &[Value],

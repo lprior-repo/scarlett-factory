@@ -1,11 +1,3 @@
-//! Native local intake catalog and mutation routes.
-//!
-//! Source providers are owned by the shipped Factory integrations, not the Rust HTTP
-//! experiment. When any provider is configured, source/item reads and valid mutations
-//! remain delegated so their exact offline/provider behavior is preserved.
-//! Loopback-host requests with a non-loopback Origin fail the original's local auth
-//! (`local-auth.js:20-30`) and are answered natively with 401 `unauthorized`.
-
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -70,7 +62,6 @@ pub(super) async fn handle(
                 }
             }
         }
-        // Mutations keep the pre-catalog dispatch proven by the intake-mutations oracle.
         ("/web/intake/config", "PUT") | ("/web/intake/bindings", "PUT" | "DELETE")
             if local_mutation_request(&request) =>
         {
@@ -85,8 +76,6 @@ pub(super) async fn handle(
                 request.headers(),
             )
         }
-        // Loopback host with a foreign Origin: the original's LocalFactoryAuth finds no user,
-        // so `#resolveTenant` answers 401 before any route body runs (routes/intake.js).
         (
             "/web/intake/config"
             | "/web/intake/bindings"
@@ -198,9 +187,6 @@ fn empty_items(headers: &axum::http::HeaderMap, query: Option<&str>) -> Response
     })
 }
 
-/// The GitHub-only listing: every stored repository of every GitHub installation of the org,
-/// in the original's table order (`source-control/base.js` `installations.list` and
-/// `repositories.list`, flattened by `github/integration.js` `listSources`).
 const GITHUB_SOURCES_SQL: &str = "\
 SELECT r.id::text, r.slug, r.default_branch \
 FROM source_control_installations i \

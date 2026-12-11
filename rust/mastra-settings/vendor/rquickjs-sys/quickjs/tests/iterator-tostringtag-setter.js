@@ -1,9 +1,3 @@
-// `set Iterator.prototype[Symbol.toStringTag]` implements
-// SetterThatIgnoresPrototypeProperties(%Iterator.prototype%, @@toStringTag, v).
-// In particular the CreateDataPropertyOrThrow step must throw on a
-// non-extensible receiver rather than silently doing nothing.
-// https://tc39.es/ecma262/#sec-set-iterator.prototype-%symbol.tostringtag%
-// https://tc39.es/ecma262/#sec-SetterThatIgnoresPrototypeProperties
 import { assert, assertThrows } from "./assert.js";
 
 const desc = Object.getOwnPropertyDescriptor(Iterator.prototype, Symbol.toStringTag);

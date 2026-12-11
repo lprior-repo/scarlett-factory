@@ -1,9 +1,3 @@
-//! Replays `retryFactoryDecision` and `resolveFactoryProposal` cases captured from the original JS
-//! (`@mastra/factory` `dist/work-items/decision-actions.js`). Capture method: rust/MAP.md.
-//!
-//! The store double answers from the captured `decisions` rows and returns the captured post-state
-//! on success. Only the orchestration (refusal order, call arguments, audit events) is under test.
-
 #[path = "common/board.rs"]
 mod board;
 mod common;
@@ -26,8 +20,6 @@ const NOW: &str = "2026-12-07T12:00:00Z";
 const USER_ID: &str = "u1";
 const PROJECT_ID: &str = "p1";
 
-/// Store double: rows come from the fixture; each mutating method logs its wire call only when the
-/// row exists in the state the method needs, mirroring the captured calls.
 struct FixtureStore {
     rows: Value,
     post: Value,
@@ -89,7 +81,6 @@ impl DecisionStore for FixtureStore {
     }
 }
 
-/// Work items and sibling decisions captured with the case.
 struct FixtureItems {
     item: Option<WorkItemView>,
     siblings: Vec<SiblingDecision>,
@@ -124,7 +115,6 @@ impl AuditSink for RecordingAudit {
     }
 }
 
-/// The wire shape of a consent audit event (`audit.record` payload).
 fn audit_wire(event: &AuditEvent) -> Value {
     json!({
         "action": event.action,
@@ -166,7 +156,6 @@ fn now() -> Result<DateTime<Utc>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Compares an outcome with a captured `result`: a success row, or a refusal's `code` and `message`.
 fn check_outcome(name: &str, outcome: &ConsentOutcome, result: &Value) -> TestResult {
     match outcome {
         ConsentOutcome::Ok(decision) => {

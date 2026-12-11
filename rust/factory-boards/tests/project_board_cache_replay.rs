@@ -1,10 +1,3 @@
-//! Replays `tests/fixtures/project_board_cache_capture.json`, captured by
-//! `tests/capture_board_cache.mjs` from the installed `ProjectBoardCache`
-//! (`dist/boards/project-boards.js`). Every scenario's setup, port responses and steps are fed
-//! verbatim to the Rust cache through fake ports; the journal it produces (every port call with
-//! its arguments, hook results, warnings, console lines, step results) must equal the journal the
-//! JS class produced. Nothing here knows a scenario by name.
-
 mod support;
 
 use std::error::Error;
@@ -21,7 +14,6 @@ use support::run::{Library, run_scenario};
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn fixture() -> Result<Value, Box<dyn Error>> {
-    // FUZZ_FIXTURE replays another capture (see tests/fuzz_board_cache.mjs) in place of the committed one.
     match std::env::var("FUZZ_FIXTURE") {
         Ok(path) => Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?),
         Err(_) => Ok(serde_json::from_str(include_str!(
@@ -43,7 +35,6 @@ fn library(fixture: &Value) -> Result<Rc<Library>, Box<dyn Error>> {
     }))
 }
 
-/// Replaces every `{ "$ref": name }` with the named library definition.
 fn expand(value: &Value, definitions: &Value) -> Value {
     match value {
         Value::Object(map) => match (map.get("$ref").and_then(Value::as_str), map.len()) {
@@ -123,7 +114,6 @@ fn every_captured_scenario_replays_to_the_same_journal() -> TestResult {
     Ok(())
 }
 
-/// The first place two JSON values differ, as a path with both sides.
 fn diff(path: &str, left: &Value, right: &Value) -> Option<String> {
     match (left, right) {
         (Value::Object(a), Value::Object(b)) => {
@@ -175,7 +165,6 @@ fn code_boards_built_from_the_capture_round_trip_to_their_definitions() -> TestR
         let rebuilt = definition_json(&board_definition_of(&code.board));
         let want = entry.get("definition").ok_or("definition")?;
         assert_eq!(diff(name, &rebuilt, want), None);
-        // The stored definition compiles back to a board with the same definition.
         let again = compile_stored_board(&board_definition_of(&code.board), None)
             .map_err(|error| error.message().to_owned())?;
         assert_eq!(definition_json(&board_definition_of(&again)), rebuilt);

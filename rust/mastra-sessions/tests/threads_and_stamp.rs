@@ -97,14 +97,12 @@ fn threads_to_move_is_empty_when_everything_is_already_on_target() {
 #[test]
 fn list_keeps_own_and_stamped_only_under_memory_resource() {
     let s = session(Visibility::Org);
-    // own thread under the factory resource (run-bound not needed for org sessions)
     let own = thread("s1", "f1");
     let stamped = vec![thread("t1", "f1"), thread("t2", "u1")];
     let legacy = vec![thread("s1", "legacy-sid-resource")];
     let listed = list_factory_session_threads(&s, Some(&own), false, &stamped, &legacy);
     let ids: Vec<&str> = listed.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, vec!["s1", "t1"]);
-    // legacy overwrites the value of an equal id but keeps the first position
     assert_eq!(
         listed[0].resource_id.as_deref(),
         Some("legacy-sid-resource")

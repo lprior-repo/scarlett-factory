@@ -46,7 +46,6 @@ run_inner() {
     wait "$server" 2>/dev/null || true
     server=''
   }
-  # Native-only Rust front door: no Node on PATH, no original fallback process.
   start_native() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$HOME" \
@@ -114,16 +113,12 @@ run_inner() {
     head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
     seed() {
       [[ $1 == cold ]] && return
-      # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
       start_app "bootstrap-$1"
       stop_app
       psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-custom-provider-http-seed.sql"
       [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
       return 0
     }
-    # corrupt: a row the readiness migration cannot decrypt fails startup, then
-    # the repaired row must let a later request initialize. late-corrupt: once
-    # ready, an undecryptable row is a list error rather than readiness error.
     for phase in cold seeded corrupt late-corrupt; do
       for server_kind in original native; do
         reset_db
@@ -148,7 +143,6 @@ run_inner() {
         } >"$LAB/$phase.$server_kind.jsonl"
         stop_app
       done
-      # Header order is not part of the HTTP contract; compare canonical JSON.
       if ! diff -u <(jq -cS . "$LAB/$phase.original.jsonl") <(jq -cS . "$LAB/$phase.native.jsonl") >&2; then
         printf 'Native custom-provider HTTP diverged from the original in phase %s\n' "$phase" >&2
         return 1
@@ -169,7 +163,6 @@ run_inner() {
       createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     }
     seed_models() {
-      # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
       start_app models-bootstrap
       stop_app
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \

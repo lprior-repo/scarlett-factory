@@ -1,4 +1,3 @@
--- True canonical Jira linked-origin fill-only Route Again case. Disposable parity DB only.
 BEGIN;
 \if :{?repeat_only}
 \set suffix 2

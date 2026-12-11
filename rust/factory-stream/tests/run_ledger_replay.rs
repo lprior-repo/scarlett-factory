@@ -1,10 +1,3 @@
-//! Replays `run-ledger.jsonl`: the call sequence, results and warning counts
-//! of `session/run-audit.js` driven through its exported functions against a
-//! fake open-run ledger (captured by `/tmp/stream-capture/ledger.mjs`, method
-//! in rust/MAP.md). The scenario bodies are shared with the Postgres run
-//! (`run_scenarios` in `scenarios.rs`), so the same calls are checked here
-//! against the in-memory double.
-
 mod common;
 #[path = "run_ledger_replay/ledger_double.rs"]
 mod ledger_double;

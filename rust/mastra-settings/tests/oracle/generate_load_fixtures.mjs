@@ -1,6 +1,3 @@
-// Generates tests/fixtures/load/<case>/ by running the real JS loadSettings.
-// Usage: node tests/oracle/generate_load_fixtures.mjs
-// Override the JS source with SCARLETT_SETTINGS_JS=/path/to/onboarding/settings.js.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,7 +37,6 @@ const CASES = {
 	auth_prefilled: { settings: { models: { modeDefaults: { plan: "set" } } }, auth: { _modeModelId_plan: "x", _modeModelId_build: "y" } },
 };
 
-// Same normalisation as the Rust test: migration timestamps differ per run.
 const normalize = (text) => text.replace(/"createdAt": "[^"]*"/g, '"createdAt": "<ts>"');
 const asText = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 const readOrNull = (p) => (existsSync(p) ? normalize(readFileSync(p, "utf-8")) : null);

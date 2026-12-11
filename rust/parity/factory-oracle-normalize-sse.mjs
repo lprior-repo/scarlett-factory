@@ -32,8 +32,6 @@ function normalizeDataLine(line) {
   return `data: ${canonical(value)}${line.endsWith('\r') ? '\r' : ''}`;
 }
 
-// Error estimates cover the actual part creation timestamp. Verify each raw
-// fingerprint before replacing it, as the two applications use different clocks.
 function verifyErrorEstimates(source) {
   if (!source.includes('"key":"part-error:')) return source;
   const value = JSON.parse(source);
@@ -59,9 +57,6 @@ function verifyErrorEstimates(source) {
   return source;
 }
 
-// Provider ids differ between runs. Each distinct id maps to a placeholder by
-// first appearance, so equal ids on both sides and their cross-references still
-// compare equal.
 const providerIds = new Map();
 const providerIdCounts = { msg: 0, resp: 0 };
 function stableProviderIds(text) {

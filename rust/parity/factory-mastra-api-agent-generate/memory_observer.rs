@@ -20,7 +20,6 @@ use uuid::Uuid;
 
 use super::{Run, user_content};
 
-// The resolved Factory options serialized into a newly initialized Mastra record.
 static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
     LazyLock::new(|| serde_json::from_str(include_str!("memory-observer-config.json")));
 
@@ -79,7 +78,6 @@ pub(super) async fn prepare(
     messages.extend(run.inputs.iter().enumerate().map(|(index, (role, text))| {
         let ms = now.timestamp_millis() + index as i64;
         OmMessage {
-            // The input has not been persisted, so it cannot match an observed ID.
             id: String::new(),
             role: role.clone(),
             message_type: None,

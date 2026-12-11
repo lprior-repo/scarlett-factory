@@ -1,35 +1,19 @@
-//! The `data-om-status` part Mastra streams before each step (`emitProgress`,
-//! `dist/src-CHDmfrJu.js:39681-39745`), and `calculateProjectedMessageRemoval` (`:33741-33774`).
-//!
-//! The caller supplies the values `getStatus` derives from config and buffering state
-//! (`threshold`, `effectiveObservationTokensThreshold`, `bufferActivation`, the message-token
-//! budget); this module only shapes the payload from them and the record.
-
 use serde_json::{Map, Number, Value, json};
 
 use super::error::OmError;
 use super::record::ObservationalMemoryRecord;
 use super::thresholds::resolve_retention_floor;
 
-/// Config- and buffering-derived inputs to the status part.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StatusInput {
-    /// `pendingTokens`: the unobserved-message count plus other-thread context, floored at zero.
     pub pending_tokens: i64,
-    /// `threshold` from `calculateDynamicThreshold`.
     pub threshold: f64,
-    /// `effectiveObservationTokensThreshold`.
     pub effective_observation_threshold: f64,
-    /// `record.observationTokenCount`, which `getStatus` reads as the current observation tokens.
     pub current_observation_tokens: i64,
-    /// `observationConfig.bufferActivation ?? 1`.
     pub buffer_activation: f64,
-    /// `getMaxThreshold(getEffectiveMessageTokens(record))`.
     pub message_tokens_max: f64,
 }
 
-/// `calculateProjectedMessageRemoval`. Returns the number of message tokens the buffered chunks
-/// would remove when activated.
 pub fn projected_message_removal(
     chunks: &[Value],
     buffer_activation: f64,
@@ -84,10 +68,6 @@ pub fn projected_message_removal(
     Ok(boundary_tokens)
 }
 
-/// Builds the `data-om-status` part for one step.
-///
-/// `thread_id` is the `threadId` option; `None` leaves the key out, as `JSON.stringify` omits an
-/// `undefined` member.
 pub fn om_status_part(
     record: &ObservationalMemoryRecord,
     thread_id: Option<&str>,
@@ -156,7 +136,6 @@ pub fn om_status_part(
             },
         },
     });
-    // `JSON.stringify` drops an `undefined` threadId, so the key is omitted rather than null.
     let mut data = Map::new();
     data.insert("windows".to_owned(), windows);
     data.insert("recordId".to_owned(), json!(record.id));
@@ -171,7 +150,6 @@ pub fn om_status_part(
     Ok(Value::Object(root))
 }
 
-/// A chunk field read as `chunk.field ?? 0`: missing or `null` is zero, a number is itself.
 fn chunk_number(chunk: &Value, field: &'static str) -> Result<f64, OmError> {
     match chunk.get(field) {
         None | Some(Value::Null) => Ok(0.0),
@@ -180,8 +158,6 @@ fn chunk_number(chunk: &Value, field: &'static str) -> Result<f64, OmError> {
     }
 }
 
-/// A JavaScript number as JSON. An integral value prints without a fraction, as `JSON.stringify`
-/// does; a non-finite value becomes `null`.
 fn js_number(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
         return json!(value as i64);

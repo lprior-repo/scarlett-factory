@@ -1,7 +1,3 @@
-//! `commitActiveObservationsToHead` (`dist/src-CHDmfrJu.js:34075`) against the disposable
-//! PostgreSQL lab: each case builds a real lineage with the `mastra-pg` lifecycle and checks the
-//! commit outcome and the rows it leaves behind.
-
 use std::{
     cell::{Cell, RefCell},
     convert::Infallible,
@@ -36,8 +32,6 @@ use mastra_pg::{
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
-/// Private cluster URL that `rust/parity/pg-lab-test.sh` exports; scratch databases are created
-/// under its admin database.
 fn pg_test_url() -> Result<String, Box<dyn Error>> {
     std::env::var("SCARLETT_PG_TEST_URL").map_err(|_| {
         io::Error::other(
@@ -48,7 +42,6 @@ fn pg_test_url() -> Result<String, Box<dyn Error>> {
 }
 const SCHEMA: &str = include_str!("../../mastra-pg/tests/fixtures/om_lifecycle/schema.sql");
 
-/// `mastra_threads` as `@mastra/pg` creates it (same DDL as `mastra-pg/tests/thread_store.rs`).
 const THREAD_SCHEMA: &str = r#"
 CREATE TABLE public.mastra_threads (
     id text NOT NULL PRIMARY KEY,
@@ -66,7 +59,6 @@ const THREAD: &str = "thread-observe";
 const RESOURCE: &str = "resource-observe";
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
-/// Runs `body` against a fresh database with the recorded schema, then drops it.
 async fn with_database<F, Fut>(body: F) -> Result<(), Box<dyn Error>>
 where
     F: FnOnce(PgPool) -> Fut,
@@ -543,7 +535,6 @@ async fn already_covered_retry_drops_the_group_and_keeps_head_observations()
     .await
 }
 
-/// Index rows as `(group_id, thread_id, resource_id, observed_at, record_id)`.
 type IndexedRow = (String, String, String, String, String);
 
 #[derive(Default)]
@@ -582,7 +573,6 @@ impl ObservationIndexer for RecordingIndexer {
     }
 }
 
-/// Records the abort reason while indexing, so the abort lands after the commit and before the thread patch.
 #[derive(Debug, Default)]
 struct AbortSignal(OnceLock<Value>);
 
@@ -612,7 +602,6 @@ impl ObservationIndexer for AbortingIndexer<'_> {
     }
 }
 
-/// `m1` at 2025-12-07T15:06:40Z and `m2` five seconds later, as in the dist vectors.
 fn cycle_messages() -> Vec<TemporalMessage> {
     vec![
         TemporalMessage {
@@ -630,7 +619,6 @@ fn cycle_messages() -> Vec<TemporalMessage> {
     ]
 }
 
-/// The observer output the dist's `compose` produced for the applied vector.
 fn cycle_processed(observations: &str) -> ProcessedObservations<'static> {
     ProcessedObservations {
         new_observation_group: Some(group("anchor0000000000", "m1:m2", "* 🙂 observed\n* b")),
@@ -938,7 +926,6 @@ async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_li
     .await
 }
 
-/// Commits `observations` to the head from a second connection, as a concurrent writer would.
 async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), String> {
     commit_active_observations(
         pool,
@@ -961,8 +948,6 @@ async fn race_head(pool: &PgPool, id: &str, observations: &str) -> Result<(), St
 async fn head_kept_changing_through_the_full_cycle_matches_the_dist_vector()
 -> Result<(), Box<dyn Error>> {
     with_database(|pool| async move {
-        // Every attempt loses its CAS, so the dist's `retries-exhausted-not-committed` applies:
-        // `commitCount` commits, nothing indexed, no thread patch.
         let expected = vector("retries-exhausted-not-committed")?;
         let commit_count = expected["commitCount"]
             .as_u64()
@@ -1049,7 +1034,6 @@ async fn head_moved_once_mid_cycle_recomposes_and_applies_like_dist() -> Result<
                 ..processed(&expected_text, &["m1", "m2"])
             })
         };
-        // One concurrent write, on the first attempt only: the cycle must recompose and apply.
         let race = async || {
             if races.get() == 0 {
                 races.set(1);

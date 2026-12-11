@@ -1,10 +1,3 @@
-//! The `sendMessage` dispatch seam: the one turn call a live session makes.
-//!
-//! `TurnRunner` is the only thing the session side needs from the harness runtime. The
-//! harness's `Runtime::run_turn(thread, resource, prompt) -> Result<Turn, FactoryError>`
-//! implements it. Admission follows the shipped `#sendMessageUntilAdmitted`: a send waits out
-//! another run on its thread, and fails when that run is parked on a prompt.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +12,6 @@ const STILL_HELD: &str =
     "Your message wasn't sent: another run still holds this thread. Try again shortly.";
 const PARKED: &str = "Your message wasn't sent: another agent's run on this thread is waiting for an answer to its own prompt.";
 
-/// Runs one turn of `prompt` on `thread` for `resource`.
 pub trait TurnRunner: Sync {
     fn run_turn(
         &self,
@@ -29,9 +21,6 @@ pub trait TurnRunner: Sync {
     ) -> impl Future<Output = Result<Turn, FactoryError>> + Send;
 }
 
-/// Runs one turn of `prompt` on the session's current thread for its resource. The thread is
-/// held from admission until the turn returns, and the turn counts as in flight meanwhile.
-/// Its events update the pending approvals.
 pub async fn send_message<R: TurnRunner>(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
@@ -51,8 +40,6 @@ pub async fn send_message<R: TurnRunner>(
     Ok(turn)
 }
 
-/// Admit a run on `thread`. While another run holds the thread, wait for it to end; fail when
-/// it parks on a prompt, or when the same run still holds the thread after the wait.
 async fn admit(runs: &Arc<LiveRunRegistry>, thread: &str) -> Result<Reservation, FactoryError> {
     let mut last_blocker: Option<String> = None;
     loop {
@@ -68,7 +55,6 @@ async fn admit(runs: &Arc<LiveRunRegistry>, thread: &str) -> Result<Reservation,
     }
 }
 
-/// Wait until no run holds `thread`. Fails at once when the holder is parked on a prompt.
 async fn wait_until_free(runs: &LiveRunRegistry, thread: &str) -> Result<(), FactoryError> {
     loop {
         match runs.blocking_run_on(thread) {
@@ -107,7 +93,6 @@ mod tests {
     use crate::session_runtime::{SessionRegistry, SessionSpec};
     use factory_live_sessions::live_runs::LiveRunRegistry;
 
-    /// The real-dist recorded events of the `tool-then-text` case, where `ask_user` parks.
     const RECORDED: &str =
         include_str!("../../../parity/harness-recorder/fixtures/harness-session.json");
 
@@ -121,7 +106,6 @@ mod tests {
             .unwrap_or_else(|| panic!("no recorded case {case}"))
     }
 
-    /// Records the thread each turn runs on and replies with fixed events.
     struct Scripted {
         threads: Mutex<Vec<String>>,
         events: Vec<Value>,

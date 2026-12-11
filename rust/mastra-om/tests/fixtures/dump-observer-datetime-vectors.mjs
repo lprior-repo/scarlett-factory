@@ -1,12 +1,3 @@
-// Golden vectors for the observer message date/time labels, taken from the shipped @mastra/memory dist.
-// Covers resolveTimeZone, formatObserverDate and formatObserverTime: zone resolution (unknown zones
-// fall back to the process zone), DST edges, midnight/noon, and years outside 1000..=9999.
-//
-// The functions are extracted from the dist with acorn: the transitive closure of the top-level
-// declarations they reference is copied verbatim and evaluated. The process zone is whatever TZ the
-// generator runs under; the output records it as `hostTimeZone`, so regenerate under the same TZ the
-// Rust default-zone test expects.
-//   TZ=<zone> node rust/mastra-om/tests/fixtures/dump-observer-datetime-vectors.mjs <dist src-CHDmfrJu.js> > observer-datetime-dist-vectors.json
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -57,8 +48,6 @@ const { resolveTimeZone, formatObserverDate, formatObserverTime } = new Function
   `${closure}\nreturn { resolveTimeZone, formatObserverDate, formatObserverTime };`,
 )();
 
-// Instants as epoch milliseconds. Years below 100 and above 9999 are set with setUTCFullYear so
-// Date.UTC's two-digit-year mapping does not apply.
 function utcMs(year, month, day, h = 0, mi = 0, s = 0) {
   const d = new Date(0);
   d.setUTCFullYear(year, month - 1, day);
@@ -67,9 +56,9 @@ function utcMs(year, month, day, h = 0, mi = 0, s = 0) {
 }
 
 const INSTANTS = {
-  dstSpringLastMinuteBefore: Date.parse("2026-03-08T06:59:59.999Z"), // US spring-forward at 07:00Z
+  dstSpringLastMinuteBefore: Date.parse("2026-03-08T06:59:59.999Z"),
   dstSpringTransition: Date.parse("2026-03-08T07:00:00.000Z"),
-  dstFallLastMinuteBefore: Date.parse("2026-11-01T05:59:59.999Z"), // US fall-back at 06:00Z
+  dstFallLastMinuteBefore: Date.parse("2026-11-01T05:59:59.999Z"),
   dstFallTransition: Date.parse("2026-11-01T06:00:00.000Z"),
   noonUtc: Date.parse("2026-07-04T12:00:00.000Z"),
   midnightUtc: Date.parse("2026-07-04T00:00:00.000Z"),
@@ -124,8 +113,6 @@ for (const zone of ZONES) {
   }
 }
 
-// Every zone named in the footer table, at instants after chrono-tz's tabulated span (2037), so the POSIX footers are
-// checked against ICU. Rows are [zone, ms, date, time]; zones ICU does not recognise are skipped.
 const FOOTER_TABLE = readFileSync(
   new URL("../../src/observe/zone_footers.rs", import.meta.url),
   "utf8",

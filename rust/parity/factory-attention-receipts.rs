@@ -1,7 +1,3 @@
-//! Read, archive and restore of Factory attention receipts for the local signed-in user.
-//! Agent-waiting receipts depend on in-memory parked sessions and stay unavailable here.
-//! Attention keys retain the decoded project ID spelling (`work-items/base.js:94-95`).
-
 #![forbid(unsafe_code)]
 
 use axum::Extension;
@@ -17,7 +13,6 @@ use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
 use super::{ProjectReads, native_json};
 
-/// `Number.MAX_SAFE_INTEGER`, the bound the vendor's occurrence transform enforces.
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const AUTOMATION_FAILED: &str = "automation-failed";
 const AUTOMATION_PROPOSED: &str = "automation-proposed";
@@ -26,8 +21,6 @@ const AGENT_WAITING: &str = "agent-waiting";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const RECEIPT_TABLE: &str = "SELECT to_regclass('factory_attention_receipts') IS NOT NULL";
-// Every receipt write for an automation source takes this decision row lock first, so the
-// currency check and the receipt write cannot interleave with a decision status change.
 const SOURCE_LOCK: &str = "SELECT status, COALESCE(failure_occurrence, 0)::bigint \
     FROM factory_deferred_decisions \
     WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3 FOR UPDATE";
@@ -35,7 +28,6 @@ const RECEIPT_LOCK: &str = "SELECT id::text, state, archived_at \
     FROM factory_attention_receipts \
     WHERE org_id = $1 AND factory_project_id = $2 AND user_id = $3 AND kind = $4 \
         AND source_id = $5 AND occurrence = $6 FOR UPDATE";
-// `read_at` is set once at insertion, so an update never writes it.
 const INSERT_RECEIPT: &str = "INSERT INTO factory_attention_receipts (\
     id, org_id, factory_project_id, user_id, kind, source_id, occurrence, \
     state, read_at, archived_at, created_at, updated_at) \
@@ -60,7 +52,6 @@ pub(super) async fn handle(
     path: Result<Path<ReceiptPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    // attention.js:69-76 returns 422 when the resolved project/action item fails path parsing.
     let Ok(Path(path)) = path else {
         return native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -68,7 +59,6 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    // attention.js:69-76 rejects an invalid kind, source UUID, or occurrence with 422.
     let action = match path.action.as_str() {
         "read" => Action::Read,
         "archive" => Action::Archive,
@@ -91,8 +81,6 @@ pub(super) async fn handle(
     };
     match receipt(&storage.pool, target, action).await {
         Ok(Some(reply)) => native_json(reply.status, reply.body, request.headers()),
-        // attention.js:77-91: this native runtime has no parked sessions, so the live
-        // provider's item is stale; an unavailable persistence schema is a server failure.
         Ok(None) if path.kind == AGENT_WAITING => {
             let reply = not_current();
             native_json(reply.status, reply.body, request.headers())
@@ -113,7 +101,6 @@ pub(super) async fn handle(
     }
 }
 
-/// The local tenant and the path of the attention item, as the caller decoded them.
 #[derive(Clone, Copy)]
 struct Target<'a> {
     org_id: &'a str,
@@ -159,14 +146,12 @@ impl State {
     }
 }
 
-/// The state and archive stamp a write leaves on a receipt row.
 #[derive(Debug, PartialEq, Eq)]
 struct Change {
     state: State,
     archived_at: Option<DateTime<Utc>>,
 }
 
-/// The vendor's insert path, which stamps `read_at` and `updated_at` with `now`.
 fn fresh(action: Action, now: DateTime<Utc>) -> Change {
     match action {
         Action::Archive => Change {
@@ -180,8 +165,6 @@ fn fresh(action: Action, now: DateTime<Utc>) -> Change {
     }
 }
 
-/// The vendor's update path. A read keeps an existing archive, an archive always restamps,
-/// and a restore clears the stamp. `read_at` is never part of the change.
 fn revise(
     action: Action,
     current: State,
@@ -205,7 +188,6 @@ fn revise(
     }
 }
 
-/// The vendor's occurrence schema: `^(0|[1-9]\d*)$` and a safe integer after conversion.
 fn parse_occurrence(raw: &str) -> Option<i64> {
     let canonical = raw == "0"
         || (raw
@@ -220,7 +202,6 @@ fn parse_occurrence(raw: &str) -> Option<i64> {
     (value <= MAX_SAFE_INTEGER).then_some(value)
 }
 
-/// `Date`s hold milliseconds; PostgreSQL would otherwise keep microseconds.
 pub(super) fn now_ms() -> Result<DateTime<Utc>, sqlx::Error> {
     DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
         .ok_or_else(|| sqlx::Error::Protocol("clock outside the representable range".into()))
@@ -249,7 +230,6 @@ fn not_current() -> Reply {
 
 type Stored = (String, DateTime<Utc>, Option<DateTime<Utc>>);
 
-/// `Ok(None)` represents a live parked-session item or unavailable receipt storage.
 async fn receipt(
     pool: &PgPool,
     target: Target<'_>,

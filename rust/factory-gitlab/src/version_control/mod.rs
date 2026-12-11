@@ -1,7 +1,3 @@
-//! Port of `integrations/gitlab/version-control.js`, narrowed to the operations Factory calls for
-//! pull requests and repository access. Context resolution and storage are injected traits, so
-//! this module carries no host, database, or credential wiring of its own.
-
 mod inputs;
 mod mapping;
 mod ops;
@@ -19,8 +15,6 @@ use serde_json::Value;
 use crate::api::{GitLabApiClient, GitLabClientError};
 use factory_integration_core::Failure;
 
-/// Error from a version-control operation. `status` mirrors the HTTP-style status the JS raised;
-/// `None` is a plain error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VcError {
     pub status: Option<u16>,
@@ -61,19 +55,15 @@ impl From<GitLabClientError> for VcError {
     }
 }
 
-/// A resolved GitLab context for one connection (the JS `contextForConnection` result).
 pub struct VcContext<'a> {
     pub host: String,
     pub connection: Value,
     pub web_base_url: Option<String>,
     pub api: GitLabApiClient<'a>,
-    /// Mints the clone credential; `None` when the connection cannot expose one.
     pub repository_access_token: Option<Box<dyn Fn() -> Result<String, VcError> + 'a>>,
 }
 
-/// Resolves a connection into a GitLab context.
 pub trait VersionControlContexts {
-    /// `stored_host` is the host recorded on a stored installation, when there is one.
     fn context_for(
         &self,
         connection: &Value,
@@ -118,7 +108,6 @@ pub struct RepositoryUpsert {
     pub provider_metadata: Option<Value>,
 }
 
-/// Source-control storage (the JS `sourceControlStorage()` installations and repositories).
 pub trait VersionControlStore {
     fn find_installation_by_external_id(
         &self,

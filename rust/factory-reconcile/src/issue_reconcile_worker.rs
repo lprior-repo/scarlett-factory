@@ -1,20 +1,3 @@
-//! Port of `@mastra/factory` `dist/integrations/issue-reconcile-worker.js`: a timer loop that runs
-//! one integration's reconcile sweep, gated by a lease so only one process sweeps at a time.
-//!
-//! [`LoopState`] is the timer state machine: start schedules an immediate sweep, a finished sweep
-//! schedules the next one after the interval (or immediately when a run was requested during it),
-//! and a stop cancels the pending timer while the sweep in flight is allowed to finish. It takes
-//! the current time as an argument and does no I/O.
-//!
-//! [`IssueReconcileWorker::tick`] is one lease-gated sweep. It acquires the lease (a lease error
-//! counts as not acquired), renews it on a timer while the sweep runs, and releases it afterwards.
-//! [`IssueReconcileWorker::run`] joins the two with a [`Clock`] and a stop signal.
-//!
-//! Lease provider, reconcile, and clock sit behind traits. The JavaScript unwraps the lease
-//! provider from the pubsub (`getLeaseProvider`, then `isLeaseProvider`, then `lease`); that wiring
-//! is the caller's job here. The owner id is injected rather than generated, so tests are
-//! deterministic. Log lines are not emitted; the outcome of each tick is returned instead.
-
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -24,53 +7,41 @@ use futures_util::future::{Either, select};
 
 use crate::issue_reconciler::ReconcileSummary;
 
-/// The sweep interval when the caller does not set one.
 pub const DEFAULT_ISSUE_RECONCILE_INTERVAL_MS: f64 = 300_000.0;
-/// The shortest lease the worker asks for.
 pub const MIN_LEASE_TTL_MS: f64 = 30_000.0;
-/// The shortest gap between lease renewals.
 pub const MIN_RENEWAL_INTERVAL_MS: f64 = 1_000.0;
 
-/// The distributed lease the sweep runs under.
 #[async_trait]
 pub trait LeaseProvider: Send + Sync {
-    /// Whether `owner` now holds `key`. An error is treated by the worker as not acquired.
     async fn acquire_lease(&self, key: &str, owner: &str, ttl_ms: f64) -> Result<bool, String>;
     async fn renew_lease(&self, key: &str, owner: &str, ttl_ms: f64) -> Result<bool, String>;
     async fn release_lease(&self, key: &str, owner: &str) -> Result<(), String>;
 }
 
-/// The reconcile sweep one tick runs.
 #[async_trait]
 pub trait Reconcile: Send + Sync {
     async fn reconcile(&self) -> Result<ReconcileSummary, String>;
 }
 
-/// Wall-clock millis, and a sleep that a test can replace with virtual time.
 #[async_trait]
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> f64;
     async fn sleep(&self, ms: f64);
 }
 
-/// What one tick did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TickOutcome {
-    /// Another owner holds the lease, or the lease call failed. No sweep ran.
     NotAcquired,
-    /// The sweep returned. `renewal_failures` counts renewals that errored during it.
     Swept {
         summary: ReconcileSummary,
         renewal_failures: usize,
     },
-    /// The sweep itself failed. `renewal_failures` counts renewals that errored during it.
     Failed {
         error: String,
         renewal_failures: usize,
     },
 }
 
-/// The timer state, with no clock or I/O of its own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopState {
     interval_ms: f64,
@@ -99,12 +70,10 @@ impl LoopState {
         self.in_flight
     }
 
-    /// When the next sweep is due. `None` while stopped or when nothing is scheduled.
     pub fn next_due(&self) -> Option<f64> {
         self.due_at.filter(|_| self.running)
     }
 
-    /// Starts the loop. The first sweep is due now. A second start while running does nothing.
     pub fn start(&mut self, now: f64) {
         if self.running {
             return;
@@ -113,15 +82,12 @@ impl LoopState {
         self.schedule(now, 0.0);
     }
 
-    /// Stops the loop and cancels the pending timer. A sweep already in flight is not cancelled;
-    /// the caller waits for it to finish. Returns whether one is in flight.
     pub fn stop(&mut self) -> bool {
         self.running = false;
         self.due_at = None;
         self.in_flight
     }
 
-    /// Asks for a sweep now. While one is in flight, one more runs right after it.
     pub fn request_run(&mut self, now: f64) {
         if !self.running {
             return;
@@ -133,7 +99,6 @@ impl LoopState {
         self.schedule(now, 0.0);
     }
 
-    /// Claims the due sweep if its time has come. Returns `false` when it is not due or not running.
     pub fn begin_tick(&mut self, now: f64) -> bool {
         match self.next_due() {
             Some(due) if due <= now && !self.in_flight => {
@@ -145,8 +110,6 @@ impl LoopState {
         }
     }
 
-    /// Marks the sweep finished and schedules the next one: immediately if a run was requested
-    /// during it, otherwise after the interval. Nothing is scheduled once stopped.
     pub fn finish_tick(&mut self, now: f64) {
         self.in_flight = false;
         let rerun = std::mem::take(&mut self.rerun);
@@ -160,7 +123,6 @@ impl LoopState {
     }
 }
 
-/// One integration's reconcile worker.
 pub struct IssueReconcileWorker<L, R, C> {
     integration_id: String,
     lease_key: String,
@@ -173,8 +135,6 @@ pub struct IssueReconcileWorker<L, R, C> {
 }
 
 impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
-    /// `interval_ms` defaults to [`DEFAULT_ISSUE_RECONCILE_INTERVAL_MS`]. It must be finite and
-    /// positive. The lease lasts at least [`MIN_LEASE_TTL_MS`] and at least three intervals.
     pub fn new(
         integration_id: &str,
         interval_ms: Option<f64>,
@@ -201,7 +161,6 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         })
     }
 
-    /// The name the worker registers under.
     pub fn name(&self) -> String {
         format!("{}-issue-reconcile", self.integration_id)
     }
@@ -223,7 +182,6 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         self.state().start(now);
     }
 
-    /// Stops the loop. Returns whether a sweep is in flight that the caller should wait for.
     pub fn stop(&self) -> bool {
         self.state().stop()
     }
@@ -233,8 +191,6 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         self.state().request_run(now);
     }
 
-    /// Runs the loop until `stop` resolves. Each due sweep runs to completion before the stop
-    /// is honoured, so stopping drains the sweep in flight. `on_tick` receives each outcome.
     pub async fn run<S, F>(&self, stop: S, mut on_tick: F)
     where
         S: Future<Output = ()> + Unpin + Send,
@@ -265,7 +221,6 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         }
     }
 
-    /// One lease-gated sweep. The lease is released whatever the sweep returns.
     pub async fn tick(&self) -> TickOutcome {
         let acquired = matches!(
             self.leases
@@ -301,8 +256,6 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         }
     }
 
-    /// Renews the lease every `max(1s, ttl / 3)` until the caller drops this future. A failed
-    /// renewal is counted and the loop goes on, as the JavaScript logs it and keeps the timer.
     async fn renew_leases(&self, failures: &Mutex<usize>) -> Infallible {
         let every = MIN_RENEWAL_INTERVAL_MS.max((self.lease_ttl_ms / 3.0).floor());
         loop {

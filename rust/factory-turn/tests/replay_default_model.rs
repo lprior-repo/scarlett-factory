@@ -1,11 +1,3 @@
-//! Replays `fixtures/default_model_hydration.json`, captured from
-//! `hydrateSessionDefaultModel` in `session/default-model-hydration.js` with a
-//! provider that returns no model. Each case's final state, model switches,
-//! default and subagent sets, state writes and source-control lookups must match
-//! the capture exactly. `fixtures/default_model_provider.json` is captured with a
-//! fake `routes/tenant-credentials.js` (Node module load hook) that returns a
-//! model, throws, or returns nothing; its cases replay against the same port.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 
@@ -32,8 +24,6 @@ struct Log {
     state_sets: Vec<Map<String, Value>>,
 }
 
-/// A session whose state records each write as the capture does: `undefined`
-/// values are dropped from the recorded write and removed from the state.
 struct Session {
     values: Map<String, Value>,
     log: Log,
@@ -177,8 +167,6 @@ impl TenantPriming for NoPriming {
     }
 }
 
-/// A provider that resolves `model`, or fails when `fails` is set. Every call is
-/// recorded in the shape the capture writes (`providerCalls`).
 struct Provider {
     model: Option<String>,
     fails: bool,
@@ -395,7 +383,6 @@ fn assert_session_log(case: &Value, name: &str, session: &Session) -> TestResult
     Ok(())
 }
 
-/// A user-scoped project with no personal default, for the provider fallback.
 fn hydrate_user_scope(provider: &Provider, current_model: &str) -> (Session, HydrationReport) {
     let sources = SourceRows {
         row: Some(SourceSession {

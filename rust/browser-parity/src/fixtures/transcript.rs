@@ -1,5 +1,3 @@
-//! Verbatim SQL for the transcript parity fixture.
-
 pub const SQL: &str = r#"-- Synthetic read-only transcript history for the guarded Rust browser runner.
 BEGIN;
 DO $$

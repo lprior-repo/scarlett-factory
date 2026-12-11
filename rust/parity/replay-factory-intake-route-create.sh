@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare intake creation refusals, ordering, and writes against the patched original.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -178,8 +177,6 @@ SQL
     create "$path" '{"name":"Sparse arrival","target":{"boardKey":"zebra"},"on":["work_item.opened","pull_request.opened"]}' "$dir/sparse"
     jq -e '.intakeRoute | .position == 29 and .revision == 2 and .enabled and .problems == []' "$dir/sparse.raw" >/dev/null
     [[ $(psql_local -c "SELECT revision FROM factory_intake_routes WHERE factory_project_id='$project' AND name='Work PR fallback'") == 2 ]]
-    # The existing move-only and disabled rules do not cover PR arrivals. Turn the sparse rule
-    # off and make the PR catch-all moves-only; the next both-kind rule must append.
     psql_local -c "UPDATE factory_intake_routes SET enabled = name != 'Sparse arrival' AND enabled,
       opened_files_pull_requests = CASE WHEN name='Work PR fallback' THEN NULL ELSE opened_files_pull_requests END
       WHERE org_id='local' AND factory_project_id='$project'"

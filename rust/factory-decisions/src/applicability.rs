@@ -1,10 +1,7 @@
-//! Whether a skill run's card has moved on from the phase the run was decided for.
-
 use chrono::{DateTime, Utc};
 
 use crate::decision::{DecisionRecord, skill_decision_role};
 
-/// One stage a card has been in (`stageHistory` entry).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageEntry {
     pub stage: String,
@@ -12,7 +9,6 @@ pub struct StageEntry {
     pub exited_at: Option<DateTime<Utc>>,
 }
 
-/// The work item fields the overtaken rule reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkItemView {
     pub id: String,
@@ -20,7 +16,6 @@ pub struct WorkItemView {
     pub stage_history: Vec<StageEntry>,
 }
 
-/// A sibling decision in the same evaluation; only transitions matter to the rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiblingDecision {
     pub evaluation_id: String,
@@ -28,15 +23,11 @@ pub struct SiblingDecision {
     pub stage: Option<String>,
 }
 
-/// Board definitions the rule consults. Built-in boards only; see `rust/MAP.md`.
 pub trait BoardSemantics {
-    /// Whether `board` is the built-in Work board (`codeBoardOf(board) === workBoard`).
     fn is_work_board(&self, board: &str) -> bool;
-    /// The seat role of `stage` on `board` (`resolvePhaseSemantics(...)?.role`).
     fn role_for_phase(&self, board: &str, stage: &str) -> Option<String>;
 }
 
-/// `workStageCarries` from `boards/legacy-plan-role.js`. `None` when the board is not Work.
 pub fn work_stage_carries(
     is_work: bool,
     phase_role: Option<&str>,
@@ -59,7 +50,6 @@ pub fn work_stage_carries(
     Some((stage == "planning") == (skill == Some("factory-plan")))
 }
 
-/// The decision a card is checked against: when it was made and which seat and skill it was for.
 #[derive(Clone, Copy, Debug)]
 pub struct Decided<'a> {
     pub created_at: DateTime<Utc>,
@@ -86,8 +76,6 @@ fn carries_role(
     .unwrap_or_else(|| phase.as_deref() == Some(decided.role))
 }
 
-/// Stages entered after the decision and not yet exited, narrowed to the ones that move the card
-/// off the decided phase.
 fn moved_on_entries<'a>(
     boards: &impl BoardSemantics,
     item: &'a WorkItemView,
@@ -113,8 +101,6 @@ fn moved_on_entries<'a>(
         .collect()
 }
 
-/// `decisionOvertaken`: the card has left the decided phase, unless a sibling transition covers it.
-/// A missing work item counts as overtaken.
 pub fn decision_overtaken(
     boards: &impl BoardSemantics,
     item: Option<&WorkItemView>,
@@ -139,8 +125,6 @@ pub fn decision_overtaken(
         .any(|entry| !covered_stages.contains(&entry.stage.as_str()))
 }
 
-/// `overtakenDecisionIds`: the ids of skill-run decisions whose card has moved on from their phase.
-/// Only decisions that name a work item and a seat are candidates.
 pub fn overtaken_decision_ids(
     boards: &impl BoardSemantics,
     items: &[WorkItemView],

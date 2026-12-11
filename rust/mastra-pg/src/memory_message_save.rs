@@ -1,6 +1,3 @@
-//! Message save: validates inputs, upserts each message in one fenced transaction and echoes
-//! the saved set (last write wins per id, ordered by createdAt).
-
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -12,7 +9,6 @@ use crate::memory_messages::{
 use crate::memory_threads::{FENCES, MESSAGES, MemoryThreadError};
 use crate::workflow_write_fence::{RunWriteFence, assert_claim_fence};
 
-/// One message as the caller supplies it; `content` may be an object or its JSON text.
 #[derive(Clone, Copy, Debug)]
 pub struct NewMessage<'a> {
     pub id: &'a str,
@@ -24,7 +20,6 @@ pub struct NewMessage<'a> {
     pub msg_type: Option<&'a str>,
 }
 
-/// Echo of a saved message; `msg_type` is present only when the input carried one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedMessage {
     pub id: String,
@@ -36,7 +31,6 @@ pub struct SavedMessage {
     pub msg_type: Option<String>,
 }
 
-/// Upserts messages atomically; an empty batch returns without touching the database.
 pub async fn save_messages(
     pool: &PgPool,
     messages: &[NewMessage<'_>],
@@ -63,8 +57,6 @@ pub async fn save_messages(
     echo_saved(messages, &owners)
 }
 
-/// Returns each message's `(threadId, resourceId)`. Only the first message may name the
-/// missing thread as "Thread ID is required"; later ones get the generic unexpected-error text.
 fn check_inputs<'a>(
     messages: &[NewMessage<'a>],
 ) -> Result<Vec<(&'a str, &'a str)>, MemoryThreadError> {
@@ -92,8 +84,6 @@ fn check_inputs<'a>(
         .collect()
 }
 
-/// Inserts a message or, on a known id, overwrites its owner, role, type and content.
-/// `createdAt` is deliberately left as first written.
 async fn upsert_message(
     tx: &mut Transaction<'_, Postgres>,
     message: &NewMessage<'_>,
@@ -121,7 +111,6 @@ async fn upsert_message(
     Ok(())
 }
 
-/// Builds the echo: one entry per id (the last occurrence wins), sorted by createdAt ascending.
 fn echo_saved(
     messages: &[NewMessage<'_>],
     owners: &[(&str, &str)],

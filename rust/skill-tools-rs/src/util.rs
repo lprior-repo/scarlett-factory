@@ -1,5 +1,3 @@
-//! Shared helpers for the portable skill-writer tools (port of `utils.py`).
-
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
@@ -18,7 +16,6 @@ use crate::pyval::{dumps_pretty, py_str, sort_keys};
 
 pub type Object = Map<String, Value>;
 
-/// A skill folder or SKILL.md that cannot be parsed.
 #[derive(Debug)]
 pub struct SkillFormatError(pub String);
 
@@ -34,7 +31,6 @@ fn format_error(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(SkillFormatError(message.into()))
 }
 
-/// `Path.expanduser()` for a leading `~`.
 pub fn expand_user(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     match std::env::var_os("HOME") {
@@ -45,7 +41,6 @@ pub fn expand_user(path: &Path) -> PathBuf {
     }
 }
 
-/// `Path.resolve()` without requiring the path to exist.
 pub fn resolve(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -105,12 +100,10 @@ pub fn read_json(path: &Path) -> Result<Value> {
         .with_context(|| format!("invalid JSON in {}", path.display()))
 }
 
-/// `json.dumps(data, indent=2, sort_keys=True) + "\n"`.
 pub fn write_json(path: &Path, data: &Value) -> Result<()> {
     write_text(path, &(dumps_pretty(&sort_keys(data.clone())) + "\n"))
 }
 
-/// `dict.get(key)` that tolerates non-objects.
 pub fn get<'a>(value: &'a Value, key: &str) -> &'a Value {
     value.get(key).unwrap_or(&Value::Null)
 }
@@ -122,7 +115,6 @@ fn frontmatter_regex() -> &'static Regex {
     })
 }
 
-/// Static patterns compile; this keeps the call sites free of panics.
 fn unreachable_regex() -> Regex {
     Regex::new("$^").unwrap_or_else(|_| std::process::abort())
 }
@@ -184,7 +176,6 @@ pub fn parse_skill_md(skill_path: &Path) -> Result<Skill> {
     })
 }
 
-/// `json.dumps(value, ensure_ascii=True)`.
 pub fn yaml_quote(value: &str) -> String {
     crate::pyval::dumps_compact(&Value::String(value.to_string()))
 }
@@ -284,7 +275,6 @@ pub fn load_eval_file(path: &Path) -> Result<(Value, Vec<Value>)> {
     Ok((data, items))
 }
 
-/// `shlex.quote`.
 pub fn shell_quote(value: &str) -> String {
     if value.is_empty() {
         return "''".to_string();
@@ -299,8 +289,6 @@ pub fn shell_quote(value: &str) -> String {
     }
 }
 
-/// `template.format_map(...)` over shell-quoted values; unknown names render empty.
-/// Supports `{name}`, `{name!s}` and the `{{` / `}}` escapes.
 pub fn render_command_template(template: &str, values: &HashMap<String, String>) -> Result<String> {
     let mut out = String::new();
     let mut chars = template.chars().peekable();
@@ -338,7 +326,6 @@ pub fn render_command_template(template: &str, values: &HashMap<String, String>)
     Ok(out)
 }
 
-/// Outcome of a command-template run (the Python dict, typed).
 pub struct CommandResult {
     pub command: String,
     pub exit_code: Option<i32>,
@@ -441,7 +428,6 @@ pub fn run_command_template(
             timed_out: true,
         });
     }
-    // A signal-terminated shell reports the negative signal number, like Python.
     let exit_code = status.code().or_else(|| {
         use std::os::unix::process::ExitStatusExt;
         status.signal().map(|signal| -signal)
@@ -477,7 +463,6 @@ pub fn transcript_from_result(result: &Value) -> String {
     .join("\n")
 }
 
-/// `fnmatch.fnmatch` for patterns using only `*` and `?`.
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     fn matches(pattern: &[char], text: &[char]) -> bool {
         match pattern.split_first() {

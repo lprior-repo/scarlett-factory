@@ -4,10 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_connect.jsonl`, captured from the original JS
-//! (`integrations/slack/connect-route.js`, `createSlackConnectRoutes`) by
-//! `tests/capture/connect.mjs`. Each step pins `Date.now()` to its `nowMs`
-//! (default `NOW_MS`). Every mismatch is collected before the test fails.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -143,7 +139,6 @@ impl TokenEndpoint for Env {
     }
 }
 
-/// `saveAccountLink` input as the JS object; `undefined` keys are absent.
 fn save_value(link: &SaveAccountLink) -> Value {
     let mut out = Map::new();
     out.insert("platform".to_owned(), json!(link.platform));
@@ -225,7 +220,6 @@ fn env_from(input: &Value) -> Env {
     }
 }
 
-/// The step's own `verify` (null → no state) overrides the case's verify.
 fn verify_from(value: &Value) -> Option<VerifiedState> {
     value
         .get("verify")
@@ -246,7 +240,6 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `oidc: null` disables the flow; a missing key is the configured default.
 fn oidc_from(input: &Value) -> Option<OidcConfig> {
     if input.get("oidc") == Some(&Value::Null) {
         return None;
@@ -259,7 +252,6 @@ fn oidc_from(input: &Value) -> Option<OidcConfig> {
     })
 }
 
-/// The per-step fetch mock: absent → 200 with no body; `"throw"` → transport error.
 fn token_response(step: &Value) -> Result<TokenHttpResponse, StoreError> {
     match step.get("fetch") {
         None => Ok(TokenHttpResponse {
@@ -347,7 +339,6 @@ fn replay_case(input: &Value) -> Value {
                     .collect()
             })
             .unwrap_or_default();
-        // A body the JS could not parse arrives as the harness's "invalid" marker.
         let body = step
             .get("body")
             .filter(|body| !body.is_null() && body.as_str() != Some("invalid"));

@@ -1,5 +1,3 @@
-//! Local work-item edits in the native-only Factory profile.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -27,7 +25,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(id)) = path else {
-        // The shipped update route rejects an invalid work-item path as 404 (board-work-items.js:373-379).
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Work item not found"}),
@@ -79,7 +76,6 @@ pub(super) async fn handle(
             native_json(StatusCode::OK, json!({"workItem":item}), &parts.headers)
         }
         Ok(Outcome::NotFound) => reply(StatusCode::NOT_FOUND, "Work item not found"),
-        // board-work-items.js:376-379 rejects a patch that fails its body schema.
         Ok(Outcome::InvalidPatch) => reply(StatusCode::BAD_REQUEST, "invalid_work_item_patch"),
         Ok(Outcome::BoardAlreadyAssigned) => reply(StatusCode::CONFLICT, "board_already_assigned"),
         Ok(Outcome::BoardNotInstalled) => reply(StatusCode::BAD_REQUEST, "board_not_installed"),
@@ -101,7 +97,6 @@ pub(super) async fn handle(
             &parts.headers,
         ),
         Err(error) => {
-            // An ambiguous commit result must not cause the same patch to execute twice.
             eprintln!("Native work-item patch failed: {error}");
             reply(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
         }

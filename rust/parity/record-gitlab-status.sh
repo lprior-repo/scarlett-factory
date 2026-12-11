@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Record Scarlett's GitLab status behavior against synthetic loopback responses only.
 set -euo pipefail
 
 if (($# != 3)); then
@@ -28,8 +27,6 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 original_config="$lab/src/mastra/index.ts"
 gitlab_api="$lab/node_modules/@mastra/factory/dist/integrations/gitlab/api.js"
 [[ -f $original_config ]] || { echo "Missing original Scarlett config: $original_config" >&2; exit 2; }
-# Scarlett signs requests from this loopback-only server in as its one local admin.
-# This oracle deliberately records the real status route, not a generic auth probe.
 grep -Fq 'auth: new LocalFactoryAuth()' "$original_config" || {
   echo 'Refusing: original source no longer configures Scarlett LocalFactoryAuth.' >&2; exit 2;
 }
@@ -87,8 +84,6 @@ curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:43933/health >/dev/null ||
 }
 
 profiles=(success no-content unauthorized forbidden upstream-failure malformed-json)
-# Cover both accepted token modes against every pinned response profile. The
-# original's source maps the exact GITLAB_ACCESS_TOKEN_TYPE env value to the SDK.
 for profile in "${profiles[@]}"; do
   for token_type in personal group; do
     name="gitlab-status-$profile-$token_type"
@@ -96,8 +91,6 @@ for profile in "${profiles[@]}"; do
     input="$recording/$name-inputs.jsonl"
     jq -nc --arg name "$name" \
       '{name:$name,method:"GET",path:"/web/gitlab/status"}' >"$input"
-    # Each profile gets a fresh original process because integration configuration
-    # (including its base URL and token type) is read during Scarlett startup.
     start_line=$(wc -l <"$fixture_log")
     mkdir -- "$recording/$name"
     "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" "GITLAB_ACCESS_TOKEN_TYPE=$token_type" "GITLAB_BASE_URL=$base_url" \
@@ -112,8 +105,6 @@ for profile in "${profiles[@]}"; do
       echo "Recorder did not preserve the single original response for $name." >&2
       exit 1
     }
-    # Rust Anything probes each recorded case twice to detect unstable responses.
-    # Both requests must be authenticated GETs to this run's synthetic profile.
     if ! tail -n "+$((start_line + 1))" "$fixture_log" |
         jq -se --arg path "/$profile/api/v4/user" \
             'length == 2 and all(.[]; . == {method:"GET",path:$path,private_token_present:true})' >/dev/null; then

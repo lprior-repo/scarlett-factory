@@ -1,3 +1,3 @@
-function* f(r){ return r } // must return r
+function* f(r){ return r }
 [...f({})]
 

@@ -1,10 +1,5 @@
-//! Platform intake foundation: credential naming, connection resolution,
-//! and the shared not-connected error. Port of `integrations/platform/foundation/intake.ts`
-//! and the error types of `integrations/platform/foundation/connect-binding.ts`.
-
 use serde_json::{Value, json};
 
-/// An intake connection credential that names a Platform connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionCredential {
     pub r#type: String,
@@ -17,7 +12,6 @@ impl From<ConnectionCredential> for Value {
     }
 }
 
-/// The message, status and problem metadata an error carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorFields {
     pub message: String,
@@ -26,25 +20,18 @@ pub struct ErrorFields {
     pub problem_code: Option<String>,
 }
 
-/// A `MastraConnectError`: the typed Connect client error, with its code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectError {
     pub code: String,
     pub fields: ErrorFields,
 }
 
-/// A value the Connect client threw. Only `Connect` is a `MastraConnectError`
-/// instance; plain objects and `Error` instances are `Untyped`, even when their
-/// fields match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThrownError {
     Connect(ConnectError),
     Untyped(ErrorFields),
 }
 
-/// Thrown when the platform reports that a connection needs reconnecting.
-/// `status` is always 401 so callers that map HTTP-ish errors treat it as
-/// "not connected"; the typed platform error is kept as `cause`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformConnectionNotConnectedError {
     pub connection_id: String,
@@ -74,14 +61,12 @@ impl std::fmt::Display for PlatformConnectionNotConnectedError {
 
 impl std::error::Error for PlatformConnectionNotConnectedError {}
 
-/// A provider's own not-connected error, built by its `notConnectedError` hook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderNotConnectedError {
     pub message: String,
     pub status: u16,
 }
 
-/// Linear's not-connected error for a workspace id.
 #[must_use]
 pub fn linear_not_connected_error(workspace_id: &str) -> ProviderNotConnectedError {
     ProviderNotConnectedError {
@@ -90,7 +75,6 @@ pub fn linear_not_connected_error(workspace_id: &str) -> ProviderNotConnectedErr
     }
 }
 
-/// The Platform connection id an intake credential names, or null.
 #[must_use]
 pub fn connection_credential(prefix: &str, connection_id: &str) -> ConnectionCredential {
     ConnectionCredential {
@@ -99,8 +83,6 @@ pub fn connection_credential(prefix: &str, connection_id: &str) -> ConnectionCre
     }
 }
 
-/// The Platform connection id an intake connection names, or null when it
-/// does not match the prefix.
 #[must_use]
 pub fn connection_id_of(prefix: &str, conn_type: &str, access_token: &str) -> Option<String> {
     if conn_type != "oauth" {
@@ -117,10 +99,6 @@ pub fn connection_id_of(prefix: &str, conn_type: &str, access_token: &str) -> Op
     Some(id.to_string())
 }
 
-/// The active connection with this id. A caller-supplied id is only a claim,
-/// so anything that isn't an active connection fails with the provider's own
-/// `not_connected` error before a proxy request is made. A connection without
-/// an `id` never matches.
 pub fn active_connection_by_id<'a, E>(
     connection_id: &str,
     connections: impl IntoIterator<Item = &'a Value>,
@@ -132,15 +110,11 @@ pub fn active_connection_by_id<'a, E>(
         .ok_or_else(|| not_connected(connection_id))
 }
 
-/// Whether a typed error is the platform (not the provider) saying the
-/// connection needs reauthentication.
 fn is_platform_reauth(error: &ConnectError) -> bool {
     error.fields.source.as_deref() == Some("platform")
         && error.fields.problem_code.as_deref() == Some("connection_needs_reauth")
 }
 
-/// Whether a thrown value is the platform saying the connection needs
-/// reauthentication. Plain objects and `Error` instances never qualify.
 #[must_use]
 pub fn is_platform_needs_reauth(error: &ThrownError) -> bool {
     match error {
@@ -149,15 +123,12 @@ pub fn is_platform_needs_reauth(error: &ThrownError) -> bool {
     }
 }
 
-/// What the proxy throws for a failed call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyFailure {
     NotConnected(PlatformConnectionNotConnectedError),
     Passthrough(ThrownError),
 }
 
-/// A platform reauth report becomes `PlatformConnectionNotConnectedError`,
-/// keeping the typed error as its cause; every other error passes through.
 #[must_use]
 pub fn map_platform_error(connection_id: &str, error: ThrownError) -> ProxyFailure {
     match error {

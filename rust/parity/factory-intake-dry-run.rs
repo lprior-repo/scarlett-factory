@@ -1,5 +1,3 @@
-//! Local intake dry run: overlay an unsaved draft, then trace without filing anything.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::PathRejection;
@@ -34,7 +32,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(project)) = path else {
-        // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
             StatusCode::NOT_FOUND,
             project_not_found_body(),

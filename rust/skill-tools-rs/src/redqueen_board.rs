@@ -1,5 +1,3 @@
-//! The Red Queen blackboard: YAML persistence, task gates, and survivor/discard bookkeeping.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -27,7 +25,6 @@ fn kind(value: &Value) -> &'static str {
     }
 }
 
-/// The whole blackboard; an absent file is an empty record.
 pub fn load() -> Result<Value> {
     let path = blackboard_path();
     if !path.exists() {
@@ -49,7 +46,6 @@ pub fn load() -> Result<Value> {
     }
 }
 
-/// Atomic save: write a sibling temp file, then rename over the blackboard.
 pub fn save(blackboard: &Value) -> Result<()> {
     let path = blackboard_path();
     if let Some(dir) = path.parent() {
@@ -82,12 +78,10 @@ pub fn get_task(blackboard: &Value, task_id: &str) -> Result<Value> {
         .ok_or_else(|| missing(task_id))
 }
 
-/// Load the blackboard, read one task.
 pub fn read_task(task_id: &str) -> Result<Value> {
     get_task(&load()?, task_id)
 }
 
-/// Load, mutate one task, save (only when the mutation succeeds).
 pub fn update_task<R>(task_id: &str, change: impl FnOnce(&mut Value) -> Result<R>) -> Result<R> {
     let mut blackboard = load()?;
     let task = blackboard
@@ -99,7 +93,6 @@ pub fn update_task<R>(task_id: &str, change: impl FnOnce(&mut Value) -> Result<R
     Ok(outcome)
 }
 
-/// Insert or replace a task, creating the `tasks` record when absent.
 pub fn put_task(blackboard: &mut Value, task_id: &str, task: Value) -> Result<()> {
     let root = blackboard
         .as_object_mut()
@@ -134,8 +127,6 @@ pub fn new_task(spec_ref: &str, champion: &str) -> Value {
         "created_at": now_timestamp(),
     })
 }
-
-// ── gates (pure field checks) ─────────────────────────────────────────────────
 
 pub fn assert_can_submit(task: &Value) -> Result<()> {
     if str_of(task, "status") != "IN_PROGRESS" {
@@ -179,7 +170,6 @@ pub fn assert_can_merge(task: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Test files may only change with explicit permission.
 pub fn assert_no_test_weakening(changed_files: &[String]) -> Result<()> {
     let touched: Vec<&str> = changed_files
         .iter()
@@ -195,7 +185,6 @@ pub fn assert_no_test_weakening(changed_files: &[String]) -> Result<()> {
     )
 }
 
-/// The task is mid-generation: IN_PROGRESS with an active generation.
 pub fn require_active_generation(task: &Value, command: &str) -> Result<()> {
     if str_of(task, "status") != "IN_PROGRESS" {
         bail!(
@@ -208,8 +197,6 @@ pub fn require_active_generation(task: &Value, command: &str) -> Result<()> {
     }
     Ok(())
 }
-
-// ── bookkeeping ───────────────────────────────────────────────────────────────
 
 fn list_mut<'a>(task: &'a mut Value, key: &str) -> Result<&'a mut Vec<Value>> {
     task.get_mut(key)
@@ -242,7 +229,6 @@ fn store_dimension(task: &mut Value, dimension: &str, data: Value) {
     task["landscape"][dimension] = data;
 }
 
-/// One more test ran in `dimension` and found nothing.
 pub fn record_discard(task: &mut Value, dimension: &str) -> i64 {
     let mut data = dimension_data(task, dimension);
     let tests_run = int_of(&data, "tests_run") + 1;
@@ -263,8 +249,6 @@ pub struct Survivor<'a> {
     pub stderr: &'a str,
 }
 
-/// A bug was found: lock the regression in `done_when`, record the finding, update the landscape.
-/// Returns the finding id (`GEN-<generation>-<n>`).
 pub fn record_survivor(task: &mut Value, survivor: &Survivor<'_>) -> Result<String> {
     let generation = int_of(task, "generation");
     let finding_id = format!("GEN-{generation}-{}", list_of(task, "findings").len() + 1);

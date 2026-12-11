@@ -1,5 +1,3 @@
-//! Wires phase-outcome moves into the board workflow's transition and run-state reducer.
-
 use factory_board_engine::phase_outcome_move::{
     Binding, BoardEngine as OutcomeBoardEngine, BoardSource as OutcomeBoardSource,
     MoveRequest as OutcomeMoveRequest, MoveResult as OutcomeMoveResult, OutcomeDeps, OutcomeError,
@@ -12,10 +10,6 @@ use serde_json::Value;
 use crate::Engine;
 use crate::ports::{MoveIngress, MoveRequest, PhaseOutcomes, RunEnd};
 
-/// Applies the ported phase-outcome rules using this workflow engine for outcome moves.
-///
-/// The store, board source, and review predicates remain host capabilities; requests themselves
-/// pass through [`Engine::request_move`], so their run-state reduction follows the card move.
 pub struct PhaseOutcomeAdapter<'a> {
     store: &'a dyn OutcomeStore,
     boards: &'a dyn OutcomeBoardSource,

@@ -1,6 +1,3 @@
-//! Port of `review-verdict.js` and the verdict/reviewed-head rules of `session/source-control-tools.js`
-//! that gate `review` tool calls before anything is posted.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -25,7 +22,6 @@ static VERDICT_EVENT: LazyLock<Regex> =
 
 static REVIEWED_HEAD_LINE: LazyLock<Regex> = LazyLock::new(|| {
     let ws = JS_WS_CLASS;
-    // JS `m` mode also breaks lines at CR, U+2028 and U+2029; those are rewritten to `\n` before matching.
     compile(&format!(
         r"(?im)^[{ws}*_>-]*reviewed head[*_]*:[*_]*[{ws}]*([^\n]*)"
     ))
@@ -43,8 +39,6 @@ static MARKDOWN_NOISE: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(r"[*_`#>{ws}]+"))
 });
 
-/// The first non-empty line of a review body with markdown noise collapsed, lowercased.
-/// A leading `> Opened by` attribution line is skipped. `None` when the body has no text.
 pub fn normalized_verdict_line(body: Option<&str>) -> Option<String> {
     let lines: Vec<&str> = body?
         .split('\n')
@@ -63,7 +57,6 @@ pub fn normalized_verdict_line(body: Option<&str>) -> Option<String> {
     Some(js_trim(&collapsed).to_lowercase())
 }
 
-/// Whether the body's verdict line requests changes (the handoff verdict read back for factory PRs).
 pub fn requests_changes_verdict(body: Option<&str>) -> bool {
     let Some(normalized) = normalized_verdict_line(body) else {
         return false;
@@ -74,8 +67,6 @@ pub fn requests_changes_verdict(body: Option<&str>) -> bool {
     matches!(rest, Some("request changes" | "changes requested"))
 }
 
-/// Why the body's leading `Verdict:` line contradicts the submitted review event, if it does.
-/// `event` is one of `approve`, `request-changes`, `comment`.
 pub fn verdict_event_mismatch(event: &str, body: Option<&str>) -> Option<String> {
     let normalized = normalized_verdict_line(body).unwrap_or_default();
     let caps = VERDICT_EVENT.captures(&normalized)?;
@@ -102,18 +93,13 @@ pub fn verdict_event_mismatch(event: &str, body: Option<&str>) -> Option<String>
     ))
 }
 
-/// The `Reviewed head:` declaration of a review body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewedHead {
-    /// No `Reviewed head:` line.
     Absent,
-    /// A line is malformed, or the lines name different commits.
     Malformed,
-    /// Every line names this full lowercase commit SHA.
     Sha(String),
 }
 
-/// Reads the `Reviewed head:` lines of a body; every such line must name the same full SHA.
 pub fn reviewed_head_from_body(body: Option<&str>) -> ReviewedHead {
     let normalized_breaks;
     let text = match body {
@@ -140,15 +126,12 @@ pub fn reviewed_head_from_body(body: Option<&str>) -> ReviewedHead {
     }
 }
 
-/// A `review` input issue: the input field it is attached to and the refusal message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewInputIssue {
     pub path: &'static str,
     pub message: String,
 }
 
-/// The schema-level checks of the `review` tool input, in the order the schema reports them.
-/// `commit_id` is the already-trimmed `commitId` value when present.
 pub fn review_input_issues(
     event: &str,
     body: Option<&str>,
@@ -187,8 +170,6 @@ pub fn review_input_issues(
     issues
 }
 
-/// Execute-time check: the change request's current head must equal the body's reviewed head.
-/// `head_sha` is the provider's head, `None` when the provider reports none.
 pub fn reviewed_head_mismatch(reviewed: &str, head_sha: Option<&str>) -> Option<String> {
     let head = head_sha.filter(|h| !h.is_empty())?;
     if head.to_lowercase() == reviewed {

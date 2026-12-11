@@ -1,17 +1,11 @@
-//! Custom provider header rules (`onboarding/custom-provider-headers.ts`).
-
 use serde_json::Value;
 
 use crate::js::{Obj, field, js_trim, string_value};
 
-/// The most custom headers one provider may send.
 pub const MAX_CUSTOM_PROVIDER_HEADERS: usize = 20;
-/// The longest custom header value accepted, in UTF-16 code units.
 pub const MAX_CUSTOM_PROVIDER_HEADER_VALUE_LENGTH: usize = 4096;
-/// The longest part of a refused header name repeated in the problem text.
 const MAX_QUOTED_NAME_LENGTH: usize = 100;
 
-/// Lower-case names the HTTP client owns.
 const REFUSED_CUSTOM_PROVIDER_HEADER_NAMES: [&str; 11] = [
     "host",
     "content-length",
@@ -26,7 +20,6 @@ const REFUSED_CUSTOM_PROVIDER_HEADER_NAMES: [&str; 11] = [
     "proxy-connection",
 ];
 
-/// `HEADER_NAME_PATTERN`: the RFC 9110 `token` grammar.
 fn is_header_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|c| {
@@ -51,19 +44,16 @@ fn is_header_name(name: &str) -> bool {
         })
 }
 
-/// `INVALID_HEADER_VALUE_CHARACTER`: anything outside tab, printable ASCII and printable Latin-1.
 fn has_invalid_value_character(value: &str) -> bool {
     value.chars().any(|c| {
         !(c == '\t' || ('\u{20}'..='\u{7e}').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c))
     })
 }
 
-/// `CONTROL_CHARACTER_PATTERN`: C0 and C1 controls.
 fn is_control_character(c: char) -> bool {
     matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
-/// A refused header name made safe to show: cut short, controls turned into spaces.
 fn quotable_name(name: &str) -> String {
     let units: Vec<u16> = name.encode_utf16().collect();
     let shown: String = String::from_utf16_lossy(&units[..units.len().min(MAX_QUOTED_NAME_LENGTH)])
@@ -77,7 +67,6 @@ fn quotable_name(name: &str) -> String {
     }
 }
 
-/// The header the auth scheme writes the key into. A missing scheme means `Authorization`.
 pub fn custom_provider_auth_header_name(auth_scheme: Option<&Value>) -> &'static str {
     if string_value(auth_scheme) == Some("x-api-key") {
         "x-api-key"
@@ -86,15 +75,10 @@ pub fn custom_provider_auth_header_name(auth_scheme: Option<&Value>) -> &'static
     }
 }
 
-/// Whether a value read from settings or a request body is a known auth scheme.
 pub fn is_custom_provider_auth_scheme(value: Option<&Value>) -> bool {
     matches!(string_value(value), Some("bearer" | "x-api-key"))
 }
 
-/// Why `headers` cannot be saved with `auth_scheme`, or `None` when they can.
-///
-/// An entry without `value` is accepted: an edit may keep a saved value by naming the
-/// header only. Entries are loosely typed because they often come from request bodies.
 pub fn custom_provider_header_problem(
     headers: Option<&Value>,
     auth_scheme: Option<&Value>,
@@ -164,9 +148,6 @@ pub fn custom_provider_header_problem(
     None
 }
 
-/// Merge header maps in order. Names compare ignoring case and a later entry replaces an
-/// earlier one, keeping the later spelling and moving it to the end, as a JS `Map` does.
-/// Keys come out in `Object.fromEntries` order: array-index keys ascending, then the rest.
 pub fn merge_headers_ignoring_case(sources: &[Option<&Obj>]) -> Obj {
     let mut merged: Vec<(String, (String, Value))> = Vec::new();
     for source in sources.iter().flatten() {
@@ -184,7 +165,6 @@ pub fn merge_headers_ignoring_case(sources: &[Option<&Obj>]) -> Obj {
     indexed.into_iter().chain(plain).collect()
 }
 
-/// `ToString(key)` is a canonical array index below 2^32 - 1.
 fn is_array_index(key: &str) -> bool {
     key.parse::<u32>()
         .is_ok_and(|n| n < u32::MAX && n.to_string() == key)

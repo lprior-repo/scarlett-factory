@@ -1,5 +1,5 @@
 ;(function(Array, TypeError, Symbol·asyncIterator, Object·defineProperty, Symbol·iterator) {
-    "use strict" // result.length=i should throw if .length is not writable
+    "use strict"
     return async function fromAsync(arrayLike, mapFn=undefined, thisArg=undefined) {
         if (mapFn !== undefined && typeof mapFn !== "function") throw new TypeError("not a function")
         let result, i = 0, isConstructor = typeof this === "function"

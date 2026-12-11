@@ -1,5 +1,3 @@
--- Disposable-only fixture. The app migrates these fake plaintext values into the
--- configured FactorySecretEncryption envelope on its next storage initialization.
 BEGIN;
 INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at)
 VALUES ('00000000-0000-4000-8000-000000000042','local','local','model catalog oracle','org',now(),now());

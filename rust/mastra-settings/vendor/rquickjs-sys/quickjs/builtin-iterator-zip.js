@@ -48,17 +48,14 @@
                 try {
                     item = call(iterablesiter, next)
                 } catch (e) {
-                    // *don't* close |iterablesiter| when .next() throws
                     iterablesiter = undefined
                     throw e
                 }
-                // order of .done and .value property
-                // access is observable and matters
                 if (item.done) break
                 let iter = item.value
                 check(iter, "bad iterator")
                 let method = iter[Symbol·iterator]
-                if (method) iter = call(iter, method) // iterable -> iterator
+                if (method) iter = call(iter, method)
                 iters[count] = iter
                 nexts[count] = iter.next
                 count++
@@ -73,21 +70,15 @@
                     let value
                     try {
                         let item = call(paddingiter, next)
-                        // order of .done and .value property
-                        // access is observable and matters
                         done = item.done
                         value = item.value
                     } catch (e) {
-                        // *don't* close |paddingiter| when .next()
-                        // or .done or .value property access throws
                         paddingiter = undefined
                         throw e
                     }
                     if (done) break
                     pads[i] = value
                 }
-                // have to be careful to not double-close on exception
-                // exceptions from .return() should still bubble up though
                 let t = paddingiter
                 paddingiter = undefined
                 if (!done) {
@@ -102,23 +93,19 @@
             close(paddingiter)
             throw e
         }
-        // note: uses plain numbers for |state|, using
-        // constants grows the bytecode by about 200 bytes
-        let state = 0 // new, suspend, execute, complete
+        let state = 0
         let alive = count
         return {
             __proto__: IteratorHelper,
-            // TODO(bnoordhuis) shows up as "at next (<null>:0:1)" in stack
-            // traces when iterator throws, should be "at next (native)"
             next() {
                 switch (state) {
-                case 0: // new
-                case 1: // suspend
-                    state = 2 // execute
+                case 0:
+                case 1:
+                    state = 2
                     break
-                case 2: // execute
+                case 2:
                     throw new TypeError("running zipper")
-                case 3: // complete
+                case 3:
                     return {value:undefined, done:true}
                 default:
                     throw new InternalError("bug")
@@ -142,8 +129,6 @@
                         closeall(iters, count)
                         throw e
                     }
-                    // order of .done and .value property
-                    // access is observable and matters
                     if (!result.done) {
                         if (mode === "strict" && dones > 0) {
                             closeall(iters, count)
@@ -160,11 +145,11 @@
                     case "shortest":
                         let ex = closeall(iters, count)
                         if (ex) throw ex
-                        state = 3 // complete
+                        state = 3
                         return {value:undefined, done:true}
                     case "longest":
                         if (alive < 1) {
-                            state = 3 // complete
+                            state = 3
                             return {value:undefined, done:true}
                         }
                         results[i] = pads[i]
@@ -178,31 +163,30 @@
                     }
                 }
                 if (values === 0) {
-                    state = 3 // complete
+                    state = 3
                     return {value:undefined, done:true}
                 }
-                state = 1 // suspend
+                state = 1
                 return {value:results, done:false}
             },
             return() {
                 switch (state) {
-                case 0: // new
-                    state = 3 // complete
+                case 0:
+                    state = 3
                     break
-                case 1: // suspend
-                    state = 2 // execute
+                case 1:
+                    state = 2
                     break
-                case 2: // execute
+                case 2:
                     throw new TypeError("running zipper")
-                case 3: // complete
+                case 3:
                     return {value:undefined, done:true}
                 default:
                     throw new InternalError(`bug: state=${state}`)
                 }
-                // TODO skip when already closed because of earlier exception
                 let ex = closeall(iters, count)
                 if (ex) throw ex
-                state = 3 // complete
+                state = 3
                 return {value:undefined, done:true}
             },
         }

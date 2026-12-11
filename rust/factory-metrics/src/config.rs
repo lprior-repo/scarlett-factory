@@ -1,8 +1,5 @@
-//! Port of `dist/metrics/config.js`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Metric groups a deployment can turn on, in the original order.
 pub const METRIC_GROUPS: [&str; 6] = [
     "process", "postgres", "redis", "sandbox", "session", "intake",
 ];
@@ -11,15 +8,12 @@ pub const MIN_INTERVAL_MS: f64 = 15_000.0;
 pub const MAX_INTERVAL_MS: f64 = 2_147_483_647.0;
 pub const DEFAULT_MAX_PER_MINUTE: f64 = 500.0;
 
-/// The `groups` option: either `"all"` or a list of group names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GroupRequest {
     All,
     Names(Vec<String>),
 }
 
-/// The code-level option. Numeric fields are `None` when absent; a value that is not a
-/// number in JS terms (`NaN`) is passed as `Some(f64::NAN)` and falls back to the default.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MetricsOption {
     pub groups: Option<GroupRequest>,
@@ -27,7 +21,6 @@ pub struct MetricsOption {
     pub max_records_per_minute: Option<f64>,
 }
 
-/// Resolved metrics configuration. Mirrors the object `resolveMetricsConfig` returns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MetricsConfig {
     pub groups: BTreeSet<String>,
@@ -36,7 +29,6 @@ pub struct MetricsConfig {
     pub unknown_groups: Vec<String>,
 }
 
-/// Which part of a split deployment this process is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
     All,
@@ -54,9 +46,6 @@ impl Service {
     }
 }
 
-/// Resolves which metric groups are on. Env vars override the option: `FACTORY_METRICS`
-/// (`all`/`1`/`true`/`yes`, a list, or an off value), `FACTORY_METRICS_INTERVAL_MS` and
-/// `FACTORY_METRICS_MAX_PER_MIN`. Returns `None` when no group is on.
 pub fn resolve_metrics_config(
     option: &MetricsOption,
     env: &BTreeMap<String, String>,
@@ -112,7 +101,6 @@ pub fn resolve_metrics_config(
     })
 }
 
-/// `FACTORY_METRICS` values that turn metrics off, matched case-insensitively.
 fn is_off(value: &str) -> bool {
     ["0", "false", "no", "off"]
         .iter()
@@ -146,8 +134,6 @@ fn parse_groups(request: &GroupRequest) -> (BTreeSet<String>, Vec<String>) {
     }
 }
 
-/// `MASTRA_WORKERS` decides the service: unset means one process does both; `false` (after
-/// trimming) is the API container; anything else is the worker.
 pub fn metrics_service(env: &BTreeMap<String, String>) -> Service {
     match env.get("MASTRA_WORKERS") {
         None => Service::All,
@@ -156,9 +142,6 @@ pub fn metrics_service(env: &BTreeMap<String, String>) -> Service {
     }
 }
 
-/// JavaScript `Number(text)` for the string forms the env parsing receives: whitespace
-/// trimmed, empty is 0, `0x`/`0o`/`0b` integers, `Infinity`, and decimal literals. Anything
-/// else is `NaN`.
 pub fn js_number(text: &str) -> f64 {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -198,7 +181,6 @@ fn parse_radix(digits: &str, radix: u32) -> f64 {
     value
 }
 
-/// `[+-]? (digits [. digits?] | . digits) ([eE] [+-]? digits)?`, the StrDecimalLiteral grammar.
 fn is_decimal_literal(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0;

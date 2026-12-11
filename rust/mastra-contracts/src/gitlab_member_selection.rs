@@ -1,5 +1,3 @@
-//! Pure project-member selection from the shipped GitLab integration.
-
 use std::borrow::Cow;
 
 use serde_json::Value;
@@ -16,7 +14,6 @@ pub enum GitLabMemberResponseError {
 }
 
 impl<'a> GitLabMemberQuery<'a> {
-    /// A blank sender does not initiate a membership lookup.
     pub fn new(username: &'a str) -> Option<Self> {
         let trimmed = username.trim_matches(crate::js_whitespace);
         (!trimmed.is_empty()).then(|| Self {
@@ -31,14 +28,10 @@ impl<'a> GitLabMemberQuery<'a> {
         })
     }
 
-    /// The pinned SDK sends the original spelling and whitespace as its `query`.
     pub fn query(&self) -> &'a str {
         self.original
     }
 
-    /// Select the first matching non-blocked member; a missing level on that
-    /// row is not grounds to select a later duplicate. Leave interpretation of
-    /// the returned level to the caller; a value is not an authorization.
     pub fn access_level<'rows>(
         &self,
         response: &'rows Value,

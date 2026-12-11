@@ -1,5 +1,3 @@
-//! Native system information and background-task endpoints.
-
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
@@ -180,8 +178,6 @@ fn validate_task_query(query: &str) -> Result<(), Value> {
     parse_page(values.get("perPage"), "perPage")
 }
 
-// Scarlett registers no task-capable agent/workflow; without a manager the installed handler
-// returns an empty list and 404s for get/resume (background-tasks-B9YLamYP.js:147-175, 190-195).
 fn list_tasks(query: &str, headers: &axum::http::HeaderMap) -> Response {
     match validate_task_query(query) {
         Ok(()) => native_json(StatusCode::OK, json!({"tasks": [], "total": 0}), headers),
@@ -693,9 +689,6 @@ async fn create_schedule(request: axum::extract::Request) -> Response {
     }
     invalid_create_body(&headers, "root", "Invalid input")
 }
-
-// The schedule route forwards requestContext into workflow targets; Scarlett's LocalFactoryAuth
-// fixes the local user shape used here (schedules-CP8eVRES.js:508-529, local-auth.js:3-7).
 
 fn local_factory_request_context() -> Value {
     let user = json!({

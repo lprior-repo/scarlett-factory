@@ -1,6 +1,3 @@
-//! Legacy migrations run by `loadSettings`: `migrateFromAuth` (settings.js:567-650) and
-//! `migrateLegacyVariedPack` (settings.js:651-675).
-
 use std::fs;
 use std::path::Path;
 
@@ -29,13 +26,10 @@ fn is_string_eq(v: Option<&Value>, want: &str) -> bool {
     matches!(v, Some(Value::String(s)) if s == want)
 }
 
-/// Regex `(.+)` after a fixed prefix: non-empty and free of JS line terminators.
 fn dot_match(m: &str) -> bool {
     !m.is_empty() && !m.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
 }
 
-/// `target[key] = value` when `target[key]` is falsy. JS throws on null or primitive targets.
-/// Arrays are a deviation: JS writes a non-index property that `JSON.stringify` drops.
 fn fill_if_falsy(target: Option<&mut Value>, key: &str, value: &str) -> Result<(), SettingsError> {
     match target {
         None | Some(Value::Null) => Err(SettingsError::TypeError("cannot read properties of null")),
@@ -52,8 +46,6 @@ fn fill_if_falsy(target: Option<&mut Value>, key: &str, value: &str) -> Result<(
     }
 }
 
-/// `migrateLegacyVariedPack`: rewrites the legacy `varied` pack to `custom:varied`.
-/// Returns whether anything changed.
 pub(crate) fn migrate_legacy_varied_pack(doc: &mut Obj) -> Result<bool, SettingsError> {
     const LEGACY: &str = "varied";
     const CUSTOM: &str = "custom:varied";
@@ -142,8 +134,6 @@ pub(crate) fn migrate_legacy_varied_pack(doc: &mut Obj) -> Result<bool, Settings
     Ok(true)
 }
 
-/// `migrateFromAuth`: moves `_`-prefixed model keys from `auth.json` into settings, then
-/// deletes them from `auth.json`. Returns whether a migration ran.
 pub(crate) fn migrate_from_auth(
     app_data_dir: &Path,
     settings_path: &Path,

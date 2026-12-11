@@ -1,12 +1,3 @@
-//! Replays `fixtures/github_acceptance_labels_capture.json` (captured from the installed JS by
-//! `tests/capture_github_acceptance_labels.mjs`) against the ports in `github_acceptance_labels`.
-//!
-//! Each row drives the source-control, GitHub label and console boundaries from the fixture's
-//! `source`, `github` and `item`, then compares the ordered call journal (with the exact scope the
-//! original passed), every `console.warn` line, and — for `resolveRepository` — the resolved target
-//! or thrown error, exactly. `reconcileGithubAcceptanceLabels` is void, so its outcome is the call
-//! journal plus the warnings.
-
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -32,8 +23,6 @@ fn take(log: &Mutex<Vec<Value>>) -> Vec<Value> {
     std::mem::take(&mut *lock(log))
 }
 
-/// JS has a single number type, and `JSON.stringify` drops `-0` and `.0`; map every number to f64
-/// so raw `1.0`/`-0` text compares equal to the JS-serialized `1`/`0`.
 fn js_value(value: &Value) -> Value {
     match value {
         Value::Number(number) => number.as_f64().map_or(Value::Null, |float| json!(float)),
@@ -85,7 +74,6 @@ fn card_from(value: &Value) -> Result<Card, String> {
     })
 }
 
-/// A fixture error entry `{status?, message}` as the reconcile sees it.
 fn error_from(entry: &Value) -> GithubAcceptanceError {
     let status = match entry.get("status") {
         Some(value @ Value::Number(_)) => {
@@ -120,7 +108,6 @@ fn str_field(row: &Value, key: &str) -> Result<String, GithubAcceptanceError> {
         })
 }
 
-/// The source-control boundary, driven by the fixture's `source` and sharing the call journal.
 struct SourceControlFake {
     log: Arc<Mutex<Vec<Value>>>,
     source: Value,
@@ -239,7 +226,6 @@ impl AcceptanceSourceControl for SourceControlFake {
     }
 }
 
-/// The GitHub label boundary: the single write, failing per the fixture's `github.removeLabel`.
 struct GithubFake {
     log: Arc<Mutex<Vec<Value>>>,
     remove_label: Option<GithubAcceptanceError>,
@@ -265,7 +251,6 @@ impl GithubAcceptanceLabelWriter for GithubFake {
     }
 }
 
-/// The Node `console`, recording each `console.warn(message, error)` the original writes.
 struct ConsoleFake {
     warns: Mutex<Vec<Value>>,
 }

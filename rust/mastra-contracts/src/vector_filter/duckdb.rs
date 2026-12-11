@@ -5,7 +5,6 @@ use super::base::ObjectFields;
 
 const NUMERIC_TYPES: &str = "('UBIGINT', 'BIGINT', 'DOUBLE')";
 
-/// Builds a DuckDB metadata predicate and its bind list; never executes the query.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let filter = match input {
         Some(value) => value,

@@ -1,13 +1,12 @@
 import * as os from "qjs:os";
 import { assert, assertThrows } from "./assert.js";
 
-// Keep this at the top; it tests source positions.
 function test_exception_source_pos()
 {
     var e;
 
     try {
-        throw new Error(""); // line 10, column 19
+        throw new Error("");
     } catch(_e) {
         e = _e;
     }
@@ -15,28 +14,25 @@ function test_exception_source_pos()
     assert(e.stack.includes("test_builtin.js:10:19"));
 }
 
-// Keep this at the top; it tests source positions.
-function test_function_source_pos() // line 19, column 1
+function test_function_source_pos()
 {
-    function inner() {} // line 21, column 5
+    function inner() {}
     var f = eval("function f() {} f");
     assert(`${test_function_source_pos.lineNumber}:${test_function_source_pos.columnNumber}`, "19:1");
     assert(`${inner.lineNumber}:${inner.columnNumber}`, "21:5");
     assert(`${f.lineNumber}:${f.columnNumber}`, "1:1");
 }
 
-// Keep this at the top; it tests source positions.
 function test_exception_prepare_stack()
 {
     var e;
 
     Error.prepareStackTrace = (_, frames) => {
-        // Just return the array to check.
         return frames;
     };
 
     try {
-        throw new Error(""); // line 39, column 19
+        throw new Error("");
     } catch(_e) {
         e = _e;
     }
@@ -52,19 +48,17 @@ function test_exception_prepare_stack()
     assert(!f.isNative());
 }
 
-// Keep this at the top; it tests source positions.
 function test_exception_stack_size_limit()
 {
     var e;
 
     Error.stackTraceLimit = 1;
     Error.prepareStackTrace = (_, frames) => {
-        // Just return the array to check.
         return frames;
     };
 
     try {
-        throw new Error(""); // line 67, column 19
+        throw new Error("");
     } catch(_e) {
         e = _e;
     }
@@ -186,7 +180,6 @@ function test()
     b = Object.create(a);
     assert(Object.getPrototypeOf(b), a, "create");
     c = {u:2};
-    /* XXX: refcount bug in 'b' instead of 'a' */
     Object.setPrototypeOf(a, c);
     assert(Object.getPrototypeOf(a), c, "setPrototypeOf");
 
@@ -223,7 +216,6 @@ function test_enum()
          "4294967294": 1,
          "1": 2};
     tab = Object.keys(a);
-//    console.log("tab=" + tab.toString());
     assert(tab, ["1","4294967294","x","18014398509481984","9007199254740992","9007199254740991","4294967296","4294967295","y"], "keys");
 }
 
@@ -380,9 +372,9 @@ function test_string()
     assert("abc".padStart(Infinity, ""), "abc");
 
     assert(qjs.getStringKind("xyzzy".slice(1)),
-           /*JS_STRING_KIND_NORMAL*/0);
+           0);
     assert(qjs.getStringKind("xyzzy".repeat(512).slice(1)),
-           /*JS_STRING_KIND_SLICE*/1);
+           1);
 }
 
 function rope_concat(n, dir)
@@ -398,7 +390,6 @@ function rope_concat(n, dir)
     }
 
     for(i = 0; i < n; i++) {
-        /* test before the assert to go faster */
         if (s.charCodeAt(i) != (i & 0xffff)) {
             assert(s.charCodeAt(i), i & 0xffff);
         }
@@ -409,11 +400,9 @@ function test_rope()
 {
     var i, s, s2;
 
-    /* test forward and backward concatenation */
     rope_concat(100000, 1);
     rope_concat(100000, -1);
 
-    /* test rope comparison */
     s = "";
     s2 = "";
     for (i = 0; i < 10000; i++) {
@@ -424,7 +413,6 @@ function test_rope()
     assert(s < s2, false);
     assert(s > s2, false);
 
-    /* test rope indexing */
     s = "";
     for (i = 0; i < 10000; i++)
         s += "x";
@@ -433,7 +421,6 @@ function test_rope()
     assert(s[5000], "x");
     assert(s[9999], "x");
 
-    /* test rope with string methods */
     s = "";
     for (i = 0; i < 1000; i++)
         s += "test";
@@ -515,7 +502,6 @@ function test_number()
 function test_eval2()
 {
     var g_call_count = 0;
-    /* force non strict mode for f1 and f2 */
     var f1 = new Function("eval", "eval(1, 2)");
     var f2 = new Function("eval", "eval(...[1, 2])");
     function g(a, b) {
@@ -625,7 +611,6 @@ function test_typed_array()
     a = new Uint8Array(buffer);
 
     str = a.toString();
-    /* test little and big endian cases */
     if (str !== "0,0,255,255,0,0,0,0,0,0,128,63,255,255,255,255" &&
         str !== "0,0,255,255,0,0,0,0,63,128,0,0,255,255,255,255") {
         assert(false);
@@ -646,16 +631,13 @@ function test_typed_array()
     };
     b = a.slice();
     assert(a.buffer, b.buffer);
-    // the copy is byte by byte in increasing order, so bytes already
-    // copied are read back as source values when the target overlaps
-    // the source ahead of it
     assert(a.toString(), "0,0,0,0");
     assert(b.toString(), "0,0,0,0");
 
     const TypedArray = class extends Object.getPrototypeOf(Uint8Array) {};
     let caught = false;
     try {
-        new TypedArray(); // extensible but not instantiable
+        new TypedArray();
     } catch (e) {
         assert(e instanceof TypeError);
         assert(/cannot be called/.test(e.message));
@@ -663,7 +645,6 @@ function test_typed_array()
     }
     assert(caught);
 
-    // https://github.com/quickjs-ng/quickjs/issues/1208
     buffer = new ArrayBuffer(16);
     a = new Uint8Array(buffer);
     a.fill(42);
@@ -671,7 +652,6 @@ function test_typed_array()
     buffer.transfer();
     assert(a[0], undefined);
 
-    // https://github.com/quickjs-ng/quickjs/issues/1210
     var buffer = new ArrayBuffer(16, {maxByteLength: 16});
     var desc = Object.getOwnPropertyDescriptor(ArrayBuffer, Symbol.species);
     assert(typeof desc.get, "function");
@@ -686,7 +666,7 @@ function test_typed_array()
     } catch (ex_) {
         ex = ex_;
     }
-    Object.defineProperty(ArrayBuffer, Symbol.species, desc); // restore
+    Object.defineProperty(ArrayBuffer, Symbol.species, desc);
     assert(ex instanceof TypeError);
     assert("ArrayBuffer is detached", ex.message);
 
@@ -723,7 +703,6 @@ function test_json()
     assert(a.z, null);
     assert(JSON.stringify(a), s);
 
-    /* indentation test */
     assert(JSON.stringify([[{x:1,y:{},z:[]},2,3]],undefined,1),
 `[
  [
@@ -737,14 +716,10 @@ function test_json()
  ]
 ]`);
 
-    /* the space argument can be a rope, which is not a JSString: it must be
-       linearized before its characters are read, else the gap is filled with
-       the raw bytes of the rope's internal JSValues */
     var rope = "a".repeat(600) + "b".repeat(600);
     var expected = '{\n' + "a".repeat(10) + '"x": 1\n}';
     assert(JSON.stringify({x:1}, null, rope), expected);
     assert(JSON.stringify({x:1}, null, new String(rope)), expected);
-    /* wide char rope */
     var wide = "é".repeat(600) + "è".repeat(600);
     assert(JSON.stringify({x:1}, null, wide),
            '{\n' + "é".repeat(10) + '"x": 1\n}');
@@ -752,15 +727,6 @@ function test_json()
 
 function test_date()
 {
-    // Date Time String format is YYYY-MM-DDTHH:mm:ss.sssZ
-    // accepted date formats are: YYYY, YYYY-MM and YYYY-MM-DD
-    // accepted time formats are: THH:mm, THH:mm:ss, THH:mm:ss.sss
-    // expanded years are represented with 6 digits prefixed by + or -
-    // -000000 is invalid.
-    // A string containing out-of-bounds or nonconforming elements
-    //   is not a valid instance of this format.
-    // Hence the fractional part after . should have 3 digits and how
-    // a different number of digits is handled is implementation defined.
     assert(Date.parse(""), NaN);
     assert(Date.parse("13"), NaN);
     assert(Date.parse("31"), NaN);
@@ -789,8 +755,7 @@ function test_date()
     assert(Date.parse("2000-01-01T00:00:00.100Z"), 946684800100);
     assert(Date.parse("2000-01-01T00:00:00.1000Z"), 946684800100);
     assert(Date.parse("2000-01-01T00:00:00+00:00"), 946684800000);
-    //assert(Date.parse("2000-01-01T00:00:00+00:30"), 946686600000);
-    var d = new Date("2000T00:00");  // Jan 1st 2000, 0:00:00 local time
+    var d = new Date("2000T00:00");
     assert(typeof d === 'object' && d.toString() != 'Invalid Date');
     assert((new Date('Jan 1 2000')).toISOString(),
            d.toISOString());
@@ -822,7 +787,6 @@ function test_date()
 
     assert((new Date("2020-01-01T01:01:01.123Z")).toISOString(),
                      "2020-01-01T01:01:01.123Z");
-    /* implementation defined behavior */
     assert((new Date("2020-01-01T01:01:01.1Z")).toISOString(),
                      "2020-01-01T01:01:01.100Z");
     assert((new Date("2020-01-01T01:01:01.12Z")).toISOString(),
@@ -853,15 +817,12 @@ function test_date()
     assert(Date.UTC(2017, 9, 22, 18, 10, 11, NaN), NaN);
     assert(Date.UTC(2017, 9, 22, 18, 10, 11, 91, NaN), 1508695811091);
 
-    // TODO: Fix rounding errors on Windows/Cygwin.
     if (!['win32', 'cygwin'].includes(os.platform)) {
-        // from test262/test/built-ins/Date/UTC/fp-evaluation-order.js
         assert(Date.UTC(1970, 0, 1, 80063993375, 29, 1, -288230376151711740), 29312,
                'order of operations / precision in MakeTime');
         assert(Date.UTC(1970, 0, 213503982336, 0, 0, 0, -18446744073709552000), 34447360,
                'precision in MakeDate');
     }
-    //assert(Date.UTC(2017 - 1e9, 9 + 12e9), 1506816000000);  // node fails this
     assert(Date.UTC(2017, 9, 22 - 1e10, 18 + 24e10), 1508695200000);
     assert(Date.UTC(2017, 9, 22, 18 - 1e10, 10 + 60e10), 1508695800000);
     assert(Date.UTC(2017, 9, 22, 18, 10 - 1e10, 11 + 60e10), 1508695811000);
@@ -913,12 +874,12 @@ function test_regexp()
     a = /a{1+/.exec("a{11");
     assert(a, ["a{11"] );
 
-    eval("/[a-]/");  // accepted with no flag
-    eval("/[a-]/u"); // accepted with 'u' flag
+    eval("/[a-]/");
+    eval("/[a-]/u");
 
     let ex;
     try {
-        eval("/[a-]/v"); // rejected with 'v' flag
+        eval("/[a-]/v");
     } catch (_ex) {
         ex = _ex;
     }
@@ -927,7 +888,6 @@ function test_regexp()
     eval("/[\\-]/");
     eval("/[\\-]/u");
 
-    /* test zero length matches */
     a = /()*?a/.exec(",");
     assert(a, null);
     a = /(?:(?=(abc)))a/.exec("abc");
@@ -1042,9 +1002,8 @@ function test_weak_map()
         a.delete(tab[i][0]);
     }
     for(i = n2; i < n; i++) {
-        tab[i][0] = null; /* should remove the object from the WeakMap too */
+        tab[i][0] = null;
     }
-    /* the WeakMap should be empty here */
 }
 
 function test_set()
@@ -1069,7 +1028,6 @@ function test_set()
         has(v) { return iter.a.includes(v) },
         keys() { return iter },
     }
-    // set must be bigger than iter.a to hit iter.next and iter.return
     assert(new Set([4,5,6,7]).isSupersetOf(setlike), true)
     assert(iter.nextCalls, 4)
     assert(iter.returnCalls, 0)
@@ -1078,7 +1036,6 @@ function test_set()
     assert(iter.nextCalls, 1)
     assert(iter.returnCalls, 1)
     iter.nextCalls = iter.returnCalls = 0
-    // set must be bigger than iter.a to hit iter.next and iter.return
     assert(new Set([4,5,6,7]).isDisjointFrom(setlike), false)
     assert(iter.nextCalls, 1)
     assert(iter.returnCalls, 1)
@@ -1155,8 +1112,6 @@ function test_generator()
     }
     function *f3() {
         var ret;
-        /* test stack consistency with nip_n to handle yield return +
-         * finally clause */
         try {
             ret = 2 + (yield 1);
         } catch(e) {
@@ -1213,7 +1168,6 @@ function test_proxy_own_keys_huge_length()
 {
     for (const length of [0x20000000, 0x40000000, 0xfffffffe, 0xffffffff]) {
         const p = new Proxy({}, { ownKeys() { return {length}; } });
-        /* index 0 is undefined, so this must fail on the very first entry */
         assertThrows(TypeError, function() { Object.keys(p); });
         assertThrows(TypeError, function() { Object.getOwnPropertyNames(p); });
     }
@@ -1234,17 +1188,14 @@ function test_proxy_own_keys_huge_length()
     assertThrows(RangeError, function() { Object.getOwnPropertyNames(p); });
 }
 
-/* CVE-2023-31922 */
 function test_proxy_is_array()
 {
   for (var r = new Proxy([], {}), y = 0; y < 331072; y++)
       r = new Proxy(r, {});
 
   try {
-    /* Without ASAN */
     assert(Array.isArray(r));
   } catch(e) {
-    /* With ASAN expect RangeError "Maximum call stack size exceeded" to be raised */
     if (e instanceof RangeError) {
       assert(e.message, "Maximum call stack size exceeded", "Stack overflow error was not raised")
     } else {

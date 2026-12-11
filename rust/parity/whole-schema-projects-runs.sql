@@ -1,6 +1,3 @@
--- Fresh-schema DDL for Factory projects, runs, repositories, sandbox envs, and skill overrides.
--- Static schema only; no upgrade/backfill, data migration, or init-time behavior.
-
 CREATE TABLE IF NOT EXISTS factory_open_run_imports (
     kickoff_id text NOT NULL,
     imported_at timestamp with time zone NOT NULL

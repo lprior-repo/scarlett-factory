@@ -1,6 +1,3 @@
-//! Replays `evaluateRuleGroup` captured from the original (node 20) against `FactRules`.
-//! Each case is a group (absent or `null` matches everything), the card's facts, and the verdict.
-
 use std::error::Error;
 
 use factory_board_engine::board::group_matches;

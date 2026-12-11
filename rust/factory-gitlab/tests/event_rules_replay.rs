@@ -1,7 +1,3 @@
-//! Replays `@mastra/factory`'s `rules/event-rules.js` cases captured from the installed JS
-//! (Node 20). Pure cases compare each helper's result; async cases run each storage flow against
-//! a scripted stub and compare the result and every recorded storage call.
-
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
@@ -22,7 +18,6 @@ const FIXED_NOW: &str = "2026-03-01T12:00:00.000Z";
 const SCOPE_ORG: &str = "org1";
 const SCOPE_PROJECT: &str = "proj1";
 
-/// A rule spec: `"absent"`, `"off"`, or `{returns: json}` (a handler answering that value).
 fn to_rule(spec: &Value) -> Option<EventRule> {
     if spec == "off" {
         return Some(EventRule::Off);
@@ -33,7 +28,6 @@ fn to_rule(spec: &Value) -> Option<EventRule> {
     })))
 }
 
-/// The `{kind, result}` shape the capture records for a rule.
 fn describe(rule: Option<&EventRule>) -> Value {
     match rule {
         None => json!({"kind": "absent", "result": null}),
@@ -116,7 +110,6 @@ fn pure_helpers_match_captured_js() {
     }
 }
 
-/// One scripted storage operation; the recorded calls share the call log.
 struct Stub {
     script: Mutex<Value>,
     calls: Mutex<Vec<Value>>,
@@ -155,7 +148,6 @@ impl Stub {
         lock(&self.calls).push(json!({"method": method, "args": args}));
     }
 
-    /// The next scripted step for a method, or `None` once its queue is empty.
     fn take(&self, method: &str) -> Option<Value> {
         let mut script = lock(&self.script);
         let queue = script.get_mut(method)?.as_array_mut()?;
@@ -294,7 +286,6 @@ fn run_observed(stub: &Stub, entry: &Value) -> Result<Outcome, StubError> {
     block_on(commit_observed_change(stub, change))
 }
 
-/// Runs one captured async case and returns its result and recorded calls.
 fn run_async_case(entry: &Value) -> (Value, Value) {
     let stub = Stub::new(&entry["script"]);
     let result = match entry["fn"].as_str().unwrap_or("") {

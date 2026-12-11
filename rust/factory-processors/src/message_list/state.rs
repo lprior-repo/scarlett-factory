@@ -1,31 +1,17 @@
-//! `MessageStateManager` from `agent/message-list/state/MessageStateManager.ts`.
-//!
-//! The dist's sets hold message objects and compare them by JS identity. Two distinct messages
-//! with one id are two entries, and `removeMessage` drops only the object it is given. Rust has
-//! no object identity, so each message object carries an `ObjectKey` minted by the caller, and
-//! every later operation on that object reuses the key. Sets keep insertion order, which is the
-//! order `serializeSourceTracking` emits. Id checks (`createSourceChecker`, `isNewMessage`)
-//! compare ids, as the dist does.
-
 use std::collections::HashSet;
 
 use super::types::MessageSource;
 use serde_json::{Map, Value};
 
-/// Stands in for the JS object identity that the dist's `Set`s key on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectKey(pub u64);
 
-/// A message object as the state manager sees it: its identity, and the `id` the dist reads for
-/// serialization and id checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackedMessage {
     pub key: ObjectKey,
     pub id: String,
 }
 
-/// Insertion-ordered set of message objects keyed by identity, matching JS `Set` semantics:
-/// re-adding an object keeps its position, and removal targets one object.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObjectSet {
     order: Vec<TrackedMessage>,
@@ -55,7 +41,6 @@ impl ObjectSet {
     }
 }
 
-/// Snapshot of which ids belong to each source, from `createSourceChecker`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SourceChecker {
     memory: HashSet<String>,
@@ -65,7 +50,6 @@ pub struct SourceChecker {
 }
 
 impl SourceChecker {
-    /// Precedence matches the dist: memory, then input, then response, then context.
     pub fn source_of(&self, id: &str) -> Option<MessageSource> {
         if self.memory.contains(id) {
             Some(MessageSource::Memory)
@@ -81,7 +65,6 @@ impl SourceChecker {
     }
 }
 
-/// Eight source sets: four live sets and their persisted twins.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageStateManager {
     memory: ObjectSet,
@@ -95,7 +78,6 @@ pub struct MessageStateManager {
 }
 
 impl MessageStateManager {
-    /// `addToSource`. `System` is not a tracked source in the dist and throws there.
     pub fn add_to_source(
         &mut self,
         message: &TrackedMessage,
@@ -121,14 +103,12 @@ impl MessageStateManager {
                 self.user_context_persisted.insert(message);
             }
             MessageSource::System => {
-                // The dist interpolates the message object, and a message object stringifies as this.
                 return Err("Missing message source for message [object Object]".to_owned());
             }
         }
         Ok(())
     }
 
-    /// `removeMessage`: drops this object from every live set, keeping persisted tracking.
     pub fn remove_message(&mut self, message: &TrackedMessage) {
         self.memory.remove(message.key);
         self.new_user.remove(message.key);
@@ -148,7 +128,6 @@ impl MessageStateManager {
         self.user_context.clear();
     }
 
-    /// `clearAll`: user, response and context. Memory is left alone, as in the dist.
     pub fn clear_all(&mut self) {
         self.new_user.clear();
         self.new_response.clear();
@@ -187,7 +166,6 @@ impl MessageStateManager {
         &self.user_context_persisted
     }
 
-    /// `createSourceChecker`: a snapshot, so later mutations do not change its answers.
     pub fn source_checker(&self) -> SourceChecker {
         let collect = |set: &ObjectSet| set.iter().map(|message| message.id.clone()).collect();
         SourceChecker {
@@ -198,13 +176,11 @@ impl MessageStateManager {
         }
     }
 
-    /// `isNewMessage` by id: true when the id is an unsaved user or response message.
     pub fn is_new_message(&self, id: &str) -> bool {
         self.new_user.iter().any(|message| message.id == id)
             || self.new_response.iter().any(|message| message.id == id)
     }
 
-    /// `serializeSourceTracking`: the eight sets as id arrays, in dist key order.
     pub fn serialize_source_tracking(&self) -> Map<String, Value> {
         let sets: [(&str, &ObjectSet); 8] = [
             ("memoryMessages", &self.memory),
@@ -227,8 +203,6 @@ impl MessageStateManager {
             .collect()
     }
 
-    /// `deserializeSourceTracking`: rebuilds the eight sets from id arrays. An id resolves to the
-    /// first message with that id, ids with no match are dropped, and each object is kept once.
     pub fn deserialize_source_tracking(
         &mut self,
         state: &Map<String, Value>,
@@ -247,7 +221,6 @@ impl MessageStateManager {
     }
 }
 
-/// One dist `deserializeSet`: `messages.find` per id, then `filter(Boolean)`.
 fn restore_set(
     state: &Map<String, Value>,
     name: &str,

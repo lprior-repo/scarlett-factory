@@ -1,5 +1,3 @@
-//! JSON-only workflow-run projections from caller-supplied, coherent snapshots.
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -14,7 +12,6 @@ use crate::workflow_steps::{WorkflowStepsError, latest_step_results, latest_step
 use serde::Deserialize;
 use serde_json::{Map, Number, Value};
 
-/// The stored header fields that accompany a workflow run's journal snapshot.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredWorkflowRunHeader {
@@ -32,11 +29,6 @@ pub struct StoredWorkflowRunHeader {
     pub resource_id: Option<String>,
 }
 
-/// A header and its entries as observed together by the caller.
-///
-/// `state_base` is the already-materialized referenced state, when the run journal starts from
-/// another run. The caller supplies all members as one coherent snapshot; this type does not read,
-/// resolve, or retry storage.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowRunSnapshot<'a> {
     pub header: Option<&'a StoredWorkflowRunHeader>,
@@ -44,30 +36,18 @@ pub struct WorkflowRunSnapshot<'a> {
     pub state_base: Option<&'a Value>,
 }
 
-/// Controls whether successful step results are reduced to their summary fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuccessfulSteps {
     Full,
     Summary,
 }
 
-/// Return the stored header projection, or `None` when the snapshot has no run.
 pub fn load_workflow_run_header(snapshot: WorkflowRunSnapshot<'_>) -> Option<Value> {
     snapshot
         .header
         .map(|header| Value::Object(stored_header_fields(header, true)))
 }
 
-/// Load a run's state at the latest sequence or an inclusive historical sequence.
-///
-/// When that version's journal chain refers to another run, `resolve_state_base` is
-/// called with that exact historical reference. Its caller must resolve within the
-/// same coherent storage snapshot; a missing referenced run is represented by `None`
-/// and materializes as an empty base. This portable projection does not recurse into
-/// storage itself. Omitted `keys` returns the whole state; an empty list returns `{}`.
-///
-/// # Errors
-/// Returns an error when the historical chain or a state patch cannot be materialized.
 pub fn load_workflow_run_state<'a>(
     snapshot: WorkflowRunSnapshot<'_>,
     seq: Option<u64>,
@@ -83,13 +63,6 @@ pub fn load_workflow_run_state<'a>(
     Ok(Some(take_state_keys(state, keys)))
 }
 
-/// Return a complete JSON-only stored run projection, or `None` when the snapshot has no run.
-///
-/// The run projection deliberately omits `resourceId`, unlike the header and step projections.
-/// State is rebuilt from this run's state journal and an optional caller-supplied base.
-///
-/// # Errors
-/// Returns an error when a state chain or step patch cannot be materialized as portable JSON.
 pub fn load_workflow_run(
     snapshot: WorkflowRunSnapshot<'_>,
     successful_steps: SuccessfulSteps,
@@ -108,7 +81,6 @@ pub fn load_workflow_run(
         if summarize {
             summarized_step_ids.push(Value::String(step_id.to_owned()));
         }
-        // Mastra assigns into `{}`; the inherited __proto__ setter does not make an own property.
         if step_id != "__proto__" {
             let result = if summarize {
                 summarize_step_result(&result)
@@ -128,10 +100,6 @@ pub fn load_workflow_run(
     Ok(Some(Value::Object(run)))
 }
 
-/// Rebuild the legacy-compatible snapshot returned by a v2 storage adapter.
-///
-/// # Errors
-/// Returns a projection error if the stored state or step patches cannot be materialized.
 pub fn materialize_workflow_snapshot(
     mut header: Map<String, Value>,
     entries: &[WorkflowRunEntry],
@@ -150,14 +118,6 @@ pub fn materialize_workflow_snapshot(
     Ok(Value::Object(header))
 }
 
-/// Read selected latest step results, returning `None` for a missing or mismatched header.
-///
-/// `up_to_seq` is inclusive. The caller supplies the header and entries as one coherent
-/// snapshot; this function performs no storage operation. Duplicate and unknown IDs have no
-/// effect, and an empty ID list returns `Some({})` when the header matches.
-///
-/// # Errors
-/// Returns an error when a selected step patch cannot be represented as portable JSON.
 pub fn load_workflow_run_steps(
     snapshot: WorkflowRunSnapshot<'_>,
     step_ids: &[String],
@@ -182,13 +142,6 @@ pub fn load_workflow_run_steps(
     Ok(Some(steps_object(results)))
 }
 
-/// Read one step together with the current stored header from the same supplied snapshot.
-///
-/// Unlike `load_workflow_run_steps`, this method has no expected-sequence/token guards and no
-/// historical cutoff.
-///
-/// # Errors
-/// Returns an error when a selected step patch cannot be represented as portable JSON.
 pub fn load_workflow_run_step(
     snapshot: WorkflowRunSnapshot<'_>,
     step_id: &str,

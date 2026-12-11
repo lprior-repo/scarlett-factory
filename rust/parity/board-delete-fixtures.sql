@@ -1,4 +1,3 @@
--- Reset the replay project's definitions and intake state. Keep the Work board and project.
 BEGIN;
 INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
   VALUES ('a5100000-0000-4000-8000-000000000001', 'local', 'local', 'Board deletion replay', now(), now())

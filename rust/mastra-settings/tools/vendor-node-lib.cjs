@@ -1,6 +1,3 @@
-// Regenerates node-lib/ and src/node_builtins.rs from Node 24.14.0's built-in sources.
-// Run from rust/mastra-settings with `node tools/vendor-node-lib.cjs` on Node 24.14.0.
-// Roots are walked by literal require('…') calls; primordials is read by the loader directly.
 const fs = require('fs');
 const path = require('path');
 const n = process.binding('natives');

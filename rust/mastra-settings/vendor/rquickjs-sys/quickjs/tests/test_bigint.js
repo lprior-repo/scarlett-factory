@@ -10,7 +10,6 @@ function bigint_pow(a, n)
     return r;
 }
 
-/* a must be < b */
 function test_less(a, b)
 {
     assert(a < b);
@@ -25,7 +24,6 @@ function test_less(a, b)
     assert(!(a == b));
 }
 
-/* a must be numerically equal to b */
 function test_eq(a, b)
 {
     assert(a == b);
@@ -104,7 +102,6 @@ function test_bigint_map()
 
 function test_bigint_asintn()
 {
-    /* BigInt.asIntN */
     assert(BigInt.asIntN(0, -1n), 0n);
     assert(BigInt.asIntN(1, -1n), -1n);
     assert(BigInt.asIntN(8, 128n), -128n);
@@ -113,8 +110,6 @@ function test_bigint_asintn()
     assert(BigInt.asIntN(64, 0x8000000000000000n), -0x8000000000000000n);
     assert(BigInt.asIntN(128, -1n), -1n);
 
-    /* BigInt.asUintN: wrapping a negative value when the requested width is a
-       multiple of the internal limb size used to return the value unchanged. */
     assert(BigInt.asUintN(0, -1n), 0n);
     assert(BigInt.asUintN(1, -1n), 1n);
     assert(BigInt.asUintN(8, -1n), 0xffn);
@@ -126,7 +121,6 @@ function test_bigint_asintn()
     assert(BigInt.asUintN(64, -(1n << 64n)), 0n);
     assert(BigInt.asUintN(64, 1n << 64n), 0n);
 
-    /* non-negative values are returned unchanged */
     assert(BigInt.asUintN(64, 123n), 123n);
     assert(BigInt.asIntN(64, 123n), 123n);
 }

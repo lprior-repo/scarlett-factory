@@ -1,15 +1,10 @@
-//! Port of `@mastra/factory` `memory-embedder.js`: builds the deployment's recall embedder once, at
-//! construction, so a missing provider key fails boot rather than the first recall.
 use std::fmt;
 
-/// The `embedder` config value: a router string, or an already-built embedding model.
 pub enum EmbedderInput<M> {
     Router(String),
     Instance(M),
 }
 
-/// Builds a model from a `provider/model` router string. The core router's own validation (the
-/// `Invalid model string format` and missing-key messages) lives behind this trait.
 pub trait RouterBuilder {
     type Model;
     type Error: fmt::Display;
@@ -19,9 +14,7 @@ pub trait RouterBuilder {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmbedderError {
-    /// A configured embedder with no vector store: recall vectors have nowhere to live.
     MissingVector,
-    /// The router string did not build; `cause` is the underlying error's message.
     Build { embedder: String, cause: String },
 }
 
@@ -41,7 +34,6 @@ impl fmt::Display for EmbedderError {
 
 impl std::error::Error for EmbedderError {}
 
-/// `resolveFactoryEmbedder`. `vector_present` is the JavaScript truthiness of `config.vector`.
 pub fn resolve_factory_embedder<B: RouterBuilder>(
     embedder: Option<EmbedderInput<B::Model>>,
     vector_present: bool,

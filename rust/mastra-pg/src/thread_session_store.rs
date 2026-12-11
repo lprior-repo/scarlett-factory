@@ -1,11 +1,3 @@
-//! Session-to-thread lookup and suspended-run listing, read from PostgreSQL for the approve,
-//! decline and resume paths.
-//!
-//! `load_thread` is the stored thread under a session id (`queryThreadById`,
-//! agent-controller-uT4kW9LT.js:8365). `suspended_runs_for_thread` is the storage half of
-//! `listSuspendedRuns` (run-registry-CCh16a_c.js:94416): suspended agentic-loop rows, filtered by
-//! agent, thread and resource with the pure rules in `mastra_sessions::suspended_runs`.
-
 use mastra_sessions::Thread;
 use mastra_sessions::suspended_runs::belongs_to_thread;
 use serde_json::Value;
@@ -13,8 +5,6 @@ use sqlx::{PgPool, Row};
 
 use crate::workflow_legacy_snapshot::{decode_snapshot, status_expression};
 
-/// Workflow names the run registry lists suspended runs under, in its iteration order
-/// (run-registry-CCh16a_c.js:94452-94455): the two fixed names, then the agent's runtime loop name.
 pub fn suspended_workflow_names(durable_loop_workflow: Option<&str>) -> Vec<&str> {
     let mut names = vec!["agentic-loop", "durable-agentic-loop"];
     if let Some(name) = durable_loop_workflow
@@ -25,7 +15,6 @@ pub fn suspended_workflow_names(durable_loop_workflow: Option<&str>) -> Vec<&str
     names
 }
 
-/// A suspended agentic-loop run that belongs to the requested thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuspendedRun {
     pub run_id: String,
@@ -33,7 +22,6 @@ pub struct SuspendedRun {
     pub snapshot: Value,
 }
 
-/// The stored thread with this id, or `None` when no thread exists under it.
 pub async fn load_thread(pool: &PgPool, thread_id: &str) -> Result<Option<Thread>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT id, \"resourceId\", (EXTRACT(EPOCH FROM \"updatedAt\") * 1000)::bigint AS updated_at_ms \
@@ -52,7 +40,6 @@ pub async fn load_thread(pool: &PgPool, thread_id: &str) -> Result<Option<Thread
     .transpose()
 }
 
-/// A candidate row as read from storage, before the run-level rules apply.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuspendedRow {
     pub run_id: String,
@@ -61,8 +48,6 @@ pub struct SuspendedRow {
     pub snapshot: Value,
 }
 
-/// Keeps the candidate rows that `listSuspendedRuns` would return for this agent, thread and
-/// resource. Rows arrive in the caller's order and keep it.
 pub fn runs_for_thread(
     rows: Vec<SuspendedRow>,
     agent_id: &str,
@@ -87,8 +72,6 @@ pub fn runs_for_thread(
         .collect()
 }
 
-/// Suspended agentic-loop runs of `agent_id` on `thread_id` and `resource_id`. An absent thread or
-/// resource filter matches every run of the agent.
 pub async fn suspended_runs_for_thread(
     pool: &PgPool,
     agent_id: &str,
@@ -105,7 +88,6 @@ pub async fn suspended_runs_for_thread(
     .await?;
     let status = status_expression("snapshot", &snapshot_type);
     let resource = resource_id.filter(|id| !id.is_empty());
-    // A row with no resource stays a candidate: its run resource may come from memory info.
     let resource_filter = if resource.is_some() {
         " AND (\"resourceId\" = $2 OR \"resourceId\" IS NULL)"
     } else {

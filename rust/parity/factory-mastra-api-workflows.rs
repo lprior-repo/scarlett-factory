@@ -1,11 +1,3 @@
-//! Native Mastra workflow catalog and storage-backed run routes.
-//!
-//! Installed route handlers: `@mastra/deployer/node_modules/@mastra/server/dist/workflows-BgvRRJka.js:141-255,257-419`;
-//! workflow response schemas and query validation: `workflows-DTxiWG6x.js:63-111,185-232`.
-//! The shipped PG adapter stores v1 workflow runs in `mastra_workflow_snapshot`
-//! (`@mastra/core/dist/storage/constants.d.ts:2`; schema in
-//! `@mastra/core/dist/constants-CFWgIaqA.js:3866-3877`).
-
 use axum::{
     Extension,
     body::to_bytes,
@@ -39,8 +31,6 @@ fn forget_ephemeral_run(workflow_id: &str, run_id: &str) -> bool {
         .is_ok_and(|mut runs| runs.remove(&(workflow_id.to_owned(), run_id.to_owned())))
 }
 
-/// Storage-backed existence check shared with the agent-builder run routes
-/// (`agent-builder-BzgkZkc7.js:144-163` delegates to the workflow run handler).
 pub(crate) async fn run_exists(
     pool: &PgPool,
     workflow_id: &str,
@@ -96,7 +86,6 @@ fn workflow_map() -> Result<Value, serde_json::Error> {
     serde_json::from_str(WORKFLOWS)
 }
 
-/// getWorkflowById over the native workflow registry (resolveTarget, manager-BUIpgltB.js L58).
 pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
     workflow_map().is_ok_and(|map| map.get(workflow_id).is_some())
 }
@@ -123,7 +112,6 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
     )
 }
 
-/// Validates a time-travel body: a JSON object whose `step` is a string or a string list.
 fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<Value, Response> {
     let body = if is_json {
         serde_json::from_slice::<Value>(bytes).ok()
@@ -454,8 +442,6 @@ fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
     Value::Object(result)
 }
 
-// Matches GET_WORKFLOW_RUN_BY_ID_ROUTE's storage lookup and missing-run response
-// (workflows-BgvRRJka.js:351-388).
 pub(crate) async fn run_result(
     pool: &PgPool,
     workflow_id: &str,
@@ -688,7 +674,6 @@ async fn create_run(
     native_json(StatusCode::OK, json!({"runId":run_id}), headers)
 }
 
-/// Payload passed to the workflow-start dispatcher, including scheduler context.
 pub(super) struct WorkflowRunStart<'a> {
     pub(super) workflow_id: &'a str,
     pub(super) run_id: &'a str,
@@ -730,7 +715,6 @@ fn is_processor_workflow(workflow_id: &str) -> bool {
     )
 }
 
-// JS truthiness for a possibly-absent value.
 fn js_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null | Value::Bool(false)) => false,
@@ -740,10 +724,6 @@ fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-// Per-step hook output. A step whose phase does not match returns `{}`. A matching phase
-// fails PROCESSOR_MISSING_MESSAGE_LIST when `processorMessageList` is falsy (run-registry-CCh16a_c.js:7879-7884,
-// :8124-8129). `messages.map` runs after that gate and before `makeMessageSourceChecker` (:7881, :8131).
-// A missing input fails destructuring before any hook runs.
 pub(super) fn processor_output(
     workflow_id: &str,
     step_id: &str,
@@ -759,8 +739,6 @@ pub(super) fn processor_output(
         return Ok(json!({}));
     }
     let messages = input.get("messages");
-    // `processorMessageList = messageList ?? (Array.isArray(messages) ? MessageList : undefined)`
-    // (run-registry-CCh16a_c.js:7779); the hook gate tests its truthiness.
     let message_list = match input.get("messageList") {
         Some(Value::Null) | None => matches!(messages, Some(Value::Array(_))),
         supplied => js_truthy(supplied),
@@ -795,7 +773,6 @@ pub(super) fn processor_output(
     }))
 }
 
-// Each step runs its own hook, so a missing-messages failure names its processor.
 fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value {
     let step_ids: &[&str] = match workflow_id {
         "code-agent-input-processor" => &INPUT_PROCESSOR_STEP_IDS,
@@ -811,10 +788,6 @@ fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value
     dev::workflow::engine::response(run_id, run)
 }
 
-/// Execute the deterministic processor workflow start path.
-///
-/// The installed server dispatches `start-async` through `workflows-BgvRRJka.js:544-583`;
-/// processor failures are serialized by that handler's `handleError` branch.
 pub(super) async fn start_workflow_run(
     pool: &PgPool,
     start: WorkflowRunStart<'_>,
@@ -1077,8 +1050,6 @@ pub(super) async fn handle(
                     }
                 };
                 let mut exists = run_exists(&storage.pool, workflow_id, run_id).await;
-                // Original createRun({runId}) without a lookup for these routes
-                // (workflows-BgvRRJka.js:458-500, :546-574, :1103-1140).
                 if matches!(exists, Ok(false))
                     && matches!(
                         segments.get(1).copied(),

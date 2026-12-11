@@ -1,5 +1,3 @@
-//! `loadSettings` (settings.js:676-752).
-
 use std::fs;
 use std::path::Path;
 
@@ -11,8 +9,6 @@ use crate::migrate::{migrate_from_auth, migrate_legacy_varied_pack};
 use crate::model::{Settings, SettingsError};
 use crate::save::{save_settings, write_file_atomically};
 
-/// `loadSettings`. `migrateFromAuth` runs first and its errors propagate. Any failure after
-/// that point (read, parse, save) falls back to `DEFAULTS`, as the JS `catch` does.
 pub fn load_settings(app_data_dir: &Path, settings_path: &Path) -> Result<Settings, SettingsError> {
     migrate_from_auth(app_data_dir, settings_path)?;
     let mut settings = if settings_path.exists() {
@@ -24,8 +20,6 @@ pub fn load_settings(app_data_dir: &Path, settings_path: &Path) -> Result<Settin
     Ok(settings)
 }
 
-/// Boot-time read in `sdk/src/index.ts` (`applyModeDefaultsToModes`, called at startup): `modeDefaults[mode.id]`
-/// on a null or undefined `modeDefaults` throws a TypeError as soon as a mode is mapped. Any other value indexes without throwing.
 pub fn check_boot_mode_defaults(settings: &Settings) -> Result<(), SettingsError> {
     match settings
         .doc
@@ -40,7 +34,6 @@ pub fn check_boot_mode_defaults(settings: &Settings) -> Result<(), SettingsError
     }
 }
 
-/// Object or array: the shapes JS `typeof x === "object"` accepts and spreads from.
 fn object_or_array(v: Option<&Value>) -> Option<&Value> {
     v.filter(|x| matches!(x, Value::Object(_) | Value::Array(_)))
 }
@@ -72,7 +65,6 @@ fn load_existing(path: &Path) -> Result<Settings, SettingsError> {
     Ok(settings)
 }
 
-/// `raw.models.omModelId` becomes `models.omModelOverride` when the override is unset.
 fn migrate_om_model_id(raw: &Value, doc: &mut Obj) -> bool {
     let Some(om_model_id) = js::field(js::field(Some(raw), "models"), "omModelId") else {
         return false;
@@ -90,8 +82,6 @@ fn migrate_om_model_id(raw: &Value, doc: &mut Obj) -> bool {
     true
 }
 
-/// Rewrites the file with `preferences.previewLines` filled in. Write errors are ignored, as the
-/// JS version wraps this write in its own `try`/`catch`.
 fn persist_preview_lines(raw: &Value, settings: &Settings, path: &Path) {
     let raw_preferences = object_or_array(js::field(Some(raw), "preferences"));
     let mut preferences = js::spread(raw_preferences);

@@ -1,19 +1,5 @@
-//! Pure OpenAI model matching and JSON-schema equivalence helpers.
-//!
-//! Pinned source: `packages/schema-compat/src/provider-compats/openai.ts`,
-//! `unorderedArraysEqual` (lines 35–49), `jsonValuesEqual` (51–72),
-//! `schemaValuesEqual` (74–103), and `isOpenAICompatibleModel` (105–121).
-//! The source helpers consume JavaScript unknown values/schema keyword data;
-//! this port receives parsed JSON values while `Option` metadata preserves an
-//! absent model field separately from an explicitly present JSON `null` value.
-
 use serde_json::Value;
 
-/// Reports whether optional model metadata identifies an OpenAI-compatible model.
-///
-/// `None` represents an absent metadata field; explicit JSON null is not a
-/// string and can be passed as `None` after the metadata boundary treats it as
-/// nullish, matching the source's `?? ''` behavior.
 pub fn is_openai_compatible_model(provider: Option<&str>, model_id: Option<&str>) -> bool {
     let provider = provider.unwrap_or_default();
     let model_id = model_id.unwrap_or_default();
@@ -96,8 +82,6 @@ fn is_token_separator(byte: u8) -> bool {
     matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
 }
 
-/// Compares JSON values using the OpenAI helper's strict recursive value equality.
-/// Object key order is ignored, while array order is preserved.
 pub fn json_values_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Null, Value::Null) => true,
@@ -126,11 +110,6 @@ pub fn json_values_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-/// Compares schema values with the keyword-specific order rules used by OpenAI.
-///
-/// `const`, `default`, `example`, and `examples` use strict JSON-value equality.
-/// `required`, `type`, `enum`, `allOf`, `anyOf`, and `oneOf` are unordered sets
-/// with duplicate-sensitive matching; other arrays preserve order.
 pub fn schema_values_equal(left: &Value, right: &Value, keyword: Option<&str>) -> bool {
     if matches!(keyword, Some("const" | "default" | "example" | "examples")) {
         return json_values_equal(left, right);

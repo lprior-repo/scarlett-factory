@@ -1,22 +1,9 @@
-//! Access to each environment repository, minted a group at a time
-//! (`environment/repository-access.js`). A group of up to ten repositories shares
-//! one token; a group the provider refuses or fails to mint is skipped for 60 s and
-//! each of its repositories falls back to its own token.
-//!
-//! Synchronous port: the JS in-flight dedupe of concurrent group mints is not
-//! reproduced (one caller at a time owns the planner), and a successful group
-//! mint is not cached, exactly as in the original.
-
 use std::collections::{HashMap, HashSet};
 
-/// The most repositories one Platform GitHub token can name.
 pub const REPOSITORIES_PER_TOKEN: usize = 10;
 
-/// How long a refused or failed group is skipped before it is minted again.
 pub const GROUP_RETRY_AFTER_MS: i64 = 60_000;
 
-/// Split repository ids into the groups one token each can name, keeping first-seen
-/// order and dropping repeats.
 pub fn group_repository_ids(repository_ids: &[String]) -> Vec<Vec<String>> {
     let mut seen = HashSet::new();
     let unique: Vec<&String> = repository_ids
@@ -29,10 +16,6 @@ pub fn group_repository_ids(repository_ids: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The provider side of access minting. `repositories_access` is the group mint
-/// (`Ok(None)` when the provider refuses; an `Err` is treated the same way, as the
-/// JS `.catch(() => undefined)` does). `repository_access` is the per-repository mint
-/// whose errors propagate to the caller.
 pub trait VersionControl {
     type Access: Clone;
     type Error;
@@ -50,8 +33,6 @@ pub trait VersionControl {
     ) -> Result<Self::Access, Self::Error>;
 }
 
-/// Planner for one environment's repository access. Owns its provider handle and
-/// the per-group skip ledger.
 pub struct GroupedRepositoryAccess<V: VersionControl> {
     version_control: V,
     org_id: String,
@@ -71,9 +52,6 @@ impl<V: VersionControl> GroupedRepositoryAccess<V> {
         }
     }
 
-    /// Access for one repository at `now_ms`. Tries its group first when the group has
-    /// more than one repository and is not in its skip window; otherwise, or when the
-    /// group yields no token for this repository, mints the repository's own token.
     pub fn access(&mut self, repository_id: &str, now_ms: i64) -> Result<V::Access, V::Error> {
         let group_index = self
             .groups

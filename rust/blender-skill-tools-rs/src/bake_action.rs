@@ -1,8 +1,3 @@
-//! `bake-action`: bake control-rig clips onto an export skeleton (visual keying), one action per
-//! clip, optional root motion, cleaned curves and muted NLA tracks. Also lists the file's actions
-//! (`--list`) and unmutes a target's constraints (`--follow`). Rust validates the request and
-//! runs the Blender-side program; Blender does the `bpy` work.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -13,40 +8,29 @@ use crate::runner::run_program;
 
 #[derive(Debug, Clone, Args)]
 pub struct BakeArgs {
-    /// List the file's actions instead of baking.
     #[arg(long)]
     pub list: bool,
-    /// Control rig to read from (animated). Required unless --list or --follow.
     #[arg(long)]
     pub source: Option<String>,
-    /// Export skeleton to bake onto. `--source X --target X` bakes keys onto the same rig.
     #[arg(long)]
     pub target: Option<String>,
-    /// Clip actions to bake (default: the source's active and fake-user actions).
     #[arg(long, num_args = 1..)]
     pub actions: Vec<String>,
-    /// Let the target root carry the hips' horizontal (xy) or full (xyz) motion.
     #[arg(long, value_parser = ["xy", "xyz"])]
     pub root_motion: Option<String>,
-    /// Hips bone name (default: first child of the root).
     #[arg(long)]
     pub hips: Option<String>,
-    /// Frame step when sampling.
     #[arg(long, default_value_t = 1)]
     pub step: i64,
-    /// Keep the raw baked curves (skip clean-up).
     #[arg(long)]
     pub no_clean: bool,
-    /// Unmute the target's constraints and clear its action (drive it from the control rig again).
     #[arg(long)]
     pub follow: bool,
-    /// Save the .blend to this path after running.
     #[arg(long)]
     pub save: Option<String>,
 }
 
 impl BakeArgs {
-    /// Rejects requests that cannot run before Blender is launched.
     pub fn validate(&self) -> Result<()> {
         if self.step < 1 {
             bail!("--step must be at least 1, got {}", self.step);
@@ -63,7 +47,6 @@ impl BakeArgs {
         Ok(())
     }
 
-    /// The JSON the Blender-side program reads as `A`.
     pub fn program_args(&self) -> Value {
         json!({
             "list": self.list,
@@ -80,14 +63,12 @@ impl BakeArgs {
     }
 }
 
-/// Run the bake (or list/follow) in Blender and return what it emitted.
 pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &BakeArgs) -> Result<Value> {
     args.validate()?;
     let program = bpy::program(&args.program_args(), &format!("{HELPERS}{MAIN}"));
     run_program(exe, blend, user_prefs, &program)
 }
 
-/// Blender-side helpers: list, assignment, constraint mute and root-motion transfer.
 const HELPERS: &str = r##"
 object_mode()
 from bpy_extras import anim_utils
@@ -146,7 +127,6 @@ def root_motion(tgt, act, frames, hips, axes):
     return f"{root.name} carries {axes} motion from {hp.name}"
 "##;
 
-/// Blender-side main: list, follow, or bake each clip; then optional save and a single result line.
 const MAIN: &str = r##"
 def run(A):
     if A["list"]:

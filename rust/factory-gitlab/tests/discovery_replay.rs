@@ -1,10 +1,3 @@
-//! Replays GitLab discovery sweeps captured from the original JS
-//! (`dist/integrations/gitlab/discovery.js`, with the `routes.js` intake reads). The fakes answer
-//! from each case's plan, and the capture echoes every port call and every listed event, so the
-//! port's calls, ingested events and sweep summaries must match exactly. The reconciler's
-//! counters (`checked`, `updated`, `closed`, `missing`) are not part of this port and are dropped
-//! from the captured summaries.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -16,13 +9,11 @@ use factory_gitlab::routed_sources::{Binding, GitLabSelection, IntakeConfig};
 use factory_integration_core::Failure;
 use serde_json::{Value, json};
 
-/// The source every capture case uses unless its plan names another.
 const SRC: &str =
     "gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2wuZXhhbXBsZSIsInByb2plY3RJZCI6IjQyIn0";
 
 type Sweep = Discovery<Ports, Ports, Ports>;
 
-/// A plan value of the form `throw:<message>` fails the port call that reads it.
 fn fail_on(value: &Value) -> Result<(), Failure> {
     match value.as_str().and_then(|text| text.strip_prefix("throw:")) {
         Some(message) => Err(Failure(message.to_string())),
@@ -34,7 +25,6 @@ fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
 
-/// One value of the plan that every port reads; cloning it shares the call and ingest logs.
 #[derive(Clone)]
 struct Ports {
     plan: Rc<Value>,
@@ -252,8 +242,6 @@ fn replay(case: &Value) -> Value {
     json!({ "attached": true, "runs": runs })
 }
 
-/// The captured summaries carry the reconciler's counters, which this port leaves to the
-/// reconciler; they are dropped before comparing.
 fn expected(case: &Value) -> Value {
     let mut runs = case["runs"].clone();
     if let Some(list) = runs.as_array_mut() {

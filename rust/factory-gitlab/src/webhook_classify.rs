@@ -1,10 +1,3 @@
-//! Classification of a GitLab delivery into a notification, and the instance
-//! host it came from.
-//!
-//! Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`
-//! (`gitlabWebhookHost`, `classifyGitLabWebhook`). Dispatch to subscriptions is
-//! not ported here; see `rust/MAP.md`.
-
 use mastra_contracts::gitlab_webhook_request::ParsedGitLabWebhook;
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -12,7 +5,6 @@ use url::Url;
 
 use crate::subscriptions::normalize_subscription_host;
 
-/// Delivery priority, lowercase on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
@@ -22,7 +14,6 @@ pub enum Priority {
     Low,
 }
 
-/// Notification kind, kebab-case on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NotificationKind {
@@ -37,7 +28,6 @@ pub enum NotificationKind {
     IssueCommentCreated,
 }
 
-/// Routing metadata for a classified delivery.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationMetadata {
@@ -59,7 +49,6 @@ pub struct NotificationMetadata {
     pub delivery_id: String,
 }
 
-/// A classified GitLab delivery, ready to dispatch.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitLabNotification {
@@ -72,7 +61,6 @@ pub struct GitLabNotification {
     pub payload: Value,
 }
 
-/// JS `Number` serialization: integral values as integers, others as floats.
 fn js_number<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
     if value.fract() == 0.0 && value.abs() < 9.0e15 {
         serializer.serialize_i64(*value as i64)
@@ -88,7 +76,6 @@ fn js_number_opt<S: Serializer>(value: &Option<f64>, serializer: S) -> Result<S:
     }
 }
 
-/// JS `String(number)` for the summary text and dispatch targets.
 pub(crate) fn js_text(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 9.0e15 {
         (value as i64).to_string()
@@ -97,7 +84,6 @@ pub(crate) fn js_text(value: f64) -> String {
     }
 }
 
-/// A JS number as a JSON value: integral numbers stay integers.
 pub(crate) fn js_number_value(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 9.0e15 {
         Value::from(value as i64)
@@ -106,14 +92,12 @@ pub(crate) fn js_number_value(value: f64) -> Value {
     }
 }
 
-/// JS `getString`: a non-empty string, otherwise absent.
 fn string(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
 }
 
-/// JS `getNumber`: a number, otherwise absent.
 fn number(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64)
 }
@@ -126,7 +110,6 @@ fn field<'a>(map: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Value
     map?.get(key)
 }
 
-/// `host[:port]` of a parsed URL, as the WHATWG `URL.host` getter reports it.
 fn url_host(url: &Url) -> String {
     let host = url.host_str().unwrap_or("");
     match url.port() {
@@ -135,10 +118,6 @@ fn url_host(url: &Url) -> String {
     }
 }
 
-/// The GitLab instance a delivery came from: the project's `web_url` host, which
-/// must agree with the declared instance header when one was sent. A mismatch
-/// or an unparseable `web_url` yields `None`. An empty string can be returned
-/// for a declared host that normalizes to nothing, as in the original.
 pub fn gitlab_webhook_host(parsed: &ParsedGitLabWebhook) -> Option<String> {
     let declared = parsed
         .instance_host
@@ -162,10 +141,8 @@ pub fn gitlab_webhook_host(parsed: &ParsedGitLabWebhook) -> Option<String> {
     Some(payload_host)
 }
 
-/// Kind, priority, label and terminal flag of a classified delivery.
 type Classification = (NotificationKind, Priority, &'static str, bool);
 
-/// Classification of a merge request hook by its `object_attributes.action`.
 fn merge_request_classification(
     action: &str,
     attributes: &Map<String, Value>,
@@ -217,7 +194,6 @@ fn merge_request_classification(
     })
 }
 
-/// Kind and label of a merge request note: a diff note is a review comment.
 fn note_kind_and_label(attributes: &Map<String, Value>) -> (NotificationKind, &'static str) {
     if string(attributes.get("type")) == Some("DiffNote") {
         (
@@ -229,8 +205,6 @@ fn note_kind_and_label(attributes: &Map<String, Value>) -> (NotificationKind, &'
     }
 }
 
-/// Classifies a delivery into a notification, or `None` when it is not one the
-/// integration acts on.
 pub fn classify_gitlab_webhook(parsed: &ParsedGitLabWebhook) -> Option<GitLabNotification> {
     let payload = parsed.payload.as_object()?;
     let project = child(Some(payload), "project");

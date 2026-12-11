@@ -1,8 +1,3 @@
-//! Port of `FactoryStartCoordinator.prepare` (`rules/start-coordinator.js`):
-//! prepare a work item's run session. Every outside call goes through
-//! [`StartPorts`], so the decisions here are replayed against the captured
-//! journal of the real coordinator.
-
 mod credentials;
 mod hydration;
 mod js;
@@ -34,7 +29,6 @@ fn repository_error(code: &str, message: String) -> Failure {
     Failure::named("WorkItemRepositoryError", message).with("code", Value::String(code.to_string()))
 }
 
-/// The coordinator, built from how the original was constructed.
 pub struct StartCoordinator<'a> {
     ports: &'a dyn StartPorts,
     config: &'a StartConfig,
@@ -42,14 +36,12 @@ pub struct StartCoordinator<'a> {
     now_ms: i64,
 }
 
-/// The card a run is prepared for: the stored one, or the one the request describes.
 struct RunItem {
     stored: Option<Value>,
     item: Value,
 }
 
 impl<'a> StartCoordinator<'a> {
-    /// `stores` is the credential state that outlives a call; `now_ms` is the clock.
     pub fn new(
         ports: &'a dyn StartPorts,
         config: &'a StartConfig,
@@ -127,7 +119,6 @@ impl<'a> StartCoordinator<'a> {
         Ok(RunItem { stored: None, item })
     }
 
-    /// The repository the run works in, and the slug its session is filed under.
     fn run_repository(
         &self,
         request: &Value,
@@ -168,7 +159,6 @@ impl<'a> StartCoordinator<'a> {
         Ok((repository, own_slug))
     }
 
-    /// `request.destinationStage ?? storedItem?.stages[0]`.
     fn run_stage(request: &Value, stored: Option<&Value>) -> Result<Option<Value>, Failure> {
         if let Some(destination) = request.get("destinationStage").filter(|d| !d.is_null()) {
             return Ok(Some(destination.clone()));
@@ -181,7 +171,6 @@ impl<'a> StartCoordinator<'a> {
         Ok(index_zero(stages))
     }
 
-    /// Whether the run reviews a pull request attached to its card.
     fn reviews_attached_pull_request(
         &self,
         request: &Value,
@@ -296,7 +285,6 @@ impl<'a> StartCoordinator<'a> {
         Ok(kept)
     }
 
-    /// Record the run's facts on the session, prime its credentials, and give it its model.
     fn configure(
         &self,
         request: &Value,
@@ -336,7 +324,6 @@ impl<'a> StartCoordinator<'a> {
         Ok(())
     }
 
-    /// Prime the owner's credentials and apply the default model to the session.
     fn hydrate(
         &self,
         request: &Value,
@@ -455,7 +442,6 @@ impl<'a> StartCoordinator<'a> {
         ]))
     }
 
-    /// `FactoryStartCoordinator.prepare`: the prepared run, or why it cannot start.
     pub fn prepare(&self, request: &Value) -> Result<Value, Failure> {
         let integration = self.integration_id(request)?;
         let source = resolve_source_session(self.ports, request)?;
@@ -492,7 +478,6 @@ impl<'a> StartCoordinator<'a> {
     }
 }
 
-/// What the session's state is set from, beyond the request and the model.
 struct Setup {
     tags: Value,
     instruction: String,
@@ -508,7 +493,6 @@ fn set_status_error(on: &str) -> Failure {
     Failure::type_error(format!("Cannot set properties of {on} (setting 'status')"))
 }
 
-/// `value[0]` of an array, a string (its first UTF-16 unit), or an object.
 fn index_zero(value: Option<&Value>) -> Option<Value> {
     match value? {
         Value::Array(items) => items.first().cloned(),
@@ -522,7 +506,6 @@ fn index_zero(value: Option<&Value>) -> Option<Value> {
     }
 }
 
-/// `request.startedBy`, else the user: a Factory principal starts as the system.
 fn start_actor(request: &Value) -> Result<Value, Failure> {
     let user_id = request.get("userId");
     let kind = |kind: &str| object(vec![("type", Some(kind.into())), ("id", user_id.cloned())]);
@@ -539,7 +522,6 @@ fn start_actor(request: &Value) -> Result<Value, Failure> {
     Ok(kind(if principal { "system" } else { "human" }))
 }
 
-/// The request for the board engine to move a prepared card to its destination.
 fn move_request(request: &Value, item: &Value, destination: &Value) -> Result<Value, Failure> {
     let identity = format!("start:{}:transition", template(request.get("kickoffKey")));
     Ok(object(vec![
@@ -561,7 +543,6 @@ fn move_request(request: &Value, item: &Value, destination: &Value) -> Result<Va
     ]))
 }
 
-/// What the run storage is asked to prepare.
 fn run_start_args(
     request: &Value,
     source: &Value,

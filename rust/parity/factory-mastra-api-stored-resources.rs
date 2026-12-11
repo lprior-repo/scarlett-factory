@@ -1,6 +1,3 @@
-//! Native stored prompt-block and scorer-definition APIs.
-//! Source schemas: `@mastra/pg/dist/storage/domains/{prompt-blocks,scorer-definitions}/index.d.ts`.
-
 use axum::{
     body::to_bytes,
     extract::{Extension, Request},

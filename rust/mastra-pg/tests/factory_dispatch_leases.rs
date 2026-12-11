@@ -1,8 +1,3 @@
-//! Lease and claim behavior of the Factory dispatcher against a real PostgreSQL server.
-//!
-//! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
-//! Each test creates its own schema, so tests can share one disposable database.
-
 use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_errors::FailureCode;
 use mastra_contracts::factory_dispatch_policy::{
@@ -73,7 +68,6 @@ CREATE TABLE factory_pending_starts (
 );
 ";
 
-/// Connects to the test server in a fresh schema, or returns `None` with the skip reason.
 async fn fresh_pool(label: &str) -> Result<Option<(PgPool, String)>, Box<dyn Error>> {
     let Ok(url) = std::env::var("SCARLETT_PG_TEST_URL") else {
         eprintln!("skipping {label}: SCARLETT_PG_TEST_URL is not set");
@@ -430,8 +424,6 @@ async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
     drop_schema(pool, &schema).await
 }
 
-/// Lane cases captured by executing the original `dispatcher.js` predicates; see
-/// `mastra-contracts/parity/dispatch_lanes.json`.
 fn captured_lane_cases() -> Result<Vec<Value>, Box<dyn Error>> {
     let capture: Value = serde_json::from_str(include_str!(
         "../../mastra-contracts/parity/dispatch_lanes.json"
@@ -455,8 +447,6 @@ fn captured_lane(name: &str) -> Result<DecisionLane, String> {
     }
 }
 
-/// Provenance as the storage layer hands it to the original filter: `actor` is an object or null,
-/// `causalChain` an array.
 fn captured_provenance(actor: Option<&Value>, causal: &Value) -> DecisionProvenance {
     let field = |name: &str| actor.and_then(|actor| actor.get(name));
     DecisionProvenance {
@@ -913,8 +903,6 @@ async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestR
         cycle_delay_ms(&pool, T0, false, None).await?,
         IDLE_RECHECK_MS
     );
-    // An owed tool-result reconcile due 30 s after the last reconcile start (T0) bounds the delay
-    // before the idle recheck: 5 s elapsed leaves 25 s, matching the captured dispatcher.
     assert_eq!(
         cycle_delay_ms(&pool, T0 + 5_000, false, Some(T0 + 30_000)).await?,
         25_000
@@ -949,7 +937,6 @@ async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResul
     let Some((pool, schema)) = fresh_pool("with-lease-renews").await? else {
         return Ok(());
     };
-    // `with_lease` reads the wall clock itself, so this test runs on real time.
     let now = wall_clock_ms();
     seed_decision(
         &pool,
@@ -988,7 +975,6 @@ async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResul
             Ok::<bool, String>(ok)
         }
     };
-    // Lease of 60 ms renews every 20 ms; the effect runs 150 ms.
     mastra_pg::factory_dispatch_lease_renewal::with_lease(60, renew, async {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         Ok::<(), String>(())

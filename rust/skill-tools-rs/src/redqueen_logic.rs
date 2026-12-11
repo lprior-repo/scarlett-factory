@@ -1,12 +1,8 @@
-//! Pure, deterministic Red Queen rules: crown status, fitness, escalation, plus small shell helpers.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::Value;
-
-// ── value accessors ───────────────────────────────────────────────────────────
 
 pub fn str_of<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
@@ -27,7 +23,6 @@ pub fn list_of<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// Dimension names of a task's landscape, in insertion order.
 pub fn dimensions(task: &Value) -> Vec<String> {
     task.get("landscape")
         .and_then(Value::as_object)
@@ -35,9 +30,6 @@ pub fn dimensions(task: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-// ── rules ─────────────────────────────────────────────────────────────────────
-
-/// CRITICAL=P0, MAJOR=P1, MINOR=P2, OBSERVATION=P3 (anything else P2).
 pub fn severity_to_priority(severity: &str) -> i64 {
     match severity {
         "CRITICAL" => 0,
@@ -47,7 +39,6 @@ pub fn severity_to_priority(severity: &str) -> i64 {
     }
 }
 
-/// Computed from blackboard fields only; no narrative.
 pub fn crown_status(task: &Value) -> &'static str {
     let Some(results) = task.get("validation_results").filter(|v| !v.is_null()) else {
         return "UNKNOWN";
@@ -98,13 +89,11 @@ pub fn dimension_status(fitness: f64, zero_gens: i64) -> &'static str {
     }
 }
 
-/// Pressure rises every two generations: 1x, 1x, 1.5x, 1.5x, 2x, ...
 #[allow(clippy::cast_precision_loss)]
 pub fn escalation_multiplier(generation: i64) -> f64 {
     1.0 + (generation / 2) as f64 * 0.5
 }
 
-/// Three consecutive survivors in one dimension promote its severity one step.
 pub fn escalate_severity(current: &str, consecutive: usize) -> String {
     if consecutive < 3 {
         return current.to_owned();
@@ -118,7 +107,6 @@ pub fn escalate_severity(current: &str, consecutive: usize) -> String {
     .to_owned()
 }
 
-/// Share of a dimension's findings that were CRITICAL or MAJOR.
 #[allow(clippy::cast_precision_loss)]
 pub fn lethality(findings: &[Value], dimension: &str) -> f64 {
     let in_dimension: Vec<&Value> = findings
@@ -135,14 +123,10 @@ pub fn lethality(findings: &[Value], dimension: &str) -> f64 {
     round3(lethal as f64 / in_dimension.len() as f64)
 }
 
-/// Anti-stagnation: dormant dimensions are probed again every fifth generation.
 pub fn should_reawaken(zero_gens: i64, generation: i64) -> bool {
     zero_gens >= 2 && generation % 5 == 0
 }
 
-// ── text and shell helpers ────────────────────────────────────────────────────
-
-/// Longest prefix of at most `max` bytes that ends on a character boundary.
 pub fn truncate(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
@@ -154,7 +138,6 @@ pub fn truncate(text: &str, max: usize) -> String {
     text[..end].to_owned()
 }
 
-/// Float as Nushell interpolates it into text: whole numbers keep a `.0`.
 pub fn flt(value: f64) -> String {
     if value.fract() == 0.0 {
         format!("{value:.1}")
@@ -163,12 +146,10 @@ pub fn flt(value: f64) -> String {
     }
 }
 
-/// Left-aligned, space-padded column.
 pub fn pad(text: &str, width: usize) -> String {
     format!("{text:<width$}")
 }
 
-/// Quote a path for embedding in a stored shell command, only when it needs it.
 pub fn sh_quote(text: &str) -> String {
     let plain = !text.is_empty()
         && text
@@ -187,7 +168,6 @@ pub struct Run {
     pub stderr: String,
 }
 
-/// Run a command line under `bash -c`, capturing everything.
 pub fn shell(command: &str) -> Run {
     match Command::new("bash").arg("-c").arg(command).output() {
         Ok(out) => Run {
@@ -203,7 +183,6 @@ pub fn shell(command: &str) -> Run {
     }
 }
 
-/// Absolute project directory: `~` expanded, relative paths resolved against the working directory.
 pub fn expand_dir(path: &str) -> String {
     let expanded = crate::planner::expand(path);
     std::path::absolute(&expanded)
@@ -212,7 +191,6 @@ pub fn expand_dir(path: &str) -> String {
         .into_owned()
 }
 
-/// Executable named `name` on `PATH`.
 pub fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(name))

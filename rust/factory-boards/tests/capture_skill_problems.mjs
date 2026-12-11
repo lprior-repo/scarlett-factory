@@ -1,14 +1,3 @@
-// Capture driver: runs the installed `findBoardSkillProblems`
-// (`dist/skills/app-skills.js`) and `resolveLocalFactorySkillsPath` (`dist/workspace.js`) over a
-// scripted layout of local `factory-skills` folders and writes
-// `tests/fixtures/skill_problems_capture.json`.
-//
-//   MASTRA_LAB=/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules \
-//     /home/lewis/.local/share/mise/installs/node/24.14.0/bin/node tests/capture_skill_problems.mjs
-//
-// Path markers: "__pkg__" = the package root, "__bundled__" = BUNDLED_FACTORY_SKILLS_PATH,
-// "__resolved__" = resolveLocalFactorySkillsPath(base), any other string = a path under the
-// scripted temp root, null = no path. The Rust replay rebuilds the layout and compares.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -28,8 +17,6 @@ if (!FACTORY_SKILL_NAMES.has("factory-plan") || !FACTORY_SKILL_NAMES.has("factor
   throw new Error("bundled skill names moved");
 }
 
-// Each entry is created under the scripted temp root: "dir" is a directory, "file" is a file
-// (parents created), "dirfile" is a directory (existsSync counts it, like SKILL.md as a dir).
 const LAYOUT = [
   { path: "app/src/mastra/factory-skills/first-root-skill/SKILL.md", type: "file" },
   { path: "app/src/mastra/factory-skills/local-skill/SKILL.md", type: "file" },
@@ -46,9 +33,6 @@ const LAYOUT = [
   { path: "excl/factory-skills/excluded-skill/SKILL.md", type: "file" },
 ];
 
-// One working phase per discovery edge: missing, found by each source, a folder without
-// SKILL.md, SKILL.md as a directory, a bundled skill, a review-only skill in the wrong context,
-// and a working phase with a runner but no skill.
 const BOARD_PHASES = [
   { key: "a", name: "A", kind: "resting" },
   { key: "ghost", name: "Ghost", kind: "working", runner: { skill: "ghost-skill" } },
@@ -74,7 +58,6 @@ const BOARD = { id: "skillcheck", name: "Skill Check", initialPhase: "a", phases
 const CODE_SKILLS = ["code-skill"];
 const PROJECT_SKILLS = ["proj-skill"];
 
-// `base` and `localSkillsPath`/`bundled` are markers; `__resolved__` runs the original resolver.
 const FIND_CASES = [
   { name: "first-candidate-wins-over-later-candidates", base: "app", localSkillsPath: "__resolved__" },
   { name: "second-root-when-first-missing", base: "only-second", localSkillsPath: "__resolved__" },

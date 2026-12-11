@@ -1,17 +1,12 @@
-//! Port of `boardFlow` (`dist/boards/semantics.js`): the phases a board's pull request loop runs
-//! through, derived from what each phase declares rather than from its key.
-
 use crate::board::Board;
 use crate::phase::PhaseKind;
 
-/// A completion or cancellation target with the phase's display title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseRef {
     pub phase: String,
     pub title: String,
 }
 
-/// The flow roles of one board. Optional fields are absent exactly where the original omits its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardFlow {
     pub initial_phase: String,
@@ -24,15 +19,12 @@ pub struct BoardFlow {
     pub build_role: Option<String>,
 }
 
-/// Whether a working phase grants `tool` in the review seat.
 fn grants(phase: &crate::phase::Phase, tool: &str) -> bool {
     phase.kind == PhaseKind::Working
         && phase.role() == Some("review")
         && phase.tools.iter().any(|granted| granted == tool)
 }
 
-/// The review seats and the build phase derived from them: pull request review, self review,
-/// the build phase that hands off to the review seat, and the build phase's role.
 struct ReviewRoles<'a> {
     pull_request_review: Option<&'a str>,
     self_review: Option<&'a str>,
@@ -76,7 +68,6 @@ fn review_roles(board: &Board) -> ReviewRoles<'_> {
     }
 }
 
-/// The working phase that is neither the build phase nor a review seat, if any.
 fn triage_phase<'a>(
     board: &'a Board,
     build: Option<&str>,
@@ -96,8 +87,6 @@ fn triage_phase<'a>(
     })
 }
 
-/// The completed and canceled targets: the source closure when declared, otherwise the first
-/// terminal phase for completion and the next terminal for cancellation.
 fn terminal_targets(board: &Board) -> (Option<&str>, Option<&str>) {
     let terminals: Vec<&str> = board
         .phases()
@@ -121,7 +110,6 @@ fn terminal_targets(board: &Board) -> (Option<&str>, Option<&str>) {
     (completed, canceled)
 }
 
-/// Derives the flow roles of `board`, mirroring `boardFlow` step for step.
 pub fn board_flow(board: &Board) -> BoardFlow {
     let roles = review_roles(board);
     let triage = triage_phase(board, roles.build, roles.build_role);

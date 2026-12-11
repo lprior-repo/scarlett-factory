@@ -1,4 +1,3 @@
-//! Request input parsing: turns, activeTools, and provider request bodies.
 use super::STABLE_UUID;
 use super::provider::WireEndpoint;
 use factory_turn::FactoryError;
@@ -11,15 +10,8 @@ use rig_core::wire::Mode;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-/// The media type an image part is sent as; the request carries none.
 const IMAGE_MIME: &str = "image/jpeg";
 
-/// The agent tools an `activeTools` request sends upstream, in the original's
-/// Responses shape, or `None` when the request needs the proxied path.
-///
-/// Mastra keeps the agent's tools whose id is in `activeTools`; an absent list
-/// keeps all of them. A kept tool is sent only when its schema is the empty
-/// object the native path can build (no properties, no required fields).
 pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Vec<Value>> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
         None => None,
@@ -43,8 +35,6 @@ pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Ve
     Some(definitions)
 }
 
-/// The Responses definition of an agent tool whose input schema has no
-/// properties and no required fields, or `None` for any other schema.
 fn empty_tool_definition(tool: &Value) -> Option<Value> {
     let schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
     let schema = schema.get("json")?;
@@ -79,11 +69,9 @@ pub(super) fn integer_content_error(message: &Value) -> Option<String> {
     ))
 }
 
-/// One content part of a message, in the order the caller sent it.
 #[derive(Clone)]
 pub(super) enum Part<'a> {
     Text(Cow<'a, str>),
-    /// The raw image value; a user turn sends the provider a placeholder for it, other turns send it nothing.
     Image(&'a str),
 }
 
@@ -95,7 +83,6 @@ impl Part<'_> {
         }
     }
 
-    /// The text the provider receives for this part; only a user turn's image reaches it, as a placeholder.
     fn upstream(&self, role: &str) -> Option<Cow<'_, str>> {
         match self {
             Part::Text(text) => Some(Cow::Borrowed(text.as_ref())),
@@ -114,7 +101,6 @@ pub(super) struct Turn<'a> {
 }
 
 impl<'a> Turn<'a> {
-    /// A turn whose only content is one text part.
     pub(super) fn from_text(role: &'a str, text: &'a str) -> Self {
         Turn {
             role,
@@ -122,7 +108,6 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// The message's text: its text parts, one per line.
     pub(super) fn text(&self) -> Cow<'_, str> {
         let texts: Vec<&str> = self.parts.iter().filter_map(Part::text).collect();
         match texts.as_slice() {
@@ -176,7 +161,6 @@ pub(super) fn parse_message_array(messages: &[Value]) -> Turns<'_> {
     Turns::Native(turns)
 }
 
-/// A message's content as parts. Non-string, non-array content is invalid input.
 fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
     match content {
         Value::String(text) => Ok(vec![Part::Text(Cow::Borrowed(text.as_str()))]),
@@ -187,12 +171,10 @@ fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Tu
 
 const SYSTEM_IMAGE_ERROR: &str = "Invalid system message format. System messages must include 'role' and 'content' properties. The content should be a string.";
 
-/// The data URL an image part is stored and reported under.
 fn image_url(image: &str) -> String {
     format!("data:{IMAGE_MIME};base64,{image}")
 }
 
-/// User parts stay separate. A system, assistant or tool array keeps its images in place and merges adjacent texts.
 fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>, Turns<'a>> {
     let mut native = Vec::with_capacity(parts.len());
     for part in parts {
@@ -228,7 +210,6 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
     Ok(merged)
 }
 
-/// The system texts the original keeps, in order: an empty text adds nothing and a text equal to an earlier one is dropped.
 pub(super) fn system_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     let mut kept: Vec<&'a str> = Vec::new();
     for text in texts {
@@ -239,7 +220,6 @@ pub(super) fn system_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<
     kept
 }
 
-/// The provider body for one model call. The instructions lead as system turns, as the original sends them.
 pub(super) fn provider_request(
     provider: WireKind,
     model_id: &str,
@@ -328,8 +308,6 @@ fn speaker(role: &str) -> Speaker {
     }
 }
 
-/// The stored message. A message with no text part has no `content` string;
-/// images are kept as file parts plus experimental attachments.
 pub(super) fn stored_message(turn: &Turn<'_>, created_at: i64) -> Value {
     let mut attachments = Vec::new();
     let parts: Vec<Value> = turn

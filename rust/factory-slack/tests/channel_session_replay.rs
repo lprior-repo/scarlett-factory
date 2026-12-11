@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_channel_session.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `createChannelSessionResolver`).
-//! Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::association::{
     RunBindings, SessionRow, SessionStore, ThreadRef, ThreadStore, Visibility,
@@ -17,8 +14,6 @@ use serde_json::{Value, json};
 const FIXTURES: &str = include_str!("fixtures/slack_channel_session.jsonl");
 const CONTROLLER_ID: &str = "ctrl-1";
 
-/// Session rows of the single source-control provider. Membership is the
-/// source-control lookup.
 struct Rows(Vec<SessionRow>);
 
 impl SessionStore for Rows {
@@ -33,7 +28,6 @@ impl SessionStore for Rows {
     }
 }
 
-/// The controller's view of one thread, if it has one.
 struct Queried(Option<ThreadRef>);
 
 impl ThreadStore for Queried {
@@ -42,7 +36,6 @@ impl ThreadStore for Queried {
     }
 }
 
-/// The fixtures have no run bound to a session.
 struct NoRuns;
 
 impl RunBindings for NoRuns {
@@ -77,7 +70,6 @@ fn row_of(value: &Value) -> SessionRow {
     }
 }
 
-/// The JS `createSession` argument, in the fixture's shape.
 fn session_json(planned: &factory_slack::channel_session::PlannedSession) -> Value {
     let mut session = json!({
         "id": planned.id,

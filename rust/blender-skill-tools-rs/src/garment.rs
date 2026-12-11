@@ -1,6 +1,3 @@
-//! `garment`: game clothing from a body. Rust validates the request and judges body poke-through
-//! from the ray samples Blender measures; Blender does the mesh, modifier and cloth work.
-
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -9,57 +6,41 @@ use crate::bpy;
 use crate::round_to;
 use crate::runner::run_program;
 
-/// Penetration tolerance (m): a body vert this close in front of the garment counts as poking.
 pub const POKE_TOL: f64 = 0.0005;
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct GarmentArgs {
-    /// Body object to dress.
     #[arg(long)]
     pub body: String,
-    /// Body vertex group (verts weighted > 0.5) that defines the region.
     #[arg(long)]
     pub group: Option<String>,
-    /// World-space Z band (lower bound), used with --zmax when no group is given.
     #[arg(long, allow_hyphen_values = true)]
     pub zmin: Option<f64>,
-    /// World-space Z band (upper bound).
     #[arg(long, allow_hyphen_values = true)]
     pub zmax: Option<f64>,
-    /// Garment object name.
     #[arg(long, default_value = "Garment")]
     pub name: String,
-    /// Ease: gap to the skin (m).
     #[arg(long, default_value_t = 0.008)]
     pub offset: f64,
-    /// Cloth thickness (m).
     #[arg(long, default_value_t = 0.003)]
     pub thickness: f64,
-    /// Subdivision levels on the garment (0 = off).
     #[arg(long, default_value_t = 0)]
     pub subdiv: u32,
-    /// Max bone influences per garment vertex.
     #[arg(long, default_value_t = 4)]
     pub max_influences: u32,
-    /// Hide body faces covered by the garment (delete them on export for games).
     #[arg(long)]
     pub hide_body: bool,
-    /// Cloth-sim frames to settle folds (0 = off).
     #[arg(long, default_value_t = 0)]
     pub drape: u32,
-    /// Copy body shape keys as garment shape keys.
     #[arg(long)]
     pub morphs: bool,
-    /// Measure an existing garment against --body instead of building one.
     #[arg(long)]
     pub check: Option<String>,
-    /// Save the .blend after building.
     #[arg(long)]
     pub save: Option<PathBuf>,
 }
 
 impl GarmentArgs {
-    /// Reject requests that cannot run before Blender is launched.
     pub fn validate(&self) -> Result<()> {
         if self.check.is_none()
             && self.group.is_none()
@@ -84,7 +65,6 @@ impl GarmentArgs {
     }
 }
 
-/// One body vertex's ray results: distance to the garment's outer and inner surfaces (None = no hit).
 pub type Sample = (Option<f64>, Option<f64>);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,8 +74,6 @@ pub struct Penetration {
     pub poke_max_m: f64,
 }
 
-/// Classify ray samples. A body vert is covered when either ray hits the garment; it pokes through
-/// when the inner surface is hit first (body behind the cloth) or the outer surface is within `tol`.
 pub fn classify(samples: &[Sample], tol: f64) -> Penetration {
     let mut covered = 0;
     let mut poke = 0;
@@ -121,7 +99,6 @@ pub fn classify(samples: &[Sample], tol: f64) -> Penetration {
     }
 }
 
-/// Parse the `samples` array Blender emits: `[[d_outer|null, d_inner|null], ...]`.
 pub fn parse_samples(v: &Value) -> Result<Vec<Sample>> {
     let Some(rows) = v.as_array() else {
         bail!("samples must be an array")
@@ -137,7 +114,6 @@ pub fn parse_samples(v: &Value) -> Result<Vec<Sample>> {
         .collect()
 }
 
-/// Build the result document from the facts Blender measured.
 pub fn assemble(facts: &Value, args: &GarmentArgs) -> Result<Value> {
     let samples = parse_samples(&facts["samples"])?;
     let pen = classify(&samples, POKE_TOL);
@@ -172,7 +148,6 @@ pub fn assemble(facts: &Value, args: &GarmentArgs) -> Result<Value> {
     Ok(Value::Object(res))
 }
 
-/// Result for `--check`: penetration only, no build warnings.
 pub fn assemble_check(facts: &Value) -> Result<Value> {
     let samples = parse_samples(&facts["samples"])?;
     let pen = classify(&samples, POKE_TOL);
@@ -185,7 +160,6 @@ pub fn assemble_check(facts: &Value) -> Result<Value> {
     }))
 }
 
-/// Run the garment program in Blender and judge its facts.
 pub fn run(
     exe: &std::path::Path,
     blend: Option<&std::path::Path>,
@@ -202,7 +176,6 @@ pub fn run(
     }
 }
 
-/// Blender-side program body. Reads `A` (the arguments) and emits the measured facts as JSON.
 const BODY: &str = r##"
 object_mode()
 bod = bpy.data.objects[A["body"]]

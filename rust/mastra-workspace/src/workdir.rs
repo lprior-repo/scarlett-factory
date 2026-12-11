@@ -1,14 +1,7 @@
-//! Session workdir derivation (`sandbox/workdir.js`). Workdirs are never persisted
-//! or trusted from storage: local sandboxes derive theirs from the host
-//! `workingDirectory`; remote providers derive `<workingDirectory>/<repo>` only when
-//! the declared root is absolute.
-
 use std::fmt;
 
 use crate::path;
 
-/// A local workdir that would land outside the configured root, or a root whose
-/// relative form could not be anchored to the process cwd.
 #[derive(Debug)]
 pub enum WorkdirError {
     OutsideRoot { resolved: String },
@@ -36,9 +29,6 @@ impl std::error::Error for WorkdirError {
     }
 }
 
-/// Keep one path piece a single safe segment: each character outside `[A-Za-z0-9._-]`
-/// becomes `-` once per UTF-16 code unit (so an astral character gives `--`), leading
-/// dots are dropped, and an empty result becomes `repo`.
 pub fn sanitize_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for ch in segment.chars() {
@@ -58,8 +48,6 @@ pub fn sanitize_segment(segment: &str) -> String {
     }
 }
 
-/// The directory a repository checks out into: the last segment of its slug, sanitized.
-/// A slug without a `/` (or an empty last segment) is `repo`.
 pub fn repository_directory_name(repo_full_name: &str) -> String {
     let segments: Vec<&str> = repo_full_name.split('/').collect();
     let last = if segments.len() > 1 {
@@ -71,15 +59,11 @@ pub fn repository_directory_name(repo_full_name: &str) -> String {
     sanitize_segment(name)
 }
 
-/// Join a parent directory and the sanitized repository name, stripping trailing
-/// slashes from the parent first.
 pub fn repo_dir_under(parent: &str, repo_full_name: &str) -> String {
     let parent = parent.trim_end_matches('/');
     format!("{parent}/{}", repository_directory_name(repo_full_name))
 }
 
-/// Resolve `segments` under `root`, refusing any result that is not strictly inside it.
-/// A relative root is anchored to the process cwd, as Node's `path.resolve` does.
 pub fn resolve_contained_local_workdir(
     root: &str,
     segments: &[&str],
@@ -103,8 +87,6 @@ pub fn resolve_contained_local_workdir(
     }
 }
 
-/// Derive the checkout directory for a local sandbox: `<workingDirectory>/<repo>`.
-/// `Ok(None)` for non-local providers or an absent/empty `workingDirectory`.
 pub fn derive_local_workdir(
     provider: &str,
     working_directory: Option<&str>,
@@ -119,7 +101,6 @@ pub fn derive_local_workdir(
     }
 }
 
-/// Derive `<workingDirectory>/<repo>` for a remote sandbox whose declared root is absolute.
 pub fn derive_remote_repo_dir(
     provider: &str,
     working_directory: Option<&str>,

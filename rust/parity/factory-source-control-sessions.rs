@@ -1,9 +1,3 @@
-//! Native `GET /web/source-control/projects/{id}/sessions`.
-//!
-//! Original: `@mastra/factory/dist/routes/source-control-sessions.js:268-284` (`projectSessionRoutes`),
-//! `storage/domains/source-control/base.js:292-294` (`isSeenBy`), `:369-391` (`toSession`),
-//! `:1145-1148` (`sessions.list`), and `routes/project-sessions.js:8-68` (owner profiles).
-
 use super::factory_projects::is_uuid;
 use super::factory_source_control_reads::date_string;
 use super::{ProjectReads, native_json};
@@ -17,13 +11,11 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-// Mirrors `resolveProjectRepository` (source-control-sessions.js:146-170): org-scoped through the connection.
 const REPOSITORY: &str = "SELECT pr.id::text FROM factory_project_repositories pr \
 JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id \
 JOIN source_control_installations i ON i.id::text = c.installation_id \
 WHERE pr.id = $2::uuid AND i.org_id = $1 AND i.integration_id = c.integration_id \
 AND EXISTS (SELECT 1 FROM factory_projects p WHERE p.id::text = c.factory_project_id AND p.org_id = $1)";
-// `sessions.list` filters by project repository only (base.js:1145-1148); order is storage insertion order.
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, \
 s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, \
 s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, \
@@ -40,7 +32,6 @@ struct Session {
     user_id: String,
     branch: String,
     title: Option<String>,
-    // Nullable in the schema; `toSession` maps anything but "private" to "org".
     visibility: Option<String>,
     origin_session_id: Option<String>,
     origin_thread_id: Option<String>,
@@ -58,7 +49,6 @@ struct Session {
 enum Lookup {
     Found(Value),
     Missing,
-    // Postgres rejects a non-uuid bind for the `uuid` primary key before any row is read.
     Malformed,
 }
 
@@ -87,7 +77,6 @@ async fn sessions(pool: &PgPool, id: &str) -> Result<Lookup, sqlx::Error> {
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
-    // `isSeenBy` (base.js:292-294) with viewer `local`.
     let listed = rows
         .iter()
         .filter(|session| !is_private(session) || session.user_id == "local")
@@ -96,7 +85,6 @@ async fn sessions(pool: &PgPool, id: &str) -> Result<Lookup, sqlx::Error> {
     Ok(Lookup::Found(json!({ "sessions": listed })))
 }
 
-// `toSession` (base.js:369-391) followed by `withOwnerProfile` (project-sessions.js:62-68).
 fn wire(session: &Session) -> Value {
     let mut body = json!({
         "id": session.id,
@@ -120,7 +108,6 @@ fn wire(session: &Session) -> Value {
         "createdAt": date_string(&session.created_at),
         "updatedAt": date_string(&session.updated_at),
     });
-    // `isFactoryPrincipalId` (storage/domains/projects/base.js:37-38) owners resolve to "Factory".
     if session.user_id.starts_with("factory-project:") {
         body["owner"] = json!({ "id": session.user_id, "name": "Factory" });
     }

@@ -1,9 +1,5 @@
-//! `factoryRequestContext` (dispatcher.js:258-282) as the JSON document the request context carries.
-//! The JS `getState`/`getWorkspace` functions are live accessors, so the host passes their values.
-
 use serde_json::{Value, json};
 
-/// The live session fields `factoryRequestContext` reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContextInput<'a> {
     pub user_id: &'a str,
@@ -12,16 +8,12 @@ pub struct ContextInput<'a> {
     pub thread_id: &'a str,
     pub resource_id: &'a str,
     pub state: Value,
-    /// `session.identity.getId()`.
     pub identity_id: &'a str,
-    /// `session.identity.getOwnerId()`.
     pub owner_id: &'a str,
-    /// `session.model.get() ?? ""`.
     pub model_id: Option<&'a str>,
     pub workspace: Value,
 }
 
-/// The `requestContext` the dispatcher sets: `user` and `controller`.
 pub fn factory_request_context(input: &ContextInput<'_>) -> Value {
     json!({
         "user": {

@@ -1,20 +1,9 @@
-//! PostgreSQL adapter for `public.mastra_observational_memory`, ported from `@mastra/pg`
-//! (`dist/index.js`): `getOMKey` (15175), the lookup-key advisory lock (15184), `#getLatestOMRow`
-//! (15198), `parseOMRow` (15306), `getObservationalMemory` (15342), `initializeObservationalMemory`
-//! (15430) and `insertObservationalMemoryRecord` (15518).
-//!
-//! Timestamps: Mastra writes each instant twice, as a `timestamp` column holding the UTC wall
-//! clock and as a `timestamptz` `...Z` column. This adapter does the same, converting epoch
-//! milliseconds in SQL so no client-side timezone conversion happens. Reads take the `...Z`
-//! column back as epoch milliseconds.
-
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use serde_json::Value;
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow};
 use thiserror::Error;
 
 pub(crate) const OM_TABLE: &str = "\"public\".\"mastra_observational_memory\"";
-/// `OM_GENERATION_ORDER` (`dist/index.js:13306`): the newest generation first.
 pub(crate) const GENERATION_ORDER: &str = "\"generationCount\" DESC, \"createdAt\" ASC, id ASC";
 
 pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourceId",
@@ -41,8 +30,6 @@ pub enum OmRecordError {
     Json(#[from] serde_json::Error),
 }
 
-/// Inputs to `initializeObservationalMemory` (`dist/index.js:15430`). The caller supplies the
-/// record id and clock reading, so the write is deterministic under test.
 #[derive(Clone, Debug)]
 pub struct InitializeInput<'a> {
     pub id: &'a str,
@@ -54,8 +41,6 @@ pub struct InitializeInput<'a> {
     pub observed_timezone: Option<&'a str>,
 }
 
-/// `getOMKey` (`dist/index.js:15175`): a non-empty thread id scopes the record to the thread,
-/// otherwise it is scoped to the resource.
 pub fn lookup_key(thread_id: Option<&str>, resource_id: &str) -> String {
     match thread_id.filter(|thread| !thread.is_empty()) {
         Some(thread) => format!("thread:{thread}"),
@@ -63,7 +48,6 @@ pub fn lookup_key(thread_id: Option<&str>, resource_id: &str) -> String {
     }
 }
 
-/// `getObservationalMemory` (`dist/index.js:15342`): the newest generation for the lookup key.
 pub async fn get_observational_memory(
     pool: &PgPool,
     thread_id: Option<&str>,
@@ -79,9 +63,6 @@ pub async fn get_observational_memory(
     row.as_ref().map(record_from_row).transpose()
 }
 
-/// `initializeObservationalMemory` (`dist/index.js:15430`): returns the newest existing record for
-/// the lookup key, or inserts a generation-0 record. The per-key advisory lock makes concurrent
-/// initializers agree on a single record.
 pub async fn initialize_observational_memory(
     pool: &PgPool,
     input: InitializeInput<'_>,
@@ -141,8 +122,6 @@ pub async fn initialize_observational_memory(
     Ok(record)
 }
 
-/// `insertObservationalMemoryRecord` (`dist/index.js:15518`). Column list, NULL literals and the
-/// duplicated timestamp columns follow Mastra's statement.
 pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
     executor: E,
     record: &ObservationalMemoryRecord,
@@ -221,7 +200,6 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
-/// `parseOMRow` (`dist/index.js:15306`) over the columns named by `SELECT_RECORD`.
 pub(crate) fn record_from_row(row: &PgRow) -> Result<ObservationalMemoryRecord, OmRecordError> {
     let config_text: String = row.try_get("config")?;
     let config = if config_text.is_empty() {

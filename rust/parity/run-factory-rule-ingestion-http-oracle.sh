@@ -2,11 +2,10 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
-  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
-  dropdb -h 127.0.0.1 -p 54339 -U factory -f ${SCARLETT_PARITY_DB:-scarlett_rust_parity} 2>/dev/null || true
-  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  dropdb -h 127.0.0.1 -p 54339 -U factory -f scarlett_rust_parity 2>/dev/null || true
+  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -23,7 +22,7 @@ run_inner() {
         MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
@@ -55,7 +54,6 @@ run_inner() {
         if [[ -n $created && -z $first_route_id ]]; then first_route_id=$created
         elif [[ -n $created && -z $second_route_id ]]; then second_route_id=$created; fi
       fi
-      # Track the first route's latest revision from any response that carries it.
       revision=$(jq -r --arg id "$first_route_id" 'if .intakeRoute.id == $id then (.intakeRoute.revision // empty) else empty end' "$LAB/body" 2>/dev/null || true)
       if [[ -n $revision ]]; then first_route_revision=$revision; fi
       jq -nSc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
@@ -65,14 +63,13 @@ run_inner() {
   dump_rows() {
     local table=$1 where=$2 file=$3 order=${4:-id}
     if [[ -n "$where" ]]; then
-      psql -q -t -A -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      psql -q -t -A -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
         -c "SELECT $table.* FROM $table WHERE $where ORDER BY $table.factory_project_id, $table.$order;" > "$file"
     else
-      psql -q -t -A -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      psql -q -t -A -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
         -c "SELECT $table.* FROM $table ORDER BY $table.factory_project_id, $table.$order;" > "$file"
     fi
   }
-  # Generated ids and timestamps differ per run; number ids by first appearance and mask timestamps.
   normalize() {
     awk '{
       out = ""; line = $0
@@ -87,20 +84,19 @@ run_inner() {
     }' "$1"
   }
   for scenario in default; do
-    # Run migrations by starting and stopping the original app briefly
     echo "$scenario: running migrations" >&2
     start_app original "$scenario"
     stop_app
-    psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+    psql -q -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
       -c "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
          ('a1000000-0000-4000-8000-000000000001', 'local', 'local', 'Rule Test Project', '2026-01-01', '2026-01-01'),
          ('a1000000-0000-4000-8000-000000000002', 'local', 'local', 'Second Project', '2026-01-01', '2026-01-01');"
-    psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+    psql -q -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
       -c "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
          VALUES
          (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'backlog', 'Backlog', 0, 1, 'local', '2026-01-01', 'local', '2026-01-01'),
          (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'work', 'Work', 1, 1, 'local', '2026-01-01', 'local', '2026-01-01');"
-    psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+    psql -q -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
       -c "INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, next_phases, tools)
          VALUES
          (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'backlog', 'todo', 0, 'Todo', 'resting', '[]', '[]'),
@@ -116,9 +112,7 @@ run_inner() {
       replay > "$LAB/$kind-$scenario.jsonl" 2>&1
       stop_app
       dump_rows "factory_intake_routes" "factory_project_id = 'a1000000-0000-4000-8000-000000000001'" "$LAB/$kind-routes.sql" position
-      # Reset the seeded-defaults manifest with the routes: a lock row left behind would
-      # (correctly) stop the next app from re-seeding defaults it believes the user deleted.
-      psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      psql -q -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity \
         -c "DELETE FROM factory_intake_routes WHERE factory_project_id IN ('a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002');" \
         -c "DELETE FROM factory_intake_route_locks WHERE factory_project_id IN ('a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002');"
     done
@@ -159,8 +153,7 @@ else
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   cp "$ROOT/factory-rule-ingestion-inputs.jsonl" "$LAB/rule-ingestion-inputs.jsonl"
-  mkdir -p "$LAB/tmp"
-  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" \
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-rule-ingestion-http-oracle.sh" --inner

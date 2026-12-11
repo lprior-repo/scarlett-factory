@@ -1,5 +1,3 @@
-//! Local split-table execution for Factory work-item PATCH updates.
-
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, Row, types::Json};
@@ -23,7 +21,6 @@ pub(super) enum Error {
     Wire(#[from] CardWireError),
     #[error("work-item patch board registry failed: {0}")]
     Registry(#[from] RegistryError),
-    // The shipped route rethrows unexpected update errors (board-work-items.js:418-424).
     #[error("work-item patch state is invalid: {0}")]
     InvalidState(&'static str),
 }
@@ -51,7 +48,6 @@ struct Assignment<'a> {
     expected_revision: i64,
 }
 
-/// Lazily copies a legacy target before split-mode PATCH, like `get` in the shipped route.
 pub(super) async fn patch(
     pool: &PgPool,
     window: &SplitWindow,
@@ -65,12 +61,8 @@ pub(super) async fn patch(
             return Ok(outcome);
         }
     } else {
-        // board-work-items.js:380-385 reads the card before applying its update; base.js:1598-1603
-        // uses #cards, whose pending split copy is transactional (base.js:1005-1017).
         copy_legacy_card(pool, window, org, id).await?;
     }
-    // The original validates against an unlocked snapshot before updating. Even if the
-    // locked row still has no board, a different revision must reject the assignment.
     let assignment = if let Some(key) = patch.get("board").and_then(Value::as_str) {
         let row = sqlx::query(
             "SELECT b.factory_project_id, b.board, b.revision::bigint AS revision, \
@@ -93,7 +85,6 @@ pub(super) async fn patch(
         let current: Option<String> = row.try_get("board")?;
         let source_type: Option<String> = row.try_get("source_type")?;
         if legacy_placement(current.as_deref(), source_type.as_deref()) {
-            // The shipped updater reads legacy placements as assigned Work cards (legacy-review.js:99-129).
             return Ok(Outcome::BoardAlreadyAssigned);
         }
         let boards = registry(pool, org, &project).await?;
@@ -160,8 +151,6 @@ pub(super) async fn patch(
     }
     let work_item_id: String = row.try_get("work_item_id")?;
     let project: String = row.try_get("factory_project_id")?;
-    // Read the split work row after acquiring the card lock, so a concurrent writer
-    // that released that lock is visible to this statement.
     let Some(mut work): Option<Value> = sqlx::query_scalar(
         "SELECT to_jsonb(w) FROM factory_work_items w \
          WHERE w.id = $1::uuid AND w.org_id = $2 AND w.factory_project_id = $3",
@@ -172,7 +161,6 @@ pub(super) async fn patch(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        // The shipped update returns 404 when its card update finds no row (board-work-items.js:410).
         return Ok(Outcome::NotFound);
     };
     let Json(mut sources): Json<Vec<Value>> = sqlx::query_scalar(
@@ -209,8 +197,6 @@ pub(super) async fn patch(
         match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
-                // update copies a missing legacy parent before validating the split project list
-                // (base.js:1020-1025, 3025-3028; split-migration.js:263-291).
                 copy_legacy_card_on(&mut tx, window, org, parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent)
                     .await?
@@ -298,7 +284,6 @@ pub(super) async fn patch(
     } else {
         false
     };
-    // A semantic no-op returns the current card; the route still audits the request.
     let changed = board_changed || wrote_work || wrote_source;
     let board: Value = if changed {
         sqlx::query_scalar(
@@ -369,7 +354,6 @@ pub(super) async fn patch(
 fn legacy_placement(board: Option<&str>, source_type: Option<&str>) -> bool {
     board == Some("review") || (board.is_none() && source_type == Some("pull-request"))
 }
-// The shipped PATCH route reads and updates legacy rows through WorkItemsStorage (board-work-items.js:380-417; base.js:1598-1603).
 async fn patch_legacy(
     pool: &PgPool,
     org: &str,
@@ -417,7 +401,6 @@ async fn patch_legacy(
     let board_key = patch.get("board").and_then(Value::as_str);
     let assignment = if let Some(key) = board_key {
         if !row["board"].is_null() {
-            // Assignment checks the raw board before card storage normalizes it (board-work-items.js:386-394; cards.js:327-345).
             return Ok(Some(Outcome::BoardAlreadyAssigned));
         }
         let boards = registry(pool, org, &project).await?;
@@ -447,7 +430,6 @@ async fn patch_legacy(
     let original_stages = row["stages"].clone();
     let original_history = row["stage_history"].clone();
     let review_in_use = legacy_review_in_use(&mut tx, org, &project).await?;
-    // Legacy DTOs keep raw board columns unless this request assigns a board (base.js:206-212).
     if assignment.is_some() || row["board"].as_str() == Some("review") {
         normalize_legacy_review(&mut row, review_in_use);
     }
@@ -581,7 +563,6 @@ pub(super) async fn legacy_review_in_use(
     org: &str,
     project: &str,
 ) -> Result<bool, sqlx::Error> {
-    // The retired board remains active only while an open Review placement exists (legacy-review.js:21-53).
     let split_active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
          CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.stages::jsonb, '[]'::jsonb)) AS stage(value) \
@@ -611,7 +592,6 @@ pub(super) async fn legacy_review_in_use(
     Ok(split_active || legacy_active)
 }
 
-// Work presents retired Review and boardless pull-request rows as Work/pr-review placements (legacy-review.js:102-129).
 fn normalize_legacy_review(row: &mut Value, review_in_use: bool) {
     let board = row["board"].as_str();
     let pull_request = row["external_source"]["type"].as_str() == Some("pull-request");
@@ -635,7 +615,6 @@ fn normalize_legacy_review(row: &mut Value, review_in_use: bool) {
         }
     }
 }
-// Split rows use the same legacy Review projection before the patch is written (legacy-review.js:102-129).
 pub(super) fn normalize_split_legacy_review(
     board: &mut Value,
     review_in_use: bool,
@@ -711,7 +690,6 @@ pub(super) fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value
         &Value::Object(work.clone()),
         sources,
     )?;
-    // The legacy DTO preserves the stored external_source object (base.js:206-208).
     wire["externalSource"] = row.get("external_source").cloned().unwrap_or(Value::Null);
     if boardless_pull_request {
         wire["board"] = row["board"].clone();
@@ -721,8 +699,6 @@ pub(super) fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value
     }
     Ok(wire)
 }
-// Legacy cards expose their embedded external source as the origin source in `joinCard` and derive
-// its source key from integration/type/workspace/external id (cards.js:37-46; base.js:148-173).
 fn legacy_source_row(row: &Value) -> Option<Value> {
     let external = row.get("external_source")?.as_object()?;
     let integration = external.get("integrationId")?.as_str()?;
@@ -834,7 +810,6 @@ mod tests {
     const WORK: &str = "73000000-0000-4000-8000-000000000002";
     const CARD: &str = "73000000-0000-4000-8000-000000000003";
 
-    /// A fresh disposable database; `None` when the opt-in environment is absent.
     async fn open(tag: &str) -> Result<Option<(PgPool, PgConnection, String)>, Box<dyn Error>> {
         let Ok(database_url) = std::env::var("DATABASE_URL") else {
             eprintln!(
@@ -868,7 +843,6 @@ mod tests {
         Ok(())
     }
 
-    /// Seeds one card on the `work` board whose stored `sessions` is the given JSON text.
     async fn seed(pool: &PgPool, sessions: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
@@ -929,7 +903,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_stamps_supplied_roles_and_keeps_others() -> Result<(), Box<dyn Error>> {
-        // base.js:324-328 `{...current, ...stamped}`: the supplied role replaces, untouched roles stay.
         let Some((pool, admin, name)) = open("patch_sessions_merge").await? else {
             return Ok(());
         };
@@ -946,7 +919,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_merges_into_null_stored_sessions() -> Result<(), Box<dyn Error>> {
-        // `{...null, ...stamped}` is just the stamped entries.
         let Some((pool, admin, name)) = open("patch_sessions_null").await? else {
             return Ok(());
         };
@@ -960,7 +932,6 @@ mod tests {
         finish(pool, admin, name).await
     }
 
-    /// The card, its work item, its board and the board version, as stored.
     async fn durable_state(pool: &PgPool) -> Result<Value, Box<dyn Error>> {
         let card: Json<Value> =
             sqlx::query_scalar("SELECT to_jsonb(b) FROM factory_board_items b WHERE id = $1::uuid")
@@ -989,7 +960,6 @@ mod tests {
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_with_non_object_is_invalid_and_writes_nothing()
     -> Result<(), Box<dyn Error>> {
-        // next_sessions yields None for a non-object, and a present `sessions` key then rejects the patch.
         let Some((pool, admin, name)) = open("patch_sessions_invalid").await? else {
             return Ok(());
         };

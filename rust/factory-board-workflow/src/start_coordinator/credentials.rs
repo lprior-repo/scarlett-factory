@@ -1,8 +1,3 @@
-//! The tenant credential store a run reads provider keys through
-//! (`routes/tenant-credentials.js`, `routes/provider-credentials.js`): a
-//! snapshot of the stored credentials, refreshed at most every
-//! [`SNAPSHOT_TTL_MS`], and the provider default model read off it.
-
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 
@@ -11,13 +6,9 @@ use serde_json::Value;
 use super::js::{not_a_function, object, template, to_js_string, truthy};
 use super::ports::{Failure, StartConfig, StartPorts, call_array, warn};
 
-/// How long a hydrated snapshot is considered fresh.
 const SNAPSHOT_TTL_MS: i64 = 15_000;
-/// Cap on cached tenant stores; the oldest-inserted is evicted beyond this.
 const MAX_CACHED_TENANTS: usize = 1_000;
-/// A failed storage init is not retried before this long has passed.
 const INIT_RETRY_MS: i64 = 15_000;
-/// The providers' default models, in the order the first connected one wins.
 const PROVIDER_DEFAULT_MODELS: [(&str, &str); 5] = [
     ("anthropic", "anthropic/claude-fable-5"),
     ("openai-codex", "openai/gpt-5.6-sol"),
@@ -30,7 +21,6 @@ const MASTRA_GATEWAY_DEFAULT_MODEL: &str = "mastra/anthropic/claude-opus-5.5";
 const STORAGE_UNAVAILABLE: &str =
     "[factory] model credential storage is unavailable; providers will show as not set:";
 
-/// The catalog provider id a model's credential is stored under.
 fn auth_provider_id(provider: &str) -> &str {
     match provider {
         "mastra" => MASTRA_GATEWAY_PROVIDER,
@@ -40,7 +30,6 @@ fn auth_provider_id(provider: &str) -> &str {
     }
 }
 
-/// `storedScopeFor`: the factory's runs read the organization's credentials.
 fn stored_scope(run_scope: &Option<Value>) -> &'static str {
     if run_scope.as_ref().and_then(Value::as_str) == Some("factory") {
         "org"
@@ -49,29 +38,20 @@ fn stored_scope(run_scope: &Option<Value>) -> &'static str {
     }
 }
 
-/// What the module-level state of the original holds for one tenant: the
-/// providers the stored records connect (`credential !== undefined`) and when
-/// the snapshot was taken.
 #[derive(Default)]
 struct Snapshot {
     connected: HashMap<String, bool>,
     fetched_at: i64,
 }
 
-/// The credential state that outlives one `prepare` call, as the module-level
-/// `tenantStores` map and `failedInit` weak map of the original do: tenant
-/// snapshots keyed by `(org, user, scope)` and the time storage init last failed.
 #[derive(Default)]
 pub struct TenantStores {
     snapshots: RefCell<HashMap<String, Snapshot>>,
-    /// Keys of `snapshots`, oldest-inserted first (a `Map`'s iteration order).
     inserted: RefCell<VecDeque<String>>,
     failed_init_at: Cell<Option<i64>>,
-    /// The init error last written to the log, by identity.
     last_reported: Cell<Option<u32>>,
 }
 
-/// One tenant's view of the shared credential state during a call.
 pub struct TenantStore<'a> {
     stores: &'a TenantStores,
     registered: bool,
@@ -92,7 +72,6 @@ impl<'a> TenantStore<'a> {
         scope: Option<Value>,
     ) -> Self {
         let (org, user) = tenant;
-        // tenantOrgId: the org, else the per-user rung `user:<id>`.
         let org_id = match org {
             Some(org) if !org.is_null() => org.clone(),
             _ => Value::String(format!("user:{}", template(user))),
@@ -115,7 +94,6 @@ impl<'a> TenantStore<'a> {
         }
     }
 
-    /// `getTenantCredentialsStorage`: whether the credential storage is ready.
     fn storage_ready(&self, ports: &dyn StartPorts) -> Result<bool, Failure> {
         if let Some(at) = self.stores.failed_init_at.get()
             && self.now_ms - at < INIT_RETRY_MS
@@ -145,7 +123,6 @@ impl<'a> TenantStore<'a> {
         }
     }
 
-    /// `error === lastReportedInitError`; remembers `error` as the last reported.
     fn already_reported(&self, error: &Failure) -> bool {
         let last = &self.stores.last_reported;
         let same = error.identity.is_some() && last.get() == error.identity;
@@ -155,8 +132,6 @@ impl<'a> TenantStore<'a> {
         same
     }
 
-    /// `storeFor`: the tenant's store, created (evicting the oldest-inserted
-    /// one at the cap) on first use.
     fn open(&self) {
         let mut snapshots = self.stores.snapshots.borrow_mut();
         if snapshots.contains_key(&self.key) {
@@ -233,7 +208,6 @@ impl<'a> TenantStore<'a> {
             .unwrap_or(false)
     }
 
-    /// Hydrate the snapshot when stale.
     fn ensure_fresh(&self, ports: &dyn StartPorts) -> Result<(), Failure> {
         if self.now_ms - self.fetched_at() < SNAPSHOT_TTL_MS {
             return Ok(());
@@ -241,7 +215,6 @@ impl<'a> TenantStore<'a> {
         self.hydrate(ports)
     }
 
-    /// `primeTenantCredentialsForTenant`: best effort, no-op before registration.
     pub fn prime(&self, ports: &dyn StartPorts) -> Result<(), Failure> {
         if !self.registered {
             return Ok(());
@@ -268,8 +241,6 @@ impl<'a> TenantStore<'a> {
             || self.deployment_providers.iter().any(|p| p == provider)
     }
 
-    /// `resolveTenantProviderDefaultModel`: the model a session falls back to
-    /// when its scope has no chosen default, `None` when `current` is usable.
     pub fn provider_default_model(
         &self,
         ports: &dyn StartPorts,

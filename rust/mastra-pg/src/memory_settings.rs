@@ -1,10 +1,3 @@
-//! PostgreSQL adapter for `public.memory_settings`, ported from
-//! `storage/domains/memory-settings/base.js` (`toRecord`, `patchToColumns`, `get`, `patch`).
-//!
-//! `patch` writes only the knobs present in the patch (a JSON `null` writes SQL NULL, matching
-//! the JavaScript `!== undefined` check). It is one `INSERT ... ON CONFLICT` statement against
-//! the unique `(org_id, user_id)` index, so concurrent first writes cannot race.
-
 use mastra_memory::om::config_routes::OmSettingsStore;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row, postgres::PgRow};
@@ -23,7 +16,6 @@ pub enum MemorySettingsError {
     WrongType(&'static str),
 }
 
-/// Reads the user's row as the camelCase record `toRecord` returns, or `None` when absent.
 pub async fn get_record(
     pool: &PgPool,
     org_id: &str,
@@ -43,7 +35,6 @@ pub async fn get_record(
         .map_err(Into::into)
 }
 
-/// Upserts the user's row with the present knobs of `patch` and returns the stored record.
 pub async fn patch_record(
     pool: &PgPool,
     org_id: &str,
@@ -96,7 +87,6 @@ pub async fn patch_record(
     Ok(record_from_row(&row)?)
 }
 
-/// `Some(None)` for a JSON null, `Some(Some(text))` for a string, `None` when absent.
 fn text_knob(
     patch: &Map<String, Value>,
     key: &'static str,
@@ -109,7 +99,6 @@ fn text_knob(
     }
 }
 
-/// `Some(None)` for a JSON null, `Some(Some(n))` for an integer, `None` when absent.
 fn int_knob(
     patch: &Map<String, Value>,
     key: &'static str,
@@ -139,10 +128,6 @@ fn record_from_row(row: &PgRow) -> Result<Value, sqlx::Error> {
     }))
 }
 
-/// The synchronous `OmSettingsStore` the OM config routes consume, backed by PostgreSQL.
-///
-/// The routes run on a multi-threaded runtime worker, so each call blocks in place on `runtime`.
-/// It must not be used from a `current_thread` runtime.
 pub struct PgOmSettingsStore {
     pool: PgPool,
     runtime: tokio::runtime::Handle,

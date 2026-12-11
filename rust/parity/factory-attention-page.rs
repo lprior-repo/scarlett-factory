@@ -1,12 +1,9 @@
-//! Cross-provider pagination for the Factory attention inbox.
-
 use std::ops::ControlFlow;
 
 #[cfg(test)]
 use super::factory_attention_cursor::iso_millis;
 use super::factory_attention_cursor::{AttentionKind, Position, encode_attention_cursor};
 
-/// One provider entry: the time that orders it, where a cursor after it resumes, and the item.
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct AttentionEntry<T> {
     #[cfg_attr(test, serde(rename = "occurredMs"))]
@@ -15,8 +12,6 @@ pub(super) struct AttentionEntry<T> {
     pub(super) item: T,
 }
 
-/// One provider's page. `incoming` is the cursor this request resumed from for this kind, and
-/// `None` reads the kind from its start. `continuation` is the provider's own next cursor.
 pub(super) struct AttentionPage<'a, T> {
     pub(super) kind: AttentionKind,
     pub(super) incoming: Option<&'a Position>,
@@ -27,13 +22,9 @@ pub(super) struct AttentionPage<'a, T> {
 
 pub(super) struct AttentionMerge<'a, T> {
     pub(super) items: Vec<&'a T>,
-    /// Present exactly when some kind has more entries, as the original's `hasMore`.
     pub(super) next_cursor: Option<String>,
 }
 
-/// `mergeAttentionPages`: the newest `limit` entries across pages. Ties go to the earlier page.
-/// Each kind's next cursor is its last consumed entry's resume position, and a kind consumed to
-/// the end inherits the provider's continuation. Callers pass each kind at most once.
 pub(super) fn merge_attention_pages<'a, T>(
     pages: &[AttentionPage<'a, T>],
     limit: usize,
@@ -103,7 +94,6 @@ mod tests {
     use serde_json::Value;
     use serde_json::json;
 
-    /// Recorded outputs of the shipped functions, replayed against this port.
     const RECORDED: &str = include_str!("attention-page-inputs.jsonl");
 
     #[derive(serde::Deserialize)]

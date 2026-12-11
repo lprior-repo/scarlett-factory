@@ -1,5 +1,3 @@
-//! Deletes split cards through the same project relation lock used by parent edits.
-
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_feed_events::bump_board_version;
@@ -40,8 +38,6 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     .bind(&project)
     .execute(&mut *tx)
     .await?;
-    // The split copier also takes this lock; a conditional insert alone doesn't
-    // lock a pre-existing row against it.
     sqlx::query("SELECT id FROM factory_work_item_split_locks WHERE id = $1::uuid FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -59,8 +55,6 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     let Some((id, work, title)) = card else {
         return Ok(Outcome::NotFound);
     };
-    // The shipped delete removes the card and detaches its children; it does not migrate
-    // retired Review children (board-work-items.js:438-448, base.js:3158-3195).
 
     let source: Option<(String, Option<String>, String)> = sqlx::query_as(
         "SELECT source_type, workspace_id, external_id FROM factory_work_item_sources \
@@ -151,7 +145,6 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     })
 }
 
-// Legacy deletes preserve row placement while clearing parent references and subscriptions (base.js:3158-3195; legacy-review.js:21-53).
 async fn delete_legacy(pool: &PgPool, org: &str, id: &str) -> Result<Outcome, sqlx::Error> {
     let legacy_table: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
         .fetch_one(pool)

@@ -49,7 +49,6 @@ stop_original() {
 fixtures() {
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-work-item-legacy-delete-fixtures.sh"; factory_work_item_legacy_delete_fixtures_sql)
 }
-# Initialize vendor schemas while no split cards exist; dry-run mode serves the frozen table.
 start_original
 stop_original
 fixtures
@@ -65,7 +64,6 @@ chmod 700 "$recording"
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
     FACTORY_STATE_SECRET=legacy-working-pr-parity-only PORT=4127 HOST=127.0.0.1 \
     MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev
-# Replay from the same legacy baseline the original recorded against.
 fixtures
 native_wrapper="$LAB/native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=%q SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run\nexec %q "$@" >>%q 2>&1\n' \
@@ -79,10 +77,8 @@ fi
 expected=$(wc -l < "$ROOT/work-item-legacy-working-pr-input.jsonl")
 jq -e --argjson total "$expected" '.total == $total and .passed == .total and .fallback.cases == 0' \
   "$LAB/replay.json" >/dev/null
-# Selection never writes, except a custom-integration open PR, which stores its working PR on the card.
 psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c \
   "SELECT bool_and(revision = 1) FROM work_items WHERE id IN ('d5000000-0000-4000-8000-000000000031', 'd5000000-0000-4000-8000-000000000041', 'd5000000-0000-4000-8000-000000000051')" | grep -qx t
-# The custom open PR's revision advances by one; the closed PR keeps its fixture revision.
 psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c \
   "SELECT (SELECT revision FROM work_items WHERE id = 'd5000000-0000-4000-8000-000000000061') = 2 AND (SELECT revision FROM work_items WHERE id = 'd5000000-0000-4000-8000-000000000071') = 1" | grep -qx t
 printf 'Legacy working pull request selection matched; native dry-run wrote only the custom-integration open PR.\n'

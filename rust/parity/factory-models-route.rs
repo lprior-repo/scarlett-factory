@@ -1,9 +1,3 @@
-//! Native Factory model catalog route for the loopback local-auth profile.
-//!
-//! The AgentController has no native Rust equivalent yet, so its model list is deliberately empty.
-//! Tenant catalogs use the installed Mastra v1 OpenRouter snapshot; live gateway refresh is not
-//! performed by this offline route.
-
 use std::sync::Arc;
 
 use axum::{
@@ -76,7 +70,6 @@ pub(super) async fn models(
         Some(query) => form_urlencoded::parse(query.as_bytes()).collect::<Vec<_>>(),
         None => Vec::new(),
     };
-    // Present but empty `scope=` is invalid too (`routes/config.js` z.enum over `c.req.query("scope")`).
     let scope_param = params
         .iter()
         .find(|(key, _)| key.as_ref() == "scope")
@@ -91,8 +84,6 @@ pub(super) async fn models(
             headers,
         );
     }
-    // A foreign Host or untrusted Origin is unauthenticated: the original skips every tenant step
-    // and serves the bundled catalog (`local-auth.js` isLocalRequest).
     if !local_auth_host(&request) || !local_origin(headers) {
         let models = match cold_models() {
             Some(models) => models,

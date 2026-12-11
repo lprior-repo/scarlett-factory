@@ -1,5 +1,3 @@
-//! Paged, filtered thread listing with Mastra's validation and ordering rules.
-
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
@@ -34,14 +32,12 @@ pub struct ThreadOrder {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ThreadFilter<'a> {
     pub resource_id: Option<&'a str>,
-    /// Each entry must match exactly: `metadata @> {key: value}`.
     pub metadata: Option<&'a Map<String, Value>>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct ThreadListArgs<'a> {
     pub page: i64,
-    /// `None` means the default page size.
     pub per_page: Option<PerPage>,
     pub order_by: ThreadOrder,
     pub filter: ThreadFilter<'a>,
@@ -56,7 +52,6 @@ pub struct MemoryThreadPage {
     pub has_more: bool,
 }
 
-/// Lists threads newest-first by default; metadata keys are validated after pagination.
 pub async fn list_threads(
     pool: &PgPool,
     args: ThreadListArgs<'_>,
@@ -91,8 +86,6 @@ fn is_safe_integer(n: i64) -> bool {
     n.unsigned_abs() <= MAX_SAFE_INTEGER.unsigned_abs()
 }
 
-/// Mirrors `validatePaginationInput` + `validatePagination`: perPage is checked
-/// first, then page, and only then the zero-size early return and offset overflow.
 fn validate_pagination(page: i64, per_page: PerPage) -> Result<(), MemoryThreadError> {
     let invalid = |msg: &str| MemoryThreadError::InvalidArgument(msg.to_owned());
     let n = match per_page {
@@ -134,14 +127,12 @@ fn validate_metadata_keys(metadata: Option<&Map<String, Value>>) -> Result<(), M
     Ok(())
 }
 
-/// `^[a-zA-Z_][a-zA-Z0-9_]*$`
 fn is_valid_metadata_key(key: &str) -> bool {
     let mut chars = key.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Pushes `WHERE` predicates shared by the count and page queries.
 fn push_filter(qb: &mut QueryBuilder<'_, Postgres>, filter: ThreadFilter<'_>) {
     qb.push(" WHERE TRUE");
     if let Some(resource_id) = filter.resource_id {
@@ -183,7 +174,6 @@ async fn fetch_page(
     rows.iter().map(thread_from_row).collect()
 }
 
-/// Both values are static identifiers and keywords, never caller text.
 fn order_sql(order: ThreadOrder) -> (&'static str, &'static str) {
     let column = match order.field {
         ThreadOrderField::CreatedAt => "createdAt",

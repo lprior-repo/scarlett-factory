@@ -1,6 +1,3 @@
-//! JS bindings for `scripts/review-approval/`: generated from the signatures in `port.rs` by rust-anything.
-//! Regenerate with `rust-anything refresh` after changing them.
-
 use napi_derive::napi;
 
 pub mod port;
@@ -28,7 +25,6 @@ fn run<T>(f: impl FnOnce() -> Result<T, String>) -> napi::Result<T> {
     }
 }
 
-/// `approvesCurrentHead`.
 #[napi(js_name = "approvesCurrentHead")]
 pub fn approves_current_head(
     review_verdict: Option<String>,
@@ -51,8 +47,6 @@ pub fn approves_current_head(
     })
 }
 
-// ---- the binary wire ------------------------------------------------------------------------
-
 type WireBuffers = (
     napi::bindgen_prelude::Uint8Array,
     napi::bindgen_prelude::Uint8Array,
@@ -65,7 +59,6 @@ thread_local! {
     static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Registers the argument, result and argument-length buffers `index.cjs` uses.
 #[napi(js_name = "rustAnythingWireInit")]
 pub fn rust_anything_wire_init(
     input: napi::bindgen_prelude::Uint8Array,
@@ -75,13 +68,11 @@ pub fn rust_anything_wire_init(
     WIRE.with(|w| {
         let mut w = w.borrow_mut();
         if let Some((_, _, old)) = w.as_mut() {
-            // SAFETY: the call is synchronous; JS does not touch `wLen` until it returns.
             let old = unsafe { old.as_mut() };
             if let Some(owner) = old.get_mut(1) {
                 *owner = 0;
             }
         }
-        // SAFETY: the call is synchronous; JS does not touch `wLen` until it returns.
         if let Some(owner) = unsafe { len.as_mut() }.get_mut(1) {
             *owner = 1;
         }
@@ -89,7 +80,6 @@ pub fn rust_anything_wire_init(
     });
 }
 
-/// Copies a result that did not fit into the (now larger) result buffer.
 #[napi(js_name = "rustAnythingWireFlush")]
 pub fn rust_anything_wire_flush() -> f64 {
     let bytes = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
@@ -98,7 +88,6 @@ pub fn rust_anything_wire_flush() -> f64 {
         let Some((_, output, _)) = w.as_mut() else {
             return -1.0;
         };
-        // SAFETY: the call is synchronous; JS does not touch `output` until it returns.
         let out = unsafe { output.as_mut() };
         let n = bytes.len().min(out.len());
         out[..n].copy_from_slice(&bytes[..n]);
@@ -106,8 +95,6 @@ pub fn rust_anything_wire_flush() -> f64 {
     })
 }
 
-/// Reads the argument bytes (`wLen[0]` of them), runs `f`, and writes its result; a negative
-/// return is the size of a result that did not fit, kept for `rustAnythingWireFlush`.
 fn wire_io(
     f: impl FnOnce(&mut wire::Reader, &mut wire::Writer) -> Result<(), String>,
 ) -> napi::Result<f64> {
@@ -124,7 +111,6 @@ fn wire_io(
         let result = run(|| f(&mut wire::Reader::new(&input[..len]), &mut w));
         let keep = |w: wire::Writer| SCRATCH.with(|s| *s.borrow_mut() = w.0);
         match result {
-            // A result of another shape than the TS type: JS runs the call through JSON.
             Err(e) if e.reason.starts_with(wire::MISMATCH) => {
                 keep(w);
                 return Ok(f64::NAN);
@@ -133,7 +119,6 @@ fn wire_io(
                 keep(w);
                 let mut m = wire::Writer::default();
                 m.string16(&e.reason);
-                // SAFETY: the call is synchronous; JS does not touch `output` until it returns.
                 let out = unsafe { output.as_mut() };
                 if m.0.len() > out.len() {
                     return Err(e);
@@ -143,7 +128,6 @@ fn wire_io(
             }
             Ok(()) => {}
         }
-        // SAFETY: the call is synchronous; JS does not touch `output` until it returns.
         let out = unsafe { output.as_mut() };
         let n = w.0.len();
         if n > out.len() {
@@ -156,7 +140,6 @@ fn wire_io(
     })
 }
 
-/// `approvesCurrentHead` over the binary wire.
 #[napi(js_name = "approvesCurrentHeadWire")]
 pub fn approves_current_head_wire() -> napi::Result<f64> {
     wire_io(|r, w| {

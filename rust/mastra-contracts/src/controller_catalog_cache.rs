@@ -1,13 +1,3 @@
-//! Pure contract model for Core's `ModelCatalogCache`.
-//!
-//! The adapter owns gateway calls, build futures, and scheduling. This module
-//! makes the observable cache policy deterministic through caller-supplied
-//! monotonic milliseconds. A returned build ticket is the shared build future;
-//! `finish_build` models its eventual completion. An adapter must keep remote
-//! fetches single-flight per gateway and invoke `complete_remote` once per
-//! successful/failed fetch; the state machine also reports which fetches need
-//! starting, but does not spawn work.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -43,13 +33,9 @@ pub struct BuildTicket {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RequestPlan<M> {
-    /// Present only when the caller can immediately serve the built value.
     pub cached: Option<Arc<M>>,
-    /// Newly due remote fetches; callers must start each and retain it by gateway.
     pub start_remote: Vec<Gateway>,
-    /// The in-flight build to await, if this request cannot be served from cache.
     pub build: Option<BuildTicket>,
-    /// Cold snapshots that the shared build must await before merging providers.
     pub wait_for_remote: Vec<Gateway>,
 }
 
@@ -74,12 +60,9 @@ struct BuildState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MergedBuild {
     ticket: BuildTicket,
-    /// Captured at the merge boundary, before asynchronous model listing.
     pub remote_version: u64,
 }
 
-/// Deterministic policy state. Remote membership preserves manager order; the
-/// caller supplies current configuration and time to each transition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CatalogCache<M> {
     remote_gateways: Vec<Gateway>,
@@ -106,8 +89,6 @@ impl<M> CatalogCache<M> {
         }
     }
 
-    /// Applies current manager membership while preserving its insertion order.
-    /// Snapshots for removed gateways remain inert, matching Core's maps.
     pub fn configure_remote_gateways(
         &mut self,
         remote_gateways: impl IntoIterator<Item = Gateway>,
@@ -115,8 +96,6 @@ impl<M> CatalogCache<M> {
         self.remote_gateways = unique_in_order(remote_gateways);
     }
 
-    /// Plans a `list()` call. Cold due gateways force a build; warm due gateways
-    /// refresh in the background while a fresh built catalog remains servable.
     pub fn request(&mut self, now: u64) -> RequestPlan<M> {
         let due = self.due_gateways(now);
         let cold_due = due
@@ -174,8 +153,6 @@ impl<M> CatalogCache<M> {
         }
     }
 
-    /// Invalidates configured/auth data immediately and makes every remote
-    /// snapshot due. Existing completions remain publishable, as in Core.
     pub fn invalidate(&mut self) {
         self.generation = self.generation.saturating_add(1);
         self.built = None;
@@ -185,8 +162,6 @@ impl<M> CatalogCache<M> {
             .for_each(|snapshot| snapshot.next_fetch_at = 0);
     }
 
-    /// Publishes one fetch result. Success means a truthy provider map (including
-    /// an empty JS object); failure preserves an available snapshot.
     pub fn complete_remote(&mut self, gateway: &Gateway, outcome: RemoteOutcome, now: u64) {
         self.in_flight.remove(gateway);
         let previous = self
@@ -208,8 +183,6 @@ impl<M> CatalogCache<M> {
         self.remote_version = self.remote_version.saturating_add(1);
     }
 
-    /// Captures the version at the merge boundary. An invalidated build may
-    /// still merge and return its result to its original caller.
     pub fn merged(&self, ticket: BuildTicket) -> MergedBuild {
         MergedBuild {
             ticket,
@@ -217,8 +190,6 @@ impl<M> CatalogCache<M> {
         }
     }
 
-    /// Completes model listing. Old generations cannot repopulate cache or
-    /// clear a newer build, but still receive their result.
     pub fn finish_build(&mut self, merged: MergedBuild, now: u64, models: M) -> Arc<M> {
         let models = Arc::new(models);
         if merged.ticket.generation == self.generation {
@@ -238,7 +209,6 @@ impl<M> CatalogCache<M> {
         models
     }
 
-    /// Clears only the failed build still represented by this ticket.
     pub fn fail_build(&mut self, ticket: BuildTicket) {
         if self
             .build

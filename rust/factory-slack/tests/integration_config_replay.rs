@@ -4,10 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_integration_config.jsonl`, captured from the original
-//! `SlackIntegration` class (`integrations/slack/integration.js`): the
-//! constructor's checks, the `diagnostics()` object, and the `repoBackedSessions`
-//! flag `channels()` sets. Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::integration_config::{
     ConfigError, Diagnostics, Mode, SlackIntegrationConfig, diagnostics, repo_backed_sessions,

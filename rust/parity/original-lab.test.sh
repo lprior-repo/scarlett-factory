@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Self-test for original-lab.sh scratch-directory guards.
-# Every refusal must exit 2 and leave the target's contents untouched.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -61,8 +59,6 @@ if [[ ! -f $outside/sub/precious.txt ]]; then
   failures=$((failures + 1))
 fi
 
-# Positive path: a fresh directory is created and marked; a stray file inside a
-# marked directory is removed by the sync, which only ever touches marked directories.
 lab=$parent/lab
 bash "$script" "$lab" /bin/true app replay . >/dev/null
 [[ -f $lab/.scarlett-replay-lab-marker ]] || {

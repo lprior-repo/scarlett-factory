@@ -1,6 +1,3 @@
-//! Request-target and Host gate mirroring the original's `newRequest`/`buildUrl`: a request whose
-//! target or Host header the original rejects gets the same bare 400 before any routing runs.
-
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, Version, header};
@@ -10,8 +7,6 @@ use std::convert::Infallible;
 
 const DEFAULT_HOSTNAME: &str = "127.0.0.1";
 
-/// Every response leaves as HTTP/1.1, as the original's Node server does, whatever the request
-/// version was.
 pub(crate) async fn host_gate(request: Request, next: Next) -> Response {
     let version = request.version();
     let mut response = if request_url_accepted(&request) {
@@ -23,8 +18,6 @@ pub(crate) async fn host_gate(request: Request, next: Next) -> Response {
     response
 }
 
-/// The original answers a rejected request with an empty 400: keep-alive with a chunked body over
-/// HTTP/1.1, and close-delimited over HTTP/1.0.
 fn rejected(version: Version) -> Response {
     let (connection, keep_alive) = if version == Version::HTTP_10 {
         ("close", false)
@@ -49,8 +42,6 @@ fn rejected(version: Version) -> Response {
 fn request_url_accepted(request: &Request) -> bool {
     let raw = request.uri().to_string();
     let Some(value) = request.headers().get(header::HOST) else {
-        // The original's `newRequest` throws "Missing host header" for an HTTP/1.1 request without
-        // a Host, whatever its target; HTTP/1.0 requests still get through.
         return request.version() != Version::HTTP_11
             && request_target_accepted(&raw, DEFAULT_HOSTNAME);
     };
@@ -105,7 +96,6 @@ fn build_url_accepted(host: &str, target: &str) -> bool {
     true
 }
 
-/// A backslash before the query (or with no query at all) is rejected.
 fn validate_target(target: &str) -> bool {
     match target.find('\\') {
         None => true,
@@ -113,7 +103,6 @@ fn validate_target(target: &str) -> bool {
     }
 }
 
-/// `^[a-z0-9._-]+(?::(?:[1-5]\d{3,4}|[6-9]\d{3}))?$`
 fn valid_host(host: &str) -> bool {
     let (name, port) = match host.split_once(':') {
         Some((name, port)) => (name, Some(port)),
@@ -132,7 +121,6 @@ fn valid_host(host: &str) -> bool {
     name_ok && port_ok
 }
 
-/// `^\/[!#$&-;=?-\[\]_a-z~]*$`
 fn valid_request_url(target: &str) -> bool {
     target.starts_with('/')
         && target.chars().all(|c| {
@@ -141,7 +129,6 @@ fn valid_request_url(target: &str) -> bool {
         })
 }
 
-/// `/\/\.\.?(?:[/?#]|$)/`
 fn dot_segment(target: &str) -> bool {
     target.match_indices('/').any(|(index, _)| {
         let Some(rest) = target[index + 1..].strip_prefix('.') else {

@@ -1,11 +1,3 @@
-// Capture the real `listSideSessions` store-read orchestration from the installed
-// @mastra/factory dist against recording fakes, and write
-// tests/fixtures/side_sessions.json. Every listed row, state, label, stamp, sort
-// order and port call comes from the installed code; the fakes only answer from the
-// scenario world and record what they were asked.
-//
-//   MASTRA_LAB=<dir containing node_modules/@mastra/factory> \
-//     node tests/capture_side_sessions.mjs [out.json]
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +21,6 @@ const SCOPE = {
   factoryProjectId: "proj-1",
 };
 
-// The error class the fakes throw at the first read, as the journal records it.
 class ThrownError extends Error {
   constructor(message) {
     super(message);
@@ -37,8 +28,6 @@ class ThrownError extends Error {
   }
 }
 
-// The fake `deps` the real listing reads through. Optional deps stay `undefined`
-// when unwired, so the real code's optional chains decide whether a port is called.
 function makeDeps(world, journal) {
   const rows = (world.rows ?? []).map((row) => ({
     sessionId: row.sessionId,
@@ -130,9 +119,6 @@ function makeDeps(world, journal) {
 
 const CASES = [
   {
-    // Two in-project rows plus one other-project row: the other-project row is skipped
-    // before any port call, the null-title row falls back to its sessionId, and with no
-    // notifications both listed rows report no last report.
     name: "project-filter-and-default-fields",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -149,10 +135,6 @@ const CASES = [
     },
   },
   {
-    // The window is the scope thread's, and the last report is the newest notification
-    // from the row's own session: a newer foreign-session record is ignored, the
-    // origin session's blocked record wins, and both the blocked state and the
-    // lastActivityAt come from that record rather than the row.
     name: "thread-window-and-from-session-filter",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -165,7 +147,6 @@ const CASES = [
     },
   },
   {
-    // A pre-read window short-circuits the notification store entirely.
     name: "pre-read-records-skip-window",
     options: {
       records: [
@@ -178,7 +159,6 @@ const CASES = [
     },
   },
   {
-    // With no notification store wired, the window reads empty.
     name: "notifications-unwired-empty-records",
     world: {
       wiring: { notifications: false, parked: false, model: false },
@@ -186,8 +166,6 @@ const CASES = [
     },
   },
   {
-    // A running session is "running" even with a blocked record, while the parked check
-    // stays unwired.
     name: "running-beats-blocked",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -199,8 +177,6 @@ const CASES = [
     },
   },
   {
-    // With the parked check wired it outruns a running session; the other row stays
-    // running.
     name: "parked-wired-wins",
     world: {
       wiring: { notifications: true, parked: true, model: false },
@@ -214,7 +190,6 @@ const CASES = [
     },
   },
   {
-    // An active binding resolves the item, its #number label and its first stage.
     name: "active-binding-label-and-stage",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -231,7 +206,6 @@ const CASES = [
     },
   },
   {
-    // A null binding skips the item read entirely.
     name: "binding-null-skips-item",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -240,8 +214,6 @@ const CASES = [
     },
   },
   {
-    // A card filed without an issue is labelled from the card's own number, and an item
-    // without stages reports the "unknown" stage.
     name: "card-label-and-empty-stages",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -258,7 +230,6 @@ const CASES = [
     },
   },
   {
-    // With no number anywhere, the label falls back to the item id.
     name: "label-falls-back-to-id",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -275,8 +246,6 @@ const CASES = [
     },
   },
   {
-    // Newest activity first: two rows sort by updatedAt, and the third row's last
-    // activity is its own notification's stamp, which is older than both.
     name: "activity-sort-newest-first",
     world: {
       wiring: { notifications: true, parked: false, model: false },
@@ -291,9 +260,6 @@ const CASES = [
     },
   },
   {
-    // With the model resolver wired, its answer is reported per session and a session
-    // the resolver does not answer reports null; the muted row shows its mute stamp and
-    // title.
     name: "model-resolver-value-and-null",
     world: {
       wiring: { notifications: true, parked: false, model: true },
@@ -311,7 +277,6 @@ const CASES = [
     },
   },
   {
-    // A store throw at the first read propagates as the journal records it.
     name: "store-throws-propagate",
     world: {
       wiring: { notifications: true, parked: false, model: false },

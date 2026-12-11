@@ -1,9 +1,3 @@
-//! Replays `parity/session_teardown.json`, captured from the real `@mastra/core`
-//! `AgentController` `getSession` and `deleteSession` with a fake thread lock. Each
-//! scenario runs create, get and delete steps on one controller. The expected log
-//! entries are the teardown side (`lock.release`, `deleted-listener`); the create-side
-//! `lock.acquire` entries are not ported here and are removed from the expected logs.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::path::PathBuf;
@@ -14,7 +8,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// A materialized session reduced to what the registry and teardown read.
 struct FakeSession {
     id: String,
     resource_id: String,
@@ -49,7 +42,6 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// Runs one step and returns its observable result, plus the teardown log entries it produced.
 fn step(
     registry: &mut LiveSessions<FakeSession>,
     op: &Value,
@@ -108,7 +100,6 @@ fn replay(scenario: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
     Ok(out)
 }
 
-/// Drops create-side `lock.acquire` entries from the captured logs.
 fn strip_acquire(expected: &[Value]) -> Vec<Value> {
     expected
         .iter()

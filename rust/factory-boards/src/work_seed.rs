@@ -1,13 +1,6 @@
-//! Work as Factory stored it before new projects' Work dropped Triage: today's Work plus its
-//! Triage phase and the moves into it. A project that existed before then, and so has no stored
-//! Work row, is given this one, so an upgrade never changes the phases its cards can sit in.
-//! Mirrors `workSeedWithTriage` in the installed `boards/work-seeds.js`; the replay test checks
-//! the result against a capture of that function.
-
 use crate::decl::{ExitToolDecl, Flag, GoalDecl, OutcomeDecl, RunnerDecl};
 use crate::stored_board::{StoredBoard, StoredPhase};
 
-/// The objective Building pursues, as `work.js` declares it.
 const BUILD_OBJECTIVE: &str = "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.";
 
 pub(crate) fn names(keys: &[&str]) -> Vec<String> {
@@ -123,7 +116,6 @@ fn review() -> StoredPhase {
     }
 }
 
-/// Work with Triage: Triage follows Intake, and Planning may be reached from Triage.
 pub fn work_seed_with_triage() -> StoredBoard {
     StoredBoard {
         key: "work".to_owned(),

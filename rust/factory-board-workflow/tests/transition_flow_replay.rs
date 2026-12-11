@@ -1,6 +1,3 @@
-//! Replays `boardFlow` as the original JS derived it (`boards/semantics.js`) on the
-//! real Work board, a defined board, and a review board with self and pull request review.
-
 use factory_board_workflow::transition::{BoardFlow, TransitionBoard, board_flow};
 use serde_json::{Value, json};
 

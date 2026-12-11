@@ -1,5 +1,3 @@
-//! The run a card's entry into a phase starts (`phaseRunDecision`, boards/phase-runner.js).
-
 use serde_json::{Map, Value, json};
 
 use super::board::{PhaseKind, TransitionBoard};
@@ -7,7 +5,6 @@ use super::decision::{DecisionKind, RunDecision};
 use super::evaluation::Decision;
 use super::store::WorkItem;
 
-/// How the card came into the phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PhaseEntry {
     pub initial_entry: bool,
@@ -15,8 +12,6 @@ pub struct PhaseEntry {
     pub board_entry: bool,
 }
 
-/// Names the work item: its URL, else its title. A title an untrusted external author wrote is
-/// quoted as data, so it can't pose as the runner's instructions.
 fn work_item_reference(item: &WorkItem) -> String {
     if let Some(url) = item.url() {
         return format!("Work item ({url})");
@@ -30,8 +25,6 @@ fn work_item_reference(item: &WorkItem) -> String {
     )
 }
 
-/// The card came from a GitHub or GitLab pull request or issue, and its author is not trusted
-/// (`externallyAuthored`, factory-contract).
 fn externally_authored(item: &WorkItem) -> bool {
     let source = &item.external_source;
     let provider = source.get("integrationId").and_then(Value::as_str);
@@ -42,8 +35,6 @@ fn externally_authored(item: &WorkItem) -> bool {
     external_source && !(trusted("authorTrusted") || trusted("factoryAuthored"))
 }
 
-/// The run an entry into `phase_key` starts, or `None` when the phase is not working, names no
-/// skill, or the card did not enter it. `identity` is the ingress identity the run keys on.
 pub fn phase_run_decision(
     board: &TransitionBoard,
     phase_key: &str,

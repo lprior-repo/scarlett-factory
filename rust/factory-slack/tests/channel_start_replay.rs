@@ -3,16 +3,10 @@
     clippy::expect_used,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/slack_channel_start.jsonl`, captured from the original JS
-//! (`integrations/slack/slack.js`: `createChannelSessionStartHook`, owner and
-//! skip decisions). Capture method: rust/MAP.md ("factory-slack").
 
 use factory_slack::channel_start::{ModelContext, RunBinding, SourceSession, plan_channel_start};
 use serde_json::{Value, json};
 
-/// The scope the JS hook writes for a `hybrid` project. `effectiveModelScope`
-/// returns `factory` only in the `run` context, so reading the scope back
-/// asserts the context the port chose (`binding ? "run" : "session"`).
 fn hybrid_scope(context: ModelContext) -> &'static str {
     match context {
         ModelContext::Run => "factory",

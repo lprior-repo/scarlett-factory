@@ -1,14 +1,3 @@
-//! Zero-copy identity resolution for exported span IDs.
-//!
-//! This mirrors `resolveExportedSpanId` from the pinned Mastra `ids.ts` source.
-//! `None` for `exported_id_method` means the method is unavailable and preserves
-//! the legacy `span.id` fallback. `Some(None)` means the method exists and
-//! explicitly found no exported span, so the identity must not fall back.
-
-/// Resolve the span identity used by an observability signal.
-///
-/// Values are returned byte-for-byte: IDs are opaque, so casing, empty strings,
-/// duplicates, and any other contents are neither normalized nor validated.
 #[must_use]
 pub const fn resolve_exported_span_id<'a>(
     span_id: Option<&'a str>,

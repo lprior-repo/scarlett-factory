@@ -1,6 +1,3 @@
-//! Replays `fixtures/slack_thread_capture.jsonl` (captured from the original JS under Node 20)
-//! against `slack_thread::slack_thread_of`, including the chat-thread lookups each run makes.
-
 use async_trait::async_trait;
 use factory_reconcile::slack_thread::{
     ChannelLookup, LinkedChannel, RequestChannel, RunRequest, slack_thread_of,
@@ -13,7 +10,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/slack_thread_capture.jsonl");
 
-/// The capture writes a removed key as `{"$undefined": true}`.
 fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null() && **value != json!({"$undefined": true}))
 }
@@ -36,7 +32,6 @@ fn request_of(input: &Value) -> Result<RunRequest, Box<dyn Error>> {
     })
 }
 
-/// What the capture's `deps.channels` resolves to for the run.
 enum Linked {
     Absent,
     Resolves(Option<LinkedChannel>),
@@ -64,7 +59,6 @@ fn linked_of(input: &Value) -> Result<Linked, Box<dyn Error>> {
     }
 }
 
-/// A channel lookup that answers with the capture's value and records each thread it is asked for.
 struct Fake {
     linked: Option<LinkedChannel>,
     calls: Mutex<Vec<String>>,

@@ -1,10 +1,3 @@
-//! The provider request for one model step, and the reading of the answer.
-//!
-//! The request is built and encoded by rig-core's Anthropic Messages wire. Two
-//! places fix up rig's output to the shipped original's bytes: `tool_result`
-//! blocks (rig wraps the content in an array and rewrites empty error text),
-//! and the top-level key order.
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -23,7 +16,6 @@ use crate::provider::WireRequest;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use crate::turn_tools::ToolSet;
 
-/// The provider wire a turn speaks.
 #[derive(Clone, Copy)]
 pub enum WireKind {
     OpenAi,
@@ -31,9 +23,7 @@ pub enum WireKind {
 }
 
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
-/// Sent whenever a request carries tools. Every captured tool scenario has it.
 pub const TOOLS_BETA: &str = "structured-outputs-2025-11-13";
-/// The original's top-level key order; rig emits `messages` before `max_tokens`.
 const TOP_LEVEL_ORDER: [&str; 6] = [
     "model",
     "max_tokens",
@@ -43,7 +33,6 @@ const TOP_LEVEL_ORDER: [&str; 6] = [
     "tool_choice",
 ];
 
-/// The model a turn calls. `api_key` is `None` when no key resolves.
 #[derive(Clone, PartialEq)]
 pub struct ModelConfig {
     pub model: String,
@@ -81,7 +70,6 @@ mod tests {
     }
 }
 
-/// Builds the request for the next step: the prompt, then the messages so far.
 pub fn build_request(
     config: &ModelConfig,
     api_key: &str,
@@ -97,14 +85,10 @@ pub fn build_request(
     if let Some(instructions) = &config.instructions {
         request = request.preamble(instructions.as_str());
     }
-    // `messages()` would move the prompt to the end, so the history is appended
-    // to the chat directly, after the prompt.
     for message in history {
         request.chat_history.push(Arc::new(to_rig(message)?));
     }
     if !tools.is_empty() {
-        // Rig would rewrite root `allOf`/`anyOf`/`oneOf` in a typed definition;
-        // the original sends each schema as given, so the tools go in raw.
         let definitions = tools
             .tool_definitions()
             .iter()
@@ -127,8 +111,6 @@ pub fn build_request(
     })
 }
 
-/// The Anthropic Messages wire for `model`, sending the headers the original
-/// sends: the pinned API version, and the tools beta only with tools.
 pub(crate) fn anthropic_wire(api_key: &str, has_tools: bool, model: &str) -> Messages {
     let mut client = AnthropicConfig::new(api_key).with_version(ANTHROPIC_VERSION);
     if has_tools {
@@ -139,8 +121,6 @@ pub(crate) fn anthropic_wire(api_key: &str, has_tools: bool, model: &str) -> Mes
         .with_tool_input_streaming(ToolInputStreaming::Off)
 }
 
-/// Encodes `request` on `wire` in `mode`, lets `fixup` repair rig's body to
-/// the original's shape, and returns the request in the original's key order.
 pub(crate) fn encode_request(
     wire: &impl Wire<Op = Completion, Payload = Encoded>,
     request: CompletionRequest,
@@ -180,8 +160,6 @@ fn tool_name(name: &str) -> Result<ToolName, FactoryError> {
     ToolName::new(name).map_err(|error| FactoryError::new(error.to_string()))
 }
 
-/// The message in rig's form. Assistant messages carry text and tool calls;
-/// tool messages carry tool results, one provider user message for all of them.
 fn to_rig(message: &Message) -> Result<RigMessage, FactoryError> {
     match message.role {
         Role::Assistant => {
@@ -225,7 +203,6 @@ fn to_rig(message: &Message) -> Result<RigMessage, FactoryError> {
     }
 }
 
-/// The `content` string the original sends for a tool output.
 fn output_text(output: &ToolOutput) -> String {
     match output {
         ToolOutput::Json(value) => value.to_string(),
@@ -234,12 +211,7 @@ fn output_text(output: &ToolOutput) -> String {
     }
 }
 
-/// Rewrites every `tool_result` block to the original's shape: a bare string
-/// `content` (rig wraps it in an array), `is_error` only on errors. Rig encodes
-/// each block from the history, so every `tool_use_id` names one of its results.
 fn restore_tool_results(body: &mut Value, history: &[Message]) {
-    // A provider may reuse a tool-use id across steps, so each id queues its
-    // outputs in history order and every block takes the next one.
     let mut outputs: HashMap<&str, VecDeque<&ToolOutput>> = HashMap::new();
     for part in history.iter().flat_map(|message| message.parts.iter()) {
         if let Part::ToolResult { id, output, .. } = part {
@@ -277,9 +249,6 @@ fn restore_tool_results(body: &mut Value, history: &[Message]) {
     }
 }
 
-/// Rig drops a user text block whose `trim()` is empty, so a whitespace-only
-/// prompt is missing. The original sends the prompt byte-exact, first, ahead
-/// of the history.
 fn restore_blank_prompt(body: &mut Value, prompt: &str) {
     if !prompt.trim().is_empty() {
         return;
@@ -292,7 +261,6 @@ fn restore_blank_prompt(body: &mut Value, prompt: &str) {
     }
 }
 
-/// Puts the top-level keys in the original's order; any other key follows.
 fn order_top_level(body: Value) -> Value {
     let Value::Object(mut fields) = body else {
         return body;
@@ -307,7 +275,6 @@ fn order_top_level(body: Value) -> Value {
     Value::Object(ordered)
 }
 
-/// Why the model stopped, as the provider reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopReason {
     EndTurn,
@@ -315,7 +282,6 @@ pub enum StopReason {
 }
 
 impl StopReason {
-    /// The outcome's `finishReason` for this stop.
     pub fn finish_reason(self) -> &'static str {
         match self {
             StopReason::EndTurn => "stop",
@@ -324,15 +290,12 @@ impl StopReason {
     }
 }
 
-/// One model step: its content in order, and why it stopped.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelStep {
     pub parts: Vec<Part>,
     pub stop: StopReason,
 }
 
-/// Reads a successful provider body. Only `text` and `tool_use` blocks and the
-/// `end_turn` and `tool_use` stops are ported; anything else is an error.
 pub fn parse_step(body: &Value) -> Result<ModelStep, FactoryError> {
     let blocks = body["content"]
         .as_array()
@@ -369,10 +332,7 @@ fn parse_block(block: &Value) -> Result<Part, FactoryError> {
     }
 }
 
-/// One provider's wire for a turn: how the transcript becomes a request, how a
-/// reply becomes a model step, and how the step and its results are kept.
 pub trait TurnWire {
-    /// What the turn accumulates across its steps.
     type Transcript: Default;
 
     fn request(
@@ -383,7 +343,6 @@ pub trait TurnWire {
 
     fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError>;
 
-    /// Records a step: the request sent, the reply read, and the step's parts.
     fn record_step(
         &self,
         transcript: &mut Self::Transcript,
@@ -392,14 +351,11 @@ pub trait TurnWire {
         step: ModelStep,
     );
 
-    /// Records a step's tool results, in the order its calls were answered.
     fn record_results(&self, transcript: &mut Self::Transcript, results: Vec<Part>);
 
-    /// The messages the caller checkpoints after each step.
     fn messages(transcript: &Self::Transcript) -> &[Message];
 }
 
-/// The Anthropic Messages wire of one turn.
 pub struct AnthropicWire<'a> {
     pub config: &'a ModelConfig,
     pub api_key: &'a str,

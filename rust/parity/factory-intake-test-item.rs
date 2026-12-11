@@ -1,4 +1,3 @@
-//! Read an existing card or intake decision without changing placement or history.
 use axum::http::StatusCode;
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value};
@@ -104,8 +103,6 @@ pub(super) async fn resolve(
     if event {
         return Ok(Err(NEEDS_CARD));
     }
-    // Provider reads take precedence over a saved decision's snapshot. Do not use the
-    // old snapshot as a substitute when a configured provider could have a fresh item.
     if item_providers(raw_url)
         .into_iter()
         .flatten()
@@ -305,8 +302,6 @@ fn item_suffix(value: &str) -> Option<(&'static str, &str)> {
     Some((family, &number[..digits]))
 }
 
-/// The providers whose item regex matches this URL. Each configured provider's lookup tests its
-/// own regex, so a URL can need a lookup from either; only a configured one performs it.
 fn item_providers(raw: &str) -> [Option<&'static str>; 2] {
     let Some((scheme, suffix)) = raw.trim_matches(is_whitespace).split_once("://") else {
         return [None, None];
@@ -337,7 +332,6 @@ fn item_providers(raw: &str) -> [Option<&'static str>; 2] {
                     && (kind.eq_ignore_ascii_case("issues") || kind.eq_ignore_ascii_case("pull"))
                     && item_number(number)
         );
-    // The original's GitLab item regex accepts any host, github.com included.
     let gitlab_item = segments.windows(4).any(|window| {
         !window[0].is_empty()
             && window[1] == "-"
@@ -352,7 +346,6 @@ fn item_providers(raw: &str) -> [Option<&'static str>; 2] {
     ]
 }
 
-/// Leading digits that end the segment or continue with a query, fragment, or path separator.
 fn item_number(segment: &str) -> bool {
     let digits = segment.bytes().take_while(u8::is_ascii_digit).count();
     digits > 0
@@ -380,8 +373,6 @@ mod tests {
 
     #[test]
     fn github_host_with_gitlab_item_path_can_need_the_gitlab_lookup() {
-        // The original's GitLab item regex matches any host, so a GitLab-only setup still looks
-        // this URL up even though it also has the GitHub item shape.
         assert_eq!(
             item_providers("https://github.com/group/-/issues/7"),
             [Some("github"), Some("gitlab")]

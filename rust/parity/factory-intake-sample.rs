@@ -1,11 +1,3 @@
-//! Shared card facts for intake order comparison and reroute preview.
-//! Call only after the caller's migration/readiness gate.
-//!
-//! Oracle trace: `listShared` -> `#listCached` -> `#listWithOps` reads rows in
-//! `(org_id, factory_project_id)` ordered `created_at DESC, id DESC`; it has no status,
-//! board, source, or group filter. Order comparison takes the first 200 cards; preview
-//! streams every untouched card in that order. Pending legacy rows merge unless split or tombstoned.
-
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value, json};
@@ -118,11 +110,7 @@ pub(super) async fn legacy_table_exists(pool: &PgPool) -> Result<bool, sqlx::Err
         .await
 }
 
-/// `listShared` includes uncopied legacy rows while the split adapter is pending
-/// (`storage/domains/work-items/cards.js:143-157, 227-231`).
 pub(super) fn legacy_card_wire(row: &Value) -> Result<Value, SampleError> {
-    // The split adapter copies pending legacy rows and maps them through `toWorkItem`
-    // (`storage/domains/work-items/cards.js:143-157`, `base.js:1567`).
     let id = row.get("id").cloned().ok_or(SampleError::Shape)?;
     let source = row
         .get("external_source")
@@ -261,7 +249,6 @@ pub(super) enum SampleError {
     Shape,
 }
 
-/// Returns card facts for the newest 200 rows visible through the split/legacy adapter.
 pub(super) async fn sample(
     pool: &PgPool,
     org: &str,
@@ -308,7 +295,6 @@ pub(super) struct UntouchedCard<'boards, 'row> {
     pub(super) board: Option<&'row str>,
 }
 
-/// Visit cards still at the start of their current board, in shared-list order.
 pub(super) async fn untouched_cards<'boards>(
     pool: &PgPool,
     org: &str,
@@ -405,8 +391,6 @@ pub(super) fn boardless_pull_request(board: Option<&str>, sources: &[Value]) -> 
             == Some("pull-request")
 }
 
-/// Board is not an intake fact. Let the shared adapter normalize legacy review and
-/// boardless pull-request rows while neutralizing only its unrelated placement guard.
 pub(super) fn card_wire_for_facts(
     board: &Value,
     work: &Value,

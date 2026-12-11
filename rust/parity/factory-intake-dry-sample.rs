@@ -1,5 +1,3 @@
-//! Sample outside arrivals and count recent placements without filing anything.
-
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -64,7 +62,6 @@ pub(super) async fn sample(
     check_scope(pool, org, project).await?;
     let (mut cards, decisions) =
         tokio::try_join!(cards(pool, org, project), decisions(pool, org, project))?;
-    // Stable ordering is observable when a card and decision have the same JS timestamp.
     cards.extend(decisions);
     cards.sort_by_key(|candidate| Reverse(candidate.at.timestamp_millis()));
     let mut seen = HashSet::with_capacity(cards.len());
@@ -107,7 +104,6 @@ async fn cards(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candidate>
     let mut rows = sqlx::query(sql).bind(org).bind(project).fetch(pool);
     let mut seen = HashSet::with_capacity(SAMPLE_LIMIT);
     let mut cards = Vec::new();
-    // The first 200 distinct sourced cards suffice, in the order listShared exposes.
     while cards.len() < SAMPLE_LIMIT {
         let Some(row) = rows.try_next().await? else {
             break;

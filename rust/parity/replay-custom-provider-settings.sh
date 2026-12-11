@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run in a loopback-only namespace against a fresh disposable Scarlett DB.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"

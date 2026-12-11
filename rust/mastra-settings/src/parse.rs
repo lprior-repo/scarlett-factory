@@ -1,6 +1,3 @@
-//! Shape-parsing of `settings.json` sections (`onboarding/settings.ts` `parse*`).
-//! Each function mirrors one JS parser: invalid values fall back to the default.
-
 use serde_json::{Value, json};
 
 use crate::defaults::{
@@ -15,7 +12,6 @@ fn is_thinking_level(value: Option<&Value>) -> bool {
     matches!(string_value(value), Some(v) if THINKING_LEVEL_VALUES.contains(&v))
 }
 
-/// `typeof value === "boolean" ? value : fallback`.
 fn bool_or(value: Option<&Value>, default: Value) -> Value {
     match value {
         Some(Value::Bool(b)) => Value::Bool(*b),
@@ -38,7 +34,6 @@ pub fn parse_thinking_level(value: Option<&Value>) -> Value {
     }
 }
 
-/// `{ [mode]: level }` keeping only valid thinking levels.
 pub fn parse_mode_thinking_defaults(value: Option<&Value>) -> Obj {
     let mut result = Obj::new();
     if let Some(v) = value.filter(|v| is_object_like(Some(v))) {
@@ -51,7 +46,6 @@ pub fn parse_mode_thinking_defaults(value: Option<&Value>) -> Obj {
     result
 }
 
-/// `{ [packId]: { [mode]: model } }` keeping non-empty string overrides.
 pub fn parse_mode_pack_overrides(value: Option<&Value>) -> Obj {
     let mut result = Obj::new();
     let Some(v) = value.filter(|v| is_object_like(Some(v))) else {
@@ -72,7 +66,6 @@ pub fn parse_mode_pack_overrides(value: Option<&Value>) -> Obj {
     result
 }
 
-/// Non-empty string entries of a pack-fallback map.
 fn parse_pack_fallbacks(value: Option<&Value>) -> Obj {
     let mut result = Obj::new();
     if let Some(v) = value.filter(|v| is_object_like(Some(v))) {
@@ -85,12 +78,10 @@ fn parse_pack_fallbacks(value: Option<&Value>) -> Obj {
     result
 }
 
-/// Shape-parse, then drop entries whose source or target pack no longer exists.
 pub fn load_pack_fallbacks(value: Option<&Value>, custom_model_packs: &[Value]) -> Obj {
     prune_unknown_mode_pack_fallbacks(&parse_pack_fallbacks(value), custom_model_packs)
 }
 
-/// Non-empty string account bindings per pack, with empty keys dropped.
 fn parse_pack_account_preferences(value: Option<&Value>) -> Obj {
     let mut result = Obj::new();
     let Some(v) = value.filter(|v| is_object_like(Some(v))) else {
@@ -125,7 +116,6 @@ pub fn load_pack_account_preferences(
     )
 }
 
-/// `previewLines`, else the legacy `quietModeMaxToolPreviewLines`, floored and clamped to 0..=8.
 pub fn parse_preview_lines(raw: Option<&Value>) -> Value {
     let value = finite_number(field(raw, "previewLines"))
         .or_else(|| finite_number(field(raw, "quietModeMaxToolPreviewLines")))
@@ -134,7 +124,6 @@ pub fn parse_preview_lines(raw: Option<&Value>) -> Value {
     json!(clamped as i64)
 }
 
-/// `{ ...DEFAULTS.preferences, ...raw }` with each typed field validated.
 pub fn parse_preferences(raw_preferences: Option<&Value>) -> Obj {
     let raw = raw_preferences.filter(|v| is_object_like(Some(v)));
     let mut out = default_section("preferences");
@@ -167,7 +156,6 @@ pub fn parse_preferences(raw_preferences: Option<&Value>) -> Obj {
     out
 }
 
-/// `githubPollIntervalMs`: floored, below 10 s falls back to the default, capped at the max.
 pub fn parse_github_poll_interval_ms(value: Option<&Value>) -> Value {
     let Some(v) = finite_number(value) else {
         return json!(GITHUB_POLL_INTERVAL_DEFAULT_MS);
@@ -179,7 +167,6 @@ pub fn parse_github_poll_interval_ms(value: Option<&Value>) -> Value {
     json!(floored.min(GITHUB_POLL_INTERVAL_MAX_MS as f64) as i64)
 }
 
-/// `{ enabled }` of background tool settings.
 pub fn parse_background_tool_settings(raw: Option<&Value>) -> Obj {
     let raw = raw.filter(|v| is_object_like(Some(v)));
     let mut out = Obj::new();
@@ -193,7 +180,6 @@ pub fn parse_background_tool_settings(raw: Option<&Value>) -> Obj {
     out
 }
 
-/// The signal toggles, each a boolean with its default, plus the poll interval.
 pub fn parse_signal_settings(raw_signals: Option<&Value>) -> Obj {
     let raw = raw_signals.filter(|v| is_object_like(Some(v)));
     let mut out = Obj::new();
@@ -216,7 +202,6 @@ pub fn parse_signal_settings(raw_signals: Option<&Value>) -> Obj {
     out
 }
 
-/// `{ claudeCodeGlobal, codexGlobal }` of MCP discovery settings.
 pub fn parse_mcp_discovery_settings(raw: Option<&Value>) -> Obj {
     let raw = raw.filter(|v| is_object_like(Some(v)));
     let mut out = Obj::new();
@@ -237,7 +222,6 @@ pub fn parse_mcp_discovery_settings(raw: Option<&Value>) -> Obj {
     out
 }
 
-/// `getCustomProviderId`: trimmed, lower-cased, non-alphanumeric runs to `-`, outer `-` trimmed.
 pub fn custom_provider_id(name: &str) -> String {
     let lowered = js_trim(name).to_lowercase();
     let mut out = String::new();

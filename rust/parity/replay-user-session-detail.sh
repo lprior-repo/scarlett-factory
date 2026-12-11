@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare GET /web/user-sessions/{id} capabilities across owner, peer, factory-principal and lock branches.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)

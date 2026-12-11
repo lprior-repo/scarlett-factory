@@ -242,9 +242,6 @@ async fn put_binding(
     {
         return Ok(invalid_binding(headers));
     }
-    // Scarlett configures only GitHub/GitLab (`src/mastra/index.ts:49-86`); their intake
-    // objects omit the flag (`integrations/github/integration.js:107-120`,
-    // `integrations/gitlab/integration.js:34-42`). Jira opts in at :132-140 but is absent.
     if let Some(labels) = value.get("labels").filter(|labels| !labels.is_null()) {
         if !valid_labels(labels) {
             return Ok(invalid_binding(headers));

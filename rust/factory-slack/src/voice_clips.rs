@@ -1,13 +1,3 @@
-//! Pure decisions around voice-clip transcription in `integrations/slack`
-//! (`voice-clips.js`: `voiceClipFailureCard`; `slack.js`: `acknowledgeReceipt`
-//! and `transcribeBatch`).
-//!
-//! The clip transcription itself (download, provider call, timeout, and
-//! settings lookup) is the transcription slice and is not ported here: callers
-//! supply the resulting [`ClipReport`]. The settings link is supplied by the
-//! caller as well, because its origin comes from the environment.
-
-/// The repair a failed clip suggests. `None` means no next step is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fix {
     Settings,
@@ -17,14 +7,12 @@ pub enum Fix {
     None,
 }
 
-/// One clip that did not transcribe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipFailure {
     pub reason: String,
     pub fix: Fix,
 }
 
-/// What `transcribeVoiceClips` reports for a batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipReport {
     pub transcribed: usize,
@@ -32,22 +20,18 @@ pub struct ClipReport {
     pub settings_factory_id: Option<String>,
 }
 
-/// A rendered card child: a text block, or an `Actions` row of link buttons
-/// (the settings link is `Actions([LinkButton(…)])` in the JS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardChild {
     Text(String),
     Actions(Vec<LinkButton>),
 }
 
-/// A link button in an `Actions` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkButton {
     pub url: String,
     pub label: String,
 }
 
-/// The failure card posted ephemerally to the sender.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailureCard {
     pub title: String,
@@ -64,7 +48,6 @@ fn next_step(fix: Fix, retry_hint: &str) -> Option<String> {
     }
 }
 
-/// Distinct values in first-seen order, as JS `[...new Set(…)]` yields them.
 fn distinct<T: PartialEq + Clone>(values: impl Iterator<Item = T>) -> Vec<T> {
     let mut out: Vec<T> = Vec::new();
     for value in values {
@@ -75,9 +58,6 @@ fn distinct<T: PartialEq + Clone>(values: impl Iterator<Item = T>) -> Vec<T> {
     out
 }
 
-/// `voiceClipFailureCard`. `settings_url` is the voice settings link for the
-/// settings factory; it is attached only when a clip needs settings and the
-/// caller has a link to offer.
 pub fn failure_card(
     report: &ClipReport,
     retry_hint: &str,
@@ -108,25 +88,17 @@ pub fn failure_card(
     FailureCard { title, children }
 }
 
-/// `acknowledgeReceipt` returns without starting the typing status only when
-/// the adapter sets `typingStatus: false`.
 pub fn sends_early_typing(typing_status_disabled: bool) -> bool {
     !typing_status_disabled
 }
 
-/// What `transcribeBatch` does once the clip report is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BatchDecision {
-    /// Post the failure card ephemerally to the sender.
     pub post_failure_card: bool,
-    /// Continue to the default handler (the message is dispatched).
     pub proceed: bool,
-    /// Clear the typing status (`startTyping("")`) because nothing dispatches.
     pub clear_typing: bool,
 }
 
-/// `transcribeBatch` after `transcribeVoiceClips`. `batch_has_content` is true
-/// when any message in the batch has attachments or typed text.
 pub fn batch_decision(
     report: &ClipReport,
     batch_has_content: bool,

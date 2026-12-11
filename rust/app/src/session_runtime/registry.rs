@@ -1,5 +1,3 @@
-//! The session registry: `createSession` and `getSession`, keyed by session id.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -8,9 +6,6 @@ use serde_json::{Map, Value};
 
 use super::live::LiveSession;
 
-/// Creation inputs. The caller resolves defaults first: `id` falls back to the resource id,
-/// `owner_id` to the controller id, and `resource_id` to the controller's resource or id.
-/// `resource_explicit` records whether the caller named `resourceId` itself.
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
     pub id: String,
@@ -43,14 +38,10 @@ impl SessionRegistry {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The live session with this id, as `getSession` returns it.
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         self.lock().get(id).cloned()
     }
 
-    /// Return the live session for `spec.id`, creating it when absent. The org seed runs
-    /// before a new session is published, so nobody reads it unseeded. An existing session
-    /// is adopted instead, as the shipped `createSession` does (see `adopt`).
     pub fn create_session(&self, spec: SessionSpec) -> Result<Arc<LiveSession>, SessionError> {
         if let Some(existing) = self.get_session(&spec.id) {
             return adopt(existing, &spec);
@@ -76,10 +67,6 @@ impl SessionRegistry {
     }
 }
 
-/// Adopt the live session for a repeated `createSession`: check the named resource, switch
-/// to the requested thread when it differs, and re-seed the org. An omitted resource returns
-/// the session as-is: the shipped FGA check runs only with a configured FGA provider, and
-/// Scarlett configures none. An empty thread id is ignored, as the shipped truthiness test does.
 fn adopt(session: Arc<LiveSession>, spec: &SessionSpec) -> Result<Arc<LiveSession>, SessionError> {
     let session = check_resource(session, &spec.resource_id, spec.resource_explicit)?;
     if let Some(thread_id) = spec
@@ -94,7 +81,6 @@ fn adopt(session: Arc<LiveSession>, spec: &SessionSpec) -> Result<Arc<LiveSessio
     Ok(session)
 }
 
-/// The shipped `createSession` rejects only a resource the caller named.
 fn check_resource(
     session: Arc<LiveSession>,
     resource_id: &str,
@@ -213,9 +199,6 @@ mod tests {
         );
     }
 
-    /// Replays `harness-recorder/fixtures/session-create-existing.json`, recorded from the
-    /// shipped `createSession` (`agent-controller-uT4kW9LT.js:7726-7790`): re-creating a live
-    /// session without a resource returns that same session, and its resource and thread stay.
     #[test]
     fn an_omitted_resource_returns_the_existing_session_as_the_original_does() {
         let fixture: Value = serde_json::from_str(include_str!(
@@ -250,8 +233,6 @@ mod tests {
         );
     }
 
-    /// Shipped `createSession` (`agent-controller-uT4kW9LT.js:7761-7773`): a repeated create
-    /// with a different thread id switches the live session to that thread.
     #[test]
     fn a_repeated_create_switches_to_the_requested_thread() {
         let registry = SessionRegistry::new();
@@ -270,7 +251,6 @@ mod tests {
         assert_eq!(second.current_thread().as_deref(), Some("t2"));
     }
 
-    /// The shipped truthiness test (`if (threadId && ...)`) ignores an empty thread id.
     #[test]
     fn an_empty_thread_id_on_a_repeated_create_keeps_the_current_thread() {
         let registry = SessionRegistry::new();

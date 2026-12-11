@@ -1,4 +1,3 @@
-//! Executable entry point for the disposable Rust Anything experiment only.
 
 mod catalog_environment;
 mod health_mode;
@@ -42,7 +41,6 @@ use launch_root::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
-/// Test-only trust root for the GitHub API client (the lab's fixture certificate), honored only in native-only parity launches.
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     if !launch_root::native_only() {
         return Ok(None);
@@ -60,7 +58,6 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
-// Matches the shell guards: scarlett_rust_parity, or the per-run scarlett_rust_parity_<pid>_<rand>.
 fn is_parity_database_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("scarlett_rust_parity") else {
         return false;
@@ -117,7 +114,6 @@ mod original {
     #[cfg(not(feature = "native-only"))]
     use super::generated_original;
 
-    /// Native-only builds have no comparison process, so the variant cannot be constructed there.
     #[cfg(not(feature = "native-only"))]
     type ComparisonProcess = generated_original::Original;
     #[cfg(feature = "native-only")]
@@ -169,9 +165,6 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     }
 }
 
-/// Mirrors `surface.js` registering `sessionRepository` only with a source-control
-/// registration. A parity fixture (`SCARLETT_PARITY_SOURCE_CONTROL`) supplies those
-/// registrations itself; otherwise they come from the real configuration.
 fn session_repository_registered(config: &environment::SourceControlConfig) -> bool {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL") {
         Err(std::env::VarError::NotPresent) => config.github.is_some() || config.gitlab.is_some(),
@@ -179,9 +172,6 @@ fn session_repository_registered(config: &environment::SourceControlConfig) -> b
     }
 }
 
-/// Builds the source-control configuration once from the real environment.
-/// Mirrors `src/mastra/index.ts` `sourceControlIntegrations()`; a `requiredEnv`
-/// failure stops startup.
 fn build_source_control_config() -> Result<environment::SourceControlConfig, String> {
     environment::build_source_control_config(
         launch_environment::var,
@@ -228,7 +218,6 @@ struct UiRoutes {
     dioxus: Option<UiDist>,
 }
 
-/// The Dioxus UI is served under `/dioxus` when configured; every other path is the Studio UI.
 fn strip_dioxus_prefix(uri: &Uri) -> Option<Uri> {
     let rest = uri.path().strip_prefix("/dioxus")?;
     if !rest.is_empty() && !rest.starts_with('/') {
@@ -287,14 +276,11 @@ async fn serve_ui(
     match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {
-                // Hono serves `GET /api` before its auth gate (auth.js:664-683 runs later).
                 if request.uri().path() == "/api"
                     && matches!(*request.method(), Method::GET | Method::HEAD)
                 {
                     return next.run(request).await;
                 }
-                // Same navigation redirect / 401 split as the original gate; `None` means an
-                // exempt path (assets, favicons, sign-in) that the original serves openly.
                 if let Some(gated) = units::native_request_gate(&request) {
                     return gated;
                 }
@@ -310,13 +296,10 @@ async fn serve_ui(
     }
 }
 
-// ECMAScript `String.prototype.trim`: Unicode White_Space minus U+0085, plus U+FEFF.
 fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
-/// Build mode, printed by `dev --build-mode`. `scripts/package-native.sh` runs that on the staged
-/// binary and refuses anything but the native-only build, so the marker is proven in the linked output.
 #[cfg(feature = "native-only")]
 const BUILD_MODE: &str = "scarlett-build-mode:native-only";
 #[cfg(not(feature = "native-only"))]
@@ -350,7 +333,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
-    // The Factory always includes the GitHub session partition, even without a GitHub token.
     let cold_session_integrations: Option<&'static [&'static str]> =
         (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref() == Ok("yes")).then(|| {
             if integrations.contains(&"gitlab") {
@@ -388,7 +370,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
-    // Node defaults to split mode; dry-run keeps legacy rows and refuses any migrated board cards (base.js:905-922).
     if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
@@ -467,7 +448,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let (pool, window, stop) = (pool.clone(), split_window.clone(), stop.subscribe());
             tokio::spawn(async move { units::run_split_backfill(&pool, &window, stop).await })
         });
-    // A signal stops HTTP intake and prevents the worker from taking another claim.
     let signal = async {
         shutdown_signal().await;
         stop.send_replace(true);
@@ -588,7 +568,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("route-again", route_again),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
     );
-    // factory.js:1885 aborts the backfill and :1891 awaits it; here `stop` (set above) ends it, with no timeout as in the original.
     if let Some(backfill) = backfill {
         drop(backfill.await);
     }
@@ -632,8 +611,6 @@ async fn drain_dispatch_worker(
         Ok(Err(error)) => Err(std::io::Error::other(error)),
         Err(_) => {
             worker.abort();
-            // A claim and settlement share a transaction. Dropping it before commit
-            // rolls back the interrupted attempt; the durable message is still recoverable.
             if let Err(error) = worker.await
                 && !error.is_cancelled()
             {

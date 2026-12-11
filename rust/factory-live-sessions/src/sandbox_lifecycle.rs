@@ -1,12 +1,3 @@
-//! The `MastraSandbox` lifecycle state machine of `@mastra/core` (`workspace` dist):
-//! `start` runs the provider start, then `onStart` with the status already `running`;
-//! `stop` and `destroy` run their hook before the provider call; `destroy` from `pending`
-//! skips both hooks; `reset` tears the provider down and leaves the sandbox `stopped`.
-//!
-//! The JS in-flight promise coalescing (`_startPromise`, `_destroyPromise`) is not modeled:
-//! calls run one at a time. The provider and hooks are host traits, so a real sandbox or a
-//! fake one plugs in the same way.
-
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +27,6 @@ impl Status {
     }
 }
 
-/// How the provider start acquired the VM: a fresh one, or an existing one reconnected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Created,
@@ -52,14 +42,12 @@ impl Outcome {
     }
 }
 
-/// The sandbox's own provider calls (`start`, `stop`, `destroy`); a failure carries its message.
 pub trait Provider {
     fn start(&mut self) -> Result<Outcome, String>;
     fn stop(&mut self) -> Result<(), String>;
     fn destroy(&mut self) -> Result<(), String>;
 }
 
-/// The host hooks, each observing the status the sandbox holds while the hook runs.
 pub trait Hooks {
     fn on_start(&mut self, status: Status, outcome: Outcome) -> Result<(), String>;
     fn on_stop(&mut self, status: Status) -> Result<(), String>;
@@ -106,7 +94,6 @@ impl Lifecycle {
         self.status
     }
 
-    /// Starts the sandbox. A running sandbox reports `connected` without running hooks.
     pub fn start(
         &mut self,
         provider: &mut impl Provider,
@@ -137,7 +124,6 @@ impl Lifecycle {
         Ok(outcome)
     }
 
-    /// Stops the sandbox; a stopped sandbox is left as it is.
     pub fn stop(
         &mut self,
         provider: &mut impl Provider,
@@ -154,8 +140,6 @@ impl Lifecycle {
         self.settle(result, Status::Stopped)
     }
 
-    /// Destroys the sandbox. A `pending` sandbox was never provisioned, so it skips both
-    /// the hook and the provider call.
     pub fn destroy(
         &mut self,
         provider: &mut impl Provider,
@@ -177,8 +161,6 @@ impl Lifecycle {
         self.settle(result, Status::Destroyed)
     }
 
-    /// Tears down the provider without running the destroy hook; the sandbox is `stopped`
-    /// afterwards, ready to start again.
     pub fn reset(&mut self, provider: &mut impl Provider) -> Result<(), LifecycleError> {
         if self.status == Status::Destroyed {
             return Err(LifecycleError::ResetDestroyed);

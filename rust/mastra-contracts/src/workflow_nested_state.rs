@@ -1,17 +1,5 @@
-//! JSON-boundary parity for Mastra's pinned nested workflow state helpers.
-//!
-//! JavaScript values that are not JSON (including Dates, prototypes, cycles, and BigInt) are
-//! intentionally outside this API. Rebase values are serde_json values, where object membership
-//! distinguishes a missing key from a key whose value is null.
-
 use serde_json::{Map, Value};
 
-/// Applies nested-run changes since `base` to the parent's current `target` state.
-///
-/// The result contains final-state top-level keys only. For nested objects, concurrent parent
-/// additions are retained and keys removed by the nested run are removed. Arrays are rebased only
-/// when the nested run appended to an unchanged base prefix; all other array edits replace the
-/// parent array. JSON object insertion also safely treats keys such as `__proto__` as data.
 pub fn rebase_nested_state(target: &Value, base: &Value, final_state: &Value) -> Value {
     let Some(final_object) = final_state.as_object() else {
         return final_state.clone();
@@ -92,12 +80,6 @@ fn rebase_objects(
     rebased
 }
 
-/// Removes only the nested-run `startState` fields that the pinned Mastra helper strips.
-///
-/// Arrays passed as the step result are mapped one item deep. Within an item, only
-/// `suspendPayload.__workflow_meta.startState` is removed and `foreachOutput` arrays are traversed
-/// one item deep in the same way. All other values and metadata are retained. Non-JSON JavaScript
-/// identity/prototype behavior is excluded at the serde_json boundary.
 pub fn without_nested_run_start_state(step_result: &Value) -> Value {
     match step_result.as_array() {
         Some(items) => Value::Array(items.iter().map(strip_start_state_once).collect()),

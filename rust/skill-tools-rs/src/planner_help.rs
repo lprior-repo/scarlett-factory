@@ -1,5 +1,3 @@
-//! Usage text printed by `skill-tools planner` without a subcommand.
-
 pub fn print_usage() {
     for line in [
         "Planner: Deterministic Bead Decomposition Engine with Quality Gates",

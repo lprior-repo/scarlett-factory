@@ -26,8 +26,6 @@
  * THE SOFTWARE.
  */
 
-/* Include qjs.c to get access to static functions like eval_buf, eval_file,
- * parse_limit, and JS_NewCustomContext */
 #include "qjs.c"
 
 static JSRuntime *reactor_rt = NULL;
@@ -55,9 +53,8 @@ int qjs_init_argv(int argc, char **argv)
     int64_t stack_size = -1;
 
     if (reactor_rt)
-        return -1; /* already initialized */
+        return -1;
 
-    /* Parse options (subset of main()) */
     while (optind < argc && *argv[optind] == '-') {
         char *arg = argv[optind] + 1;
         const char *longopt = "";
@@ -122,7 +119,7 @@ int qjs_init_argv(int argc, char **argv)
                 stack_size = parse_limit(optarg);
                 break;
             }
-            break; /* ignore unknown options */
+            break;
         }
     }
 

@@ -1,8 +1,3 @@
-//! Sends the captured Anthropic requests through the production `RigProvider`
-//! to a loopback stub, and checks what reached the wire: the path, the body bytes
-//! (the compact encoding of the captured body) and every captured header. Also
-//! checks that a non-success status is returned as the reply, and that a redirect
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -17,7 +12,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/anthropic_wire.json");
 
-/// What the stub received: the request line plus headers, and the body bytes.
 struct Received {
     head: String,
     body: Vec<u8>,
@@ -59,7 +53,6 @@ fn write_reply(
     .map_err(|e| e.to_string())
 }
 
-/// Serves one request on loopback with `status` and `body`, returning what it received.
 fn serve_once(
     status: &'static str,
     extra_headers: &'static str,

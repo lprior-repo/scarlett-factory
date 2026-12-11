@@ -1,7 +1,3 @@
-//! Replays `pullRequestCardRejection` captured from the original (Node 20) against
-//! the Rust port. Each case is a board, a card shape, a target phase, and whether
-//! the move is valid.
-
 use std::error::Error;
 
 use factory_board_workflow::transition::board::{Phase, PhaseKind, TransitionBoard};

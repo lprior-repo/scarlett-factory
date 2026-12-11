@@ -1,4 +1,3 @@
-//! Native HTTP handlers and shared boundary for disposable Factory replays.
 #![forbid(unsafe_code)]
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
@@ -484,8 +483,6 @@ pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
     factory_request_gate::login_redirect(request)
 }
 
-/// Hono routes on the decoded path (`hono_routed_path`). The request keeps the raw target in an
-/// extension so the original proxy and the sign-in `returnTo` still see what the client sent.
 #[derive(Clone)]
 struct RawTarget(axum::http::Uri);
 
@@ -503,16 +500,12 @@ pub(crate) fn restore_raw_uri(request: &mut Request) {
     }
 }
 
-/// Node builds Hono's request from a WHATWG `URL`, which resolves dot segments (`%2e%2e`) before
-/// Hono decodes the path. `Url::set_path` runs that same path parser.
 fn whatwg_path(raw: &str) -> Option<String> {
     let mut url = url::Url::parse("http://localhost").ok()?;
     url.set_path(raw);
     Some(url.path().to_owned())
 }
 
-/// Rewrites the target to Hono's routed path so axum matches the route Hono matches. A decoded
-/// path that is not a valid URI path (for example one containing a space) keeps the raw target.
 pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
     let raw = request.uri().clone();
     let Some(normalized) = whatwg_path(raw.path()) else {
@@ -553,7 +546,6 @@ pub struct ProjectReads {
     pub pool: PgPool,
     pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
-    /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
     pub session_repository_registered: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
@@ -583,7 +575,6 @@ fn local_auth_host(request: &Request) -> bool {
 }
 
 fn plain_loopback_request(request: &Request) -> bool {
-    // These deployer routes stay public (`routes/config.js:810-821`; `routes/surface.js:378-423`; `integrations/slack/connect-route.js:133-173`).
     let path = request.uri().path();
     matches!(
         path,
@@ -595,7 +586,6 @@ fn plain_loopback_request(request: &Request) -> bool {
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    // Skill write contracts explicitly disable Factory auth (`routes/skills.js:317-336`).
     request.uri().path().split('/').nth(5) == Some("skills")
         || factory_request_gate::local_request(request)
 }
@@ -633,8 +623,6 @@ fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
     Some(form_urlencoded::parse(query_bytes(request)?).collect())
 }
 
-/// Express `qs` query parsing: a component whose percent-decoding fails keeps its
-/// plus-decoded raw text, so a malformed `expectedRevision` reaches the vendor's validator.
 pub(super) fn query_pairs_lenient(request: &Request) -> QueryPairs<'_> {
     query_components(request)
         .map(|(key, value)| (qs_decode(key), qs_decode(value)))

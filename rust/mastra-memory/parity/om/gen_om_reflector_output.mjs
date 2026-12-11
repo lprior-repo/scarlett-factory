@@ -1,11 +1,3 @@
-// Captures `parseReflectorOutput` (no extractors) and the observation-group reconciliation it calls, from the
-// pinned @mastra/memory dist, as JSON for `tests/om_reflector_output_replay.rs`:
-//   - parseReflectorOutput (src-CHDmfrJu.js 36519) with scripted model responses;
-//   - reconcileObservationGroupsFromReflection (31129), deriveObservationGroupProvenance (31110),
-//     combineObservationGroupRanges (31066) driven directly.
-// generateAnchorId (30989) is random in the original, so crypto.getRandomValues is replaced with a counter
-// (bytes 0..7 -> "0001020304050607") in the scratch copy. The pinned dist is never written to.
-// Usage: node gen_om_reflector_output.mjs <path-to-@mastra/memory/dist> <out-dir>
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -25,7 +17,6 @@ appendFileSync(
 	"\nexport { parseReflectorOutput as __parse, reconcileObservationGroupsFromReflection as __reconcile, combineObservationGroupRanges as __combine, deriveObservationGroupProvenance as __derive };\n",
 );
 
-// Freeze generateAnchorId: bytes become their index, so the id is always 0001020304050607.
 Object.defineProperty(globalThis.crypto, "getRandomValues", {
 	configurable: true,
 	writable: true,
@@ -139,14 +130,12 @@ const results = cases.map((c) => {
 			suggestedContinuation: parsed.suggestedContinuation ?? null,
 			extractionFailures: (parsed.extractionFailures ?? []).map((failure) => ({
 				slug: failure.slug,
-				// JSON.parse messages are V8 wording; only the explicit non-object message is compared verbatim.
 				error: failure.error === "extracted-values must contain a JSON object." ? failure.error : null,
 			})),
 		},
 	};
 });
 
-// Direct reconcile and range-combine probes, kept separate from the parse path.
 const reconcileProbes = [
 	{ name: "reconcile-no-source-groups", content: "* a", source: SOURCE_NO_RANGES },
 	{ name: "reconcile-empty-content", content: "   ", source: SOURCE_TWO },

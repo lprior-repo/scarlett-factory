@@ -1,14 +1,3 @@
-//! Native read routes for Mastra's score and scorer APIs.
-//!
-//! Route semantics are pinned to the installed `@mastra/server` scores handler
-//! and `@mastra/pg` ScoresPG implementation; the code-defined scorer registry
-//! is embedded from `factory-mastra-api-scores-registry.json`.
-//! Source evidence: `node_modules/@mastra/deployer/node_modules/@mastra/server/dist/scores-e2wpnbas.js:18-95,105-278`,
-//! `node_modules/@mastra/pg/dist/index.js:25767-25786,25906-26124`, and
-//! `node_modules/@mastra/core/dist/constants-CFWgIaqA.js:1353-1470`.
-//! Factory auth and deployer CORS/timeout wrap these API routes
-//! (`factory.js:1654-1660`; `server/index.js:5141-5150`).
-
 use axum::{
     Extension,
     extract::Request,
@@ -26,7 +15,6 @@ const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
 
-/// getScorerById over the embedded scorer registry (resolveTarget, manager-BUIpgltB.js L58).
 pub(super) fn scorer_is_registered(scorer_id: &str) -> bool {
     serde_json::from_str::<Value>(SCORERS).is_ok_and(|registry| registry.get(scorer_id).is_some())
 }

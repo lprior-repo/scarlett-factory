@@ -1,5 +1,3 @@
-//! Compatibility writes to the shipped v1 workflow snapshot representation.
-
 use mastra_contracts::workflow_write_inputs::merge_step_result;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -15,7 +13,6 @@ use crate::{
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
 
-/// Borrowed inputs for updating one result in a legacy workflow snapshot.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowLegacyResultsRequest<'a> {
     pub schema: &'a str,
@@ -30,7 +27,6 @@ pub struct WorkflowLegacyResultsRequest<'a> {
     pub fence: Option<RunWriteFence<'a>>,
 }
 
-/// Errors updating a v1 result; occurrence conflicts remain typed for consumers.
 #[derive(Debug, Error)]
 pub enum WorkflowLegacyResultsError {
     #[error(transparent)]
@@ -52,9 +48,6 @@ pub enum WorkflowLegacyResultsError {
     Conflict(#[from] Box<WorkflowStepConflictError>),
 }
 
-/// Merge a Core step result into its existing v1 JSON, JSONB, or text snapshot atomically.
-///
-/// Returns the updated context, or an empty context when no stored run exists.
 pub async fn update_workflow_results(
     pool: &PgPool,
     request: WorkflowLegacyResultsRequest<'_>,

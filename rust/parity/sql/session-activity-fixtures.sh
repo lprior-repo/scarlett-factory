@@ -1,4 +1,3 @@
-# Verbatim SQL from session-activity-fixtures.sql. Usage: . sql/session-activity-fixtures.sh; session_activity_fixtures_sql | psql ...
 session_activity_fixtures_sql() {
   cat <<'SQL'
 -- Synthetic local cold GET /web/factory/projects/:id/session-activity fixtures.

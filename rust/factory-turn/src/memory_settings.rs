@@ -1,28 +1,16 @@
-//! Port of `session/memory-settings-hydration.js` and the org-seeding half of
-//! `session/org-seed.js` (`hasResolvedOrg`, `seedSessionOrg`).
-//!
-//! Memory settings stay database-authoritative and are never copied into
-//! session state. The JavaScript `console.warn` calls are returned as
-//! `HydrationReport::warnings` so the caller decides where they go.
-
 use serde_json::Value;
 
 use crate::FactoryError;
 use crate::model_packs::js_is_space;
 use crate::ports::{HydrationReport, SessionState, SourceControl, is_truthy};
 
-/// Default thresholds mirror the TUI `/om` fallbacks.
 pub const DEFAULT_OBSERVATION_THRESHOLD: u64 = 30_000;
 pub const DEFAULT_REFLECTION_THRESHOLD: u64 = 40_000;
 
-/// `hasResolvedOrg`: a string that is non-empty after JavaScript trimming.
 pub fn has_resolved_org(org_id: Option<&Value>) -> bool {
     matches!(org_id, Some(Value::String(text)) if !text.trim_matches(js_is_space).is_empty())
 }
 
-/// `seedSessionOrg`: records the trimmed org, or marks the session unresolved
-/// when there is none. A successful resolve clears a stale unresolved marker.
-/// Best-effort: a failed write is returned for the caller to report.
 pub fn seed_session_org(
     session: &mut dyn SessionState,
     org_id: Option<&str>,
@@ -48,10 +36,6 @@ pub fn seed_session_org(
     session.set(updates).err()
 }
 
-/// `hydrateSessionMemorySettings`: seeds a freshly created session's org from
-/// its source-control row. A session that already has a project and a resolved
-/// org is left alone. A failed lookup is reported, and the session is marked
-/// unresolved only when it has no org of its own yet.
 pub fn hydrate_session_memory_settings(
     session_id: &str,
     session: &mut dyn SessionState,

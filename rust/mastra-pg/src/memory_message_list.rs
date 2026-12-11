@@ -1,5 +1,3 @@
-//! Paged, filtered message listing with Mastra's validation, totals and include windows.
-
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
@@ -16,7 +14,6 @@ use crate::workflow_summary_list::PerPage;
 
 const DISALLOWED_METADATA_KEYS: [&str; 3] = ["__proto__", "prototype", "constructor"];
 
-/// One list request as the caller supplies it.
 #[derive(Clone, Debug)]
 pub struct MessageListArgs<'a> {
     pub thread_ids: &'a [String],
@@ -30,7 +27,6 @@ pub struct MessageListArgs<'a> {
     pub include: &'a [IncludeSpec<'a>],
 }
 
-/// One page of messages plus the paging facts Mastra reports.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryMessagePage {
     pub messages: Vec<MemoryMessage>,
@@ -40,7 +36,6 @@ pub struct MemoryMessagePage {
     pub has_more: bool,
 }
 
-/// Validates and lists one page; include windows are appended and sorted in with it.
 pub async fn list_messages(
     pool: &PgPool,
     args: &MessageListArgs<'_>,
@@ -52,7 +47,6 @@ pub async fn list_messages(
         date_range: args.date_range,
         desc: args.desc,
     };
-    // Mastra treats an empty metadata object as no metadata filter at all.
     let metadata = args.metadata.filter(|m| !m.is_empty());
     let page = match metadata {
         Some(metadata) => paged_by_metadata(pool, &filter, metadata, args).await?,
@@ -75,7 +69,6 @@ pub async fn list_messages(
     })
 }
 
-/// One page's rows and total, plus how Mastra derives `hasMore` for its path.
 struct PageParts {
     rows: Vec<MemoryMessage>,
     total: i64,
@@ -92,7 +85,6 @@ impl PageParts {
     }
 }
 
-/// `UnlessAllReturned` paths only report more pages while some thread rows are still unseen.
 #[derive(Clone, Copy)]
 enum MoreRule {
     As(bool),
@@ -130,8 +122,6 @@ async fn paged_in_sql(
     }
 }
 
-/// Page and total under one REPEATABLE READ snapshot, so an empty page past the end
-/// reports a count that describes the same rows the page was read from.
 async fn page_with_total(
     pool: &PgPool,
     filter: &MessageFilter<'_>,
@@ -156,7 +146,6 @@ async fn page_with_total(
     })
 }
 
-/// Peeks one row past the page instead of counting; the total is then only what was seen.
 async fn page_peeked(
     pool: &PgPool,
     filter: &MessageFilter<'_>,
@@ -209,7 +198,6 @@ async fn paged_by_metadata(
     }
 }
 
-/// Page rows first, then include windows not already present; sorted like the list query.
 fn merge_includes(
     page: Vec<MemoryMessage>,
     extra: Vec<MemoryMessage>,
@@ -254,7 +242,6 @@ fn validate_args(args: &MessageListArgs<'_>) -> Result<(), MemoryThreadError> {
     Ok(())
 }
 
-/// Mastra's metadata filter contract: safe identifier keys and scalar values only.
 fn validate_metadata(metadata: &Map<String, Value>) -> Result<(), MemoryThreadError> {
     for (key, value) in metadata {
         if !is_safe_metadata_key(key) || DISALLOWED_METADATA_KEYS.contains(&key.as_str()) {

@@ -1,20 +1,13 @@
-//! Endpoint constants, route table, refusal replies, protected-resource metadata and the
-//! visible tool list of `dist/mcp/routes.js`.
-
 use serde_json::{Value, json};
 
 use crate::gate::Refusal;
 
 pub const FACTORY_MCP_PATH: &str = "/mcp";
 pub const PROTECTED_RESOURCE_PREFIX: &str = "/.well-known/oauth-protected-resource";
-/// MCP requires a server version; the Factory versions its endpoint interface instead.
 pub const FACTORY_MCP_SERVER_VERSION: &str = "1.0.0";
-/// Tools an MCP client never gets: a connector session is started by a person.
 pub const EXCLUDED_TOOLS: [&str; 1] = ["factory_message_origin"];
-/// Hidden when the Factory has no repository to file a connector session in.
 pub const START_SESSION_TOOL: &str = "factory_start_session";
 
-/// `(method, path)` pairs registered by `buildFactoryMcpRoutes`, in registration order.
 pub const ROUTES: [(&str, &str); 4] = [
     ("POST", FACTORY_MCP_PATH),
     ("GET", FACTORY_MCP_PATH),
@@ -22,12 +15,10 @@ pub const ROUTES: [(&str, &str); 4] = [
     ("GET", "/.well-known/oauth-protected-resource/mcp"),
 ];
 
-/// The endpoint's public URL: the audience its access tokens must name.
 pub fn factory_mcp_resource(public_origin: &str) -> String {
     format!("{public_origin}{FACTORY_MCP_PATH}")
 }
 
-/// RFC 9728 protected-resource metadata served at the well-known route.
 pub fn protected_resource_metadata(public_origin: &str, authorization_servers: &[String]) -> Value {
     json!({
         "resource": factory_mcp_resource(public_origin),
@@ -37,9 +28,6 @@ pub fn protected_resource_metadata(public_origin: &str, authorization_servers: &
     })
 }
 
-/// Tool names an MCP client sees, in the original order: the Factory tools minus excluded
-/// ones (and `factory_start_session` without a persisted connector session), then `search`
-/// and `fetch`.
 pub fn visible_tool_names(factory_tool_names: &[&str], persisted_session: bool) -> Vec<String> {
     factory_tool_names
         .iter()
@@ -51,7 +39,6 @@ pub fn visible_tool_names(factory_tool_names: &[&str], persisted_session: bool) 
         .collect()
 }
 
-/// An HTTP reply a refusal produces: status, `WWW-Authenticate` (401 only), JSON body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     pub status: u16,
@@ -60,7 +47,6 @@ pub struct Reply {
 }
 
 impl Refusal {
-    /// The reply the original handler sends for this refusal.
     pub fn reply(self, public_origin: &str) -> Reply {
         let error = match self {
             Refusal::Unauthorized { invalid_token } => {

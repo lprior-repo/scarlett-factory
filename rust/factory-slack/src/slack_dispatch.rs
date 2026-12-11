@@ -1,11 +1,3 @@
-//! Pure parts of `integrations/slack/slack.js` (the dispatch gate): sender link
-//! resolution, the prompt cards for unlinked or unrouted senders, factory routing
-//! for a linked sender, and the run-factory choice the gate makes.
-//!
-//! Thread replies, account-link storage, the factory directory, and the owner
-//! session lookup are narrow traits or inputs supplied by the caller. Tenant
-//! priming, request-context writes, and the factory loaders are not ported here.
-
 use serde_json::Value;
 
 use crate::connect::{ProjectDirectory, SetDefaultFactory, StoreError};
@@ -14,7 +6,6 @@ const ACCESS_DENIED_TEXT: &str = "This private Factory session belongs to anothe
 const ORGANIZATION_MISMATCH_TEXT: &str =
     "This thread belongs to a Factory session in another organization.";
 
-/// The Slack identity an account link is keyed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountKey {
     pub platform: String,
@@ -22,7 +13,6 @@ pub struct AccountKey {
     pub external_user_id: String,
 }
 
-/// The account-link fields the dispatch gate reads (`accountLinks.getAccountLink`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderLink {
     pub user_id: String,
@@ -30,14 +20,12 @@ pub struct SenderLink {
     pub default_factory_project_id: Option<String>,
 }
 
-/// The inbound message fields the gate reads: the sender and the raw platform payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InboundMessage {
     pub author_user_id: String,
     pub raw: Value,
 }
 
-/// A card with one text paragraph and one link button (`Card` / `CardText` / `LinkButton`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptCard {
     pub title: &'static str,
@@ -51,20 +39,16 @@ pub struct LinkButton {
     pub label: &'static str,
 }
 
-/// Account-link access the gate needs (`accountLinks`).
 pub trait AccountLinks {
     fn get_account_link(&self, key: &AccountKey) -> Result<Option<SenderLink>, StoreError>;
     fn set_default_factory(&self, update: &SetDefaultFactory) -> Result<bool, StoreError>;
 }
 
-/// Replies the gate posts into the Slack thread.
 pub trait ReplyThread {
     fn platform(&self) -> &str;
     fn is_dm(&self) -> bool;
-    /// `thread.mentionUser(userId)`.
     fn mention(&self, user_id: &str) -> String;
     fn post_card(&self, card: &PromptCard) -> Result<(), StoreError>;
-    /// `thread.postEphemeral(author, card, { fallbackToDM: true })`.
     fn post_ephemeral_card(
         &self,
         author_user_id: &str,
@@ -73,7 +57,6 @@ pub trait ReplyThread {
     fn post_text(&self, text: &str) -> Result<(), StoreError>;
 }
 
-/// The owner context the caller computes from the thread's existing session (`prepareExistingSessionOwnerContext`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerStatus {
     Ready(RunFactoryKind),
@@ -81,7 +64,6 @@ pub enum OwnerStatus {
     OrganizationMismatch,
 }
 
-/// The `runFactory.kind` the owner context reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunFactoryKind {
     None,
@@ -89,7 +71,6 @@ pub enum RunFactoryKind {
     Session,
 }
 
-/// Where the run's factory comes from. `Session` is resolved by the caller from the thread binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunFactory {
     None,
@@ -113,23 +94,17 @@ pub enum FactoryRoute {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedRun {
     pub run_factory: RunFactory,
-    /// The route's factory, used for the home lookup (`voiceFactories.home`).
     pub home_factory: Option<String>,
-    /// True when a resolved route stamps the sender into the request context
-    /// (`FACTORY_SLACK_SENDER_KEY`); needs a resolved route and an org on the link.
     pub stamps_sender: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gate {
-    /// The gate posted a prompt or refusal; the run must not dispatch.
     Stop,
-    /// No account links are configured; dispatch without a linked sender.
     Unlinked,
     Linked(LinkedRun),
 }
 
-/// `raw.team_id`, `raw.team`, or `raw.team.id`, each only when it is a non-empty string (`rawTeamId`).
 pub fn raw_team_id(raw: &Value) -> Option<&str> {
     let Value::Object(map) = raw else {
         return None;
@@ -149,8 +124,6 @@ fn non_empty_str(value: Option<&Value>) -> Option<&str> {
     }
 }
 
-/// `MASTRACODE_PUBLIC_URL ?? MASTRACODE_CHANNELS_PUBLIC_URL`, kept only when truthy (`webPublicUrl`).
-/// The caller reads the two environment values. An empty primary value still wins over the fallback.
 pub fn web_public_url<'a>(primary: Option<&'a str>, channels: Option<&'a str>) -> Option<&'a str> {
     primary.or(channels).filter(|url| !url.is_empty())
 }
@@ -183,9 +156,6 @@ fn connect_card<T: ReplyThread>(public_url: &str, thread: &T, mention: Option<&s
     }
 }
 
-/// Resolve the sender's account link. An unlinked sender gets the connect card:
-/// public (mentioning the sender in channels) when addressed, otherwise ephemeral.
-/// Nothing is posted when no public URL is configured.
 pub fn resolve_linked_sender<T: ReplyThread, L: AccountLinks>(
     thread: &T,
     message: &InboundMessage,
@@ -215,10 +185,6 @@ pub fn resolve_linked_sender<T: ReplyThread, L: AccountLinks>(
     Ok(SenderGate::Blocked)
 }
 
-/// Pick the factory a linked sender's run belongs to:
-/// the link's default when it still exists; else the org's only factory, which is
-/// stamped back onto the link; else a "pick a default factory" card and a block.
-/// `projects: None` means no factory directory is configured (ungated).
 pub fn resolve_factory_for_link<T: ReplyThread, L: AccountLinks, P: ProjectDirectory>(
     thread: &T,
     link: &SenderLink,
@@ -289,8 +255,6 @@ fn run_factory(kind: RunFactoryKind, route: &FactoryRoute) -> RunFactory {
     }
 }
 
-/// The gate for a linked sender, after the owner context is known. Refusals
-/// post their fixed text and stop before routing; `route` runs only past them.
 pub fn gate_linked<T, F>(
     thread: &T,
     owner: OwnerStatus,
@@ -329,8 +293,6 @@ where
     }))
 }
 
-/// The whole gate for one inbound message. `owner` computes the owner context
-/// for a linked sender (the session lookup I/O belongs to the caller).
 pub fn gate_dispatch<T, L, P, O>(
     thread: &T,
     message: &InboundMessage,

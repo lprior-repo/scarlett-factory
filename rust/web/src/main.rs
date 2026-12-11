@@ -163,9 +163,6 @@ enum Route {
         project_id: String,
         board_id: String,
     },
-    // Legacy settings alias routes: the shipped bundle redirects these to canonical
-    // settings sections. The aliases remain for backward compatibility with bookmarks
-    // and links, matching the original Mastra Factory client.
     #[route("/factories/:project_id/settings/preferences")]
     SettingsPreferences { project_id: String },
     #[route("/factories/:project_id/settings/personal-models")]
@@ -198,7 +195,6 @@ enum Route {
     GlobalSettings { section: String },
     #[route("/threads/:thread_id")]
     ChannelThread { thread_id: String },
-    // Draft session creation (UNPROVEN against the native server; see new_session.rs)
     #[route("/factories/:project_id/new")]
     NewSession { project_id: String },
     #[route("/factories/:project_id/user/new/:draft_session_id")]
@@ -212,7 +208,6 @@ enum Route {
         work_item_id: String,
         draft_session_id: String,
     },
-    // Review routes to the review board when it exists, else Work
     #[route("/factories/:project_id/review")]
     Review { project_id: String },
     #[route("/:..segments")]
@@ -374,7 +369,6 @@ type FactoryShellData = Resource<Result<(Project, BoardCatalog), api::ApiError>>
 #[component]
 fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
     let shell = use_resource(use_reactive!(|project_id| async move {
-        // The sidebar and board queue use the same catalog response.
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
     use_context_provider(|| shell);
@@ -466,7 +460,6 @@ fn RuleDecisions(project_id: String, group: Option<String>) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
-/// The shipped client lands these pages on the factory home.
 #[component]
 fn Activity(project_id: String) -> Element {
     rsx! { FactoryHome { project_id } }
@@ -482,7 +475,6 @@ fn Audit(project_id: String) -> Element {
     rsx! { FactoryHome { project_id } }
 }
 
-/// Legacy `rules` and `moves` pages open the board's configuration, at `?into=` when given.
 fn config_route(project_id: String, board_id: &str, into: Option<String>) -> Route {
     match (board_id == "work", into) {
         (true, None) => Route::WorkConfig { project_id },
@@ -547,7 +539,6 @@ fn SettingsSkill(project_id: String, name: String) -> Element {
     rsx! { settings::SkillSettingsPage { project_id, name } }
 }
 
-/// Board-scoped skill addresses open the factory's skills settings.
 fn skills_route(project_id: String, name: Option<String>) -> Route {
     match name {
         Some(name) => Route::SettingsSkill { project_id, name },
@@ -601,7 +592,6 @@ fn SettingsIndex(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
 }
 
-/// Legacy aliases that match the shipped bundle's settings route table.
 #[component]
 fn SettingsPreferences(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
@@ -622,7 +612,6 @@ fn SettingsEnvironment(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "repositories".into() } } }
 }
 
-/// `settings/board` sends `?new` to the board creator and anything else to the named board (default `work`).
 #[component]
 fn SettingsBoard(project_id: String, new: Option<String>, board: Option<String>) -> Element {
     let to = if new.is_some() {
@@ -633,7 +622,6 @@ fn SettingsBoard(project_id: String, new: Option<String>, board: Option<String>)
     rsx! { Redirect { to } }
 }
 
-/// A bare `/settings/connections` opens the first factory's connections.
 #[component]
 fn FirstFactoryConnections() -> Element {
     let projects = use_resource(api::projects);
@@ -650,7 +638,6 @@ fn FirstFactoryConnections() -> Element {
     }
 }
 
-/// A bare `/threads/:id` link opens the thread in the first factory's channel workspace.
 #[component]
 fn ChannelThread(thread_id: String) -> Element {
     let projects = use_resource(api::projects);
@@ -777,13 +764,10 @@ fn form_text(event: &FormEvent, name: &str) -> Option<String> {
 
 #[component]
 fn NotFound(segments: Vec<String>) -> Element {
-    // Unknown addresses open Scarlett home, as the shipped client does.
     let _ = segments;
     rsx! { Redirect { to: Route::Home {} } }
 }
 
-/// Review opens the `review` board when the factory has one, else Work (as the original does).
-/// The original's `?search` query on the Work fallback is not carried over yet.
 #[component]
 fn Review(project_id: String) -> Element {
     let catalog = use_resource({

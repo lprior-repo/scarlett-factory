@@ -1,6 +1,3 @@
-//! TypeScript erasure for plugin modules, matching Node's type stripping: type syntax is removed
-//! and value imports are kept, so an import that cannot resolve still fails when the module loads.
-
 use std::path::Path;
 
 use oxc_allocator::Allocator;
@@ -10,7 +7,6 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use oxc_transformer::{TransformOptions, Transformer, TypeScriptOptions};
 
-/// Returns the JavaScript module text for TypeScript `source` read from `path`.
 pub fn strip_types(path: &Path, source: &str) -> Result<String, String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();

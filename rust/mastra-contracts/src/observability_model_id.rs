@@ -1,8 +1,5 @@
-//! Model identity precedence from `observability/mastra/src/model-id.ts`.
-
 use crate::js_whitespace;
 
-/// Returns the first nonblank candidate unchanged.
 pub fn resolve_model_id<'a>(
     candidates: impl IntoIterator<Item = Option<&'a str>>,
 ) -> Option<&'a str> {

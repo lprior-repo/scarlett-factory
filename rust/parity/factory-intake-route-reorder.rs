@@ -1,5 +1,3 @@
-//! Local `POST /web/factory/projects/:id/intake-routes/reorder`.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::Extension;
@@ -118,7 +116,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Ok(Path(project)) = path else {
-        // intake-routes.js:57-77 returns Project not found for an invalid project path.
         return native_json(
             StatusCode::NOT_FOUND,
             project_not_found_body(),
@@ -126,10 +123,6 @@ pub(super) async fn handle(
         );
     };
     if request.method() != Method::POST {
-        // Only POST is the reorder route (intake-routes.js:466-479). Hono matches every other
-        // method on `.../intake-routes/reorder` to `.../intake-routes/{routeId}` with
-        // routeId "reorder" (intake-routes.js:480-541): project first, then the non-UUID id
-        // refusal.
         return factory_intake_route_edit::handle(
             Extension(storage),
             Ok(Path((project, "reorder".to_owned()))),
@@ -263,7 +256,6 @@ pub(super) struct Moves<'a> {
     positions: Vec<i32>,
 }
 
-/// A board trades its existing slots; a project reorder fills consecutive positions from zero.
 fn permutation<'a>(slots: &[Slot], input: &Reorder<'a>) -> Option<Moves<'a>> {
     if slots.len() != input.ids.len() {
         return None;
@@ -295,8 +287,6 @@ impl<'a> Moves<'a> {
         if self.ids.is_empty() {
             return Ok(());
         }
-        // Park moved rows under negative slots before writing final positions so the project's
-        // position index accepts swaps. Increment revision and set the actor only when parking.
         let parked = sqlx::query(
             "UPDATE factory_intake_routes AS route \
              SET position = -moved.ordinality::int, revision = route.revision + 1, updated_by = $3, \

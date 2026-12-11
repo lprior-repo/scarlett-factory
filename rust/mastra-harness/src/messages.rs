@@ -1,12 +1,8 @@
-//!
-//! Key order follows the recorded fixture; `serde_json` keeps insertion order.
-
 use crate::request::{MODEL, PROVIDER};
 use serde_json::{Value, json};
 
 pub const APPROVAL_RESUME_SCHEMA: &str = r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"approved":{"type":"boolean","description":"Controls if the tool call is approved or not, should be true when approved and false when declined"},"reason":{"description":"Optional explanation for the decision, surfaced to the model when the tool call is declined","type":"string"}},"required":["approved"],"additionalProperties":false}"#;
 
-/// Signal message emitted when the user sends a turn.
 pub fn user_signal_event(id: &str, text: &str, ts: &str) -> Value {
     json!({
         "id": id,
@@ -24,7 +20,6 @@ pub fn user_signal_event(id: &str, text: &str, ts: &str) -> Value {
     })
 }
 
-/// Stored row for the user signal.
 pub fn user_row(id: &str, thread_id: &str, resource_id: &str, text: &str, ts: &str) -> Value {
     json!({
         "id": id,
@@ -43,7 +38,6 @@ pub fn user_row(id: &str, thread_id: &str, resource_id: &str, text: &str, ts: &s
     })
 }
 
-/// Assistant message opened for a streamed text item; text arrives as deltas.
 pub fn text_start_event(id: &str, thread_id: &str, ts: &str) -> Value {
     json!({
         "id": id,
@@ -58,7 +52,6 @@ pub fn text_start_event(id: &str, thread_id: &str, ts: &str) -> Value {
     })
 }
 
-/// Assistant message announcing a completed function call.
 pub fn tool_call_start_event(
     id: &str,
     thread_id: &str,
@@ -81,7 +74,6 @@ pub fn tool_call_start_event(
     })
 }
 
-/// Stored assistant text row.
 pub fn text_row(
     id: &str,
     thread_id: &str,
@@ -107,7 +99,6 @@ pub fn text_row(
     })
 }
 
-/// Stored assistant row for a function call that waits on approval.
 pub fn tool_approval_row(
     id: &str,
     thread_id: &str,
@@ -144,7 +135,6 @@ pub fn tool_approval_row(
     })
 }
 
-/// Function call parsed from the stream, before it is persisted.
 pub struct ToolCallRecord<'a> {
     pub call_id: &'a str,
     pub name: &'a str,
@@ -152,7 +142,6 @@ pub struct ToolCallRecord<'a> {
     pub args: &'a Value,
 }
 
-/// Stored row for a failed provider call.
 pub fn provider_error_row(
     id: &str,
     thread_id: &str,

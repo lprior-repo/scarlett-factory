@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Malformed work-item JSON shapes: the original's recorded responses, replayed against native.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -57,8 +56,6 @@ start_server() {
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-malformed-fixtures.sh"; work_item_malformed_fixtures_sql)
 
-# The original seeds the Work board on its first board read; the activity read requires it
-# (see replay-work-item-scopes.sh: activity_list boards read before verify_activity).
 start_server original 4131 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 for project in e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec; do
     curl -fsS --max-time 60 -o /dev/null \
@@ -71,8 +68,6 @@ cp -- "$source_dir/work-item-malformed-inputs.jsonl" "$recording/inputs.jsonl"
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || true
-# 83 = the 78 malformed shapes, the three cold-project activity reads (ed, ee, ef: no Work board pre-seed),
-# and two truthy non-string actors (f0, f1), which native throws as the original's TypeError.
 jq -e '.passed == .total and .total == 86 and (.fallback.names | length) == 0' "$report" >/dev/null || {
     jq -c '.failures[:30][]' "$report" >&2
     exit 1

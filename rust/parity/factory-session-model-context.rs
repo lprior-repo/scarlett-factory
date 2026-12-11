@@ -1,8 +1,3 @@
-//! Authenticated model-policy context for the session branch of `GET /web/config/models`.
-//!
-//! Storage calls mirror the shipped source-control, project, and run-binding domain methods.
-//! Request address fields are inputs only; the authenticated principal supplies the tenant.
-
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -12,8 +7,6 @@ use super::factory_projects::{
     PackSet, ProjectModelSettings, is_uuid, model_settings, thinking_level,
 };
 
-// Factory de-duplicates configured integration handles; the installed schema
-// also has a unique session_id, and both repository and connection ids are PKs.
 const SOURCE_SESSION_SQL: &str = "WITH session AS MATERIALIZED ( \
         SELECT org_id, user_id, visibility, factory_project_id, project_repository_id \
         FROM source_control_sessions WHERE session_id = $1 \
@@ -103,7 +96,6 @@ struct PersonalDefaultsRow {
     default_model_pack_id: Option<String>,
 }
 
-/// `sessionId` defaults to `resourceId`, as in the shipped model-pack address schema.
 pub(super) fn address(
     resource_id: Option<&str>,
     thread_id: Option<&str>,
@@ -123,7 +115,6 @@ pub(super) fn address(
     })
 }
 
-/// Resolve session ownership and the exact credential tenant; storage failures remain distinct.
 pub(super) async fn resolve(
     pool: &PgPool,
     address: &Address,
@@ -247,7 +238,6 @@ fn principal_context(principal: &Principal) -> PolicyContext {
     }
 }
 
-/// Personal defaults belong to the resolved owner, not necessarily the caller.
 pub(super) async fn resolve_model_defaults(
     pool: &PgPool,
     policy: PolicyContext,

@@ -1,25 +1,7 @@
-//! Native wire body of one stored nonlegacy card: the vendor's `joinCard` → `toWorkItem` →
-//! `toWireWorkItem`, as a pure function over the `to_jsonb` rows of the split tables.
-//!
-//! Input contract:
-//! - Every column of each table, as `to_jsonb` renders it. Missing columns are refused.
-//! - `sources` are in `created_at ASC, id ASC` order; origin rows (`role` not `attached`) are
-//!   grouped first, stable within each group, exactly as `originFirst` does.
-//! - Timestamps without an explicit offset are read as UTC in the isolated oracle.
-//!   All timestamps are emitted as JavaScript Date ISO strings with millisecond precision.
-//! - Numbers must come from a parser with `float_roundtrip`, so the version hash reads numbers the
-//!   way `JSON.parse` does.
-//!
-//! `card_wire` refuses legacy placements (the retired Review board, or a board-less pull-request
-//! card) with `LegacyReviewPlacement`; `joined_card_wire` first presents them as their project
-//! reads them. Nothing is written and nothing is partial: any shape this module cannot reproduce
-//! returns a typed error.
-
 use chrono::{DateTime, Datelike, NaiveDateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-/// Top-level metadata keys the wire never sends (`publicWorkItemMetadata`).
 const FACTORY_RULE_MATERIALIZATION_KEY: &str = "factoryRuleMaterializationKey";
 const FACTORY_PULL_REQUEST_RECONCILIATION_KEY: &str = "factoryPullRequestReconciliation";
 const EXTERNAL_SOURCE_MISSING_KEY: &str = "externalSourceMissingAt";
@@ -29,7 +11,6 @@ const WIRE_WITHHELD_KEYS: [&str; 3] = [
     EXTERNAL_SOURCE_MISSING_KEY,
 ];
 
-/// Provider facts every provider may report (`SHARED_PROVIDER_METADATA_KEYS`).
 const SHARED_PROVIDER_KEYS: [&str; 16] = [
     "assignee",
     "assignees",
@@ -49,7 +30,6 @@ const SHARED_PROVIDER_KEYS: [&str; 16] = [
     "updatedAt",
 ];
 
-/// Why a card cannot be reproduced as the vendor sends it.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(super) enum CardWireError {
     #[error("the card has no work item row")]
@@ -62,8 +42,6 @@ pub(super) enum CardWireError {
     Timestamp(&'static str),
 }
 
-/// The wire body of one nonlegacy card. Sources are ordered by `created_at ASC, id ASC`
-/// and grouped with origin rows first.
 pub(super) fn card_wire(
     board: &Value,
     work: &Value,
@@ -72,8 +50,6 @@ pub(super) fn card_wire(
     wire_card(board, work, sources, false)
 }
 
-/// The wire body of a card the project still keeps on the retired Review board. The shipped
-/// wire spreads the joined row unchanged, so the board stays `review` (card-wire.js, legacy-review.js).
 pub(super) fn retained_review_card_wire(
     board: &Value,
     work: &Value,
@@ -112,7 +88,6 @@ fn wire_card(
         None => Value::Null,
     };
 
-    // `joinCard`: origin source metadata takes precedence over board metadata.
     let board_meta = meta_object(column(board, "metadata")?, "metadata")?;
     let source_meta = match primary {
         Some(source) => meta_object(column(source, "metadata")?, "metadata")?,
@@ -129,7 +104,6 @@ fn wire_card(
     } else {
         None
     };
-    // `splitCardMetadata`: keys a provider owns leave the board half.
     let board_part: Option<Map<String, Value>> = merged.map(|map| {
         map.into_iter()
             .filter(|(key, _)| {
@@ -155,7 +129,6 @@ fn wire_card(
         }
     };
 
-    // `toWorkItem`: the work item's sources in origin-first order; facts from the primary one.
     let sources_wire = ordered
         .iter()
         .map(|source| source_wire(source))
@@ -164,7 +137,6 @@ fn wire_card(
         Some(source) => timestamp(source, "synced_at")?,
         None => Value::Null,
     };
-    // `workItem.metadata` is the primary source's raw metadata, withheld keys removed.
     let work_item_metadata = match source_meta {
         Some(map) => Value::Object(strip_withheld(map)),
         None => Value::Null,
@@ -199,7 +171,6 @@ fn wire_card(
     work_item.insert("createdAt".into(), timestamp(work, "created_at")?);
     work_item.insert("updatedAt".into(), timestamp(work, "updated_at")?);
 
-    // The card's own metadata: `publicWorkItemMetadata({...workItem.metadata, ...metadata}) ?? {}`.
     let mut outer = Map::new();
     if let Some(map) = source_meta {
         for (key, value) in map {
@@ -259,9 +230,6 @@ fn wire_card(
     Ok(Value::Object(card))
 }
 
-/// The shape every reader of a wire card relies on, checked once where the card is produced:
-/// `card_wire` always emits these keys, so a failure here is an unreproducible row, not a request
-/// shape the readers should model.
 pub(super) fn checked_card(card: &Value) -> Result<(), CardWireError> {
     let card = object(card, "card")?;
     column(card, "id")?
@@ -283,15 +251,10 @@ pub(super) fn checked_card(card: &Value) -> Result<(), CardWireError> {
     Ok(())
 }
 
-/// Whether a stored row sits on the retired Review board: only such rows ask whether the project
-/// still uses it (`#projectsUsingReview`, cards.js:125-141).
 pub(super) fn stored_on_review(board: &Value) -> bool {
     board.get("board").and_then(Value::as_str) == Some("review")
 }
 
-/// `joinCard` as its project reads it (cards.js:56-89): a retired Review placement reads as Work,
-/// `review` shown as `pr-review`, unless the project keeps Review and the row is stored on it
-/// (`readLegacyReviewRow`, legacy-review.js:102-130).
 pub(super) fn joined_card_wire(
     board: &Value,
     work: &Value,
@@ -324,7 +287,6 @@ pub(super) fn joined_card_wire(
                 }
             })
             .collect();
-        // `workStageHistory` reads a missing history as empty (legacy-review.js:111-116).
         let history = match column(row, "stage_history")? {
             Value::Null => Vec::new(),
             Value::Array(entries) => entries
@@ -364,7 +326,6 @@ fn column<'a>(
     row.get(field).ok_or(CardWireError::Shape(field))
 }
 
-/// A text column that may be null; any other JSON type is refused.
 fn text_or_null<'a>(
     row: &'a Map<String, Value>,
     field: &'static str,
@@ -383,7 +344,6 @@ fn string_column(row: &Map<String, Value>, field: &'static str) -> Result<Value,
     }
 }
 
-/// A `timestamp` column as the JavaScript `Date` the vendor's driver hands out.
 fn timestamp(row: &Map<String, Value>, field: &'static str) -> Result<Value, CardWireError> {
     match column(row, field)? {
         Value::Null => Ok(Value::Null),
@@ -406,7 +366,6 @@ fn js_date_iso(raw: &str) -> Option<String> {
         .then(|| at.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
-/// A metadata column: null is absent (`!metadata`), an object is spread, anything else is refused.
 fn meta_object<'a>(
     value: &'a Value,
     field: &'static str,
@@ -425,9 +384,6 @@ fn strip_withheld(map: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-/// `toWireWorkItem(item)` (routes/card-wire.js:6-18) over an internal card that is already built
-/// as `toWorkItem` emits it: `workItem.metadata` and the card's own metadata (the work item's
-/// metadata merged under it) lose the withheld keys. Key order is the card's own, as the spread keeps it.
 pub(super) fn to_wire_work_item(mut item: Value) -> Value {
     let Some(card) = item.as_object_mut() else {
         return item;
@@ -457,7 +413,6 @@ pub(super) fn to_wire_work_item(mut item: Value) -> Value {
     item
 }
 
-/// `originFirst`: origin rows (role not `attached`) first, each group in its read order.
 fn origin_first(sources: &[Value]) -> Result<Vec<&Map<String, Value>>, CardWireError> {
     let rows = sources
         .iter()
@@ -469,7 +424,6 @@ fn origin_first(sources: &[Value]) -> Result<Vec<&Map<String, Value>>, CardWireE
     Ok(origin.into_iter().chain(attached).collect())
 }
 
-/// `externalSourceOf`: the card's external source, or null when it has no source row.
 fn external_source_of(source: &Map<String, Value>) -> Result<Value, CardWireError> {
     let source_type = column(source, "source_type")?
         .as_str()
@@ -516,7 +470,6 @@ pub(super) fn unprefixed_external_id<'a>(
         .unwrap_or(external_id)
 }
 
-/// `toSource`: a source row as the work item lists it.
 fn source_wire(source: &Map<String, Value>) -> Result<Value, CardWireError> {
     let mut out = Map::new();
     for (wire, column_name) in [
@@ -544,7 +497,6 @@ fn source_wire(source: &Map<String, Value>) -> Result<Value, CardWireError> {
     Ok(Value::Object(out))
 }
 
-/// `splitCardMetadata` ownership for a card with an external source.
 pub(super) fn owns_provider_key(integration: &str, kind: &str, key: &str) -> bool {
     if SHARED_PROVIDER_KEYS.contains(&key) {
         return true;
@@ -555,7 +507,6 @@ pub(super) fn owns_provider_key(integration: &str, kind: &str, key: &str) -> boo
     adapter_provider_keys(integration).contains(&key)
 }
 
-/// The provider-specific keys per adapter (`providerMetadataKeys`), matched by integration id.
 fn adapter_provider_keys(integration: &str) -> &'static [&'static str] {
     match integration {
         "github" => &[

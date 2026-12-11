@@ -1,6 +1,3 @@
-//! A board definition, validated as `buildBoard()` in `dist/boards/define-board.js` does, in the
-//! same order, so the first refusal matches the original's message.
-
 use std::error::Error;
 use std::fmt;
 
@@ -15,7 +12,6 @@ use crate::phase::{
 };
 use crate::rules::{validate_event_rules, validate_tool_rules};
 
-/// A refusal of a board declaration, carrying the original's message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardDefinitionError {
     message: String,
@@ -47,27 +43,22 @@ pub(crate) fn refuse<T>(message: impl Into<String>) -> BoardResult<T> {
     Err(BoardDefinitionError::new(message))
 }
 
-/// `IDENTIFIER_RE` of the original: ASCII letters and digits, starting with one of them, then
-/// letters, digits, `_` or `-`.
 pub(crate) fn is_identifier(value: &str) -> bool {
     let mut bytes = value.bytes();
     let starts_alnum = bytes.next().is_some_and(|b| b.is_ascii_alphanumeric());
     starts_alnum && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// A board or phase key: an identifier of at most 32 characters.
 pub(crate) fn is_board_identifier(value: &str) -> bool {
     value.len() <= 32 && is_identifier(value)
 }
 
-/// A `sourceClosed` mapping: the terminal phases a closed source moves a card to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceClosed {
     pub completed: String,
     pub canceled: String,
 }
 
-/// A validated board: phases in declaration order plus the closure mapping, if declared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     id: String,
@@ -83,7 +74,6 @@ pub struct Board {
 }
 
 impl Board {
-    /// Validates and resolves a declaration, refusing it with the original's first failing check.
     pub fn define(declared: &BoardDecl) -> BoardResult<Self> {
         let decl = &in_object_order(declared);
         if !is_board_identifier(&decl.id) {
@@ -152,17 +142,14 @@ impl Board {
         self.description.as_deref()
     }
 
-    /// The board's tool rules as declared (`tools`); empty when it declares none.
     pub fn tools(&self) -> &[ToolRuleDecl] {
         &self.tools
     }
 
-    /// The board's event rules as declared (`events`), one entry per integration.
     pub fn events(&self) -> &[EventRulesDecl] {
         &self.events
     }
 
-    /// Whether the board declares a `transitionPolicy` function.
     pub fn has_transition_policy(&self) -> bool {
         self.transition_policy
     }
@@ -179,7 +166,6 @@ impl Board {
         self.source_closed.as_ref()
     }
 
-    /// The deprecation warning the original prints for this board; empty when it uses none.
     pub fn notices(&self) -> &[String] {
         &self.notices
     }
@@ -200,7 +186,6 @@ impl Board {
         self.phase_kind(key) == Some(PhaseKind::Terminal)
     }
 
-    /// Whether a card may move between phases: any known phase to itself, else along a declared edge.
     pub fn allows_transition(&self, from: &str, to: &str) -> bool {
         let (Some(source), Some(_)) = (self.phase(from), self.phase(to)) else {
             return false;
@@ -212,7 +197,6 @@ impl Board {
         self.phase(key).and_then(Phase::role)
     }
 
-    /// The first working phase that runs in `role`, in declaration order.
     pub fn phase_for_role(&self, role: &str) -> Option<&str> {
         self.phases
             .iter()
@@ -220,7 +204,6 @@ impl Board {
             .map(|phase| phase.key.as_str())
     }
 
-    /// Whether a working phase starts on its own for these facts. A declared rule group must match.
     pub fn starts_automatically<R: RuleEvaluator>(
         &self,
         key: &str,
@@ -241,7 +224,6 @@ impl Board {
     }
 }
 
-/// The array-index value of a property key (canonical digits below 2^32 - 1), as JS orders object keys.
 fn array_index(key: &str) -> Option<u64> {
     let canonical = key == "0" || key.starts_with(|c: char| ('1'..='9').contains(&c));
     if !canonical || !key.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -252,8 +234,6 @@ fn array_index(key: &str) -> Option<u64> {
         .filter(|index| *index < u64::from(u32::MAX))
 }
 
-/// The declaration with its phases in the order the original's `phases` object iterates: array-index
-/// keys ascending, then the rest in declaration order.
 fn in_object_order(decl: &BoardDecl) -> BoardDecl {
     let mut phases = decl.phases.clone();
     phases.sort_by_key(|(key, _)| array_index(key).map_or((1u8, 0u64), |index| (0, index)));
@@ -263,7 +243,6 @@ fn in_object_order(decl: &BoardDecl) -> BoardDecl {
     }
 }
 
-/// Board-level phase checks in the original's order: id, then role and working-only fields.
 fn validate_phases(decl: &BoardDecl) -> BoardResult<Vec<PhaseKind>> {
     let mut kinds = Vec::with_capacity(decl.phases.len());
     for (key, phase) in &decl.phases {
@@ -308,7 +287,6 @@ fn validate_source_closed(
     })
 }
 
-/// Each phase's targets: the deprecated `next`, then `nextPhases`, deduplicated and checked to exist.
 fn transition_targets(decl: &BoardDecl) -> BoardResult<Vec<Vec<String>>> {
     let mut all = Vec::with_capacity(decl.phases.len());
     for (key, phase) in &decl.phases {
@@ -328,7 +306,6 @@ fn transition_targets(decl: &BoardDecl) -> BoardResult<Vec<Vec<String>>> {
     Ok(all)
 }
 
-/// `description`, when declared, is non-blank text of at most `MAX_DESCRIPTION_LENGTH`.
 fn check_description(decl: &BoardDecl) -> BoardResult<()> {
     match &decl.description {
         Some(text) if !valid_text(text, MAX_DESCRIPTION_LENGTH) => refuse(format!(
@@ -339,13 +316,11 @@ fn check_description(decl: &BoardDecl) -> BoardResult<()> {
     }
 }
 
-/// Tool rules, then event rules, checked in the original's order.
 fn validate_board_rules(decl: &BoardDecl) -> BoardResult<()> {
     validate_tool_rules(decl.tools.as_deref())?;
     validate_event_rules(decl.events.as_deref())
 }
 
-/// Each phase resolved with its kind and its targets.
 fn resolve_phases(decl: &BoardDecl, kinds: Vec<PhaseKind>) -> BoardResult<Vec<Phase>> {
     let targets = transition_targets(decl)?;
     decl.phases

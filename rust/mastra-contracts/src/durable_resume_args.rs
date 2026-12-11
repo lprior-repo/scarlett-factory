@@ -1,14 +1,6 @@
-//! Pure normalization of the two pinned `resumeGenerate` call forms.
-//!
-//! `JsValue::Undefined` distinguishes JavaScript `undefined` (including a missing
-//! argument) from JSON `null`; the argument vector length separately preserves
-//! `arguments.length`. Inputs cover ordinary JSON-shaped values, not proxies or
-//! objects with custom prototype/accessor behavior.
-
 use serde_json::Value;
 use std::fmt::{self, Display, Formatter};
 
-/// A JavaScript-like value sufficient for replaying the pinned JSON-shaped calls.
 #[derive(Clone, PartialEq)]
 pub enum JsValue {
     Undefined,
@@ -39,7 +31,6 @@ impl JsValue {
     }
 }
 
-/// Normalized fields; legacy `options` can be any non-nullish third argument.
 #[derive(Clone, PartialEq)]
 pub struct NormalizedResumeGenerateArgs {
     pub run_id: String,
@@ -74,7 +65,6 @@ impl Display for ResumeGenerateArgsError {
 
 impl std::error::Error for ResumeGenerateArgsError {}
 
-/// Mirrors pinned `normalizeResumeGenerateArgs` for JSON-shaped argument values.
 pub fn normalize_resume_generate_args(
     args: Vec<JsValue>,
 ) -> Result<NormalizedResumeGenerateArgs, ResumeGenerateArgsError> {

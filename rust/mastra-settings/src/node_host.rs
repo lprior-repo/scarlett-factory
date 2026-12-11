@@ -1,7 +1,3 @@
-//! Native half of the Node built-in loader: the engine queries Node's `internalBinding('types')`
-//! and `util` need and QuickJS only exposes through the C API. Exposed as the synthetic module
-//! `scarlett-internal:node-host`, which plugin code cannot import (see `plugin_modules`).
-
 use std::cell::RefCell;
 use std::sync::LazyLock;
 use std::time::Instant;
@@ -13,7 +9,6 @@ use super::node_builtins;
 
 pub const HOST_MODULE: &str = "scarlett-internal:node-host";
 
-/// Promise states as `internalBinding('util').constants` numbers them.
 const K_PENDING: i32 = 0;
 const K_FULFILLED: i32 = 1;
 const K_REJECTED: i32 = 2;
@@ -84,7 +79,6 @@ impl ModuleDef for NodeHost {
             "drainMicrotasks",
             Function::new(ctx.clone(), |c: Ctx<'js>| drain_microtasks(&c))?,
         )?;
-        // The app's `NODE_DEBUG`, which Node reads once at startup (`initializeDebugEnv`).
         exports.export(
             "nodeDebugEnv",
             Function::new(ctx.clone(), || std::env::var("NODE_DEBUG").ok())?,
@@ -110,8 +104,6 @@ fn is_native_error(value: Value<'_>) -> bool {
     value.is_error()
 }
 
-/// `[state, result]` for a promise, `undefined` for anything else. A pending promise has an
-/// `undefined` result; a rejected one carries its reason.
 fn promise_details<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
     let Some(promise) = value.as_promise() else {
         return Ok(Value::new_undefined(ctx));
@@ -126,7 +118,6 @@ fn promise_details<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> 
             (K_FULFILLED, result)
         }
         rquickjs::promise::PromiseState::Rejected => {
-            // `result` throws the reason as the pending exception; `catch` takes it back out.
             let _ = promise.result::<Value>();
             (K_REJECTED, ctx.catch())
         }
@@ -137,7 +128,6 @@ fn promise_details<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> 
     Ok(pair.into_value())
 }
 
-/// Source of a vendored Node module, or `undefined` when none is vendored.
 fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
     match node_builtins::source(&id) {
         Some(source) => rquickjs::String::from_str(ctx, source).map(Value::from),
@@ -145,21 +135,15 @@ fn builtin_source<'js>(ctx: Ctx<'js>, id: String) -> Result<Value<'js>> {
     }
 }
 
-/// Hook functions installed through `setPromiseHooks`, indexed `init, before, after, resolve`.
-/// Plain rquickjs userdata: `Opaque::clear` drops it before the runtime is freed.
 type HookSlots<'js> = RefCell<Vec<Option<Function<'js>>>>;
 
-/// The callback installed through `setPromiseRejectCallback`, called with Node's `(type, promise, reason)`.
 type RejectionSlot<'js> = RefCell<Option<Function<'js>>>;
 
-/// Installs the dispatchers that forward engine promise events and rejections to the stored functions. Call before
-/// `Context::with`: the runtime setters take the runtime lock, which `with` already holds.
 pub(crate) fn install_promise_dispatcher(runtime: &Runtime) {
     runtime.set_promise_hook(Some(Box::new(dispatch_promise_event)));
     runtime.set_host_promise_rejection_tracker(Some(Box::new(dispatch_rejection)));
 }
 
-/// Stores the empty hook and rejection slots in the context. With nothing set, each event costs one userdata lookup.
 pub(crate) fn prepare_host_slots(ctx: &Ctx<'_>) -> std::result::Result<(), String> {
     let hooks: HookSlots<'_> = RefCell::new(vec![None, None, None, None]);
     let rejection: RejectionSlot<'_> = RefCell::new(None);
@@ -182,7 +166,6 @@ fn dispatch_promise_event<'js>(
         PromiseHookType::After => (2, false),
         PromiseHookType::Resolve => (3, false),
     };
-    // The borrow ends before the hook runs, because a hook may call `setPromiseHooks`.
     let hook = match ctx.userdata::<HookSlots<'js>>() {
         Some(slots) => {
             let slots = slots.borrow();
@@ -198,13 +181,11 @@ fn dispatch_promise_event<'js>(
     } else {
         function.call::<_, ()>((promise,))
     };
-    // A throwing hook leaves its exception pending with no caller to report it to, so it is cleared.
     if outcome.is_err() {
         let _ = ctx.catch();
     }
 }
 
-/// Replaces the four hook functions. Non-function arguments clear their slot.
 fn set_promise_hooks<'js>(
     ctx: Ctx<'js>,
     init: Value<'js>,
@@ -230,7 +211,6 @@ fn hook_function<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<Functi
     Ok(Some(Function::from_js(ctx, value)?))
 }
 
-/// Replaces the rejection callback. A non-function argument clears it.
 fn set_rejection_callback<'js>(ctx: Ctx<'js>, callback: Value<'js>) -> Result<()> {
     let callback = hook_function(&ctx, callback)?;
     let slot = ctx.userdata::<RejectionSlot<'js>>().ok_or(Error::Unknown)?;
@@ -238,8 +218,6 @@ fn set_rejection_callback<'js>(ctx: Ctx<'js>, callback: Value<'js>) -> Result<()
     Ok(())
 }
 
-/// Forwards a rejection as Node's `(type, promise, reason)`: `0` for a rejection with no handler, and `1` for a
-/// handler added after one (`kPromiseHandlerAddedAfterReject`, which carries no reason).
 fn dispatch_rejection<'js>(
     ctx: Ctx<'js>,
     promise: Value<'js>,
@@ -261,28 +239,22 @@ fn dispatch_rejection<'js>(
     } else {
         function.call::<_, ()>((0, promise, reason))
     };
-    // As with promise hooks, a throwing callback leaves its exception pending with no caller to report it to.
     if outcome.is_err() {
         let _ = ctx.catch();
     }
 }
 
-/// Origin of `monotonicMs`; fixed on first use.
 static MONOTONIC_ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// Whole milliseconds since the first call, the clock Node's timers read through `getLibuvNow`.
 fn monotonic_ms() -> f64 {
     MONOTONIC_ORIGIN.elapsed().as_millis() as f64
 }
 
-/// What `process.stderr.write` puts on the app's stderr.
 fn write_stderr(text: &str) {
     use std::io::Write;
     let _ = std::io::stderr().write_all(text.as_bytes());
 }
 
-/// Runs queued promise jobs until none remain. Node's timer callbacks call this between
-/// entries, where Node would drain `process.nextTick` and the microtask queue.
 fn drain_microtasks(ctx: &Ctx<'_>) {
     while ctx.execute_pending_job() {}
 }

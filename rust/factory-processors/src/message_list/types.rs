@@ -1,14 +1,6 @@
-//! `MastraDBMessage` and `MessageSource` from `agent/message-list/state/types.d.ts`.
-//!
-//! Identity and envelope fields are typed. Parts, provider metadata and the AI SDK v4/v5
-//! extension fields stay JSON maps so the wire shape round-trips unchanged. Typed part access
-//! lands with the merge and tool-update slices. Conversion is hand-written over `serde_json`,
-//! which is the crate's only serialization dependency.
-
 use super::created_at::CreatedAt;
 use serde_json::{Map, Value};
 
-/// `MessageSource` from `state/types.d.ts`. The dist's `addOne` maps `user` to `input`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageSource {
     Memory,
@@ -44,7 +36,6 @@ impl MessageSource {
     }
 }
 
-/// Role on a `MastraDBMessage`. `signal` is the agent-signal role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     User,
@@ -74,18 +65,14 @@ impl Role {
     }
 }
 
-/// `MastraMessageContentV2`. `format` is always 2 in the dist.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessageContentV2 {
     pub parts: Vec<Map<String, Value>>,
     pub metadata: Option<Map<String, Value>>,
     pub provider_metadata: Option<Value>,
-    /// Other v4 fields (`experimental_attachments`, `content`, `toolInvocations`,
-    /// `reasoning`, `annotations`), passed through unchanged.
     pub extra: Map<String, Value>,
 }
 
-/// `MastraDBMessage`. `created_at` is the dist's `Date`, parsed and written as ISO-8601.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MastraDbMessage {
     pub id: String,
@@ -98,7 +85,6 @@ pub struct MastraDbMessage {
 }
 
 impl MastraDbMessage {
-    /// Reads the dist's JSON shape. Missing or wrongly typed required fields are errors.
     pub fn from_value(value: &Value) -> Result<Self, String> {
         let record = value.as_object().ok_or("message is not an object")?;
         let text = |key: &str| -> Result<String, String> {
@@ -143,7 +129,6 @@ impl MastraDbMessage {
         })
     }
 
-    /// Writes the dist's JSON shape. Absent optionals are omitted, as `JSON.stringify` does.
     pub fn to_value(&self) -> Value {
         let mut record = Map::new();
         record.insert("id".into(), Value::String(self.id.clone()));

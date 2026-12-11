@@ -1,6 +1,3 @@
-//! Routed model defaults and per-session model route for a turn. Port of
-//! `session/routed-model-defaults.js`.
-
 use serde_json::json;
 
 use crate::FactoryError;
@@ -20,29 +17,24 @@ const MODEL_DEFAULTS_READ_FAILED: &str =
     "[factory] Could not read the model defaults; using medium and no model packs.";
 const SELECTION_RECORD_FAILED: &str = "[factory] Could not record the session model selection.";
 
-/// The thinking level and model packs a turn's model picker runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutedModelDefaults {
     pub thinking_level: String,
     pub model_pack_set: ModelPackSet,
 }
 
-/// A failure the original logs with `console.warn(message, error)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutedWarning {
     pub message: &'static str,
     pub error: FactoryError,
 }
 
-/// The outcome of one routed-defaults read. `warnings` holds only the failures
-/// of the read that performed it; a later caller sharing the memo sees none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutedRead {
     pub defaults: RoutedModelDefaults,
     pub warnings: Vec<RoutedWarning>,
 }
 
-/// `UNROUTED_DEFAULTS`: the turn has no Factory project or personal defaults.
 pub fn unrouted_defaults() -> RoutedModelDefaults {
     RoutedModelDefaults {
         thinking_level: DEFAULT_THINKING_LEVEL.to_owned(),
@@ -50,8 +42,6 @@ pub fn unrouted_defaults() -> RoutedModelDefaults {
     }
 }
 
-/// `sessionlessFactoryProjectId`: the controller's state project, or its resource
-/// id when that resource is itself a project UUID.
 fn sessionless_factory_project_id(controller: &dyn Controller) -> Option<String> {
     if let Some(state_project) = controller
         .state_factory_project_id()
@@ -65,7 +55,6 @@ fn sessionless_factory_project_id(controller: &dyn Controller) -> Option<String>
         .map(str::to_owned)
 }
 
-/// `unsignedFactoryProjectId`: the source session's project, else the sessionless one.
 fn unsigned_factory_project_id(
     controller: &dyn Controller,
     deps: &Deps<'_>,
@@ -79,9 +68,6 @@ fn unsigned_factory_project_id(
         .or_else(|| sessionless_factory_project_id(controller)))
 }
 
-/// `resolveRoutedModelDefaults`. An absent request context or controller yields
-/// the unrouted defaults. The read is memoized on the request context; a failed
-/// read falls back to the unrouted defaults and reports its warning.
 pub fn resolve_routed_model_defaults(
     ctx: Option<&RequestContext<'_>>,
     deps: &Deps<'_>,
@@ -143,7 +129,6 @@ fn read_policy_defaults(
         .as_ref()
         .filter(|p| p.tenant.credential_scope != CredentialScope::Factory)
     {
-        // A failed personal-defaults read falls back to medium and no packs.
         let personal = match routed_personal_defaults(&policy.tenant, deps) {
             Ok(found) => found,
             Err(error) => {
@@ -190,10 +175,6 @@ fn read_policy_defaults(
     })
 }
 
-/// `resolveSessionModelRoute`: the models of the pack a session's next request
-/// runs on, with the warnings of every read and stamp it made in order. With no
-/// stored selection and a pack set present, the selection is stamped as
-/// `default` or `model`, best-effort, as the original does.
 pub fn resolve_session_model_route(
     ctx: Option<&RequestContext<'_>>,
     deps: &Deps<'_>,
@@ -233,7 +214,6 @@ pub fn resolve_session_model_route(
     })
 }
 
-/// The models a session route serves and the warnings its reads raised.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionModelRoute {
     pub models: Vec<PackModel>,

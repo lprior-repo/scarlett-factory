@@ -1,4 +1,3 @@
-# Sourced by replay-factory-intake-dry-run.sh after it checks isolation.
 load_dry_run_fixtures() {
     sql <<'SQL'
 BEGIN;

@@ -2,11 +2,6 @@ use dioxus::prelude::*;
 
 use crate::{Route, api};
 
-/// Disclosure that lists every available factory and navigates to the chosen one.
-///
-/// Selecting the factory that is already open is a no-op, so the current board
-/// is kept. Loading, empty and error states stay inside the disclosure and never
-/// block the rest of the sidebar.
 #[component]
 pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Element {
     let mut open = use_signal(|| false);

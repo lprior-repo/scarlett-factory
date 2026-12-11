@@ -1,4 +1,3 @@
-/* fib module */
 export function fib(n)
 {
     if (n <= 0)

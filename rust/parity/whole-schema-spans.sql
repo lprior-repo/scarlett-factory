@@ -1,4 +1,3 @@
--- Fresh-database DDL; exact declarations extracted from pinned original bootstrap.
 CREATE OR REPLACE FUNCTION public.trigger_set_timestamps() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -20,8 +19,6 @@ $$;
 
 
 
-
---
 
 CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
     "traceId" text NOT NULL,
@@ -86,8 +83,6 @@ CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
 );
 
 
---
-
 DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conname = 'public_mastra_ai_spans_traceid_spanid_pk'
@@ -97,59 +92,34 @@ DO $$ BEGIN
 END $$;
 
 
---
-
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_entitytype_entityid_idx ON public.mastra_ai_spans USING btree ("entityType", "entityId");
 
-
---
 
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_entitytype_entityname_idx ON public.mastra_ai_spans USING btree ("entityType", "entityName");
 
 
---
-
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_metadata_gin_idx ON public.mastra_ai_spans USING gin (metadata);
 
-
---
 
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_name_idx ON public.mastra_ai_spans USING btree (name);
 
 
---
-
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_orgid_userid_idx ON public.mastra_ai_spans USING btree ("organizationId", "userId");
 
-
---
 
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_parentspanid_startedat_idx ON public.mastra_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
 
 
---
-
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_root_spans_idx ON public.mastra_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
 
-
---
 
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_spantype_startedat_idx ON public.mastra_ai_spans USING btree ("spanType", "startedAt" DESC);
 
 
---
-
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_tags_gin_idx ON public.mastra_ai_spans USING gin (tags);
 
-
---
 
 CREATE INDEX IF NOT EXISTS mastra_ai_spans_traceid_startedat_idx ON public.mastra_ai_spans USING btree ("traceId", "startedAt" DESC);
 
 
---
-
 CREATE OR REPLACE TRIGGER mastra_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.mastra_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
-
-
---

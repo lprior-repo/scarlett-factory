@@ -1,16 +1,7 @@
-//! Anthropic's root-input JSON Schema union postprocess.
-//!
-//! Ported from `packages/schema-compat/src/provider-compats/anthropic.ts:33-78`
-//! (upstream `f342fd8c07f68339b254d15efa4ce91028efb116`).
-
 use serde_json::{Map, Value, json};
 
 use crate::js_json::write_js_value;
 
-/// Merge a top-level union of object schemas for input schemas only.
-///
-/// The schema is already converted to JSON Schema. Non-input schemas and unions
-/// containing any non-object branch are left unchanged.
 pub fn merge_top_level_object_union(schema: &mut Value, is_input: bool) {
     if !is_input {
         return;

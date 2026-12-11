@@ -1,8 +1,3 @@
-//! Intake-level Linear operations: source listing, routed project/team issue
-//! listing, and intake items. Port of `LinearIntegration.intake` (`listSources`,
-//! `listItems`, `#listIntakeIssues`, `listActiveIssues`) and the mapping helpers
-//! `toLinearIssue` / `linearIssueToIntakeIssue` in `integration.js`.
-
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -20,7 +15,6 @@ const LINEAR_PROJECTS_MAX_PAGES: u32 = 20;
 const LINEAR_TEAMS_PAGE_SIZE: u32 = 100;
 const LINEAR_TEAMS_MAX_PAGES: u32 = 20;
 
-/// One Linear issue, as `toLinearIssue` shapes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearIssue {
     pub id: String,
@@ -40,28 +34,24 @@ pub struct LinearIssue {
     pub updated_at: String,
 }
 
-/// An issue routed to one source (`linearIssueToIntakeIssue`, plus `sourceId`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntakeIssue {
     pub source_id: Option<String>,
     pub issue: LinearIssue,
 }
 
-/// One page of routed intake issues.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntakePage {
     pub issues: Vec<IntakeIssue>,
     pub next_cursor: Option<String>,
 }
 
-/// One page of intake items (`intake.listItems`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemsPage {
     pub items: Vec<Value>,
     pub next_cursor: Option<String>,
 }
 
-/// One page of one stream (a project set or a team set).
 struct StreamPage {
     issues: Vec<LinearIssue>,
     next_cursor: Option<String>,
@@ -82,8 +72,6 @@ fn optional_str(node: &Value, path: &[&str]) -> Option<String> {
     current.as_str().map(str::to_owned)
 }
 
-/// Maps one `list_issues` node (already in the GraphQL-flattened shape) to a
-/// `LinearIssue`, as `toLinearIssue` does.
 pub fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
     let labels = node
         .get("labels")
@@ -115,7 +103,6 @@ pub fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
 }
 
 impl IntakeIssue {
-    /// Routes an issue to its own project, as `linearIssueToIntakeIssue` does.
     pub fn from_issue(issue: LinearIssue) -> Self {
         Self {
             source_id: issue.project_id.clone(),
@@ -123,7 +110,6 @@ impl IntakeIssue {
         }
     }
 
-    /// The JS `linearIssueToIntakeIssue` shape, plus `sourceId`.
     pub fn to_json(&self) -> Value {
         let i = &self.issue;
         json!({
@@ -147,7 +133,6 @@ impl IntakeIssue {
     }
 }
 
-/// Trims, drops blanks, and de-duplicates keeping first occurrence.
 fn normalize_labels(labels: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for label in labels {
@@ -159,8 +144,6 @@ fn normalize_labels(labels: &[String]) -> Vec<String> {
     out
 }
 
-/// One page of active issues for one stream (`listActiveIssues`). The project
-/// and team sets are separate calls so their filters are never AND-ed.
 fn list_active_issues(
     client: &Client<'_>,
     after: Option<&str>,
@@ -197,7 +180,6 @@ fn list_active_issues(
     })
 }
 
-/// The `after` argument for a stream that is not `Done`.
 fn resume_after(resume: &Resume) -> Option<&str> {
     match resume {
         Resume::After(cursor) => Some(cursor.as_str()),
@@ -205,8 +187,6 @@ fn resume_after(resume: &Resume) -> Option<&str> {
     }
 }
 
-/// Routed intake issues for `source_ids`. Mirrors `#listIntakeIssues`.
-/// `attribution_source_ids` defaults to `source_ids` when absent.
 pub fn list_intake_issues(
     client: &Client<'_>,
     source_ids: &[String],
@@ -322,8 +302,6 @@ pub fn list_intake_issues(
     })
 }
 
-/// Intake items for `source_ids`. Mirrors `intake.listItems`: an issue without
-/// a routed source is dropped, and each item carries Linear's metadata.
 pub fn list_items(
     client: &Client<'_>,
     source_ids: &[String],
@@ -365,9 +343,6 @@ pub fn list_items(
     })
 }
 
-/// The Settings intake-source picker: every project, then every team as
-/// `linear-team:<id>`. Mirrors `intake.listSources` (the caller supplies the
-/// connection check; with no connection JS returns `[]` before any request).
 pub fn list_sources(client: &Client<'_>) -> Result<Vec<Value>, LinearError> {
     let projects =
         client.list_all_projects(LINEAR_PROJECTS_MAX_PAGES, LINEAR_PROJECTS_PAGE_SIZE)?;

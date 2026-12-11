@@ -72,7 +72,6 @@ async fn seed_v1(
 #[ignore = "requires disposable local PostgreSQL"]
 async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_driver()
 -> Result<(), Box<dyn Error>> {
-    // Given two distinct parent workflows with the same run ID and children in several states.
     let pool = support::pool().await?;
     initialize_public_workflow_schema(&pool).await?;
     let children = "nested-v2-children";
@@ -105,7 +104,6 @@ async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_dr
             .await?
             .acquired
     );
-    // When recovery processes its earlier list, stale and contended cancellation must not write.
     let decisions = recover_nested_runs(
         &pool,
         Some(V2),
@@ -155,7 +153,6 @@ async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_dr
 #[ignore = "requires disposable local PostgreSQL"]
 async fn a_failed_parent_lookup_does_not_block_unrelated_legacy_children()
 -> Result<(), Box<dyn Error>> {
-    // Given a failing parent lookup, a missing parent, and readable legacy snapshots.
     let pool = support::pool().await?;
     initialize_public_workflow_schema(&pool).await?;
     let parents = "nested-v1-parents";

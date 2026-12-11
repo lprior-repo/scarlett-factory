@@ -4,9 +4,6 @@
     clippy::panic,
     reason = "test helpers fail loudly on malformed fixtures"
 )]
-//! Replays `fixtures/model_catalog_collation.json`, captured from the original JS: the
-//! `String.prototype.localeCompare` results (Node ICU, default locale) and the
-//! `buildModelCatalog` comparator from `routes/config.js`. Capture method: rust/MAP.md.
 
 use std::cmp::Ordering;
 

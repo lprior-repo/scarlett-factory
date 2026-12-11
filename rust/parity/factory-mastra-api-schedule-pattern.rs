@@ -1,29 +1,16 @@
-//! Croner 10 `CronPattern` occurrence sets for schedule next-run calculation.
-//!
-//! Mirrors `CronPattern.parse` in `croner` (mode `auto`, `alternativeWeekdays: false`,
-//! default `legacyMode` day matching). `schedule_cron_errors::pattern_error` runs first at
-//! every call site, so only expressions croner accepts reach this parser.
-
-/// Occurrence sets of one cron expression, in croner's bit layout.
 pub(super) struct Pattern {
     pub(super) seconds: u64,
     pub(super) minutes: u64,
     pub(super) hours: u32,
-    /// Bit `m` set means month `m` (1-12).
     pub(super) months: u16,
-    /// Bit `d` set means day-of-month `d` (1-31).
     pub(super) days: u32,
-    /// Bit `d` set means the nearest weekday to day `d` (`dW`).
     pub(super) nearest_weekdays: u32,
     pub(super) last_day: bool,
     pub(super) last_weekday: bool,
-    /// Per weekday (0 = Sunday): bits 0-4 are the nth occurrence (`#n`), bit 5 is `L`,
-    /// 63 means every occurrence.
     pub(super) weekdays: [u8; 7],
     pub(super) star_dom: bool,
     pub(super) star_dow: bool,
     pub(super) and_logic: bool,
-    /// `None` when the year field is `*`.
     pub(super) years: Option<Vec<u32>>,
 }
 
@@ -149,8 +136,6 @@ fn replace_ci(text: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// Expands one comma-separated cron field into its values, following croner's
-/// `partToArray`, `handleRange`, `handleStepping`, and `handleRangeWithStepping`.
 fn expand(text: &str, lo: u32, hi: u32, len: u32) -> Result<Vec<u32>, String> {
     let mut values = Vec::new();
     for part in text.split(',') {
@@ -250,8 +235,6 @@ fn weekday_fields(text: &str) -> Result<[u8; 7], String> {
         let mut segments = token.split('#');
         let head = segments.next().unwrap_or(token);
         let (value, nth) = match segments.next() {
-            // croner reads only the segment after the first `#`; later `#` segments are ignored,
-            // and an empty nth falls back to every occurrence (croner's `i[1] || n`).
             Some(nth) => (head, Some(nth).filter(|nth| !nth.is_empty())),
             None => match token.strip_suffix(['L', 'l']) {
                 Some(value) => (value, Some("L")),

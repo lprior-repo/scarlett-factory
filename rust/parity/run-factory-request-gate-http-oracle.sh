@@ -26,7 +26,6 @@ run_inner() {
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         MASTRACODE_UI_DIST="$LAB/ui-dist" PORT=4127 "$BINARY" >"$log" 2>&1 &
     else
-      # Keep the excluded-integration status route native while exercising its public gate.
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \

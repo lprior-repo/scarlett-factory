@@ -1,10 +1,6 @@
-//! Launch plumbing shared by the native and the comparison builds: the repo
-//! root, the native-only switch, the fallback-journal hook and the shutdown signal.
-
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// The original repo root: the `SCARLETT_PARITY_ORIGINAL_ROOT` override in native-only parity launches, else the compiled-in root.
 pub(crate) fn root() -> PathBuf {
     root_for(
         std::env::var_os("SCARLETT_PARITY_ORIGINAL_ROOT"),
@@ -12,7 +8,6 @@ pub(crate) fn root() -> PathBuf {
     )
 }
 
-/// Native-only parity launch: the `SCARLETT_PARITY_NATIVE_ONLY=yes` mode that the replay wrapper sets.
 pub(crate) fn native_only() -> bool {
     std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes")
 }
@@ -38,12 +33,10 @@ pub(crate) fn log() -> Option<std::fs::File> {
         .ok()
 }
 
-/// Tells `rust-anything app replay` this build counts its fallbacks, even when it makes none.
 pub fn report_fallbacks() {
     let _ = log();
 }
 
-/// Ctrl-C or SIGTERM: stop taking requests and finish the open ones.
 pub async fn shutdown_signal() {
     #[cfg(unix)]
     {

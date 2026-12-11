@@ -20,7 +20,6 @@ const SUPPORTED: &[&str] = &[
     "$size",
 ];
 
-/// Translate a MongoDB vector filter while preserving undefined separately from JSON null.
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
         return Ok(None);

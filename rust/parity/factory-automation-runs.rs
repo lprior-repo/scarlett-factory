@@ -1,5 +1,3 @@
-//! Local automation ingress: validate the request, enqueue a skill decision, and audit once.
-
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Path, Request, rejection::PathRejection};
@@ -107,8 +105,6 @@ async fn prepare(
     {
         return Ok(Prepared::Delegate);
     }
-    // The built-in Work code board recognizes its historical lanes even when the
-    // optional triage phase is absent. Other roles have to be a working-phase runner.
     if !matches!(role, "triage" | "plan" | "work" | "review")
         && !work_roles(&mut connection, LOCAL, project)
             .await?
@@ -128,7 +124,6 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    // automation-runs.js:60-75 resolves the project before validating the work-item path.
     let Ok(Path((project, card))) = path else {
         return error(StatusCode::NOT_FOUND, NOT_FOUND, request.headers());
     };
@@ -176,8 +171,6 @@ pub(super) async fn handle(
             return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
         }
         Ok(Prepared::Delegate) => {
-            // automation-runs.js:119-124 resolves the item and board role before committing.
-            // Missing native projection state is surfaced as an internal server error.
             return internal(
                 "native automation ingress projection unavailable",
                 &parts.headers,

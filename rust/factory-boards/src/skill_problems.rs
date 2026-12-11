@@ -1,15 +1,3 @@
-//! `findBoardSkillProblems` of `dist/skills/app-skills.js`: problems with the skills a board's
-//! phases name in `runner.skill`. A skill is found when it is a code skill, bundled with Factory,
-//! one of the project's own, or present as `<skill>/SKILL.md` under the app's local
-//! `factory-skills` folder.
-//!
-//! The original resolves that folder with `resolveLocalFactorySkillsPath()` of
-//! `dist/workspace.js`, which reads `process.cwd()`; this port takes the base directory and the
-//! bundled folder as parameters instead, so the caller decides where discovery looks.
-//! [`resolve_local_factory_skills_path`] reproduces the resolver: the first existing candidate of
-//! the fixed ordered list wins, and a candidate equal to the bundled folder is skipped.
-//! [`find_board_skill_problems`] checks the resolved root when one is configured.
-
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -17,7 +5,6 @@ use std::path::{Component, Path, PathBuf};
 use crate::board::Board;
 use crate::phase::PhaseKind;
 
-/// `FACTORY_SKILL_NAMES` of `dist/workspace.js`.
 const FACTORY_SKILL_NAMES: [&str; 9] = [
     "configure-factory-rules",
     "factory-build",
@@ -30,7 +17,6 @@ const FACTORY_SKILL_NAMES: [&str; 9] = [
     "factory-triage",
 ];
 
-/// `REVIEW_ONLY_FACTORY_SKILLS` of `dist/workspace.js`.
 const REVIEW_ONLY_FACTORY_SKILLS: [&str; 5] = [
     "factory-gitlab-rereview",
     "factory-gitlab-review",
@@ -39,8 +25,6 @@ const REVIEW_ONLY_FACTORY_SKILLS: [&str; 5] = [
     "factory-self-review",
 ];
 
-/// The local `factory-skills` folders `resolveLocalFactorySkillsPath` of `dist/workspace.js`
-/// probes, in its order. A `public` base also probes the folder beside it.
 fn candidate_paths(base: &Path) -> Vec<PathBuf> {
     let mut candidates = vec![
         base.join("src").join("mastra").join("factory-skills"),
@@ -60,9 +44,6 @@ fn candidate_paths(base: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-/// The first candidate that exists and is not the bundled folder, or `None` when no candidate
-/// exists. `path.normalize` parity: the bundled check compares normalized lexical paths, and a
-/// candidate equal to the bundled folder is skipped rather than resolved.
 pub fn resolve_local_factory_skills_path(base: &Path, bundled: Option<&Path>) -> Option<PathBuf> {
     candidate_paths(base)
         .into_iter()
@@ -73,8 +54,6 @@ fn is_bundled(candidate: &Path, bundled: Option<&Path>) -> bool {
     bundled.is_some_and(|bundled| normalize_lexical(candidate) == normalize_lexical(bundled))
 }
 
-/// `path.normalize`: collapses `.` and `..` components lexically, keeps leading `..`, and
-/// normalises an empty relative path to `.`.
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -96,14 +75,10 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     normalized
 }
 
-/// Whether `<root>/<skill>/SKILL.md` exists. `existsSync` counts any file type, including a
-/// directory named `SKILL.md`.
 fn local_skill_exists(root: &Path, skill: &str) -> bool {
     root.join(skill).join("SKILL.md").exists()
 }
 
-/// The skill problems of one board's working phases, in phase order, with the local
-/// `factory-skills` root the original's `localSkillsPath` parameter takes.
 pub fn find_board_skill_problems(
     board: &Board,
     code_skills: &[String],

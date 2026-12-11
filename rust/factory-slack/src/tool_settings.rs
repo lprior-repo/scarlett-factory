@@ -1,7 +1,3 @@
-//! Slack tool settings: what sessions may do in Slack (`tool-settings.js`).
-//! Parsing follows the zod schema: strict enums, a channel-id pattern, unknown
-//! keys dropped, and every field required.
-
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +27,6 @@ pub enum DirectMessages {
     Anyone,
 }
 
-/// Only the session's own channel, and no DMs, unless a deployment grants more.
 pub fn default_slack_tool_settings() -> SlackToolSettings {
     SlackToolSettings {
         channels: Channels::Session,
@@ -42,7 +37,6 @@ pub fn default_slack_tool_settings() -> SlackToolSettings {
 }
 
 impl SlackToolSettings {
-    /// The JSON shape the original schema outputs, with keys in its order.
     pub fn to_json(&self) -> Value {
         json!({
             "channels": match self.channels {
@@ -63,7 +57,6 @@ impl SlackToolSettings {
     }
 }
 
-/// `^[CG][A-Z0-9]+$`: a Slack channel id, one of `C`/`G` then at least one more character.
 fn is_channel_id(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some('C' | 'G')) && {
@@ -75,7 +68,6 @@ fn is_channel_id(value: &str) -> bool {
     }
 }
 
-/// Parse and validate tool settings. `None` when the schema would reject the input.
 pub fn parse_slack_tool_settings(input: &Value) -> Option<SlackToolSettings> {
     let object: &Map<String, Value> = input.as_object()?;
     let channels = match object.get("channels")?.as_str()? {

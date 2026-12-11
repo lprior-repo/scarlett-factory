@@ -1,10 +1,5 @@
-//! Display formatter from Factory's `integrations/github/review-status-comment.ts`.
-
-/// Formats elapsed milliseconds as the review status comment displays them.
 #[must_use]
 pub fn format_duration(milliseconds: f64) -> String {
-    // Clamping first makes Rust rounding equivalent to Math.max(0, Math.round(x)),
-    // while keeping NaN instead of replacing it with zero.
     let seconds = if milliseconds < 0.0 {
         0.0
     } else {

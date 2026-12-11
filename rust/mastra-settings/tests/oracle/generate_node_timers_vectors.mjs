@@ -1,9 +1,3 @@
-// Records `node:timers` behavior from Node 24.14.0 for `node_timers_oracle.rs`. Each case is an ES module
-// that leaves its observations in `globalThis.__result`; this script runs it under real Node and stores
-// the JSON that Node prints. Usage (Node 24.14.0):
-//   node generate_node_timers_vectors.mjs > ../fixtures/node_timers/vectors.jsonl
-// Cases avoid `process.nextTick` and the `setTimeout(0)`-versus-`setImmediate` race from the main module,
-// whose order Node leaves to the clock.
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";

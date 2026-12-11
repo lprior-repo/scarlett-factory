@@ -1,6 +1,3 @@
-//! Memory-backed agent turns: scoped history feeds the provider and the turn
-//! is persisted at the terminal boundary.
-
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -29,10 +26,8 @@ const RECALL: &str = include_str!("memory-recall.txt");
 
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 
-/// Number of prior messages Mastra replays into the provider input.
 const HISTORY_LIMIT: i64 = 10;
 
-/// The agent call a memory-bearing request resolves to.
 pub(super) struct Call<'a> {
     pub(super) provider: WireKind,
     pub(super) agent_id: &'a str,
@@ -41,11 +36,8 @@ pub(super) struct Call<'a> {
     pub(super) stream: bool,
 }
 
-/// How a memory-bearing generate request is served.
 pub(super) enum Memory {
-    /// The turn and reply are stored; the provider wire carries the thread history.
     Stored { run: Run, wire: WireRequest },
-    /// The thread ids are echoed on the reply and nothing is stored.
     Ephemeral { thread: String, resource: String },
 }
 
@@ -59,8 +51,6 @@ pub(super) struct Run {
     estimated: bool,
 }
 
-/// Decides how a memory-bearing generate request is served. `Ok(None)` means the
-/// request falls back to the proxy; no row has been written at that point.
 pub(super) async fn prepare(
     pool: &PgPool,
     input: &Value,
@@ -160,7 +150,6 @@ pub(super) async fn prepare(
     }))
 }
 
-/// Context the agent adds to a stored turn: code-agent scaffolding only.
 fn scaffolding(call: &Call<'_>) -> &'static [&'static str] {
     if call.agent_id == "code-agent" {
         &[TASKLIST, RECALL]
@@ -169,7 +158,6 @@ fn scaffolding(call: &Call<'_>) -> &'static [&'static str] {
     }
 }
 
-/// The provider request for a stored turn: thread history, then the turns.
 fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option<WireRequest> {
     match call.provider {
         WireKind::OpenAi => {
@@ -255,7 +243,6 @@ fn openai_user(text: &str) -> Value {
     json!({"role":"user","content":[{"type":"input_text","text":text}]})
 }
 
-/// The provider-specific pieces of a reply.
 struct Reply {
     provider: &'static str,
     text: String,
@@ -299,7 +286,6 @@ struct AssistantMessage<'a> {
     created_at: &'a str,
 }
 
-/// A stored row, owned so the insert can borrow it.
 struct Row {
     id: String,
     role: String,
@@ -308,7 +294,6 @@ struct Row {
 }
 
 impl Run {
-    /// The request's non-system turns as stored content, timestamped from `base_ms`.
     fn input_rows(&self, base_ms: i64) -> impl Iterator<Item = (&str, Value)> + '_ {
         self.inputs
             .iter()
@@ -321,7 +306,6 @@ impl Run {
             })
     }
 
-    /// The stored form of one input turn; code-agent turns carry the token estimate.
     fn input_content(&self, text: &str, created_at: i64) -> Value {
         if self.estimated {
             user_content(text, created_at)
@@ -330,12 +314,10 @@ impl Run {
         }
     }
 
-    /// The reply lands after the last input row.
     fn reply_at(&self, user_at: DateTime<Utc>) -> DateTime<Utc> {
         user_at + chrono::Duration::milliseconds(self.inputs.len().max(1) as i64)
     }
 
-    /// The trailing assistant input turn and its stored timestamp, when the reply continues it.
     fn trailing_assistant(&self, user_at: DateTime<Utc>) -> Option<(&str, i64)> {
         let (role, text) = self.inputs.last()?;
         (role == "assistant").then(|| {
@@ -351,7 +333,6 @@ impl Run {
         user_at: DateTime<Utc>,
         assistant: Option<AssistantMessage<'_>>,
     ) -> Result<(), mastra_memory::MemoryError> {
-        // A reply to a trailing assistant turn continues that turn's row.
         let merge = assistant.is_some()
             && self
                 .inputs
@@ -604,7 +585,6 @@ fn stream_message(role: &str, content: &Value) -> Value {
     json!({"role":role,"content":parts})
 }
 
-/// Stores the turn and reply, then builds the memory-shaped generate response.
 pub(super) async fn complete(
     pool: &PgPool,
     run: Run,
@@ -704,7 +684,6 @@ pub(super) async fn complete(
     native_json(StatusCode::OK, body, headers)
 }
 
-/// Echoes the request's thread and resource ids on a reply that is not stored.
 pub(super) fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value {
     let ids = |value: &mut Value| {
         value["resourceId"] = json!(resource);
@@ -720,7 +699,6 @@ pub(super) fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value
     body
 }
 
-/// The last ten messages of the thread, oldest first.
 async fn last_messages(
     pool: &PgPool,
     thread: &str,
@@ -752,7 +730,6 @@ fn token_estimate(kind: &str, text: &str) -> Value {
     })
 }
 
-/// Provider keys on a stored part: OpenAI parts carry their item id, Anthropic none.
 fn part_keys(mastra: Value, item_id: Option<&str>) -> Value {
     let mut keys = json!({"mastra": mastra});
     if let Some(item_id) = item_id {
@@ -761,7 +738,6 @@ fn part_keys(mastra: Value, item_id: Option<&str>) -> Value {
     keys
 }
 
-/// The trailing assistant input a reply continues, as leading parts of the stored, message and UI shapes.
 fn lead_parts(lead: Option<(&str, i64)>) -> [Vec<Value>; 3] {
     let Some((text, ms)) = lead else {
         return [Vec::new(), Vec::new(), Vec::new()];
@@ -773,7 +749,6 @@ fn lead_parts(lead: Option<(&str, i64)>) -> [Vec<Value>; 3] {
     ]
 }
 
-/// A reply part preceded by the leading parts of its message.
 fn with_lead(lead: &[Value], part: Value) -> Vec<Value> {
     lead.iter().cloned().chain(std::iter::once(part)).collect()
 }

@@ -1,5 +1,3 @@
-// A header which imports the all symbols of the quickjs header but also exports
-// the static atoms.
 
 #include "quickjs.h"
 

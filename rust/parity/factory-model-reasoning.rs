@@ -1,6 +1,3 @@
-//! Borrowing lookup equivalent to @mastra/core's getModelReasoningOptions.
-//! The compact registry artifact is extracted from the pinned package, not hand-curated.
-
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
@@ -33,13 +30,10 @@ pub(super) struct ReasoningRegistry {
 }
 
 impl ReasoningRegistry {
-    /// Loads capability data from the pinned, offline Mastra package.
     pub(super) fn pinned() -> Result<Self, serde_json::Error> {
         serde_json::from_str(include_str!("factory-model-reasoning-registry.json"))
     }
 
-    /// Returns provider-published reasoning controls by borrow. `None` means no source
-    /// describes the model; `Some(&[])` means an answering source supplies no controls.
     pub(super) fn get_model_reasoning_options(
         &self,
         model_router_id: &str,
@@ -82,7 +76,6 @@ impl ReasoningRegistry {
     }
 }
 
-/// Matches Mastra's first-slash split; unqualified and malformed strings have no provider.
 fn parse_model_string(model: &str) -> Option<(&str, &str)> {
     let (provider, model_id) = model.split_once('/')?;
     (!provider.is_empty() && !model_id.is_empty()).then_some((provider, model_id))

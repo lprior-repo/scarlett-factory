@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Fail closed: refuse unless already inside netns-run.sh (only lo visible), so 127.0.0.1:54339 is this run's private cluster.
 if [[ -n $(awk 'NR>2{sub(/:.*/,""); gsub(/ /,""); if ($0!="lo") print}' /proc/net/dev) ]]; then printf 'Refusing to run outside netns-run.sh\n' >&2; exit 2; fi
 
 run_inner() {
@@ -189,8 +188,6 @@ else
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/app"
-  # The code-agent prompt prints paths from COMMON_BINARIES. Give both apps
-  # the same names and paths instead of masking changes to that prompt.
   mkdir -p "$LAB/bin"
   for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
     if path=$(type -P "$name"); then printf '#!/bin/sh\nexec %s "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name" && chmod 755 "$LAB/bin/$name"; fi
@@ -216,13 +213,9 @@ else
       openssl x509 -req -in "$LAB/leaf.csr" -CA "$LAB/ca.pem" -CAkey "$LAB/ca.key" \
         -set_serial 1 -days 1 -extfile "$LAB/leaf.ext" -out "$LAB/leaf.pem" >>"$LAB/cert.log" 2>&1
       printf '127.0.0.1 localhost api.openai.com api.anthropic.com provider.test\n::1 localhost\n' >"$LAB/hosts"
-      # The host's system resolver can otherwise take precedence over /etc/hosts
-      # even from an isolated network namespace.
       awk '/^hosts:/ {print "hosts: files"; next} {print}' /etc/nsswitch.conf >"$LAB/nsswitch.conf"
       tls_sandbox=(--unshare-user --cap-add CAP_NET_BIND_SERVICE
         --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf)
-      # bwrap's --dev drops the capability in a nested namespace. Mount only
-      # the device nodes needed by the HTTPS lab instead.
       sandbox_devices=(--tmpfs /dev --tmpfs /dev/shm --dev-bind /dev/null /dev/null
         --dev-bind /dev/zero /dev/zero --dev-bind /dev/urandom /dev/urandom
         --dev-bind /dev/random /dev/random --symlink /proc/self/fd /dev/fd)

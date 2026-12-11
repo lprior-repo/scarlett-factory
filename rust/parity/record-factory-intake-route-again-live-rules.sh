@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare deferred Route Again when rules change, a fresh source files, or a Jira alias is kept.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
@@ -106,7 +105,6 @@ if [[ $(sql -c "SELECT EXISTS(SELECT FROM factory_projects WHERE id::text LIKE '
     exit 2
 fi
 sql -f "$source_dir/factory-intake-order-fixtures.sql"
-# Delay the specific receipt at insert time so the rule change cannot race the claim.
 sql -v project="$project" -v arrival="$arrival" -v source_key="$source_key" <<'SQL'
 BEGIN;
 UPDATE factory_intake_routes SET enabled = (name = 'Issue only to Alpha'),
@@ -154,7 +152,6 @@ post refused_after_rule_change 422
 jq -e '. == {error:"intake_not_routed",
     message:"No board\u0027s intake rules match it (checked Alpha, Work renamed, Zebra, New team)."}' \
     "$proof/refused_after_rule_change.body" >/dev/null
-# SQL updates do not notify the idle dispatcher. Restart to exercise its normal durable wake.
 stop
 sql -v receipt="$receipt" <<'SQL'
 UPDATE factory_deferred_decisions SET available_at = statement_timestamp() WHERE idempotency_key = :'receipt';
@@ -187,7 +184,6 @@ jq -e --arg key "$source_key" '. == {
         arrivalMatches:true, resolved:false}, originalResolved:false, cardCount:0
 }' "$proof/dispatch.json" >/dev/null || { cat -- "$proof/dispatch.json" >&2; exit 1; }
 printf 'PASS Route Again queued under the old rule, re-evaluated the changed rule at dispatch and retained an unresolved arrival without filing a card.\n'
-# A separately stored Jira arrival exercises a successful custom-phase filing, not a controller phase.
 sql -v project="$positive_project" -v arrival="$positive_arrival" -v source_key="$positive_source_key" <<'SQL'
 BEGIN;
 INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name,
@@ -227,8 +223,6 @@ board_version() {
     sql -c "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$positive_project'"
 }
 while_held_version=$(board_version)
-# Release one at a time: the shipped dispatcher can evaluate both against an empty board
-# concurrently, which makes its decision history race even when only one card is created.
 for positive_receipt in "${positive_attempts[@]}"; do
     stop
     sql -v project="$positive_project" -v receipt="$positive_receipt" <<'SQL'
@@ -323,8 +317,6 @@ jq -e --arg key "$positive_source_key" --arg route "$positive_route" '. == {
 ' "$proof/positive-dispatch.json" >/dev/null || { cat -- "$proof/positive-dispatch.json" >&2; exit 1; }
 printf 'PASS Two accepted Route Again requests filed one card to Alpha/cold after restart, with one transition lineage.\n'
 
-# Given three pre-existing Jira origins whose stored lookup key matches the arrival but whose
-# projected integration id differs. One is at the proposed stage, one has moved, one is elsewhere.
 sql -v project="$project" <<'SQL'
 BEGIN;
 UPDATE factory_intake_routes SET enabled = (name = 'Work issue fallback')
@@ -381,7 +373,6 @@ SQL
 alias_snapshot > "$proof/jira-alias-before.json"
 jq -e 'length == 3 and all(.[]; .arrival.resolved_at == null and .source.integration_id != "jira")' \
     "$proof/jira-alias-before.json" >/dev/null
-# When Route Again queues each arrival, the HTTP result describes the rule, not the card location.
 for suffix in 301 302 303; do
     endpoint=$base/web/factory/projects/$project/intake/not-routed/e3190001-0000-4000-8000-000000000$suffix/route-again
     post "jira_alias_$suffix" 202
@@ -402,7 +393,6 @@ aliases_settled() {
           AND idempotency_key ~ '^intake-route-again:e3190001-0000-4000-8000-00000000030[1-3]:'") == 3 ]]
 }
 wait_for aliases_settled
-# Then the dispatcher has settled all receipts without changing cards, origin facts, or decisions.
 alias_snapshot > "$proof/jira-alias-after.json"
 cmp "$proof/jira-alias-before.json" "$proof/jira-alias-after.json"
 sql -v project="$project" > "$proof/jira-alias-effects.json" <<'SQL'

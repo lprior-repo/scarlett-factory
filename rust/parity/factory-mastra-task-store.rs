@@ -1,10 +1,3 @@
-//! Memory-backed task tools: `@mastra/core/dist/state-processor-B9kxpM53.js:317-404` (store
-//! resolution, `readTaskStore`, `applyTaskMutation`) and `:410-590` (tool bodies, catch blocks).
-//! The thread's list is the `threadState` row `(threadId, "task")` in `mastra_thread_state`, read
-//! and written exactly as `@mastra/pg` `getState`/`setState` do (`index.js:26966-27010`).
-//! A mutation runs in a transaction behind a per-thread advisory lock, the database form of the
-//! original's per-thread mutation queue.
-
 use super::factory_mastra_task_list::{
     Answer, Mutation, Status, Task, TaskInput, TASK_STATE_TYPE, apply, check,
 };
@@ -24,10 +17,8 @@ const WRITE_TASKS: &str = r#"INSERT INTO mastra_thread_state
                   "updatedAt" = EXCLUDED."updatedAt",
                   "updatedAtZ" = EXCLUDED."updatedAtZ""#;
 
-/// Serializes the mutation for one thread across concurrent requests.
 const LOCK_THREAD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('mastra:task:' || $1, 0))";
 
-/// `readTaskStore`: the stored list, or none when the row or its value is absent.
 async fn read_tasks(
     conn: &mut sqlx::PgConnection,
     thread_id: &str,
@@ -51,7 +42,6 @@ async fn read_tasks(
         .collect()
 }
 
-/// `setState`: the same upsert `@mastra/pg` issues, stamping both timestamps with `now`.
 async fn write_tasks(
     conn: &mut sqlx::PgConnection,
     thread_id: &str,
@@ -71,8 +61,6 @@ async fn write_tasks(
         .map_err(|error| error.to_string())
 }
 
-/// `applyTaskMutation`: reads the list, applies `mutation`, and persists it only when the answer
-/// is not an error. The result is the tool's answer.
 async fn mutate(pool: &PgPool, thread_id: &str, mutation: Mutation) -> Result<Answer, String> {
     let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
     sqlx::query(LOCK_THREAD)
@@ -136,8 +124,6 @@ fn mutation_for(tool: TaskTool, data: &Value) -> Result<Mutation, String> {
     }
 }
 
-/// The memory-backed answer to a valid task call, with the original's catch-block messages.
-/// `data` has already passed the input schema.
 pub(super) async fn answer(
     pool: &PgPool,
     thread_id: &str,

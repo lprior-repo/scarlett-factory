@@ -1,15 +1,3 @@
-//! `parseReflectorOutput` and the observation-group reconciliation it runs, from `@mastra/memory`'s
-//! observational memory (`src-CHDmfrJu.js`: `parseReflectorOutput` 36519, `parseExtractedValues` 24541,
-//! `stripExtractorSections` 24599, `reconcileObservationGroupsFromReflection` 31129,
-//! `deriveObservationGroupProvenance` 31110, `combineObservationGroupRanges` 31066,
-//! `parseReflectionObservationGroupSections` 30975).
-//!
-//! Only the no-extractor shape is ported: the Factory never sets `reflectionConfig.extractors`.
-//! `<extracted-values>` blocks are still stripped and their JSON is still checked, so malformed blocks
-//! are reported as extraction failures.
-//!
-//! The original mints the fallback anchor id with `generateAnchorId()`, which is random. The caller
-//! supplies that id through `new_anchor_id`, so the output is deterministic for a given source.
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -28,17 +16,12 @@ const EXTRACTED_VALUES_SLUG: &str = "extracted-values";
 const EXTRACTED_VALUES_PLACEHOLDER: &str = "Write only the extracted values JSON object here.";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// `/^##\s+Group\s+/m`
 static REFLECTION_GROUP_SPLIT: LazyLock<Regex> = LazyLock::new(|| compile(r"(?m)^##\s+Group\s+"));
-/// `/^_range:\s*`[^`]*`_\s*\n?/m`
 static RANGE_METADATA: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?m)^_range:\s*`[^`]*`_\s*\n?"));
-/// `` /`([^`]+)`/ ``
 static HEADING_ID: LazyLock<Regex> = LazyLock::new(|| compile(r"`([^`]+)`"));
-/// `` /<extracted-values>([\s\S]*?)<\/extracted-values>/gi ``
 static EXTRACTED_VALUES_BLOCK: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?is)<extracted-values>(.*?)</extracted-values>"));
-/// `` /[ \t]*<extracted-values>[\s\S]*?<\/extracted-values>\s*/gi ``
 static EXTRACTED_VALUES_STRIP: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?is)[ \t]*<extracted-values>.*?</extracted-values>\s*"));
 
@@ -49,15 +32,12 @@ fn compile(pattern: &str) -> Regex {
     }
 }
 
-/// An extraction failure. `error` is the JSON-parse message for malformed blocks, which is the
-/// `serde_json` text rather than V8's wording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractionFailure {
     pub slug: String,
     pub error: String,
 }
 
-/// The result of `parseReflectorOutput`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReflectorOutput {
     pub observations: String,
@@ -66,10 +46,6 @@ pub struct ReflectorOutput {
     pub extraction_failures: Vec<ExtractionFailure>,
 }
 
-/// `parseReflectorOutput(output, sourceObservations, [])`.
-///
-/// `source_observations` is the observation text the reflector compressed. An empty string is falsy
-/// in the original and takes the no-reconcile path. `new_anchor_id` is called at most once.
 pub fn parse_reflector_output(
     output: &str,
     source_observations: Option<&str>,
@@ -102,7 +78,6 @@ pub fn parse_reflector_output(
     }
 }
 
-/// `parseExtractedValues` with no inline extractors: only the JSON of each block is checked.
 fn extracted_values_failures(output: &str) -> Vec<ExtractionFailure> {
     let mut failures = Vec::new();
     for captures in EXTRACTED_VALUES_BLOCK.captures_iter(output) {
@@ -125,7 +100,6 @@ fn extracted_values_failures(output: &str) -> Vec<ExtractionFailure> {
     failures
 }
 
-/// `reconcileObservationGroupsFromReflection`. `None` when the source has no observation groups.
 pub fn reconcile_observation_groups_from_reflection(
     content: &str,
     source_observations: &str,
@@ -169,7 +143,6 @@ struct ReflectionSection {
     body: String,
 }
 
-/// `deriveObservationGroupProvenance`.
 fn derive_observation_group_provenance(
     content: &str,
     groups: &[ObservationGroup],
@@ -222,7 +195,6 @@ fn derive_observation_group_provenance(
         .collect()
 }
 
-/// `parseReflectionObservationGroupSections`.
 fn parse_reflection_sections(content: &str) -> Vec<ReflectionSection> {
     let normalized = js::trim(content);
     if normalized.is_empty() || !REFLECTION_GROUP_SPLIT.is_match(normalized) {
@@ -245,12 +217,10 @@ fn parse_reflection_sections(content: &str) -> Vec<ReflectionSection> {
         .collect()
 }
 
-/// `stripReflectionGroupMetadata`: removes the first `_range: …_` line, then trims.
 fn strip_range_metadata(body: &str) -> String {
     js::trim(&RANGE_METADATA.replacen(body, 1, "")).to_owned()
 }
 
-/// `getCanonicalGroupId`: the first backticked token in the heading, or `derived-group-N`.
 fn canonical_group_id(heading: &str, index: usize) -> String {
     HEADING_ID
         .captures(heading)
@@ -260,19 +230,15 @@ fn canonical_group_id(heading: &str, index: usize) -> String {
         .map_or_else(|| format!("derived-group-{}", index + 1), str::to_owned)
 }
 
-/// `getContentLines`: trimmed, non-empty lines.
 fn content_lines(text: &str) -> impl Iterator<Item = &str> {
     text.split('\n')
         .map(js::trim)
         .filter(|line| !line.is_empty())
 }
 
-/// A `(text, numeric value)` endpoint and the `(low, high)` pair of one segment.
 type Endpoint<'a> = (&'a str, u64);
 type Span<'a> = (Endpoint<'a>, Endpoint<'a>);
 
-/// `combineObservationGroupRanges`: the unique comma-separated segments, collapsed to the lowest
-/// numeric start and highest numeric end when every segment is a safe-integer `start:end`.
 pub fn combine_observation_group_ranges<'a>(ranges: impl Iterator<Item = &'a str>) -> String {
     let mut seen: HashSet<&str> = HashSet::new();
     let mut segments: Vec<&str> = Vec::new();
@@ -314,7 +280,6 @@ pub fn combine_observation_group_ranges<'a>(ranges: impl Iterator<Item = &'a str
     format!("{}:{}", first.0.0, last.1.0)
 }
 
-/// `spanRangeSegments`.
 fn span_range_segments(segments: &[&str]) -> String {
     let endpoints = segments
         .iter()
@@ -325,7 +290,6 @@ fn span_range_segments(segments: &[&str]) -> String {
         _ => segments.join(","),
     }
 }
-/// `getRangeEndpoints`: `start:end` with both sides non-empty.
 fn range_endpoints(segment: &str) -> Option<(&str, &str)> {
     let mut parts = segment.split(':').map(js::trim);
     let start = parts.next()?;
@@ -336,7 +300,6 @@ fn range_endpoints(segment: &str) -> Option<(&str, &str)> {
     Some((start, end))
 }
 
-/// `/^\d+$/` with `Number.isSafeInteger`.
 fn safe_index(label: &str) -> Option<u64> {
     if label.is_empty() || !label.bytes().all(|b| b.is_ascii_digit()) {
         return None;

@@ -1,5 +1,3 @@
-//! Loopback skill mutations for the Native Factory lab profile.
-
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, rejection::PathRejection};
@@ -48,7 +46,6 @@ pub(super) async fn collection(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // skills.js:266-267 maps an invalid creation path to this 404.
     let Ok(Path(project)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -66,7 +63,6 @@ pub(super) async fn named(
     path: Result<Path<NamedPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    // skills.js:178-185 maps invalid override paths to this 404.
     let Ok(Path(path)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -278,7 +274,6 @@ fn finish(result: Result<Reply, Error>, headers: &HeaderMap) -> Response {
             json!({"error":"native_route_unavailable"}),
         ),
         Err(error) => {
-            // A native write must not be retried after an ambiguous commit.
             eprintln!("Native skill mutation failed: {error}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,

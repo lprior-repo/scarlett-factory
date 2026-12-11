@@ -1,5 +1,3 @@
-//! Native retry of failed decisions in a migrated built-in Work project.
-
 use std::sync::LazyLock;
 
 use sqlx::PgConnection;
@@ -34,7 +32,6 @@ pub(super) enum RetryRefusal {
     NeedsMigration,
 }
 
-/// Requeue one locked failed decision; the caller owns transaction commit/rollback.
 pub(super) async fn retry(
     connection: &mut PgConnection,
     org: &str,

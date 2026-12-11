@@ -1,5 +1,3 @@
-//! Native storage projection for the read-only Factory project sessions collection.
-
 use super::{Original, ProjectReads, native_json, native_raw_json};
 use axum::{
     Extension,
@@ -13,7 +11,6 @@ use sqlx::PgPool;
 
 const PROJECT: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
-// source-control-sessions.js:279-284 returns the full sessions.list result.
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND c.integration_id = ANY($3) ORDER BY s.created_at ASC, s.id ASC";
 const DETAIL: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.session_id = $1 AND c.integration_id = ANY($2)";
 const THREAD_RESOURCE: &str = "SELECT \"resourceId\" FROM mastra_threads WHERE id = $1";
@@ -187,7 +184,6 @@ async fn session_detail(
     if session.org_id != "local" || session.visibility == "private" && session.user_id != "local" {
         return Ok(Detail::NotFound);
     }
-    // source-control-sessions.js:449-450 hides unreadable and missing sessions as 404.
     let resource: Option<String> = sqlx::query_scalar(THREAD_RESOURCE)
         .bind(session_id)
         .fetch_optional(pool)
@@ -291,7 +287,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
-        // source-control-sessions.js:277-278 returns 404 when the project cannot resolve.
         return native_raw_json(
             StatusCode::NOT_FOUND,
             r#"{"error":"Factory not found"}"#,

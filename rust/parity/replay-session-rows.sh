@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the disposable network namespace after warming the project schema and fixtures.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -18,7 +17,6 @@ if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expect
     printf 'Use the disposable Scarlett database with synthetic GitHub and GitLab integrations.\n' >&2
     exit 2
 fi
-# The GitLab-linked rows need the synthetic token, or the original never registers GitLab.
 export GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token
 while IFS=: read -r interface _; do
     [[ $interface != *'|'* ]] || continue

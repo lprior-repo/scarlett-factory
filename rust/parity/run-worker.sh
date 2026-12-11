@@ -57,7 +57,6 @@ bubblewrap=(
   ' bash "$worker" "$entry"
 
 if [[ -n $candidate ]]; then
-  # /usr may contain a system Node installation. Do not expose its entry points to native replay.
   install -m 000 /dev/null "$lab/no-node"
   for executable in /usr/bin/node /usr/bin/nodejs; do
     if [[ -x $executable ]]; then bubblewrap+=(--ro-bind "$lab/no-node" "$executable"); fi

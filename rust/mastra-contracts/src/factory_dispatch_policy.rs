@@ -1,22 +1,14 @@
-//! Scheduling policy for the Factory decision dispatcher: lane classification, slot accounting per
-//! claim cycle, poll cadence, and how a dispatch outcome settles. Ported from `rules/dispatcher.js`
-//! (`#claimAndStart`, `#cycle`, `#dispatchDecision`) and `rules/run-bearing.js`.
-
 use crate::factory_dispatch_errors::{FailureCode, is_terminal_failure};
 
 pub const LEASE_MS: i64 = 30_000;
 pub const POLL_MS: i64 = 1_000;
 pub const IDLE_RECHECK_MS: i64 = 3_600_000;
 pub const BATCH_SIZE: usize = 10;
-/// `MAX_IN_FLIGHT` in `dist/rules/dispatcher.js` L44: the default run-slot cap.
 pub const DEFAULT_MAX_IN_FLIGHT: usize = 10;
 pub const MAX_INTERACTIVE_IN_FLIGHT: usize = 2;
 pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
 pub const POSTPONE_MS: i64 = 10_000;
 
-/// `options.maxInFlight` as `FactoryDecisionDispatcher` reads it (`dist/rules/dispatcher.js`
-/// L480-481): an absent, non-finite, or non-positive value falls back to the default; otherwise
-/// the value is floored. `Some(0.5)` floors to `0`, as in the original.
 pub fn max_in_flight(requested: Option<f64>) -> usize {
     match requested {
         Some(value) if value.is_finite() && value > 0.0 => value.floor() as usize,
@@ -24,7 +16,6 @@ pub fn max_in_flight(requested: Option<f64>) -> usize {
     }
 }
 
-/// `isRunBearingDecision`: decisions that start or wait on an agent run and so hold a run slot.
 pub fn is_run_bearing(decision_type: &str) -> bool {
     matches!(
         decision_type,
@@ -32,22 +23,15 @@ pub fn is_run_bearing(decision_type: &str) -> bool {
     )
 }
 
-/// Who asked for a decision, as far as interactive classification needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecisionProvenance {
-    /// `actor.type === "github"`.
     pub github_actor: bool,
-    /// `actor.human === true`.
     pub human: bool,
-    /// `actor.trusted === true`.
     pub trusted: bool,
-    /// `actor.factoryAuthored` is not `false`: a missing or `true` value counts as factory-authored.
     pub factory_authored: bool,
-    /// `causalChain.length === 0`.
     pub root_event: bool,
 }
 
-/// `isInteractiveDecision`: a person's reply that should not wait behind automated work.
 pub fn is_interactive(
     decision_type: &str,
     idle_behavior: Option<&str>,
@@ -62,14 +46,10 @@ pub fn is_interactive(
         && !provenance.factory_authored
 }
 
-/// The claim lane a deferred decision belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecisionLane {
-    /// Run-bearing and a person's reply: the interactive reserve, then spare run slots.
     Interactive,
-    /// Run-bearing and automated: the run slots.
     Automated,
-    /// Everything else (transitions and status moves): the bookkeeping slots.
     Bookkeeping,
 }
 
@@ -87,7 +67,6 @@ pub fn decision_lane(
     }
 }
 
-/// Slots already held by this process, by lane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SlotsInUse {
     pub run: usize,
@@ -95,20 +74,15 @@ pub struct SlotsInUse {
     pub bookkeeping: usize,
 }
 
-/// What one claim cycle may take. `None` means that lane is not claimed this cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaimPlan {
-    /// Pending kickoffs claimed into the run lane.
     pub pending_starts: Option<usize>,
-    /// Interactive claims. The first `interactive_reserve` claimed go to the interactive lane,
-    /// the rest into the run lane.
     pub interactive: Option<usize>,
     pub interactive_reserve: usize,
     pub automated: Option<usize>,
     pub bookkeeping: Option<usize>,
 }
 
-/// Computes the claim limits from the slots in use (`#claimAndStart` capacity arithmetic).
 pub fn plan_claims(in_use: SlotsInUse, max_in_flight: usize) -> ClaimPlan {
     let run_free = max_in_flight.saturating_sub(in_use.run);
     let reserve = MAX_INTERACTIVE_IN_FLIGHT.saturating_sub(in_use.interactive);
@@ -123,7 +97,6 @@ pub fn plan_claims(in_use: SlotsInUse, max_in_flight: usize) -> ClaimPlan {
     }
 }
 
-/// Routes an interactive claim (by its index in the claimed batch) to the lane that holds it.
 pub fn interactive_claim_lane(index: usize, plan: &ClaimPlan) -> DecisionLane {
     if index < plan.interactive_reserve {
         DecisionLane::Interactive
@@ -132,13 +105,10 @@ pub fn interactive_claim_lane(index: usize, plan: &ClaimPlan) -> DecisionLane {
     }
 }
 
-/// `full` in `#claimAndStart`: a claim returned its whole limit, so more work may be waiting.
 pub fn batch_is_full(claimed: usize, limit: usize) -> bool {
     claimed >= limit
 }
 
-/// Delay until the next cycle, from `#cycle`. `busy` is true when a claim came back full or any
-/// slot is in use; otherwise the next due time, bounded to `[POLL_MS, IDLE_RECHECK_MS]`.
 pub fn next_cycle_delay_ms(now_ms: i64, busy: bool, due_at_ms: &[i64]) -> i64 {
     if busy {
         return POLL_MS;
@@ -150,16 +120,11 @@ pub fn next_cycle_delay_ms(now_ms: i64, busy: bool, due_at_ms: &[i64]) -> i64 {
     until_due.clamp(POLL_MS, IDLE_RECHECK_MS)
 }
 
-/// How one dispatch attempt ended, before it is written back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DispatchOutcome {
     Completed,
-    /// The card moved on before the decision could act.
     Superseded,
-    /// The decision could not act yet and did nothing.
     Postponed,
-    /// A typed dispatch failure. `rule_rejected_settled` is a board rule rejection that already
-    /// settled the decision, which is terminal regardless of code.
     Failed {
         code: FailureCode,
         rule_rejected_settled: bool,
@@ -174,7 +139,6 @@ pub enum Settlement {
     Failed { terminal: bool },
 }
 
-/// The settlement `#dispatchDecision` writes for an outcome after `attempts` claims.
 pub fn settle(outcome: DispatchOutcome, attempts: i64) -> Settlement {
     match outcome {
         DispatchOutcome::Completed => Settlement::Completed,
@@ -189,18 +153,14 @@ pub fn settle(outcome: DispatchOutcome, attempts: i64) -> Settlement {
     }
 }
 
-/// A failure settles for good when a board rule already rejected the decision, or when its code and
-/// attempt count leave no retry.
 pub fn failure_is_terminal(code: FailureCode, rule_rejected_settled: bool, attempts: i64) -> bool {
     rule_rejected_settled || is_terminal_failure(attempts, code)
 }
 
-/// Whether a failed attempt advances the decision's delivery generation (`!executionCompleted`).
 pub fn advances_delivery_generation(settlement: Settlement, execution_completed: bool) -> bool {
     matches!(settlement, Settlement::Failed { .. }) && !execution_completed
 }
 
-/// The postpone time: the caller's `availableAt` when given, else `now + POSTPONE_MS`.
 pub fn postpone_until_ms(now_ms: i64, requested_ms: Option<i64>) -> i64 {
     requested_ms.unwrap_or(now_ms.saturating_add(POSTPONE_MS))
 }

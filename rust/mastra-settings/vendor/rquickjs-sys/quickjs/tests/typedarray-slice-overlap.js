@@ -1,10 +1,5 @@
 import { assert } from "./assert.js";
 
-/* %TypedArray%.prototype.slice copies byte by byte in increasing order
-   (step 14.g). This is observable when the species constructor returns a
-   view over the same buffer that overlaps the source ahead of it: already
-   copied elements are read back as source values. */
-
 function check(TA) {
     const ta = new TA([10, 20, 30, 40, 50, 60]);
     ta.constructor = {
@@ -24,7 +19,6 @@ check(Float64Array);
 check(Int32Array);
 check(Uint8Array);
 
-/* target view behind the source: plain move semantics are unaffected */
 {
     const ta = new Int32Array([10, 20, 30, 40, 50, 60]);
     ta.constructor = {
@@ -38,7 +32,6 @@ check(Uint8Array);
     assert(result[2], 50);
 }
 
-/* distinct buffers keep working */
 {
     const ta = new Int32Array([1, 2, 3, 4]);
     const result = ta.slice(1, 3);

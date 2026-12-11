@@ -1,8 +1,3 @@
-// Golden vectors for the process zone: what the shipped @mastra/memory dist formats for an instant when Node starts with
-// a given `TZ`. Each case is a fresh Node process that extracts the dist's own formatObserverDate/formatObserverTime and
-// calls them with no zone, so Node's process default applies. `hostTimeZone` is the zone Node uses with TZ unset.
-//   node rust/mastra-om/tests/fixtures/dump-process-tz-vectors.mjs <dist src-CHDmfrJu.js> \
-//     > rust/mastra-om/tests/fixtures/process-tz-dist-vectors.json
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -11,7 +6,6 @@ const INSTANT_MS = Date.UTC(2026, 6, 4, 12, 0);
 const distPath = process.argv[2];
 const CHILD = process.argv[3] === "--child";
 
-// `null` leaves TZ unset.
 const TZ_VALUES = [
   null, "", ":", "Invalid/Zone", ":America/New_York", "America/New_York", "US/Eastern", "america/new_york",
   "Europe/Paris ", "::America/New_York", "America/New_York:", "UTC", "Etc/GMT-14", "EST5EDT", "EST5",
@@ -21,7 +15,6 @@ const TZ_VALUES = [
   "EST-25", "UTC+25", "GMT+99", "EST-24", "EST00", "EST100",
 ];
 
-// Child mode: runs with the TZ under test and prints the dist's output for the instant.
 function child(distSource) {
   const acorn = createRequire(distPath)("acorn");
   const ast = acorn.parse(distSource, { ecmaVersion: "latest", sourceType: "module" });

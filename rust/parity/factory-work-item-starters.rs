@@ -1,5 +1,3 @@
-//! Local `GET /work-items/starters` over migrated Work and split cards.
-
 use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -38,10 +36,6 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     if !scoped_project_exists(&mut tx, org, project).await? {
         return Ok(Read::ProjectNotFound);
     }
-    // The original's `boards.load` seeds a project whose Work board is not stored yet before it
-    // reads the board (project-boards.js describe). The seed commits outside this snapshot, so the
-    // snapshot is reopened after it. Board and card rows compare the raw id text, so an uppercase
-    // id matches no stored Work board and takes this path too.
     match require_seeded_work(&mut *tx, org, project).await {
         Ok(()) => {}
         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
@@ -51,13 +45,10 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
             tx = begin_read(pool).await?;
         }
     }
-    // An absent Work board answers the zero counts without reading cards (work-item-starters.js:115).
     let Some(board) = load_work_board(&mut tx, org, project).await? else {
         tx.commit().await?;
         return Ok(Read::Native(zero_counts()));
     };
-    // Split dry-run keeps every card in the legacy `work_items` table (cards.js:212-228), so its
-    // cards are read from there and the split card read is skipped.
     let cards = if split_dry_run() {
         None
     } else {
@@ -75,7 +66,6 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     )
 }
 
-/// The starter counts of a project without a Work board (work-item-starters.js:106-114).
 fn zero_counts() -> Value {
     json!({
         "failed": 0,

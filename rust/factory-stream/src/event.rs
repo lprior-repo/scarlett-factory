@@ -1,8 +1,3 @@
-//! Typed view of the agent-controller session events that the stream carries
-//! (`@mastra/core` agent-controller). Only the fields Factory reads are kept.
-//! Unknown event types decode to `Other`, so a new upstream event never
-//! breaks a stream.
-
 use std::fmt;
 
 use serde_json::Value;
@@ -11,15 +6,11 @@ use crate::run_audit::usage_counts;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamError {
-    /// The payload is JSON but lacks a field the event type requires.
     Malformed(String),
-    /// The session is unknown to the caller's tenant. Reported the same way
-    /// for a missing and a foreign session, so ids do not leak across tenants.
     NotFound,
 }
 
 impl StreamError {
-    /// The HTTP status the stream route answers with.
     pub fn status(&self) -> u16 {
         match self {
             StreamError::Malformed(_) => 400,
@@ -93,14 +84,11 @@ pub enum ControllerEvent {
     AgentEnd {
         reason: Option<String>,
     },
-    /// Any other event type, kept by name.
     Other {
         event_type: String,
     },
 }
 
-/// Decodes one payload. `Malformed` for a non-object, a missing `type`, or a
-/// known type missing a required field.
 pub fn decode(payload: &Value) -> Result<ControllerEvent, StreamError> {
     let event_type = str_field(payload, "type")?;
     Ok(match event_type {
@@ -187,7 +175,6 @@ fn index_field(value: &Value) -> Result<u64, StreamError> {
         .ok_or_else(|| StreamError::Malformed("missing field index".to_owned()))
 }
 
-/// `error` payloads carry `error: { message }` or a bare string.
 fn error_message(payload: &Value) -> Result<String, StreamError> {
     match payload.get("error") {
         Some(Value::String(text)) => Ok(text.clone()),
@@ -212,8 +199,6 @@ fn object<'a>(value: &'a Value, key: &str) -> Result<&'a Value, StreamError> {
     }
 }
 
-/// Whether the original's `RUN_MAY_HAVE_CHANGED` set (`live-sessions.js`)
-/// asks for a feed touch on this event.
 pub fn may_change_run(event: &ControllerEvent) -> bool {
     match event {
         ControllerEvent::AgentStart => true,

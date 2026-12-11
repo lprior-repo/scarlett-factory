@@ -1,6 +1,3 @@
-//! Replays `fixtures/rules.json` (captured from the installed `integrations/jira/default-rules.js`,
-//! `rules.js` `boardEventFor` and `reconciliation-config.js`) against the Rust ports.
-
 use factory_jira::agent_tools::tool_error;
 use factory_jira::default_rules::{
     BoardClosure, BoardEvent, ClosedContext, ClosureTarget, IntakeTarget, ObservedContext,

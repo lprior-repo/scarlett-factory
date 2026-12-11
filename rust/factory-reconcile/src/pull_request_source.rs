@@ -1,19 +1,12 @@
-//! `integrations/github/pull-request-source.js`: `isRepositoryPullRequest`, whether a card's source
-//! row is pull request `N` of this repository. Numbers repeat across repositories, so the row's URL,
-//! or the repository id stamped on its metadata, must name this repository as well.
-
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
 const SOURCE_TYPE: &str = "pull-request";
 
-/// A source whose `externalId` is not a string. `sourceExternalId` reads it with `startsWith`, so
-/// JavaScript throws a `TypeError` there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExternalIdNotText;
 
-/// `^https?://[^/]+/(.+)/pull/\d+(?:[/?#]|$)`, with `\d` limited to ASCII digits as in JavaScript.
 static PULL_REQUEST_URL: LazyLock<Regex> = LazyLock::new(|| {
     #[expect(
         clippy::expect_used,
@@ -22,8 +15,6 @@ static PULL_REQUEST_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^https?://[^/]+/(.+)/pull/[0-9]+(?:[/?#]|$)").expect("constant pattern compiles")
 });
 
-/// `sourceExternalId`: the external id without its `<sourceType>:` or `<sourceType>:<workspace>:`
-/// prefix; an id without the prefix is returned whole.
 fn source_external_id<'a>(external_id: &'a str, workspace_id: Option<&str>) -> &'a str {
     let Some(rest) = external_id
         .strip_prefix(SOURCE_TYPE)
@@ -40,7 +31,6 @@ fn source_external_id<'a>(external_id: &'a str, workspace_id: Option<&str>) -> &
     }
 }
 
-/// `source.metadata?.githubRepositoryId === repositoryId`: only a number equal to the id matches.
 fn metadata_names_repository(source: &Value, repository_id: i64) -> bool {
     source
         .get("metadata")
@@ -49,7 +39,6 @@ fn metadata_names_repository(source: &Value, repository_id: i64) -> bool {
         == Some(repository_id as f64)
 }
 
-/// Whether the source row is pull request `pull_request_number` of the repository.
 pub fn is_repository_pull_request(
     source: &Value,
     repository_id: i64,

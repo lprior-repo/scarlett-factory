@@ -1,8 +1,3 @@
-//! Scene hygiene audit (port of `blender-scene-setup/scripts/scene_audit.py`): units, scale and
-//! rotation, default and duplicate names, scene-root objects, materials, images, orphans and
-//! far-off origins. Blender emits raw facts and runs the requested fixes in the same session;
-//! the classification and report are Rust.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -18,10 +13,8 @@ use crate::py::{
 
 const EPS: f64 = 1e-4;
 
-/// Object types whose scale is checked for being unapplied or negative.
 const SCALED_TYPES: [&str; 5] = ["MESH", "CURVE", "ARMATURE", "FONT", "SURFACE"];
 
-/// Names Blender gives new objects; matched with an optional `.NNN` suffix.
 const DEFAULT_BASES: [&str; 18] = [
     "Cube",
     "Plane",
@@ -43,14 +36,10 @@ const DEFAULT_BASES: [&str; 18] = [
     "Text",
 ];
 
-/// Optional fixes, applied in this fixed order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fix {
-    /// Purge orphan data blocks.
     Purge,
-    /// Apply rotation and scale on single-user meshes that have them.
     Scale,
-    /// Make image and library paths relative to the .blend.
     Paths,
 }
 
@@ -67,7 +56,6 @@ impl Fix {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Objects to audit; empty means selected, else visible objects of any type.
     pub objects: Vec<String>,
     pub fix: Vec<Fix>,
     pub save: Option<String>,
@@ -88,7 +76,6 @@ pub struct ObjectFacts {
     scale: [f64; 3],
     rotation_euler: [f64; 3],
     dimensions: [f64; 3],
-    /// The eight local bounding-box corners; empty for non-mesh objects.
     bound_box: Vec<[f64; 3]>,
     vertices: u64,
     slots: u64,
@@ -120,22 +107,18 @@ fn eps() -> Expr {
     float(EPS)
 }
 
-/// `any(<pred> for v in <seq>)`, with `pred` written in terms of `v`.
 fn any_over(seq: Expr, pred: Expr) -> Expr {
     call("any", vec![pos(comp(pred, name("v"), seq, None))])
 }
 
-/// `abs(v - 1) > EPS`.
 fn off_unit() -> Expr {
     call("abs", vec![pos(name("v").sub(int(1)))]).gt(eps())
 }
 
-/// `abs(v) > EPS`.
 fn off_zero() -> Expr {
     call("abs", vec![pos(name("v"))]).gt(eps())
 }
 
-/// `_count_orphans()`: data blocks with zero users across the purgeable collections.
 fn def_count_orphans(b: &mut Block) {
     b.def("_count_orphans", &[], |d| {
         d.set("_n", int(0));
@@ -170,8 +153,6 @@ fn def_count_orphans(b: &mut Block) {
     });
 }
 
-/// `_apply_rot_scale(ob)`: bakes rotation and scale into single-user mesh data, keeping children
-/// in place. Returns whether it applied.
 fn def_apply_rot_scale(b: &mut Block) {
     let loc_rot_scale = || {
         name("mathutils").attr("Matrix").method(
@@ -218,7 +199,6 @@ fn def_apply_rot_scale(b: &mut Block) {
     });
 }
 
-/// Blender program: gather raw facts, run the requested fixes, optionally save, then emit.
 pub fn program(o: &Options) -> Block {
     let mut b = Block::new();
     b.import("os");
@@ -424,7 +404,6 @@ pub fn program(o: &Options) -> Block {
     b
 }
 
-/// The base name of `name.NNN` (three trailing digits), if it has that suffix.
 fn numeric_suffix_base(name: &str) -> Option<&str> {
     let bytes = name.as_bytes();
     let n = bytes.len();
@@ -432,13 +411,11 @@ fn numeric_suffix_base(name: &str) -> Option<&str> {
         .then(|| &name[..n - 4])
 }
 
-/// Matches `^(Cube|Plane|...)(\.\d{3})?$`.
 fn is_default_name(name: &str) -> bool {
     let base = numeric_suffix_base(name).unwrap_or(name);
     DEFAULT_BASES.contains(&base)
 }
 
-/// Origin farther from the bounding-box centre than twice the object's size, in world scale.
 fn origin_far(ob: &ObjectFacts) -> bool {
     let mut centre = [0.0f64; 3];
     for corner in &ob.bound_box {
@@ -457,7 +434,6 @@ fn origin_far(ob: &ObjectFacts) -> bool {
     length * max_scale > 2.0 * dim
 }
 
-/// Builds the report from the emitted facts.
 pub fn report(facts: &Facts, saved: Option<&str>) -> Result<Value> {
     let mut unapplied_scale = Vec::new();
     let mut negative_scale = Vec::new();
@@ -566,7 +542,6 @@ pub fn report(facts: &Facts, saved: Option<&str>) -> Result<Value> {
     Ok(out)
 }
 
-/// `scene-audit` entry: run the Blender program and build the report.
 pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
     let value = blender::execute(program(o), blend)?;
     let facts: Facts = serde_json::from_value(value)?;

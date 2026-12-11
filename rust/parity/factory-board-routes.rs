@@ -1,5 +1,3 @@
-//! Board routing and the original matcher boundary, before storage or body parsing.
-
 use axum::Extension;
 use axum::Router;
 use axum::extract::rejection::PathRejection;
@@ -37,7 +35,6 @@ async fn match_board_path(
     request: Request,
     next: Next,
 ) -> Response {
-    // Axum can capture an empty intermediate segment; Hono's route parameters cannot.
     if !request
         .uri()
         .path()
@@ -66,7 +63,6 @@ async fn match_board_path(
     response
 }
 
-// The Mastra dev server falls through to its HTML shell unless a /web GET explicitly accepts JSON.
 pub(super) fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
     let mut values = headers
         .get_all(header::ACCEPT)
@@ -78,7 +74,6 @@ pub(super) fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
     let Some(second) = values.next() else {
         return accepts_json_media_range(first);
     };
-    // Node combines repeated Accept fields before parsing media ranges.
     let mut combined = first.to_owned();
     for value in std::iter::once(second).chain(values) {
         let Ok(value) = value else { return false };
@@ -123,7 +118,6 @@ fn split_unquoted(text: &str, delimiter: char) -> impl Iterator<Item = &str> {
 }
 
 fn positive_or_unparseable_quality(value: &str) -> bool {
-    // The deployer lowercases the q parameter, then uses parseFloat: only its numeric prefix counts.
     let value = value.trim_start_matches(factory_js_text::is_whitespace);
     let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
     let digits = |ch: char| ch.is_ascii_digit();

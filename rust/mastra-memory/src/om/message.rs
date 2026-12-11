@@ -1,14 +1,3 @@
-//! Message counting and the unobserved-message filter of `@mastra/memory` (`dist/src-CHDmfrJu.js`).
-//!
-//! - `countMessage` (`:29985`), `countNonAttachmentPart` (`:29869`), `countToolCallSignature` (`:29845`),
-//!   `serializePartForTokenCounting` (`:28772`), `stringifyToolResult` (`:26352`), `countMessages` (`:30038`).
-//! - `getUnobservedMessages` (`:38869`), `createUnobservedMessage` (`:38847`), `getUnobservedParts` (`:30617`),
-//!   `findLastCompletedObservationBoundary` (`:30602`), `hasInProgressObservation` (`:38763`),
-//!   `isWorkingMemoryStateSignal` (`:37922`).
-//!
-//! Image and file attachments, and tool results carrying image or file content, need the model-specific
-//! attachment estimators, which are not ported; they return `OmError::UnsupportedPart`.
-
 use std::borrow::{Borrow, Cow};
 use std::collections::HashSet;
 
@@ -31,8 +20,6 @@ const ATTACHMENT_CONTENT_PART_TYPES: [&str; 5] =
 
 static NULL: Value = Value::Null;
 
-/// A `MastraDBMessage` as the observer sees it. `content` is the message's JSON `content` object
-/// (format 2 with `parts`, or format 1 with `content`), or a bare string.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OmMessage {
     pub id: String,
@@ -42,7 +29,6 @@ pub struct OmMessage {
     pub content: Value,
 }
 
-/// Token contribution of one part, as `countNonAttachmentPart` returns it.
 #[derive(Default)]
 struct PartCount {
     tokens: u64,
@@ -59,7 +45,6 @@ impl PartCount {
     }
 }
 
-/// `countMessage(message)`, rounded as `Math.round(payloadTokens + overhead)`.
 pub fn count_message(message: &OmMessage) -> Result<i64, OmError> {
     let mut payload = estimate_text(&message.role);
     let mut overhead = TOKENS_PER_MESSAGE;
@@ -88,8 +73,6 @@ pub fn count_message(message: &OmMessage) -> Result<i64, OmError> {
     Ok(js_round(payload as f64 + overhead) as i64)
 }
 
-/// `countMessages(messages)`: an empty list counts as zero; otherwise the conversation overhead
-/// is added once.
 pub fn count_messages<M: Borrow<OmMessage>>(messages: &[M]) -> Result<i64, OmError> {
     if messages.is_empty() {
         return Ok(0);
@@ -101,8 +84,6 @@ pub fn count_messages<M: Borrow<OmMessage>>(messages: &[M]) -> Result<i64, OmErr
     Ok(total)
 }
 
-/// `countString(text)` for a JSON value. Falsy values count as zero, as `countString` returns 0
-/// before estimating; a truthy non-string is not counted here.
 fn count_js_string(value: &Value, field: &'static str) -> Result<u64, OmError> {
     match value {
         Value::Null | Value::Bool(false) => Ok(0),
@@ -120,7 +101,6 @@ fn estimate_text(text: &str) -> u64 {
     }
 }
 
-/// `countNonAttachmentPart` after `countAttachmentPartSync` declined the part.
 fn count_part(part: &Value) -> Result<PartCount, OmError> {
     let kind = part_type(part);
     if let Some(kind @ ("image" | "file")) = kind {
@@ -147,8 +127,6 @@ fn count_part(part: &Value) -> Result<PartCount, OmError> {
     }
 }
 
-/// The `tool-invocation` branch of `countNonAttachmentPart`. `None` when the state is not one of the
-/// counted states, so the part falls through to whole-part serialization as in Mastra.
 fn count_tool_invocation(part: &Value) -> Result<Option<PartCount>, OmError> {
     let invocation = part
         .get("toolInvocation")
@@ -225,8 +203,6 @@ fn count_tool_invocation(part: &Value) -> Result<Option<PartCount>, OmError> {
     Ok(Some(count))
 }
 
-/// `countToolCallSignature`: tool name, then the arguments (a string is counted as text; any other
-/// value as its JSON, which lowers the per-message overhead by 12).
 fn count_tool_call_signature(invocation: &Value) -> Result<PartCount, OmError> {
     let mut count = PartCount::plain(count_js_string(
         invocation.get("toolName").unwrap_or(&NULL),
@@ -246,8 +222,6 @@ fn count_tool_call_signature(invocation: &Value) -> Result<PartCount, OmError> {
     Ok(count)
 }
 
-/// `resolveToolResultValue`: the stored model output when present and not nullish, otherwise the
-/// invocation's `result` (`None` when the key is absent, as `undefined` is in JavaScript).
 fn tool_result_for_counting<'a>(part: &'a Value, invocation: &'a Value) -> Option<&'a Value> {
     part.pointer("/providerMetadata/mastra/modelOutput")
         .filter(|value| !value.is_null())
@@ -261,7 +235,6 @@ fn approval_reason(invocation: &Value) -> &Value {
         .unwrap_or(&NULL)
 }
 
-/// `toolErrorTextToString`: nullish is empty, a string is itself, anything else is serialized.
 fn tool_error_text(invocation: &Value) -> String {
     match invocation.get("errorText") {
         None | Some(Value::Null) => String::new(),
@@ -270,8 +243,6 @@ fn tool_error_text(invocation: &Value) -> String {
     }
 }
 
-/// `countMultimodalToolResultContent` gate: a result whose `content` (or `type: "content"` value)
-/// array holds an attachment part.
 fn has_attachment_content(result: &Value) -> bool {
     let Some(output) = result.as_object() else {
         return false;
@@ -294,8 +265,6 @@ fn has_attachment_content(result: &Value) -> bool {
     })
 }
 
-/// `serializePartForTokenCounting`: compact JSON of the part with `providerMetadata.mastra.tokenEstimate`
-/// removed, and emptied `mastra` / `providerMetadata` objects dropped.
 fn serialize_part_for_counting(part: &Value) -> String {
     let Value::Object(fields) = part else {
         return compact_json(part);
@@ -342,14 +311,12 @@ fn push_member(out: &mut String, first: &mut bool, key: &str, value: &Value) {
     write_json(value, None, false, 0, out);
 }
 
-/// `JSON.stringify(value)`.
 fn compact_json(value: &Value) -> String {
     let mut out = String::new();
     write_json(value, None, false, 0, &mut out);
     out
 }
 
-/// `stringifyToolResult`: a string is itself; anything else is `JSON.stringify(value, redact, 2)`.
 pub fn stringify_tool_result(value: &Value) -> String {
     if let Value::String(text) = value {
         return text.clone();
@@ -359,8 +326,6 @@ pub fn stringify_tool_result(value: &Value) -> String {
     out
 }
 
-/// `JSON.stringify` of a JSON value. `indent` is the per-level width of pretty output. `redact`
-/// applies `redactEncryptedContent`: a long `encryptedContent` string becomes a length marker.
 fn write_json(value: &Value, indent: Option<usize>, redact: bool, depth: usize, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
@@ -432,12 +397,9 @@ fn write_newline(indent: Option<usize>, depth: usize, out: &mut String) {
 }
 
 fn write_js_string(text: &str, out: &mut String) {
-    // serde_json escapes exactly as JSON.stringify does for any Rust string.
     out.push_str(&serde_json::to_string(text).unwrap_or_default());
 }
 
-/// JavaScript's number-to-string for JSON numbers: integral doubles print without a fraction, and
-/// positive exponents carry a `+`.
 fn write_js_number(number: &Number, out: &mut String) {
     match number.as_f64() {
         Some(value) if number.is_f64() && value.fract() == 0.0 && value.abs() < 1e21 => {
@@ -461,7 +423,6 @@ fn write_js_number(number: &Number, out: &mut String) {
     }
 }
 
-/// JavaScript truthiness for a JSON value.
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -472,7 +433,6 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
-/// True when `text.trim()` is empty under JavaScript's whitespace set.
 fn is_blank(text: &str) -> bool {
     text.chars().all(|c| {
         matches!(
@@ -497,7 +457,6 @@ fn parts(message: &OmMessage) -> Option<&Vec<Value>> {
     message.content.get("parts").and_then(Value::as_array)
 }
 
-/// `isWorkingMemoryStateSignal`.
 pub fn is_working_memory_state_signal(message: &OmMessage) -> bool {
     if message.role != "signal" {
         return false;
@@ -527,8 +486,6 @@ pub fn is_working_memory_state_signal(message: &OmMessage) -> bool {
         == Some("working-memory")
 }
 
-/// `findLastCompletedObservationBoundary`: index of the last `data-om-observation-end` part that is
-/// not a reflection, if any.
 pub fn find_last_completed_observation_boundary(message: &OmMessage) -> Option<usize> {
     parts(message)?.iter().rposition(|part| {
         part_type(part) == Some("data-om-observation-end")
@@ -540,7 +497,6 @@ pub fn find_last_completed_observation_boundary(message: &OmMessage) -> Option<u
     })
 }
 
-/// `hasInProgressObservation`: the last start marker comes after the last end or failed marker.
 pub fn has_in_progress_observation(message: &OmMessage) -> bool {
     let Some(parts) = parts(message) else {
         return false;
@@ -561,8 +517,6 @@ pub fn has_in_progress_observation(message: &OmMessage) -> bool {
     }
 }
 
-/// `getUnobservedParts`: parts after the last completed observation, or every part except start
-/// markers when no observation completed.
 fn get_unobserved_parts(message: &OmMessage) -> Vec<Value> {
     let Some(parts) = parts(message) else {
         return Vec::new();
@@ -583,8 +537,6 @@ fn get_unobserved_parts(message: &OmMessage) -> Vec<Value> {
     }
 }
 
-/// `createUnobservedMessage`: a copy holding only the unobserved parts, or `None` when every
-/// remaining part is an observation marker (or there are none).
 fn create_unobserved_message(message: &OmMessage) -> Option<OmMessage> {
     let unobserved = get_unobserved_parts(message);
     if unobserved
@@ -604,7 +556,6 @@ fn create_unobserved_message(message: &OmMessage) -> Option<OmMessage> {
     })
 }
 
-/// Ids the record already observed, plus (when `exclude_buffered`) the ids in buffered chunks.
 fn observed_ids<'a>(
     record: &'a ObservationalMemoryRecord,
     buffered: &'a [Value],
@@ -621,8 +572,6 @@ fn observed_ids<'a>(
     ids
 }
 
-/// `getUnobservedMessages(allMessages, record, opts)`. `exclude_buffered` is `opts.excludeBuffered`;
-/// the status path passes `false`.
 pub fn get_unobserved_messages<'a>(
     all_messages: &'a [OmMessage],
     record: &ObservationalMemoryRecord,

@@ -105,7 +105,6 @@ run_inner() {
       else
         status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       fi
-      # A run may legitimately record no trigger (worker throws before recording); the persisted table dump is the comparison.
       if [[ $method == POST && $path == */run && $status == 200 ]]; then wait_for_schedule_trigger "$path" || true; fi
       table_state=null
       if [[ ${DUMP_SCHEDULE_TABLES:-no} == yes ]]; then
@@ -245,7 +244,6 @@ else
     --setenv FAKE_PROVIDER_SERVER "$fake_provider_server" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     /bin/bash "$ROOT/run-factory-mastra-api-schedules-http-oracle.sh" --inner
-  # The lab's original run wrote its package manifest into the bound $LAB/mastra.
   cp "$ROOT/factory-mastra-api-schema.json" "$LAB/snapshots/factory-mastra-api-schema.json"
   cp "$ROOT/factory-mastra-packages.json" "$LAB/snapshots/factory-mastra-packages.json"
   diff -u "$ROOT/factory-mastra-api-schema.json" "$LAB/snapshots/factory-mastra-api-schema.json"

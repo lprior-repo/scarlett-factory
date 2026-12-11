@@ -1,4 +1,3 @@
-//! OpenAI and Anthropic API roots, authentication headers, and dispatch through Rig.
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use factory_turn::FactoryError;
@@ -11,7 +10,6 @@ use super::super::factory_mastra_api_agents::models_dev_provider;
 
 const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
 
-// Use the replaced Node runtime's major without requiring Node on the native server.
 static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
     std::env::var("SCARLETT_MASTRA_NODE_MAJOR")
         .ok()
@@ -98,8 +96,6 @@ fn is_safe_root(base: &str) -> bool {
     })
 }
 
-/// Check overrides used by the full models.dev registry, including secondary
-/// models a tool can invoke. Report the configuration name, never its value.
 pub(super) fn unsafe_gateway_override() -> Option<&'static FactoryError> {
     static ERROR: LazyLock<Option<FactoryError>> = LazyLock::new(|| {
         std::env::vars_os().find_map(|(name, value)| {
@@ -114,7 +110,6 @@ pub(super) fn unsafe_gateway_override() -> Option<&'static FactoryError> {
     ERROR.as_ref()
 }
 
-/// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
 pub(in super::super) async fn post_responses(
     provider_body: Value,
 ) -> Option<Result<RawReply, FactoryError>> {
@@ -125,7 +120,6 @@ pub(in super::super) async fn post_responses(
     })
 }
 
-/// Wraps a Responses body whose inputs have already been prepared by the caller.
 pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
     WireRequest {
         path: "/v1/responses".to_owned(),
@@ -140,8 +134,6 @@ pub(super) fn openai_responses_wire(provider_body: Value) -> WireRequest {
     }
 }
 
-/// Makes the wire path relative to the SDK's API root and prepares the Rig HTTP client.
-/// Missing credentials are distinct from unsafe deployment settings.
 pub(super) fn provider_http(
     provider: WireKind,
     wire: &mut WireRequest,
@@ -166,7 +158,6 @@ pub(super) fn provider_http(
     }
     wire.headers
         .insert("user-agent".to_owned(), provider.user_agent());
-    // Rig paths carry `/v1`, which is already part of the default SDK roots.
     if wire.path.starts_with("/v1/") {
         wire.path.drain(..3);
     }

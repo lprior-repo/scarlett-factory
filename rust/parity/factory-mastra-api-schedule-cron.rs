@@ -1,10 +1,3 @@
-//! Croner-compatible next-run calculation for native schedule resume.
-//!
-//! Mirrors Croner 10 (`new Cron(expression, { timezone }).nextRun(reference)`) as installed
-//! under Mastra's `@mastra/core/dist/schedules-*.js`. The search walks wall-clock time from
-//! the reference's next whole second in the schedule's timezone, returns the first wall time
-//! whose fields match, and resolves it to an instant with Croner's DST rules.
-
 use std::str::FromStr;
 
 use chrono::{
@@ -15,7 +8,6 @@ use chrono_tz::Tz;
 
 use super::schedule_pattern::Pattern;
 
-/// Croner's message when a stored timezone fails the `CronDate` conversion in `nextRun`.
 pub(super) fn timezone_error(zone: &str) -> String {
     format!(
         "CronDate: Failed to convert date to timezone '{zone}'. This may happen with invalid timezone names or dates. Original error: toTZ: Invalid timezone '{zone}' or date. Please provide a valid IANA timezone (e.g., 'America/New_York', 'Europe/Stockholm'). Original error: Invalid time zone specified: {zone}"
@@ -52,13 +44,10 @@ pub(super) fn next_fire_at(
     }
 }
 
-/// The earliest wall-clock time at or after `start` that matches every field.
 fn next_wall(pattern: &Pattern, start: NaiveDateTime) -> Option<NaiveDateTime> {
     let start_date = start.date();
     let start_seconds = start.time().num_seconds_from_midnight();
     let mut date = start_date;
-    // Croner stops searching wildcard-year patterns once the wall year reaches 3000 (its
-    // `recurse` guard); explicit year fields are bounded by croner's 10000-year table.
     let last_year = if pattern.years.is_none() { 2999 } else { 9999 };
     while date.year() <= last_year {
         if year_matches(pattern, date)
@@ -97,8 +86,6 @@ fn year_matches(pattern: &Pattern, date: NaiveDate) -> bool {
         .is_none_or(|years| u32::try_from(date.year()).is_ok_and(|year| years.contains(&year)))
 }
 
-/// Croner's day-of-month and day-of-week matching (`legacyMode`: OR unless the day-of-month
-/// is `*`, AND when `+` is used, and day-of-week ignored when it is `*`).
 fn day_matches(pattern: &Pattern, date: NaiveDate) -> bool {
     let day = date.day();
     let last = last_day_of_month(date.year(), date.month());
@@ -143,7 +130,6 @@ fn last_weekday(year: i32, month: u32, last: u32) -> u32 {
     }
 }
 
-/// Croner's `getNearestWeekday`: `None` when the month is shorter than `target`.
 fn nearest_weekday(year: i32, month: u32, target: u32, last: u32) -> Option<u32> {
     if target > last {
         return None;
@@ -165,8 +151,6 @@ fn has<T: Into<u64>>(bits: T, value: u32) -> bool {
     (bits.into() >> value) & 1 == 1
 }
 
-/// Croner's wall-clock → instant mapping: ambiguous times take the earlier instant, and
-/// times in a DST gap shift forward by the gap length.
 fn resolve_local(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Tz>> {
     match zone.from_local_datetime(&local) {
         LocalResult::Single(value) => Some(value),

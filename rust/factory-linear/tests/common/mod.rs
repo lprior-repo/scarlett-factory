@@ -1,7 +1,3 @@
-//! Shared replay harness: a scripted transport that checks each outbound request
-//! against a recording in `tests/fixtures/linear-replay.json`, and the scenario
-//! runner that asserts the recorded outcome.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -12,7 +8,6 @@ use serde_json::{Value, json};
 
 pub struct Recorded {
     pub url: String,
-    /// `None` when the recording omitted headers; the header is then not checked.
     pub authorization: Option<Option<String>>,
     pub query: String,
     pub variables: Value,
@@ -62,13 +57,10 @@ impl LinearHttp for ScriptedHttp {
     }
 }
 
-/// Collapses whitespace so query text is compared by tokens, not indentation.
 pub fn normalize(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Loads a scenario's recorded requests and expected result.
-/// Every recorded fixture file; scenario names are unique across them.
 const FIXTURES: [&str; 2] = [
     include_str!("../fixtures/linear-replay.json"),
     include_str!("../fixtures/linear-intake-ops.json"),
@@ -112,7 +104,6 @@ pub fn load(name: &str) -> (VecDeque<Recorded>, Value) {
     (requests, scenario["result"].clone())
 }
 
-/// The fixture records whole seconds as integers; serde_json would compare `7.0` against `7` as unequal.
 pub fn whole_if_integral(seconds: f64) -> Value {
     if seconds.fract() == 0.0 {
         json!(seconds as i64)
@@ -121,7 +112,6 @@ pub fn whole_if_integral(seconds: f64) -> Value {
     }
 }
 
-/// The fixture's error shape, built from a `LinearError`.
 pub fn error_json(error: &LinearError) -> Value {
     match error {
         LinearError::Graphql {
@@ -146,7 +136,6 @@ pub fn error_json(error: &LinearError) -> Value {
     }
 }
 
-/// Runs `op` against the scenario's recording and asserts the recorded outcome.
 pub fn replay(name: &str, op: impl FnOnce(&Client<'_>) -> Result<Value, LinearError>) {
     let (requests, expected) = load(name);
     let http = ScriptedHttp {

@@ -1,15 +1,9 @@
-//! `evaluateRuleGroup` from `@mastra/factory`'s factory-contract: whether a group of card
-//! conditions (`AND`/`OR` over `{field, operator, value}` leaves) matches a card's facts.
-
 use serde_json::{Map, Value};
 
 use crate::board::RuleEvaluator;
 
-/// Fields renamed since conditions were first saved; a stored condition naming the old name
-/// is tested as the new field.
 const RENAMED_FIELDS: &[(&str, &str)] = &[("author.trusted", "item.trusted")];
 
-/// The rule evaluator backed by the factory-contract semantics.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FactRules;
 
@@ -28,13 +22,10 @@ fn current_field(field: &str) -> &str {
         .map_or(field, |(_, new)| new)
 }
 
-/// A fact is present unless it is `null` or an empty list.
 fn present(value: &Value) -> bool {
     !(value.is_null() || value.as_array().is_some_and(Vec::is_empty))
 }
 
-/// `normalize` then `===`: strings compare trimmed and case-insensitively; other scalars by
-/// value. Arrays and objects never equal a scalar.
 fn same(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::String(a), Value::String(b)) => a.trim().to_lowercase() == b.trim().to_lowercase(),
@@ -45,7 +36,6 @@ fn same(left: &Value, right: &Value) -> bool {
     }
 }
 
-/// `matches`: a list fact is equal when one of its members is.
 fn matches(actual: &Value, expected: Option<&Value>) -> bool {
     let Some(expected) = expected else {
         return false;
@@ -56,7 +46,6 @@ fn matches(actual: &Value, expected: Option<&Value>) -> bool {
     }
 }
 
-/// `contains`: list membership, or a case-insensitive substring of a string fact.
 fn contains(actual: &Value, expected: Option<&Value>) -> bool {
     match (actual, expected) {
         (Value::Array(entries), Some(expected)) => {
@@ -69,7 +58,6 @@ fn contains(actual: &Value, expected: Option<&Value>) -> bool {
     }
 }
 
-/// `expected` is a list and the fact matches one of its members.
 fn in_list(actual: &Value, expected: Option<&Value>) -> bool {
     expected
         .and_then(Value::as_array)
@@ -80,7 +68,6 @@ fn in_list(actual: &Value, expected: Option<&Value>) -> bool {
         })
 }
 
-/// Both sides are numbers and `test` holds for them.
 fn compare(actual: &Value, expected: Option<&Value>, test: fn(f64, f64) -> bool) -> bool {
     match (actual.as_f64(), expected.and_then(Value::as_f64)) {
         (Some(actual), Some(expected)) => test(actual, expected),
@@ -88,8 +75,6 @@ fn compare(actual: &Value, expected: Option<&Value>, test: fn(f64, f64) -> bool)
     }
 }
 
-/// `evaluateCondition`. A missing fact fails every operator except `not_exists`,
-/// `not_equals`, `not_contains` and `not_in`. An unknown operator matches nothing.
 fn evaluate_condition(condition: &Map<String, Value>, facts: &Map<String, Value>) -> bool {
     let actual = condition
         .get("field")
@@ -117,9 +102,6 @@ fn evaluate_condition(condition: &Map<String, Value>, facts: &Map<String, Value>
     }
 }
 
-/// `explainRuleGroup(...).matched`, without the failure reasons. A member with `conditions` is
-/// a nested group; other members are leaves. A group whose `conditions` is not a list matches
-/// nothing (the original throws there).
 fn evaluate_group(group: &Map<String, Value>, facts: &Map<String, Value>) -> bool {
     let Some(members) = group.get("conditions").and_then(Value::as_array) else {
         return false;

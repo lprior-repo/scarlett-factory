@@ -54,7 +54,6 @@ const TRACE: [&str; 22] = [
     "environment",
 ];
 
-/// Whole milliseconds since the Unix epoch, within the original Date domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EpochMillis(i64);
 
@@ -113,7 +112,6 @@ impl fmt::Display for DeprecatedSource {
 
 impl std::error::Error for DeprecatedSource {}
 
-/// SQL predicates and named binds, in the order the original produced them.
 #[derive(Debug, Default, PartialEq)]
 pub struct FilterResult {
     pub conditions: Vec<String>,
@@ -243,7 +241,6 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Build trace-root predicates from decoded filter fields and separately typed date boundaries.
 pub fn trace_filters(
     fields: &Map<String, Value>,
     time: TraceTime,
@@ -268,7 +265,6 @@ pub fn trace_filters(
     out.result
 }
 
-/// Compile one signal's predicates without doing any database I/O.
 pub fn signal_filters(
     signal: Signal,
     fields: &Map<String, Value>,
@@ -397,7 +393,6 @@ fn score_metadata(out: &mut FilterResult, column: Column<'_>, fields: &Map<Strin
     let mut path = String::new();
     let mut stack = Vec::new();
     let mut next = 0;
-    // Each input node is visited once. Only its active ancestor frames stay on the stack.
     for (index, (key, value)) in ObjectFields::new(fields).enumerate() {
         let param = format!("score_meta_k_{index}");
         path.clear();

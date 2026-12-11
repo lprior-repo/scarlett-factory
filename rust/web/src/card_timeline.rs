@@ -1,14 +1,3 @@
-//! Stage history timeline for a work item.
-//!
-//! Renders the `stageHistory` array that the card read (and the PATCH response) already carries.
-//! The Factory server appends one entry per stage placement, in chronological order, and sets
-//! `exitedAt`/`exitedBy` on the open entry when the card leaves that stage. An entry without
-//! `exitedAt` is the card's current stage. Nothing is inferred: every row, timestamp and actor is
-//! the server's value, and `by` is shown only when it is non-empty.
-//!
-//! The timeline is read-only and has no fetch of its own; the parent passes the server copy's
-//! entries from `CardMetadataEditor`, which owns the GET and refresh.
-
 use std::collections::HashMap;
 
 use dioxus::prelude::*;
@@ -16,7 +5,6 @@ use serde::Deserialize;
 
 use crate::card_metadata::Item;
 
-/// One `WorkItemStageEntry` from the Factory contract.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct StageEntry {
     pub stage: String,
@@ -29,7 +17,6 @@ pub(super) struct StageEntry {
     pub exited_by: Option<String>,
 }
 
-/// Lists stage visits in server order, observing only the server copy.
 #[component]
 pub(super) fn CardTimeline(latest: ReadSignal<Option<Item>>) -> Element {
     let latest = latest.read();
@@ -88,7 +75,6 @@ pub(super) fn CardTimeline(latest: ReadSignal<Option<Item>>) -> Element {
     }
 }
 
-/// An actor id is shown only when the server recorded one.
 fn actor(by: &str) -> Option<&str> {
     Some(by).filter(|by| !by.is_empty())
 }

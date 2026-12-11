@@ -1,8 +1,3 @@
-// Captures the pure Slack event helpers from the original @mastra/factory package.
-// Usage: node events.mjs <lab>/@mastra/factory/dist/integrations/slack/slack.js < events.inputs.jsonl > ../fixtures/slack_events.jsonl
-// The helpers are not exported, so each top-level function (and constant) is
-// lifted verbatim from slack.js by name and evaluated in isolation; none of them
-// touches an import.
 import { readFileSync } from "node:fs";
 
 const source = readFileSync(process.argv[2], "utf8");

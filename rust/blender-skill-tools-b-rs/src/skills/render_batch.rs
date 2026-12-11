@@ -1,7 +1,3 @@
-//! Port of `blender-rendering/scripts/render_batch.py`: still or animation renders with quality
-//! presets, GPU selection, per-camera batches and any output format. Native code validates the
-//! frame spec and picks the format branch; Blender receives the render settings and the frame loop.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -20,7 +16,6 @@ pub enum Preset {
     Product,
 }
 
-/// Quality knobs of one preset.
 struct Tuning {
     cycles_samples: i64,
     cycles_threshold: f64,
@@ -78,7 +73,6 @@ pub enum Format {
 }
 
 impl Format {
-    /// (`image_settings.media_type`, `image_settings.file_format`, file extension)
     fn spec(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Format::Png => ("IMAGE", "PNG", ".png"),
@@ -110,30 +104,21 @@ impl Device {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Render engine id (`CYCLES`, `BLENDER_EEVEE`, `BLENDER_WORKBENCH`); default: scene's engine.
     pub engine: Option<String>,
     pub preset: Preset,
-    /// Resolution as (x, y).
     pub res: Option<(i64, i64)>,
     pub percent: Option<i64>,
     pub samples: Option<i64>,
-    /// Output path; `####` is replaced by the frame number. `//` is blend-relative.
     pub out: String,
     pub format: Format,
-    /// Frame spec such as `1-120` or `1,12,24`; default: the current frame.
     pub frames: Option<String>,
-    /// Camera object names; default: the scene camera.
     pub cameras: Vec<String>,
-    /// View transform (`AgX`, `Khronos PBR Neutral`, `Standard`, ...).
     pub view: Option<String>,
-    /// Look name, e.g. `AgX - Punchy`.
     pub look: Option<String>,
-    /// Force film transparency; default follows the preset.
     pub transparent: Option<bool>,
     pub device: Device,
 }
 
-/// Expands a frame spec (`1-3,7`) into frame numbers, as the script's `_frames` does.
 pub fn parse_frames(spec: &str) -> Result<Vec<i64>> {
     let mut out = Vec::new();
     for part in spec.split(',') {
@@ -148,7 +133,6 @@ pub fn parse_frames(spec: &str) -> Result<Vec<i64>> {
     Ok(out)
 }
 
-/// First GPU backend (OptiX > CUDA > HIP > Metal > oneAPI) exposing a non-CPU device, else CPU.
 fn def_gpu(b: &mut Block) {
     b.def("_gpu", &["sc", "device"], |d| {
         d.if_(name("device").eq(s("CPU")), |t| {
@@ -209,7 +193,6 @@ fn def_gpu(b: &mut Block) {
     });
 }
 
-/// Frame list expression: literal numbers from the spec, or the current frame when unset.
 fn frames_expr(frames: &Option<Vec<i64>>) -> Expr {
     match frames {
         Some(v) => list(v.iter().map(|f| int(*f)).collect()),
@@ -309,7 +292,6 @@ pub fn program(o: &Options) -> Result<Block> {
         b.assign(name("sc").attr("view_settings").attr("look"), s(look));
     }
 
-    // 5.0+: media_type must be set before file_format.
     b.set("img", name("r").attr("image_settings"));
     b.assign(name("img").attr("media_type"), s(media));
     b.assign(name("img").attr("file_format"), s(fmt));

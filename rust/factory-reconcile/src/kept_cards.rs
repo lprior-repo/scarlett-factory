@@ -1,11 +1,3 @@
-//! Port of `@mastra/factory` `dist/integrations/kept-cards.js`: keeps the project list and each
-//! board's shared cards in memory, so a sweep that finds nothing changed reads nothing from storage.
-//!
-//! A board is read again only after [`KeptCards::changed`] was announced for it; the project list
-//! is read again too. Results are cached only once announcements are trusted, and only when no
-//! announcement arrived while the read was in flight. In-flight reads are shared by concurrent
-//! callers. A changed or deleted read that finishes after an announcement is returned but not kept.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -13,21 +5,18 @@ use async_trait::async_trait;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 
-/// A factory project scope: the organisation and the project within it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
     pub org_id: String,
     pub factory_project_id: String,
 }
 
-/// A project as the project list reports it. Only the fields the cache keys on are kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     pub org_id: String,
     pub id: String,
 }
 
-/// The storage reads behind [`KeptCards`]. A failure is carried as its message.
 #[async_trait]
 pub trait KeptStorage: Send + Sync + 'static {
     type Card: Clone + Send + Sync + 'static;
@@ -42,7 +31,6 @@ struct State<C> {
     trusted: bool,
     projects: Option<Arc<Vec<Project>>>,
     known: HashSet<Scope>,
-    /// Bumped by every change: a change can mean a project was created or deleted.
     project_changes: u64,
     projects_loading: Option<Load<Vec<Project>>>,
     cards: HashMap<Scope, Arc<Vec<C>>>,
@@ -70,7 +58,6 @@ struct Inner<S: KeptStorage> {
     state: Mutex<State<S::Card>>,
 }
 
-/// Kept project list and board cards over a [`KeptStorage`].
 pub struct KeptCards<S: KeptStorage> {
     inner: Arc<Inner<S>>,
 }
@@ -97,13 +84,10 @@ impl<S: KeptStorage> KeptCards<S> {
         }
     }
 
-    /// Call once every replica's board changes reach [`KeptCards::changed`]. Until then nothing
-    /// is kept and every read goes to storage.
     pub fn trust_announcements(&self) {
         lock(&self.inner.state).trusted = true;
     }
 
-    /// A committed write changed this board, or deleted its project, on this replica or another.
     pub fn changed(&self, scope: &Scope) {
         let mut st = lock(&self.inner.state);
         st.cards.remove(scope);
@@ -112,7 +96,6 @@ impl<S: KeptStorage> KeptCards<S> {
         st.project_changes += 1;
     }
 
-    /// The project list, from memory when it is kept, otherwise one shared storage read.
     pub async fn projects(&self) -> Result<Arc<Vec<Project>>, String> {
         let load = {
             let mut st = lock(&self.inner.state);
@@ -137,8 +120,6 @@ impl<S: KeptStorage> KeptCards<S> {
         load.await
     }
 
-    /// The shared cards of one board, from memory when kept, otherwise one shared storage read.
-    /// Reads the project list first, as the JS does, so a project-list failure fails this too.
     pub async fn cards(&self, scope: &Scope) -> Result<Arc<Vec<S::Card>>, String> {
         self.projects().await?;
         let load = {

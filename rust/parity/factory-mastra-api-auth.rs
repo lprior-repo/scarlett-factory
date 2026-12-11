@@ -1,5 +1,3 @@
-//! Native responses for Scarlett's local-auth state and empty channel registry.
-
 use axum::extract::{Path, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -161,7 +159,6 @@ fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
 
 const BODY_LIMIT: usize = 1_048_576;
 
-/// Mirrors getParams (dist/server/index.js:3765-3792): only application/json bodies are parsed, and a blank body is absent.
 fn parse_json_body(
     headers: &axum::http::HeaderMap,
     bytes: &[u8],
@@ -178,7 +175,6 @@ fn parse_json_body(
         .map_err(|_| malformed_json(headers))
 }
 
-/// Zod's type name in "received X" messages; `None` is an absent value.
 fn received_type(value: Option<&serde_json::Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -191,7 +187,6 @@ fn received_type(value: Option<&serde_json::Value>) -> &'static str {
     }
 }
 
-/// Root-level failure for a body that is absent or not an object (error.js:94-99 formats the issue).
 fn root_object_error(headers: &axum::http::HeaderMap, received: &str) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
@@ -236,12 +231,9 @@ pub(super) async fn capabilities(request: Request) -> Response {
     )
 }
 
-/// LocalFactoryAuth has no getCurrentUser interface; the server returns null.
 pub(super) async fn current_user(request: Request) -> Response {
     native_json(StatusCode::OK, serde_json::Value::Null, request.headers())
 }
-/// The deployer-owned root `/auth/me` endpoint exposes Scarlett's local identity, serialized
-/// in the original's key order.
 pub(super) async fn deployer_current_user(request: Request) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
@@ -307,18 +299,16 @@ fn github_redirect(request: Request) -> Response {
     response
 }
 
-/// Scarlett's Mastra configuration registers no channel providers.
 pub(super) async fn platforms(request: Request) -> Response {
     if !local_mutation_request(&request) {
         return native_json(
-            StatusCode::UNAUTHORIZED, // LocalFactoryAuth rejects non-loopback origins.
+            StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
             request.headers(),
         );
     }
     native_json(StatusCode::OK, json!([]), request.headers())
 }
-/// LocalFactoryAuth has no registered channel platforms or installations.
 pub(super) async fn installations(Path(platform): Path<String>, request: Request) -> Response {
     if !local_mutation_request(&request) {
         return native_json(
@@ -334,7 +324,6 @@ pub(super) async fn installations(Path(platform): Path<String>, request: Request
     )
 }
 
-/// Answers auth paths whose configured provider has no corresponding operation.
 pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
     let path = request.uri().path().to_owned();
     if (path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/"))
@@ -369,7 +358,6 @@ pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
             request.headers(),
         );
     }
-    // The missing-provider branches are verbatim contracts from auth.js:237,353,394.
     let (status, message) = match path.as_str() {
         "/api/auth/sso/login" => (StatusCode::NOT_FOUND, "SSO not configured"),
         "/api/auth/logout" => (StatusCode::NOT_FOUND, "Logout not configured"),
@@ -381,7 +369,6 @@ pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
         path if path.starts_with("/api/auth/roles/") => {
             (StatusCode::FORBIDDEN, "Admin access required")
         }
-        // auth.js:310-312 falls through to this redirect when neither provider implements handleCallback.
         _ => return callback(request),
     };
     native_json(status, json!({"error": message}), request.headers())
@@ -457,7 +444,6 @@ fn callback(request: Request) -> Response {
     response
 }
 
-/// Rejects unsupported local channel operations before any provider interaction.
 pub(super) async fn channel_action(request: Request) -> Response {
     if !local_mutation_request(&request) {
         return native_json(
@@ -505,7 +491,6 @@ fn channel_not_found(headers: &axum::http::HeaderMap, path: &str) -> Response {
     )
 }
 
-/// Returns the deterministic empty-store and validation responses for `/api/v1`.
 pub(super) async fn v1_routes(request: Request) -> Response {
     if !local_mutation_request(&request) {
         return native_json(

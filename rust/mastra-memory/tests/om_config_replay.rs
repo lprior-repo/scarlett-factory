@@ -1,8 +1,3 @@
-//! Replays the OM config route oracle (`fixtures/om-config-vectors.json`, produced by
-//! `fixtures/dump-om-config-vectors.mjs` from the shipped `@mastra/factory` dist) against the
-//! Rust ports. Each case must match the dist's response (or thrown error), every storage patch,
-//! and the stored record afterwards.
-
 use std::cell::RefCell;
 use std::error::Error;
 
@@ -17,8 +12,6 @@ use mastra_memory::om::local_credentials::AuthEntries;
 use mastra_memory::om::tenant_access::{CredentialScope, TenantCredential, TenantCredentialKind};
 use serde_json::{Map, Value, json};
 
-/// The case's stored credential rows (`listCredentials`): `scope`, `provider`, and a `credential`
-/// whose `type` is `"oauth"` or `"api_key"` (with `key`).
 fn parse_tenant_credentials(rows: &Value) -> Vec<TenantCredential> {
     rows.as_array()
         .into_iter()
@@ -44,7 +37,6 @@ fn parse_tenant_credentials(rows: &Value) -> Vec<TenantCredential> {
 
 const FIXTURE: &str = include_str!("fixtures/om-config-vectors.json");
 
-/// The dump's storage stub: one merged record, every patch applied, and the configured failures.
 #[derive(Default)]
 struct FakeStore {
     ensure_fails: bool,
@@ -87,7 +79,6 @@ impl OmSettingsStore for FakeStore {
     }
 }
 
-/// What one case produced: the response as an oracle-shaped value, the patches, and the record.
 struct Run {
     output: Value,
     patches: Value,
@@ -125,12 +116,10 @@ fn run_case(case: &Value) -> Result<Run, String> {
             has_api_key: model["hasApiKey"].as_bool() == Some(true),
         })
         .collect();
-    // The dump's `getSession` returns the case's session model for any session id.
     let session: Option<String> = input["session"].as_str().map(str::to_owned);
     let auth_map: Map<String, Value> = input["auth"].as_object().cloned().unwrap_or_default();
     let auth = AuthEntries::new(&auth_map);
     let session_model = |_: &str| session.clone();
-    // `listModes().find((mode) => mode.defaultModelId)?.defaultModelId`: the first truthy default.
     let mode_default = input["modes"]
         .as_array()
         .into_iter()

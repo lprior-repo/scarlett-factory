@@ -1,5 +1,3 @@
-//! Transactional ledger for a local, source-less card on one custom board.
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
@@ -68,7 +66,6 @@ struct Legacy {
 pub(super) enum Outcome {
     OutsideContract,
     Replay(Value),
-    /// A card deleted under the lock: only the receipt is written, and the caller audits it with the snapshot's stage and title.
     Rejected {
         result: Value,
         from: String,
@@ -76,7 +73,6 @@ pub(super) enum Outcome {
     },
     Evaluated {
         result: Value,
-        /// `None` when the card does not exist, so the audit row has no stage or name.
         from: Option<String>,
         title: Option<String>,
         changed: bool,
@@ -84,7 +80,6 @@ pub(super) enum Outcome {
     },
 }
 
-/// How the board's phase graph answers a move from one phase: allowed, refused with the shipped reason, or outside this native contract.
 pub(super) enum Allowance {
     Allowed,
     Refused(String),
@@ -117,7 +112,6 @@ pub(super) async fn commit(
                 .and_then(sqlx::error::DatabaseError::constraint)
                 == Some(INGRESS_CONSTRAINT) =>
         {
-            // A different card or a same-phase move may have won the request key.
             replay(
                 &mut *pool.acquire().await?,
                 request.org,
@@ -152,8 +146,6 @@ async fn commit_once(
     if let Some(result) = replay(&mut tx, org, project, ingress).await? {
         return Ok(Outcome::Replay(result));
     }
-    // The service evaluates an unlocked snapshot and checks the receipt again before
-    // attempting the write. A waiting human whose revision loses is stale, not a replay.
     let snapshot: Option<(String, Value, i32)> =
         sqlx::query_as(card_query!("w.title, b.stages, b.revision"))
             .bind(org)
@@ -163,7 +155,6 @@ async fn commit_once(
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
-        // A card with no row in the project is a rejected move; a card that exists but fails the local-card subset stays outside it.
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid)",
         )
@@ -183,13 +174,11 @@ async fn commit_once(
     match verdict(from, allows) {
         Ok(()) => {}
         Err(None) => return Ok(Outcome::OutsideContract),
-        // The shipped engine checks the expected revision before it judges the stage (transition-service.js:194-214).
         Err(Some(_)) if i64::from(snapshot_revision) != request.expected => {
             return stale_before_verdict(tx, request, title, from, snapshot_revision).await;
         }
         Err(Some(reason)) => return refuse(tx, request, title, from, &reason).await,
     }
-    // Board definition writers lock the board row before changing any phases.
     if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
     }
@@ -266,8 +255,6 @@ async fn commit_once(
     settle(tx, request, from, title, result, now, changed).await
 }
 
-/// Evaluates a move against an unsplit legacy `work_items` row in place, as the pending-split window's shipped engine
-/// does (base.js:1598-1603). `None` means there is no legacy row, so the split tables decide.
 async fn commit_legacy(
     pool: &PgPool,
     request: &Move<'_>,
@@ -302,7 +289,6 @@ async fn commit_legacy(
     else {
         return Ok(None);
     };
-    // A legacy row outside this subset, or on another board, belongs to the shipped engine.
     if !eligible || board.as_deref() != Some(request.board) {
         return Ok(Some(Outcome::OutsideContract));
     }
@@ -369,7 +355,6 @@ async fn commit_legacy(
         .map(Some)
 }
 
-/// The legacy row's eligibility mirrors `card_query!`: no source, active run binding, subscription, or phase goal.
 const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w.revision,
     w.autonomy_armed_at IS NOT NULL AS armed,
     w.external_source IS NULL
@@ -387,20 +372,17 @@ const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w
    AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)
  FOR UPDATE OF w";
 
-/// Ok when the phase graph allows the move; `Err(None)` is outside this contract, `Err(Some)` a refusal.
 fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<(), Option<String>> {
     match allows(from) {
         Some(Allowance::Allowed) => Ok(()),
         Some(Allowance::Outside) => Err(None),
         Some(Allowance::Refused(reason)) => Err(Some(reason)),
-        // The stage is not a phase of the requested board, so the card has no canonical phase.
         None => Err(Some(
             "The work item does not have one canonical phase on the requested board.".to_owned(),
         )),
     }
 }
 
-/// Board definition writers lock the board row before changing any phases.
 async fn lock_board(
     connection: &mut PgConnection,
     request: &Move<'_>,
@@ -440,7 +422,6 @@ fn stale(transition: &str, card: &str, revision: i32, current: &str) -> Value {
         "code":"stale", "reason":format!("The card changed (now revision {revision}, in {current}). Retry with expectedRevision {revision} if the move still applies.")})
 }
 
-/// Records the evaluation and any queued stage-move decision, then commits the move.
 async fn settle(
     mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
@@ -480,7 +461,6 @@ async fn settle(
     })
 }
 
-/// A move whose expected revision is already past is stale before its stage is judged, as the original's revision check runs first.
 async fn stale_before_verdict(
     mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
@@ -500,7 +480,6 @@ async fn stale_before_verdict(
     })
 }
 
-/// Persists a refused move's receipt and evaluation before reporting it unchanged, as the original's rejection commit does.
 async fn refuse(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
@@ -518,7 +497,6 @@ async fn refuse(
     })
 }
 
-/// A move for a card that does not exist: the original records its receipt and audit row but no evaluation, since its commit finds no row.
 async fn refuse_absent(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
@@ -533,7 +511,6 @@ async fn refuse_absent(
     })
 }
 
-/// Records the receipt for a move whose card row is missing, with no evaluation.
 async fn record_missing_card(
     mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
@@ -567,7 +544,6 @@ async fn record_refusal(
     Ok(result)
 }
 
-/// The original's commit finds no row once the card was deleted under its lock; it records only the receipt, with no evaluation.
 async fn refuse_vanished(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
@@ -653,7 +629,6 @@ mod tests {
     const WORK: &str = "72000000-0000-4000-8000-000000000002";
     const CARD: &str = "72000000-0000-4000-8000-000000000003";
 
-    /// A disposable database with the fresh schema, dropped by `finish`.
     struct Lab {
         pool: PgPool,
         admin: PgConnection,
@@ -696,7 +671,6 @@ mod tests {
         }
     }
 
-    /// Seeds one local card on the `triage-lab` board in the given stages with the given revision.
     async fn seed(
         pool: &PgPool,
         stages: &str,
@@ -754,7 +728,6 @@ mod tests {
         }
     }
 
-    /// Asserts the move is outside the native contract, which writes nothing: no outcome row and no receipt.
     async fn assert_outside(
         lab: Lab,
         request: &Move<'_>,

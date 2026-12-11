@@ -1,5 +1,3 @@
-//! Router used only by the disposable Rust Anything HTTP experiment.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -112,7 +110,6 @@ async fn project_or_original(
     }
 }
 
-// Mastra's custom-route error boundary answers uncaught factory route throws with this JSON body.
 fn internal_error(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -260,8 +257,6 @@ async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
         Ok(Some(project)) => native_json(StatusCode::OK, project, &parts.headers),
         Ok(None) => invalid(StatusCode::NOT_FOUND, "Project not found"),
         Err(error) => {
-            // A connection failure at COMMIT can leave the database updated. Never retry
-            // a write through the original once the native handler has taken ownership.
             eprintln!("Native project update failed: {error}");
             invalid(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
         }
@@ -609,8 +604,6 @@ async fn run_queue_or_original(
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    // The isolated runner prevents dispatch from acquiring its fixture rows. No run
-    // holds a slot on that process; other servers' live leases are still visible.
     let slots = factory_run_queue::Slots {
         automated: factory_run_queue::SlotUsage { in_use: 0, cap: 8 },
         interactive: factory_run_queue::SlotUsage { in_use: 0, cap: 2 },
@@ -793,8 +786,6 @@ pub fn router(
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
-    // MethodRouter's per-method fallback adds Allow even to proxied error responses.
-    // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
         .route(
             "/api/.well-known/{agent_id}/agent-card.json",

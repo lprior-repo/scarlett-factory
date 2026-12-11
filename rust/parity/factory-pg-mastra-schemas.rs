@@ -1,15 +1,7 @@
-//! Collection schemas for all `mastra_*` public tables.
-//!
-//! Each `CollectionSchema` describes the expected final column set for a table
-//! that `ensure_collection` creates or reconciles. The `columns` array is the
-//! authoritative list; native startup calls `ensure_collection` for every entry
-//! after the initial idempotent table-creation phase.
-
 use crate::units::factory_pg_collection::{
     CollectionSchema, Column, ColumnDefault, ColumnType, Index, Partial,
 };
 
-// Shared timestamp columns used by most mastra entities.
 const CREATED_AT: Column = Column {
     name: "createdAt",
     ty: ColumnType::TimestampNoTz,
@@ -39,7 +31,6 @@ const UPDATED_AT_Z: Column = Column {
     default: Some(ColumnDefault::Literal("now()")),
 };
 
-// mastra_mcp_clients
 static MCP_CLIENTS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -59,7 +50,6 @@ pub(super) static MASTRA_MCP_CLIENTS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_mcp_client_versions
 static MCP_CLIENT_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("mcpClientId", ColumnType::Text),
@@ -84,7 +74,6 @@ pub(super) static MASTRA_MCP_CLIENT_VERSIONS: CollectionSchema = CollectionSchem
     indexes: &[],
 };
 
-// mastra_mcp_servers
 static MCP_SERVERS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -104,7 +93,6 @@ pub(super) static MASTRA_MCP_SERVERS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_mcp_server_versions
 static MCP_SERVER_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("mcpServerId", ColumnType::Text),
@@ -137,7 +125,6 @@ pub(super) static MASTRA_MCP_SERVER_VERSIONS: CollectionSchema = CollectionSchem
     indexes: &[],
 };
 
-// mastra_workspaces
 static WORKSPACES: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -157,7 +144,6 @@ pub(super) static MASTRA_WORKSPACES: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_workspace_versions
 static WORKSPACE_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("workspaceId", ColumnType::Text),
@@ -189,7 +175,6 @@ pub(super) static MASTRA_WORKSPACE_VERSIONS: CollectionSchema = CollectionSchema
     indexes: &[],
 };
 
-// mastra_favorites (compound PK)
 static FAVORITES: &[Column] = &[
     Column::new("userId", ColumnType::Text).primary_key(),
     Column::new("entityType", ColumnType::Text).primary_key(),
@@ -209,7 +194,6 @@ pub(super) static MASTRA_FAVORITES: CollectionSchema = CollectionSchema {
     }],
 };
 
-// mastra_agent_versions
 static AGENT_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("agentId", ColumnType::Text),
@@ -249,7 +233,6 @@ pub(super) static MASTRA_AGENT_VERSIONS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_agents
 static AGENTS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -271,7 +254,6 @@ pub(super) static MASTRA_AGENTS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_workflow_definitions
 static WORKFLOW_DEFINITIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("description", ColumnType::Text).nullable(),
@@ -302,7 +284,6 @@ pub(super) static MASTRA_WORKFLOW_DEFINITIONS: CollectionSchema = CollectionSche
     }],
 };
 
-// mastra_prompt_blocks
 static PROMPT_BLOCKS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -322,7 +303,6 @@ pub(super) static MASTRA_PROMPT_BLOCKS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_prompt_block_versions
 static PROMPT_BLOCK_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("blockId", ColumnType::Text),
@@ -349,7 +329,6 @@ pub(super) static MASTRA_PROMPT_BLOCK_VERSIONS: CollectionSchema = CollectionSch
     indexes: &[],
 };
 
-// mastra_skills
 static SKILLS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -370,7 +349,6 @@ pub(super) static MASTRA_SKILLS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_skill_versions
 static SKILL_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("skillId", ColumnType::Text),
@@ -404,7 +382,6 @@ pub(super) static MASTRA_SKILL_VERSIONS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_skill_blobs
 static SKILL_BLOBS: &[Column] = &[
     Column::new("hash", ColumnType::Text).primary_key(),
     Column::new("content", ColumnType::Text),
@@ -421,7 +398,6 @@ pub(super) static MASTRA_SKILL_BLOBS: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_datasets
 static DATASETS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("name", ColumnType::Text),
@@ -463,7 +439,6 @@ pub(super) static MASTRA_DATASETS: CollectionSchema = CollectionSchema {
     ],
 };
 
-// mastra_dataset_items (compound PK)
 static DATASET_ITEMS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("datasetVersion", ColumnType::Integer).primary_key(),
@@ -521,7 +496,6 @@ pub(super) static MASTRA_DATASET_ITEMS: CollectionSchema = CollectionSchema {
     ],
 };
 
-// mastra_dataset_versions
 static DATASET_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("datasetId", ColumnType::Text),
@@ -545,7 +519,6 @@ pub(super) static MASTRA_DATASET_VERSIONS: CollectionSchema = CollectionSchema {
     }],
 };
 
-// mastra_experiments
 static EXPERIMENTS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("name", ColumnType::Text).nullable(),
@@ -616,7 +589,6 @@ pub(super) static MASTRA_EXPERIMENTS: CollectionSchema = CollectionSchema {
     ],
 };
 
-// mastra_experiment_results
 static EXPERIMENT_RESULTS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("experimentId", ColumnType::Text),
@@ -678,7 +650,6 @@ pub(super) static MASTRA_EXPERIMENT_RESULTS: CollectionSchema = CollectionSchema
     ],
 };
 
-// mastra_threads
 static THREADS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("resourceId", ColumnType::Text),
@@ -708,7 +679,6 @@ pub(super) static MASTRA_THREADS: CollectionSchema = CollectionSchema {
     ],
 };
 
-// mastra_messages
 static MESSAGES: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("thread_id", ColumnType::Text),
@@ -731,7 +701,6 @@ pub(super) static MASTRA_MESSAGES: CollectionSchema = CollectionSchema {
     }],
 };
 
-// mastra_resources
 static RESOURCES: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("workingMemory", ColumnType::Text).nullable(),
@@ -749,7 +718,6 @@ pub(super) static MASTRA_RESOURCES: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_observational_memory
 static OBS_MEM: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("lookupKey", ColumnType::Text),
@@ -822,7 +790,6 @@ pub(super) static MASTRA_OBSERVATIONAL_MEMORY: CollectionSchema = CollectionSche
     }],
 };
 
-// mastra_memory_run_fences
 static MEM_RUN_FENCES: &[Column] = &[
     Column::new("runId", ColumnType::Text).primary_key(),
     Column::new("generation", ColumnType::Bigint),
@@ -837,7 +804,6 @@ pub(super) static MASTRA_MEMORY_RUN_FENCES: CollectionSchema = CollectionSchema 
     indexes: &[],
 };
 
-// mastra_background_tasks
 static BG_TASKS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("tool_call_id", ColumnType::Text),
@@ -928,7 +894,6 @@ pub(super) static MASTRA_BACKGROUND_TASKS: CollectionSchema = CollectionSchema {
     ],
 };
 
-// mastra_schedules
 static SCHEDULES: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("target", ColumnType::Json),
@@ -958,7 +923,6 @@ pub(super) static MASTRA_SCHEDULES: CollectionSchema = CollectionSchema {
     }],
 };
 
-// mastra_schedule_triggers
 static SCHEDULE_TRIGGERS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("schedule_id", ColumnType::Text),
@@ -983,7 +947,6 @@ pub(super) static MASTRA_SCHEDULE_TRIGGERS: CollectionSchema = CollectionSchema 
     }],
 };
 
-// mastra_scorer_definition_versions
 static SCORER_DEF_VERSIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("scorerDefinitionId", ColumnType::Text),
@@ -1013,7 +976,6 @@ pub(super) static MASTRA_SCORER_DEFINITION_VERSIONS: CollectionSchema = Collecti
     indexes: &[],
 };
 
-// mastra_scorer_definitions
 static SCORER_DEFINITIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("status", ColumnType::Text),
@@ -1035,7 +997,6 @@ pub(super) static MASTRA_SCORER_DEFINITIONS: CollectionSchema = CollectionSchema
     indexes: &[],
 };
 
-// mastra_scorers
 static SCORERS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("scorerId", ColumnType::Text),
@@ -1087,7 +1048,6 @@ pub(super) static MASTRA_SCORERS: CollectionSchema = CollectionSchema {
     }],
 };
 
-// mastra_thread_state (compound PK)
 static THREAD_STATE: &[Column] = &[
     Column::new("threadId", ColumnType::Text).primary_key(),
     Column::new("type", ColumnType::Text).primary_key(),
@@ -1105,7 +1065,6 @@ pub(super) static MASTRA_THREAD_STATE: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_tool_provider_connections (compound PK)
 static TOOL_PROVIDER_CONNECTIONS: &[Column] = &[
     Column::new("authorId", ColumnType::Text).primary_key(),
     Column::new("providerId", ColumnType::Text).primary_key(),
@@ -1130,7 +1089,6 @@ pub(super) static MASTRA_TOOL_PROVIDER_CONNECTIONS: CollectionSchema = Collectio
     }],
 };
 
-// mastra_workflow_run_entries (compound PK, DO block style)
 static WORKFLOW_RUN_ENTRIES: &[Column] = &[
     Column::new("workflow_name", ColumnType::Text).primary_key(),
     Column::new("run_id", ColumnType::Text).primary_key(),
@@ -1159,7 +1117,6 @@ pub(super) static MASTRA_WORKFLOW_RUN_ENTRIES: CollectionSchema = CollectionSche
     ],
 };
 
-// mastra_workflow_run_owners (DO block style)
 static WORKFLOW_RUN_OWNERS: &[Column] = &[
     Column::new("runId", ColumnType::Text).primary_key(),
     Column::new("generation", ColumnType::Bigint),
@@ -1175,7 +1132,6 @@ pub(super) static MASTRA_WORKFLOW_RUN_OWNERS: CollectionSchema = CollectionSchem
     indexes: &[],
 };
 
-// mastra_workflow_runs (compound PK, DO block style)
 static WORKFLOW_RUNS: &[Column] = &[
     Column::new("workflow_name", ColumnType::Text).primary_key(),
     Column::new("run_id", ColumnType::Text).primary_key(),
@@ -1220,7 +1176,6 @@ pub(super) static MASTRA_WORKFLOW_RUNS: CollectionSchema = CollectionSchema {
     ],
 };
 
-// mastra_workflow_snapshot (compound PK, DO block style)
 static WORKFLOW_SNAPSHOT: &[Column] = &[
     Column::new("workflow_name", ColumnType::Text).primary_key(),
     Column::new("run_id", ColumnType::Text).primary_key(),
@@ -1255,7 +1210,6 @@ pub(super) static MASTRA_WORKFLOW_SNAPSHOT: CollectionSchema = CollectionSchema 
     ],
 };
 
-// mastra_channel_config (compound PK on platform)
 static CHANNEL_CONFIG: &[Column] = &[
     Column::new("platform", ColumnType::Text).primary_key(),
     Column::new("data", ColumnType::Json),
@@ -1270,7 +1224,6 @@ pub(super) static MASTRA_CHANNEL_CONFIG: CollectionSchema = CollectionSchema {
     indexes: &[],
 };
 
-// mastra_channel_installations
 static CHANNEL_INSTALLATIONS: &[Column] = &[
     Column::new("id", ColumnType::Text).primary_key(),
     Column::new("platform", ColumnType::Text),
@@ -1301,7 +1254,6 @@ pub(super) static MASTRA_CHANNEL_INSTALLATIONS: CollectionSchema = CollectionSch
     }],
 };
 
-// mastra_notifications (compound PK)
 static NOTIFICATIONS: &[Column] = &[
     Column::new("threadId", ColumnType::Text).primary_key(),
     Column::new("id", ColumnType::Text).primary_key(),
@@ -1426,7 +1378,6 @@ pub(super) static MASTRA_NOTIFICATIONS: CollectionSchema = CollectionSchema {
     ],
 };
 
-/// Registry of all mastra collection schemas, used by the reconciler.
 pub(super) fn all_mastra_schemas() -> Box<[CollectionSchema]> {
     Box::new([
         MASTRA_MCP_CLIENTS,

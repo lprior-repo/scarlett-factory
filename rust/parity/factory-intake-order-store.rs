@@ -1,10 +1,3 @@
-//! Read/reconcile/persist the installed Factory intake-order behavior.
-//!
-//! Embed under `rust/parity/factory-*`; this is deliberately independent of the route/HTTP layer.
-//! The caller runs `ensure()` first and filters the returned order against its HTTP registry.
-//! JSONB columns are represented as `serde_json::Value` at the SQL boundary (the source schema is
-//! declared as generic JSON); malformed stored order is an error rather than silently repaired.
-
 use chrono::{DateTime, Utc};
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
@@ -98,7 +91,6 @@ fn collation() -> Result<&'static CollatorBorrowed<'static>, sqlx::Error> {
         .ok_or_else(|| database_error("English locale collation data is unavailable"))
 }
 
-/// Sidebar order follows position, then the same en-US locale comparison as JS `localeCompare`.
 async fn board_keys(
     connection: &mut sqlx::PgConnection,
     org: &str,
@@ -163,12 +155,10 @@ async fn route_rows(
         })
     })
     .collect::<Result<_, _>>()?;
-    // `Vec::sort_by_key` is stable, as is the vendor's position-only JavaScript sort.
     routes.sort_by_key(|route| route.position);
     Ok(routes)
 }
 
-/// The same read-time field migration as `currentRuleGroup`; persisted JSON is never rewritten.
 fn normalize_legacy_rule_group(mut group: Value) -> Result<Value, sqlx::Error> {
     let members = group
         .as_object_mut()
@@ -344,8 +334,6 @@ fn to_intake_order(lock: LockRow, keys: Vec<String>) -> StoredOrder {
     }
 }
 
-/// Read a project's intake order. The warm path is read-only and takes no row lock. Cold reads
-/// re-lock and refresh `locked_at` before re-reading, even if a racing writer already reconciled it.
 pub(super) async fn read_order(
     pool: &PgPool,
     org: &str,
@@ -397,7 +385,6 @@ pub(super) async fn read_order(
     Ok(to_intake_order(lock, reconciled))
 }
 
-/// Acquires the same project lock as the original's intake rule mutations.
 pub(super) async fn lock_order(
     connection: &mut sqlx::PgConnection,
     org: &str,
@@ -419,7 +406,6 @@ pub(super) async fn lock_order(
     .try_into()
 }
 
-/// Rule mutations invalidate the computed order, not a saved board permutation.
 pub(super) async fn forget_derived_order(
     connection: &mut sqlx::PgConnection,
     org: &str,
@@ -436,7 +422,6 @@ pub(super) async fn forget_derived_order(
     Ok(())
 }
 
-/// Permanently switch from derived order to the caller's complete board permutation.
 pub(super) async fn set_order(
     pool: &PgPool,
     org: &str,

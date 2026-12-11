@@ -1,5 +1,3 @@
-//! Local, project-scoped selection of a card's working pull request.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -73,12 +71,10 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The outer gate reproduces host/origin and method misses before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
     if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, work_item))) = path else {
-        // The shipped working-PR route resolves invalid projects as 404 (work-items.js:271-281).
         return bad_request(
             StatusCode::NOT_FOUND,
             "Project not found",
@@ -205,9 +201,6 @@ fn parse_selection(value: &Value) -> Option<Selection> {
         })
 }
 
-/// Legacy cards keep their only source in `work_items.external_source` (base.js:toWorkItem), so
-/// selection resolves from that row alone. None when the card is not a legacy card, which falls
-/// through to the split path as factory-work-item-patch-store.rs patch_legacy does.
 async fn select_legacy(
     pool: &PgPool,
     project: &str,
@@ -245,10 +238,6 @@ async fn select_legacy(
     }
 }
 
-/// Whether a legacy card's source is this pull request: Some(open) for a card whose own source is a
-/// pull request and whose metadata names this number. Split from a legacy row by
-/// splitLegacyWorkItem; the state is the provider state from base.js mergedState. None otherwise,
-/// which the original refuses as not linked (routes/work-items.js:289-297 rejects github-pr/gitlab-pr).
 fn legacy_pull_request(row: &Value, number: i64) -> Option<bool> {
     let source = row["external_source"].as_object()?;
     if source.get("type").and_then(Value::as_str) != Some("pull-request") {
@@ -270,8 +259,6 @@ fn legacy_pull_request(row: &Value, number: i64) -> Option<bool> {
     ))
 }
 
-/// Legacy update stores the working PR on the card row itself: applyUpdate always writes the metadata
-/// keys and bumps revision and the board version, so the write never reports unchanged.
 async fn update_legacy(
     pool: &PgPool,
     project: &str,
@@ -327,7 +314,6 @@ async fn update_legacy(
     })
 }
 
-/// Mirrors routes/work-items.js:299-324. These keys belong to the card, not its provider source.
 fn with_working_pr(metadata: &Value, number: i64) -> Value {
     let mut metadata = metadata.as_object().cloned().unwrap_or_default();
     metadata.insert("openPullRequestNumber".into(), json!(number));
@@ -344,8 +330,6 @@ async fn select_working_pr(
     work_item: &str,
     selection: Selection,
 ) -> Result<Decision, WriteError> {
-    // base.js:1020-1025 copies a missed card on lookup while split is pending; a card that is
-    // already split is a no-op there, so this runs before every select, as factory-work-item-patch-store.rs does.
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
         if let Some(decision) = select_legacy(pool, project, work_item, selection).await? {
             return Ok(decision);
@@ -361,8 +345,6 @@ async fn select_working_pr(
     let Some(source) = linked_source(&sources, selection.number) else {
         return Ok(Decision::NotLinked);
     };
-    // The original rejects a card whose own source is a pull request before open-state checks
-    // (routes/work-items.js:289-297).
     if sources
         .first()
         .is_some_and(|source| source["source_type"] == "pull-request")
@@ -384,8 +366,6 @@ async fn select_working_pr(
     if !linked_source(&sources, selection.number).is_some_and(is_open) {
         return Ok(Decision::NotOpen);
     }
-    // Retired Review placements (legacy-review.js): a project that still uses the Review board keeps
-    // them there; otherwise they read as Work and the next write stores that placement.
     let legacy_review = current.board["board"] == "review";
     let kept = legacy_review && review_placements_kept(&mut tx, LOCAL, project).await?;
     if legacy_review && !kept {
@@ -403,7 +383,6 @@ async fn select_working_pr(
     else {
         return Ok(Decision::NotFound);
     };
-    // Mirrors routes/work-items.js:299-324. These keys belong to the card, not its provider source.
     let metadata = with_working_pr(&current.board["metadata"], selection.number);
     let changed = json_changed(current.board.get("metadata"), Some(&metadata));
     if changed {
@@ -472,8 +451,6 @@ async fn read_sources(
     Ok(sources)
 }
 
-/// The Work placement a retired Review row reads as (legacy-review.js readLegacyReviewRow): `review` stages and
-/// history entries read as `pr-review`.
 fn present_as_work(board: &mut Value) {
     board["board"] = json!("work");
     if let Some(stages) = board.get_mut("stages").and_then(Value::as_array_mut) {

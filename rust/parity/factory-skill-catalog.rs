@@ -1,5 +1,3 @@
-//! Read the configured skill mount and, for a local project, its persisted overrides.
-
 use axum::Extension;
 use axum::extract::Request;
 use axum::http::StatusCode;
@@ -33,7 +31,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Some(query) = query_pairs(&request) else {
-        // skills.js:147-154 returns this validation failure as HTTP 400.
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"invalid_request", "message":"Invalid project id."}),

@@ -1,5 +1,3 @@
-//! Compare the tester's item under saved rules and an unsaved trigger edit.
-
 use std::rc::Rc;
 
 use dioxus::prelude::*;

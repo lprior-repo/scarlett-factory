@@ -1,18 +1,9 @@
-//! The per-run usage record the original writes into each
-//! `factory.run.ended` audit entry (`session/run-audit.js`: `usageCounts`,
-//! `runUsage`, and the end-reason rule of `recordRunEnds`).
-//!
-//! Counts are `f64`, as the original's `typeof value === "number"` keeps any
-//! JSON number: fractions and negatives included.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-/// Largest JSON size of the kept per-step list (`FACTORY_RUN_USAGE_STEPS_JSON_BUDGET`).
 pub const STEPS_JSON_BUDGET: usize = 2400;
 
-/// Usage fields the run audit sums (`USAGE_FIELDS`), in the original's order.
 pub const USAGE_FIELDS: [&str; 8] = [
     "promptTokens",
     "completionTokens",
@@ -24,7 +15,6 @@ pub const USAGE_FIELDS: [&str; 8] = [
     "cacheCreationInputTokens1h",
 ];
 
-/// One model step's counts (`usageCounts`): the listed fields that are numbers.
 pub fn usage_counts(usage: &Value) -> Vec<(String, f64)> {
     USAGE_FIELDS
         .iter()
@@ -37,27 +27,21 @@ pub fn usage_counts(usage: &Value) -> Vec<(String, f64)> {
         .collect()
 }
 
-/// `agent_end` reasons that record a run end. A `suspended` end leaves the
-/// run open (`recordRunEnds` returns early for it).
 pub fn end_is_recorded(reason: &str) -> bool {
     reason != "suspended"
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunUsage {
-    /// No model step reported usage.
     Unreported,
     Recorded {
         step_count: usize,
         totals: BTreeMap<String, f64>,
-        /// The leading steps that fit the JSON budget.
         steps: Vec<Vec<(String, f64)>>,
         steps_truncated: usize,
     },
 }
 
-/// `runUsage(steps)`: per-field totals over every step, and the leading
-/// steps kept while their JSON size stays within `STEPS_JSON_BUDGET`.
 pub fn run_usage(steps: &[Vec<(String, f64)>]) -> RunUsage {
     if steps.is_empty() {
         return RunUsage::Unreported;
@@ -85,8 +69,6 @@ pub fn run_usage(steps: &[Vec<(String, f64)>]) -> RunUsage {
     }
 }
 
-/// Byte length of `JSON.stringify` of one step's counts object: braces, and
-/// per field its quoted key, colon and number, with commas between fields.
 fn counts_json_len(counts: &[(String, f64)]) -> usize {
     let body: usize = counts
         .iter()
@@ -95,9 +77,6 @@ fn counts_json_len(counts: &[(String, f64)]) -> usize {
     2 + body + counts.len().saturating_sub(1)
 }
 
-/// `Number.prototype.toString` for a finite number, as `JSON.stringify`
-/// writes it: no exponent in `[1e-6, 1e21)`, otherwise `e+N`/`e-N`. A
-/// non-finite number is `null`, as `JSON.stringify` writes it.
 pub fn js_number(value: f64) -> String {
     if !value.is_finite() {
         return "null".to_owned();
@@ -119,8 +98,6 @@ pub fn js_number(value: f64) -> String {
     }
 }
 
-/// The JSON value `JSON.stringify` writes for `value`: an integer when it has
-/// no fraction, so an audit entry compares equal to its captured form.
 fn js_value(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.007_199_254_740_992e15 {
         json!(value as i64)
@@ -130,7 +107,6 @@ fn js_value(value: f64) -> Value {
 }
 
 impl RunUsage {
-    /// The audit entry's `usage` value, in the shape `run-audit.js` writes.
     pub fn to_json(&self) -> Value {
         match self {
             RunUsage::Unreported => json!({ "status": "unreported" }),

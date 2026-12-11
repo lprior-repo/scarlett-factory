@@ -1,13 +1,7 @@
-//! Factory contract helpers imported by the board semantics port.
-
 use serde_json::{Map, Value};
 
-/// The `source` a card carries when it is its own pull or merge request.
 const PULL_REQUEST_SOURCES: [&str; 2] = ["github-pr", "gitlab-pr"];
 
-/// Whether a card is its own pull or merge request: an outside contributor's PR filed on its own
-/// card, or a PR card filed before PRs attached to their issue's card. An issue card with an
-/// attached PR is not one; see `has_pull_request`.
 pub fn is_pull_request_card(item: &Value) -> bool {
     item.get("source")
         .and_then(Value::as_str)
@@ -15,7 +9,6 @@ pub fn is_pull_request_card(item: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// A source row's external id without the type/workspace scope storage prefixes it with.
 pub fn source_external_id(source: &Value) -> String {
     let source_type = source
         .get("sourceType")
@@ -41,7 +34,6 @@ pub fn source_external_id(source: &Value) -> String {
     }
 }
 
-/// Map a stored item's provenance onto the source vocabulary branch naming reads.
 pub fn work_item_branch_source(external_source: Option<&Value>) -> String {
     let source = match external_source {
         Some(s) => s,
@@ -76,7 +68,6 @@ pub fn work_item_branch_source(external_source: Option<&Value>) -> String {
     }
 }
 
-/// The last twelve alphanumerics of a work item id.
 fn item_suffix(id: &str) -> String {
     let normalized = id
         .to_lowercase()
@@ -90,7 +81,6 @@ fn item_suffix(id: &str) -> String {
     }
 }
 
-/// The provider number a GitHub card carries.
 fn branch_number(metadata: Option<&Map<String, Value>>, key: &str) -> Option<i64> {
     let value = metadata
         .and_then(|m| m.get(key))
@@ -101,7 +91,6 @@ fn branch_number(metadata: Option<&Map<String, Value>>, key: &str) -> Option<i64
         .map(|n| n as i64)
 }
 
-/// The git branch an item's runs and sessions share.
 pub fn work_item_branch(item: &Value) -> String {
     let source = item.get("source").and_then(Value::as_str);
     let id = item.get("id").and_then(Value::as_str).unwrap_or("");
@@ -201,12 +190,10 @@ pub fn work_item_branch(item: &Value) -> String {
             return format!("factory/detail-{identifier}");
         }
     }
-    // Fall back to id-derived branch
     let suffix = item_suffix(id);
     format!("factory/{suffix}")
 }
 
-/// Whether a card carries a pull or merge request: its own, or one attached to its issue.
 pub fn has_pull_request(item: &Value) -> bool {
     let is_pr_card = is_pull_request_card(item);
     if is_pr_card {

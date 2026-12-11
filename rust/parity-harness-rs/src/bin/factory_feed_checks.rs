@@ -1,5 +1,3 @@
-//! Exercise the loopback feed while the card PATCH fixture server is running.
-
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -86,7 +84,6 @@ fn read_head<R: BufRead>(reader: &mut R) -> Result<(u16, Headers)> {
     }
 }
 
-/// A chunked response body exposed as a line reader.
 struct ChunkedLines {
     reader: BufReader<TcpStream>,
     pending: Vec<u8>,

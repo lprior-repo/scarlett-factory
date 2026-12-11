@@ -1,11 +1,3 @@
-//! The first error the original throws when a stored custom board row fails to compile.
-//!
-//! `storedBoardConfig` (boards/stored-board.js) projects the stored row, then `buildBoard`
-//! (boards/define-board.js) validates it in a fixed order. This module walks the same stages in
-//! the same order and reports the first message the original would throw. Rows whose message
-//! depends on zod's issue text, on JavaScript coercion of a non-string value, or on a shape not
-//! modelled here are `Unported`, so the caller keeps delegating them.
-
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
@@ -17,11 +9,8 @@ use super::factory_intake_board_compile::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Problem {
-    /// Nothing this module checks fails.
     Valid,
-    /// The original's message for the first failing check.
     Message(String),
-    /// The row fails, but the exact message is not reproduced here.
     Unported,
 }
 
@@ -45,7 +34,6 @@ const MAX_OUTCOMES: usize = 20;
 const MAX_NAME: usize = 128;
 const MAX_DESCRIPTION: usize = 2000;
 
-/// The first compile error for a stored board definition, as the original reports it.
 pub(super) fn first_error(definition: &Value) -> Problem {
     match check_board(definition) {
         Ok(()) => Problem::Valid,
@@ -61,13 +49,10 @@ fn unported() -> Check {
     Err(Problem::Unported)
 }
 
-/// `optionalText` / `resolveName`: a non-blank string of at most `maximum` UTF-16 units.
 fn text_ok(value: &Value, maximum: usize) -> bool {
     value.as_str().is_some_and(|text| valid_text(text, maximum))
 }
 
-/// `String(value)` for the scalars a stored definition can hold. Objects and arrays, and numbers
-/// with a fraction or past 2^53, stay unported.
 fn js_scalar(value: &Value) -> Option<String> {
     const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
     match value {
@@ -82,7 +67,6 @@ fn js_scalar(value: &Value) -> Option<String> {
     }
 }
 
-/// `SKILL_NAME_RE`: lowercase ASCII letters and digits joined by single hyphens.
 fn skill_name(name: &str) -> bool {
     name.len() <= 128
         && name.split('-').all(|part| {
@@ -115,7 +99,6 @@ impl<'a> Phase<'a> {
             .filter(|kind| KINDS.contains(kind))
     }
 
-    /// Whether `storedBoardConfig` keeps the field, so `validatePhaseSemantics` sees it declared.
     fn declares(&self, field: &str) -> bool {
         let value = self.fields.get(field);
         match field {
@@ -125,8 +108,6 @@ impl<'a> Phase<'a> {
         }
     }
 
-    /// `storedNextPhases`: an explicit list (a non-list is reported later), otherwise every other
-    /// phase for a non-terminal phase, or none. Duplicates are dropped as `buildBoard` does.
     fn next_phases(&self, phases: &[Phase<'a>]) -> Result<Vec<&'a str>, Problem> {
         let listed: Vec<&'a str> = match self.fields.get("nextPhases") {
             None | Some(Value::Null) => match self.kind() {
@@ -169,7 +150,6 @@ fn check_board(definition: &Value) -> Check {
         .and_then(Value::as_array)
         .ok_or(Problem::Unported)?;
 
-    // storedBoardConfig: an empty phase list, then a key stored twice.
     let Some(initial) = stored.first() else {
         return fail("A board must define at least one phase.".to_owned());
     };
@@ -187,7 +167,6 @@ fn check_board(definition: &Value) -> Check {
         }
     }
 
-    // buildBoard: the board's identity, name and description.
     if !identifier(board_key) {
         return fail("Board id must be a valid board identifier.".to_owned());
     }
@@ -207,11 +186,9 @@ fn check_board(definition: &Value) -> Check {
         }
     }
 
-    // JavaScript enumerates integer-like keys first, ascending, then the rest in insertion order.
     let mut ordered: Vec<&Phase> = phases.iter().collect();
     ordered.sort_by_key(|phase| phase_order_key(phase.key));
 
-    // validateBoardIdentifier and validatePhaseSemantics, phase by phase.
     for phase in &ordered {
         if !identifier(phase.key) {
             return fail("Phase id must be a valid board identifier.".to_owned());
@@ -244,7 +221,6 @@ fn check_board(definition: &Value) -> Check {
         ));
     }
 
-    // Transition targets, phase by phase.
     let mut nexts = Vec::with_capacity(ordered.len());
     let ids: HashSet<&str> = phases.iter().map(|phase| phase.key).collect();
     for phase in &ordered {
@@ -296,8 +272,6 @@ fn check_phase(phase: &Phase, next: &[&str]) -> Check {
     }
 }
 
-/// `resolveRunner`, for a working phase. A stored runner is spread into character keys by
-/// `withoutUndefined` when it is a non-empty string; other non-object runners stay unported.
 fn check_runner(phase: &Phase) -> Check {
     let id = phase.key;
     let empty = Map::new();
@@ -399,8 +373,6 @@ fn check_goal(id: &str, goal: &Value) -> Check {
     Ok(())
 }
 
-/// `autoStartWhen`: the condition is checked first, then it needs `autoStart`. A condition zod
-/// rejects carries zod's issue text, so it stays unported.
 fn check_auto_start(phase: &Phase) -> Check {
     let Some(when) = phase
         .fields
@@ -421,7 +393,6 @@ fn check_auto_start(phase: &Phase) -> Check {
     Ok(())
 }
 
-/// `resolveExitTool`. Returns whether the phase declares an exit tool.
 fn check_exit_tool(phase: &Phase) -> Result<bool, Problem> {
     let id = phase.key;
     let shape = format!(
@@ -472,7 +443,6 @@ fn check_exit_tool(phase: &Phase) -> Result<bool, Problem> {
     Ok(true)
 }
 
-/// `resolvePhaseTools`: a non-empty list of Factory phase tools.
 fn check_tools(phase: &Phase) -> Check {
     let id = phase.key;
     let Some(value) = phase
@@ -504,7 +474,6 @@ fn check_tools(phase: &Phase) -> Check {
     Ok(())
 }
 
-/// `resolveOutcomes`. A non-list `outcomes` is ignored there but feeds transitions, so it is unported.
 fn check_outcomes(phase: &Phase, kind: &str, next: &[&str]) -> Check {
     let id = phase.key;
     let Some(value) = phase

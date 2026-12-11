@@ -1,7 +1,3 @@
-// Captures the pinned original @mastra/memory OM helpers as JSONL for the Rust replay tests.
-// Usage: node gen_om_capture.mjs <path-to-@mastra/memory/dist> <out-dir>
-// The installed bundle keeps the token estimator and reflector prompt private, so a temporary
-// copy of the bundle is written next to it with the private helpers re-exported; it is deleted after use.
 import { copyFileSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -84,7 +80,6 @@ for (const c of reflectorOpts) {
 		output: m.buildReflectorPrompt(c.observations, c.manualPrompt, c.level, c.skipHints, [], undefined),
 	});
 }
-// Live path: reflectionConfig.extractors is undefined in Factory.
 reflectorCases.push({ name: "system:live", args: { instruction: null, extractors: "unconfigured" }, output: m.buildReflectorSystemPrompt(undefined, undefined) });
 reflectorCases.push({ name: "system:live:instruction", args: { instruction: "be terse", extractors: "unconfigured" }, output: m.buildReflectorSystemPrompt("be terse", undefined) });
 reflectorCases.push({ name: "system:empty:instruction", args: { instruction: "be terse", extractors: "empty" }, output: m.buildReflectorSystemPrompt("be terse", []) });
@@ -113,19 +108,14 @@ writeFileSync(join(out, "tokens.json"), JSON.stringify(tokens, null, 1) + "\n");
 writeFileSync(join(out, "reflector_prompts.json"), JSON.stringify(reflectorCases, null, 1) + "\n");
 writeFileSync(join(out, "compression.json"), JSON.stringify(compressionCases, null, 1) + "\n");
 
-// Exact prompt text the Rust reflector and observer prompts include verbatim.
 mkdirSync(join(out, "prompts"), { recursive: true });
 writeFileSync(join(out, "prompts", "observer-extraction-instructions.txt"), m.OBSERVER_EXTRACTION_INSTRUCTIONS);
 writeFileSync(join(out, "prompts", "observer-guidelines.txt"), m.OBSERVER_GUIDELINES);
 writeFileSync(join(out, "prompts", "observer-output-format.txt"), m.buildObserverOutputFormat([]));
-// Live path: Factory never configures reflectionConfig.extractors, so the reflector gets undefined.
 writeFileSync(join(out, "prompts", "observer-output-format-live.txt"), m.buildObserverOutputFormat(undefined));
 writeFileSync(join(out, "prompts", "reflector-system-live.txt"), m.buildReflectorSystemPrompt(undefined, undefined));
 for (const level of [1, 2, 3, 4]) writeFileSync(join(out, "prompts", `compression-guidance-${level}.txt`), m.COMPRESSION_GUIDANCE[level]);
 writeFileSync(join(out, "prompts", "reflector-system-empty.txt"), m.buildReflectorSystemPrompt(undefined, []));
-// The reflector system prompt embeds the observer output format twice, so it splits into
-// head + outputFormat + middle + outputFormat + tail, where tail is the closing sentence plus the
-// two extractor-dependent sentences (in that order) and the custom-instructions suffix.
 {
 	const live = m.buildReflectorSystemPrompt(undefined, undefined);
 	const format = m.buildObserverOutputFormat(undefined);
@@ -136,7 +126,6 @@ writeFileSync(join(out, "prompts", "reflector-system-empty.txt"), m.buildReflect
 	writeFileSync(join(out, "prompts", "reflector-system-middle.txt"), parts[1]);
 }
 
-// Observation-group tag handling: stripObservationGroups/parseObservationGroups replay.
 const groupInputs = [
 	"plain line\n\n\n\nnext",
 	'<observation-group id="a1" range="O1-O2">\n* 🔴 one\n</observation-group>\n\n\n\nafter',
@@ -164,7 +153,6 @@ groupCases.push({
 });
 writeFileSync(join(out, "observation_groups.json"), JSON.stringify(groupCases, null, 1) + "\n");
 
-// parseReflectorSectionXml replay: observation tags, current/suggested tags and the list-item fallback.
 const sectionInputs = [
 	"<observations>\n* a\n</observations>\n<current-task>Do X</current-task>\n<suggested-response>Reply</suggested-response>",
 	"  <OBSERVATIONS>\n* a\n   </Observations>",

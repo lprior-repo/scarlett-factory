@@ -1,20 +1,9 @@
-//! Which Factory session a Slack thread belongs to, and which memory resource a
-//! session runs under (`slackThreadSessionId`, `memoryResourceOf`,
-//! `sessionStampCounts` in the original `session/session-threads.js`).
-//!
-//! The storage behind these lookups is not ported. `SessionStore`, `ThreadStore`
-//! and `RunBindings` are the narrow seams; their real implementations belong to
-//! the sessions, thread, and work-item slices.
-
-/// Visibility of a Factory session. A private session belongs to its owner while
-/// an org session is shared through its Factory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
     Private,
     Org,
 }
 
-/// The fields of a session row that association reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
     pub session_id: String,
@@ -26,42 +15,32 @@ pub struct SessionRow {
     pub origin_session_id: Option<String>,
 }
 
-/// The fields of a thread that association reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRef {
     pub id: String,
     pub resource_id: String,
-    /// `metadata.factorySessionId`, when set to a string.
     pub factory_session_id: Option<String>,
 }
 
-/// Session-row lookups by id.
 pub trait SessionStore {
     fn session_by_id(&self, session_id: &str) -> Option<SessionRow>;
-    /// Whether `id` names a session that has a source-control row.
     fn has_source_control(&self, session_id: &str) -> bool;
 }
 
-/// Thread lookup for an id other than the thread being resolved.
 pub trait ThreadStore {
     fn thread_by_id(&self, thread_id: &str) -> Option<ThreadRef>;
 }
 
-/// Whether a session has a run binding (a role it ran as a worker).
 pub trait RunBindings {
     fn has_run_binding(&self, org_id: &str, factory_project_id: &str, session_id: &str) -> bool;
 }
 
-/// Outcome of resolving a thread's session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolved {
-    /// The thread belongs to this session.
     Session(String),
-    /// The thread is named after a session it cannot claim; the caller refuses it.
     Unclaimed,
 }
 
-/// Resolve the Factory session for a thread. `None` for chat-only `channel:` threads.
 pub fn slack_thread_session_id(
     sessions: &impl SessionStore,
     threads: &impl ThreadStore,
@@ -107,7 +86,6 @@ pub fn slack_thread_session_id(
     Some(Resolved::Session(thread.id.clone()))
 }
 
-/// A run binding only counts for a session with both an org and a project.
 fn is_run_bound(row: &SessionRow, runs: &impl RunBindings) -> bool {
     match row.factory_project_id.as_deref() {
         Some(project) if !row.org_id.is_empty() && !project.is_empty() => {
@@ -117,8 +95,6 @@ fn is_run_bound(row: &SessionRow, runs: &impl RunBindings) -> bool {
     }
 }
 
-/// Whether a `factorySessionId` stamp naming this session counts on a thread under
-/// `resource_id`. A private session's stamp never counts under its Factory's resource.
 pub fn stamp_counts(session: &SessionRow, resource_id: &str) -> bool {
     !(session.visibility == Visibility::Private
         && session
@@ -128,8 +104,6 @@ pub fn stamp_counts(session: &SessionRow, resource_id: &str) -> bool {
         && session.factory_project_id.as_deref() == Some(resource_id))
 }
 
-/// The one memory resource a session runs under. `own_resource` is the resource of
-/// the session's own thread, if it has one.
 pub fn memory_resource_of(
     session: &SessionRow,
     own_resource: Option<&str>,

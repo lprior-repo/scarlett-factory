@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Replay Rust Anything app cases against the original Node Factory in a disposable scratch copy.
-#
-# The original server cannot run from the repository itself: it needs installed node_modules,
-# a disposable PostgreSQL database, and the credential secrets it refuses to start without.
-# This script copies the repository (without build output or dependencies) into a scratch
-# directory, links node_modules from an installed lab, and runs the replay there.
-#
-# SCRATCH_DIR must be a direct child of $XDG_CACHE_HOME/scarlett-replay-labs (default
-# ~/.cache/scarlett-replay-labs). Only a directory this script created (marked by
-# $MARKER_NAME) or an empty directory is ever synced with --delete.
-#
-# usage: original-lab.sh SCRATCH_DIR RUST_ANYTHING_BIN [rust-anything app args...]
-# example: original-lab.sh "$HOME/.cache/scarlett-replay-labs/vi-w-c" "$RA" replay . --case factory-health
 set -euo pipefail
 
 MARKER_NAME=.scarlett-replay-lab-marker
@@ -33,7 +20,6 @@ shift 2
 lab_node_modules=${SCARLETT_LAB_NODE_MODULES:-/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules}
 lab_parent="${XDG_CACHE_HOME:-$HOME/.cache}/scarlett-replay-labs"
 
-# --- scratch directory guard: runs before anything is written or deleted ---
 [[ -n $scratch ]] || refuse "empty SCRATCH_DIR"
 [[ ! -L $scratch ]] || refuse "SCRATCH_DIR $scratch is a symlink"
 mkdir -p "$lab_parent"
@@ -64,8 +50,7 @@ if [[ ! -e $marker ]]; then
   echo "created by original-lab.sh; only this directory's contents are synced with --delete" >"$marker"
 fi
 
-# --- environment and dependency guards ---
-expected_db=postgres://factory:factory@127.0.0.1:54347/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+expected_db=postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   refuse "set SCARLETT_PARITY_DISPOSABLE_DB=yes and DATABASE_URL=$expected_db"
 fi
@@ -75,7 +60,6 @@ done
 [[ -d $lab_node_modules ]] ||
   refuse "missing installed dependencies at $lab_node_modules (run npm ci in the lab first)"
 
-# --- sync and run ---
 rsync -a --delete \
   --exclude target --exclude node_modules --exclude .git --exclude '.env*' \
   --exclude "$MARKER_NAME" \

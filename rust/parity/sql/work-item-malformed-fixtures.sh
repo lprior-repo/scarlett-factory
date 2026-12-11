@@ -1,10 +1,3 @@
-# Verbatim SQL for malformed work-item JSON shapes. Usage: . sql/work-item-malformed-fixtures.sh; work_item_malformed_fixtures_sql | psql ...
-#
-# One disposable project per shape (ids a1000000-0000-4000-8000-0000000000e0..ec), so an original
-# throw on one card cannot hide another shape's response. Each project holds exactly one card on
-# board 'work'. The JSON columns are NOT NULL but accept any JSON value
-# (storage/domains/work-items/work-item-schema.js:136-138). createdAt is a timestamp NOT NULL
-# column (work-item-schema.js:148), so no malformed createdAt can be stored.
 work_item_malformed_fixtures_sql() {
   cat <<'SQL'
 BEGIN;

@@ -1,7 +1,3 @@
-//! Quality gates (FP / DRY / coverage / test ratio) and the Fowler code + test review.
-//!
-//! Every failed gate is a survivor: its command is locked into the task's `done_when` ratchet.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -17,7 +13,6 @@ use crate::redqueen_board::{
 use crate::redqueen_logic::{expand_dir, flt, int_of, round3, sh_quote, shell, truncate, which};
 use crate::redqueen_mine::{Lang, detect_lang};
 
-/// Fowler review limits.
 pub struct Thresholds {
     pub complexity: i64,
     pub fn_length: i64,
@@ -26,8 +21,6 @@ pub struct Thresholds {
     pub coverage: f64,
 }
 
-// ── gate recording ────────────────────────────────────────────────────────────
-
 struct Gate<'a> {
     task_id: &'a str,
     severity: &'a str,
@@ -35,7 +28,6 @@ struct Gate<'a> {
 
 struct Failure<'a> {
     dimension: &'a str,
-    /// `None` uses the review's severity.
     severity: Option<&'a str>,
     title: &'a str,
     cmd: &'a str,
@@ -71,7 +63,6 @@ impl Gate<'_> {
         })
     }
 
-    /// Fail with a bare finding (no captured output, exit 1).
     fn fail_plain(
         &self,
         dimension: &str,
@@ -91,14 +82,12 @@ impl Gate<'_> {
     }
 }
 
-/// A command whose non-zero exit is a survivor.
 struct ShellGate<'a> {
     pass_label: &'a str,
     fail_label: &'a str,
     dimension: &'a str,
     severity: Option<&'a str>,
     title: &'a str,
-    /// Command run inside the project directory.
     command: &'a str,
 }
 
@@ -120,8 +109,6 @@ fn run_shell_gate(gate: &Gate<'_>, quoted_dir: &str, spec: &ShellGate<'_>) -> Re
         stderr: &truncate(&result.stderr, 300),
     })
 }
-
-// ── tokei ─────────────────────────────────────────────────────────────────────
 
 pub struct Loc {
     pub src_lines: i64,
@@ -150,7 +137,6 @@ impl Loc {
     }
 }
 
-/// `tokei --output json` → code/comment totals and per-file code lines.
 pub fn parse_tokei(raw: &str) -> Option<Loc> {
     let data: Value = serde_json::from_str(raw).ok()?;
     let mut loc = Loc {
@@ -194,7 +180,6 @@ fn tokei(quoted_dir: &str) -> Option<Loc> {
     parse_tokei(&run.stdout)
 }
 
-/// `check-ratio`: exit 0 when the ratio meets the minimum (the locked form of the ratio gates).
 pub fn check_ratio(project_dir: &str, kind: &str, min: f64) -> u8 {
     let dir = expand_dir(project_dir);
     let Some(loc) = tokei(&sh_quote(&dir)) else {
@@ -208,8 +193,6 @@ pub fn check_ratio(project_dir: &str, kind: &str, min: f64) -> u8 {
     println!("{kind} ratio {} (minimum {})", flt(ratio), flt(min));
     u8::from(ratio < min)
 }
-
-// ── quality-gate ──────────────────────────────────────────────────────────────
 
 const RUST_FP_GATES: [ShellGate<'static>; 5] = [
     ShellGate {
@@ -322,7 +305,6 @@ fn tarpaulin_gate(gate: &Gate<'_>, quoted: &str) -> Result<()> {
     }
 }
 
-/// Deterministic code-quality checks; each failure is a survivor.
 pub fn quality_gate(task_id: &str, project_dir: &str, severity: &str) -> Result<()> {
     require_active_generation(&read_task(task_id)?, "quality-gate")?;
     let dir = expand_dir(project_dir);
@@ -367,7 +349,6 @@ pub fn quality_gate(task_id: &str, project_dir: &str, severity: &str) -> Result<
     Ok(())
 }
 
-/// Test-to-code ratio must reach 0.5; the locked check re-measures it.
 fn ratio_gate(
     gate: &Gate<'_>,
     quoted: &str,
@@ -394,8 +375,6 @@ fn ratio_gate(
     }
 }
 
-// ── fowler-review ─────────────────────────────────────────────────────────────
-
 struct Violation {
     file: String,
     function: String,
@@ -415,7 +394,6 @@ fn rca_documents(raw: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Functions over the complexity, length or nesting thresholds in rust-code-analysis output.
 fn rca_violations(raw: &str, limits: &Thresholds) -> Vec<Violation> {
     let mut found = Vec::new();
     for doc in rca_documents(raw) {
@@ -595,7 +573,6 @@ fn rust_files(roots: &[PathBuf]) -> Vec<PathBuf> {
     files
 }
 
-/// Lines across `files` matching `pattern` (the `rg -c` totals, summed).
 fn matching_lines(files: &[PathBuf], pattern: &str) -> usize {
     let Ok(re) = Regex::new(pattern) else {
         return 0;
@@ -643,7 +620,6 @@ fn test_review(gate: &Gate<'_>, dir: &str, quoted: &str, limits: &Thresholds) ->
     )
 }
 
-/// Test modules with `#[test]` functions but not a single assertion.
 fn no_assertion_files(gate: &Gate<'_>, dir: &str) -> Result<()> {
     let roots = [
         PathBuf::from(dir).join("tests"),
@@ -699,7 +675,6 @@ fn coverage_threshold(gate: &Gate<'_>, quoted: &str, limit: f64) -> Result<()> {
     })
 }
 
-/// More than five tests with fewer than 30% touching an error path is "happy path only".
 fn happy_path(gate: &Gate<'_>, quoted: &str, test_files: &[PathBuf]) -> Result<()> {
     let tests = matching_lines(test_files, r"#\[test\]");
     let errors = matching_lines(test_files, r"Err|Error|panic|should_fail|expect_err");
@@ -725,7 +700,6 @@ fn happy_path(gate: &Gate<'_>, quoted: &str, test_files: &[PathBuf]) -> Result<(
     }
 }
 
-/// A MINOR smell recorded when `pattern` appears in test code.
 #[allow(clippy::too_many_arguments)]
 fn smell(
     gate: &Gate<'_>,
@@ -838,7 +812,6 @@ fn loc_metrics(gate: &Gate<'_>, dir: &str, quoted: &str, limits: &Thresholds) ->
     Ok(())
 }
 
-/// Martin Fowler code + test quality review using real AST and analysis tools.
 pub fn fowler_review(
     task_id: &str,
     project_dir: &str,

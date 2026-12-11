@@ -1,5 +1,3 @@
--- Synthetic local session-title fixtures; load after project-storage and session-row fixtures.
--- The guarded replay is the only intended caller. Fixed rows are safely replaceable.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DO $$
@@ -43,8 +41,6 @@ INSERT INTO source_control_sessions (
 UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at
 WHERE id BETWEEN '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000011';
 
--- The newest eligible stamped thread for main wins. The own thread, older stamp,
--- unstamped peer, and newest wrong-resource stamp must not be changed.
 INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('parity-title-main','a1000000-0000-4000-8000-000000000012','Original own title','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:02Z'),
   ('parity-title-main-old','a1000000-0000-4000-8000-000000000012','Original old stamp','{"factorySessionId":"parity-title-main"}','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z'),
@@ -58,13 +54,10 @@ INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "upd
   ('parity-title-private-legacy','parity-title-private','Private legacy before','{"factorySessionId":"parity-title-private","keep":"legacy-metadata"}','2026-01-01T00:00:00Z','2026-01-01T00:00:40Z'),
   ('parity-title-legacy','a1000000-0000-4000-8000-000000000012','Historical run before','{"keep":"historical-metadata"}','2026-01-01T00:00:00Z','2026-01-01T00:00:10Z'),
   ('parity-title-late-failure','a1000000-0000-4000-8000-000000000012','Late failure before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'),
-  -- JavaScript Date sees these as a tie; the own thread entered the list first.
   ('parity-title-trim','a1000000-0000-4000-8000-000000000012','Trim before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000100Z'),
   ('parity-title-trim-stamp','a1000000-0000-4000-8000-000000000012','Same millisecond decoy','{"factorySessionId":"parity-title-trim"}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000600Z'),
   ('parity-title-transfer','a1000000-0000-4000-8000-000000000012','Transfer thread','{"factorySessionId":"parity-title-transfer"}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z');
 
--- Shim columns default to the current clock when omitted on insert. Deliberately
--- seed both mirrors with the same values so the oracle really exercises recency.
 UPDATE mastra_threads
 SET "createdAtZ" = "createdAt" AT TIME ZONE 'UTC', "updatedAtZ" = "updatedAt" AT TIME ZONE 'UTC'
 WHERE id LIKE 'parity-title-%';

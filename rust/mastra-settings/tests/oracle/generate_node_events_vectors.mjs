@@ -1,7 +1,3 @@
-// Records `node:events` behavior from Node 24.14.0 for `node_events_oracle.rs`. Each case is an ES module
-// that leaves its observations in `globalThis.__result`; this script runs it under real Node and stores
-// the JSON that Node prints. Usage (Node 24.14.0):
-//   node generate_node_events_vectors.mjs > ../fixtures/node_events/vectors.jsonl
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";

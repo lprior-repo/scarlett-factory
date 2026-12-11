@@ -1,14 +1,3 @@
-//! Per-`(integration, org, user)` settings row in `integration_settings`.
-//!
-//! Mirrors `IntegrationStorage.forIntegration(...).settings` in
-//! `storage/domains/integrations/base.js:288-330` of `@mastra/factory`:
-//! - columns `id`, `integration_id`, `org_id`, `user_id`, `config`, `created_at`, `updated_at`
-//!   (`INTEGRATION_SETTINGS_SCHEMA`, base.js:78-94), unique on `(integration_id, org_id, user_id)`;
-//! - `config` is the v1 `mastra:factory-secret:v1:` envelope string, stored as a JSON string
-//!   (`secret-encryption.js:62-72`);
-//! - `save` updates first, inserts on a miss, and retries once on a unique violation
-//!   (base.js:304-325); `updated_at` is the write's wall clock and `created_at` is set on insert.
-
 use chrono::{DateTime, SubsecRound, Utc};
 use serde::Serialize;
 use serde_json::Value;
@@ -18,7 +7,6 @@ use sqlx::types::Json;
 use super::SandboxEnvKey;
 use super::factory_sandbox_env_input::factory_secret_read::{ReadError, read_secret};
 
-/// A settings row's scope: the integration plus the org and user it belongs to.
 #[derive(Clone, Copy)]
 pub(in crate::units) struct Scope<'a> {
     pub(in crate::units) integration_id: &'a str,
@@ -51,7 +39,6 @@ impl From<sqlx::Error> for SettingsError {
     }
 }
 
-/// `settings.get(orgId, userId)`: the decrypted config, or `None` when no row exists.
 pub(in crate::units) async fn get(
     pool: &PgPool,
     key: &SandboxEnvKey,
@@ -74,7 +61,6 @@ pub(in crate::units) async fn get(
     }
 }
 
-/// `settings.save(orgId, userId, config)`: encrypts with the primary key and writes the row.
 pub(in crate::units) async fn save<T: Serialize + ?Sized>(
     pool: &PgPool,
     key: &SandboxEnvKey,

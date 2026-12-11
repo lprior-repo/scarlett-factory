@@ -1,19 +1,10 @@
-//! Port of the `initialState` object built in `createMastraCodeAgentController`
-//! (`@mastra/code-sdk/dist/index.js`). The object is pure given the project facts, the loaded
-//! plugin states, the global seed and the caller's `config.initialState`.
-//!
-//! JS object spread order is preserved: project and plugin keys, then the global seed, then the
-//! caller's `config.initialState`, then `configDir` (which always wins).
-
 use serde_json::{Map, Value};
 
 use crate::js::{string_value, truthy};
 use crate::om_packs::OmPackChoice;
 
-/// Object type used for JSON state maps.
 pub type Obj = Map<String, Value>;
 
-/// Project facts read by the host. A missing field is `undefined` in JS and is omitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectInfo {
     pub root_path: String,
@@ -21,22 +12,14 @@ pub struct ProjectInfo {
     pub git_branch: Option<String>,
 }
 
-/// The slice of a loaded plugin that `initialState` reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PluginState {
-    /// `plugin.status === "active"`.
     pub active: bool,
-    /// `plugin.skillPaths ?? []`.
     pub skill_paths: Vec<String>,
-    /// `plugin.commandPaths ?? []`.
     pub command_paths: Vec<String>,
-    /// `plugin.instructions` when truthy (a non-empty string).
     pub instructions: Option<String>,
 }
 
-/// JS `globalSettings.models.subagentModels` seed: the `default`/`_default` key becomes
-/// `subagentModelId`, every other key becomes `subagentModelId_<key>`. Later keys win, as with
-/// JS assignment in `Object.entries` order.
 pub fn subagent_model_seed(subagent_models: &Obj) -> Obj {
     let mut seed = Obj::new();
     for (key, model_id) in subagent_models {
@@ -50,17 +33,12 @@ pub fn subagent_model_seed(subagent_models: &Obj) -> Obj {
     seed
 }
 
-/// Which observational-memory role a seed entry belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OmRole {
     Observer,
     Reflector,
 }
 
-/// JS `resolveOmRoleModel(settings, role, builtinOmPacks)` (`@mastra/code-sdk` dist
-/// `onboarding/settings.js` L866-878). Returns the value the JS returns when it is truthy, else
-/// `None`. A `"auto"` selection, a `null` override with no pack, and an empty pack model all map to
-/// `None`.
 pub fn resolve_om_role_model(models: &Obj, role: OmRole, packs: &[OmPackChoice]) -> Option<Value> {
     let (selection_key, override_key) = match role {
         OmRole::Observer => ("observerModelSelection", "observerModelOverride"),
@@ -94,10 +72,6 @@ pub fn resolve_om_role_model(models: &Obj, role: OmRole, packs: &[OmPackChoice])
     }
 }
 
-/// The OM keys JS `createMastraCodeAgentController` puts in `globalInitialState` (`index.js`
-/// L959-977) from the global settings. `disable_settings_om_seed` is `config.disableSettingsOmSeed`,
-/// which skips every key. `packs` is the `getAvailableOmPacks` result for the startup provider
-/// access.
 pub fn om_global_seed(models: &Obj, packs: &[OmPackChoice], disable_settings_om_seed: bool) -> Obj {
     let mut seed = Obj::new();
     if disable_settings_om_seed {
@@ -136,10 +110,6 @@ pub fn om_global_seed(models: &Obj, packs: &[OmPackChoice], disable_settings_om_
     seed
 }
 
-/// Assembles the JS `initialState` literal.
-///
-/// `global_seed` is the `globalInitialState` object, `config_initial` is `config?.initialState`,
-/// and `config_dir` is the resolved `configDir` (`.mastracode` by default).
 pub fn build_initial_state(
     project: &ProjectInfo,
     plugins: &[PluginState],
@@ -188,13 +158,6 @@ fn string_array<'a>(items: impl Iterator<Item = &'a String>) -> Value {
     Value::Array(items.map(|item| Value::String(item.clone())).collect())
 }
 
-/// The `globalInitialState` the original builds from the loaded settings, once per boot.
-///
-/// Every new session seeds `initialState` from this snapshot, so the settings are read once at
-/// boot, as JS `createMastraCodeAgentController` reads them once per controller. `yolo` and the
-/// subagent model keys are always seeded; the OM keys only when `disable_settings_om_seed` is
-/// false. The Factory passes `disableSettingsOmSeed: true` (`@mastra/factory` `factory.js`
-/// L1229), so it calls with `packs` empty and `disable_settings_om_seed` true.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BootSnapshot {
     global_seed: Obj,
@@ -232,13 +195,10 @@ impl BootSnapshot {
         Self { global_seed }
     }
 
-    /// The `globalInitialState` object every session starts from, before its own `initialState`.
     pub fn global_seed(&self) -> &Obj {
         &self.global_seed
     }
 
-    /// The `initialState` literal for one session: project and plugin facts, then this snapshot,
-    /// then `config_initial`, then `configDir`.
     pub fn initial_state(
         &self,
         project: &ProjectInfo,

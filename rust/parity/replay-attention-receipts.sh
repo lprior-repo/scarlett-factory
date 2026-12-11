@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside the disposable lab after loading the project and work-item schema.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -156,8 +155,6 @@ run_flow original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false 
 run_flow native "$native"
 cmp "$root/original/normalized.jsonl" "$root/native/normalized.jsonl"
 
-# Refusals and reads of seeded timestamps are byte-stable and use the regular
-# Rust Anything HTTP recorder; the lifecycle above separately proves effects.
 stable=$root/stable
 mkdir "$stable"
 jq -c 'select(.name | test("invalid-project|unknown-project|unknown-kind|noncanonical|invalid-source|stale|succeeded-decision|own-existing-keeps|archived-proposed-keeps"))' \

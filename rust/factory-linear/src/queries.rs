@@ -1,6 +1,3 @@
-//! GraphQL query text. Generated from the captured Linear requests in tests/fixtures
-//! (originals: @mastra/factory dist/integrations/linear/graphql.js). Byte-identical.
-
 pub const ISSUE_FIELDS: &str = r#"
   id
   identifier

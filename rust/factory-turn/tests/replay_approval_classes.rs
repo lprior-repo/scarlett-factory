@@ -1,8 +1,3 @@
-//! Replays every approval-gate and suspension class scenario captured from the
-//! installed controller classes (`fixtures/approval_classes.json`, written by
-//! `tests/capture/approval_classes_capture.mjs`) against the Rust registry and
-//! suspension mirror, and compares each step list with the fixture.
-
 use factory_turn::approval_park::{
     ApprovalRegistry, DEFAULT_DECLINE_REASON, Field, GateScope, Response,
 };
@@ -115,7 +110,6 @@ fn decision_json(d: &ApprovalDecision) -> Value {
     }
 }
 
-/// The step a waiter records once its gate was released, if it was.
 fn waiter(
     reg: &ApprovalRegistry,
     name: &str,
@@ -357,7 +351,6 @@ fn suspension_reregister_keeps_binding() -> Vec<Value> {
     let got = mirror.get(Some("t1"), "res", "r1", "c1").map(record_json);
     vec![opt_step("get", got)]
 }
-/// A step whose `result` key is omitted when the lookup found nothing (JS `undefined`).
 fn opt_step(op: &str, result: Option<Value>) -> Value {
     match result {
         Some(v) => json!({ "op": op, "result": v }),

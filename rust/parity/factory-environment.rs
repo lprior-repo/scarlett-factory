@@ -1,5 +1,3 @@
-//! Project environment storage and projection for Scarlett's local sandbox.
-
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::{PgExecutor, PgPool, QueryBuilder};
@@ -59,9 +57,6 @@ macro_rules! select_environment {
     };
 }
 
-// Environment links are scoped by the authorized project and configured integration,
-// not by the connection's installation; the linked repository's own installation
-// must belong to the same tenant and integration for its metadata to be visible.
 const REPOSITORIES_SQL: &str = "SELECT pr.id::text, pr.connection_id, c.integration_id, pr.repository_id, \
     r.slug, r.default_branch, pr.position, pr.in_environment, pr.setup_command, pr.teardown_command, \
     pr.last_build_status, pr.last_build_error, pr.created_at \
@@ -95,8 +90,6 @@ pub(super) async fn get(
     match &environment.sandbox_settings {
         None | Some(Value::Null) => {}
         Some(Value::Object(settings)) if settings.is_empty() => {}
-        // The original GET removes settings rejected by the provider schema and saves the
-        // cleanup. Don't hide that side effect by returning a projected empty document.
         Some(_) => return Ok(Read::UseOriginal),
     }
     Ok(
@@ -123,7 +116,6 @@ async fn project_payload<'db>(
             .fetch_all(db)
             .await?
     };
-    // The per-integration query in Factory does not define a tie-break for these rows.
     if repositories.windows(2).any(|pair| {
         let [left, right] = pair else { return false };
         left.integration_id == right.integration_id
@@ -195,9 +187,6 @@ pub(super) async fn update(
             Err(Settings::UseOriginal) => return Ok(Write::UseOriginal),
         }
     } else {
-        // Local's additional-property diagnostics are at the document root.
-        // The original payload's per-key cleanup leaves those stored keys alone
-        // unless the request explicitly patches settings.
         false
     };
     if let Some(repositories) = patch.repositories.as_ref() {
@@ -272,9 +261,6 @@ fn merge_local_settings(
     if supplied == 0 {
         return Ok(());
     }
-    // AJV reports one root issue per extra property of the attempted merge.
-    // The original reports this first set of issues if retrying without stale
-    // keys still fails; only keys replaced or removed by the patch aren't extra.
     let untouched = stored.map_or(0, |stored| {
         stored
             .keys()

@@ -1,5 +1,3 @@
-//! Delete workflow runs without crossing workflow-name ownership boundaries.
-
 use std::collections::{HashMap, hash_map::Entry};
 
 use mastra_contracts::workflow_journal::StateRef;
@@ -26,8 +24,6 @@ pub enum WorkflowDeleteError {
     Json(#[from] WorkflowJsonError),
 }
 
-/// Delete a v1 snapshot, a v2 run and journal, or both when the version is unspecified.
-/// Run ownership records are deliberately retained. All v2 removal and child detachment is atomic.
 pub async fn delete_workflow_run_by_id(
     pool: &PgPool,
     workflow_name: &str,
@@ -55,8 +51,6 @@ pub async fn delete_workflow_run_by_id(
     Ok(())
 }
 
-/// Delete one bounded batch of v2 runs older than `cutoff`, including their entries.
-/// Rows held by concurrent writers are skipped. Ownership records and v1 snapshots are untouched.
 pub async fn prune_workflow_runs_batch(
     pool: &PgPool,
     cutoff: &str,

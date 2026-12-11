@@ -22,7 +22,6 @@ fi
 lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-worker-service.XXXXXX")
 trap 'rm -rf "$lab"' EXIT
 mkdir -p "$lab/source" "$lab/homes" "$lab/work"
-# The TypeScript workers were removed in the Rust cutover; stage them from the last commit that had them.
 oracle_rev=${PARITY_ORACLE_REV:-049d691^}
 stage_oracle() {
   local path=$1 optional=${2:-}

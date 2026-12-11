@@ -1,5 +1,3 @@
-//! Drive workflow work under the same PostgreSQL claim used by its durable writes.
-
 use std::time::Duration;
 
 use mastra_contracts::workflow_recovery::{
@@ -19,11 +17,9 @@ use crate::{
 
 pub struct WorkflowLeaseRequest<'a> {
     pub run_id: &'a str,
-    /// Identity of this execution attempt, not the identity of the workflow definition.
     pub owner_id: &'a str,
     pub lease_ttl_ms: Option<f64>,
     pub force: bool,
-    /// A restart backs off if the previous claim lapsed without being released.
     pub back_off: bool,
 }
 
@@ -33,11 +29,6 @@ pub enum LeasedWorkflowRun<T> {
     Settled(T),
 }
 
-/// Claim the run, drive the future with a generation fence, then release the claim.
-/// The callback carries this fence into every durable write, including covered child writes.
-/// If another driver takes over, its generation rejects stale writes; an unsuccessful
-/// renewal must not cancel a future mid-operation. Dropping this future stops renewal,
-/// allowing another driver to recover the run after the lease expires.
 pub async fn with_workflow_run_lease<T>(
     pool: &PgPool,
     request: WorkflowLeaseRequest<'_>,

@@ -1,4 +1,3 @@
-# Verbatim SQL from audit-fixtures.sql. Usage: . sql/audit-fixtures.sh; audit_fixtures_sql | psql ...
 audit_fixtures_sql() {
   cat <<'SQL'
 -- Disposable-lab fixtures for the GET /web/factory/projects/:id/audit differential.

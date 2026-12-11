@@ -1,27 +1,17 @@
-//! Pure GitLab discussion and note ID codecs.
-//!
-//! Pinned behavior: `@mastra/factory/dist/integrations/gitlab/version-control.js`,
-//! `packDiscussionId`/`packDiscussionNoteId`/`parseReviewReplyId`/`parseDiscussionId`/
-//! `parseDiscussionNoteId` (482–517) and `requirePositiveId`/`parsePositiveInteger`
-//! (618–626).
-
 const BAD_REQUEST: u16 = 400;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// A typed invalid-ID failure, retaining the source API status and exact message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitLabDiscussionIdError {
     kind: ErrorKind,
 }
 
 impl GitLabDiscussionIdError {
-    /// The source API reports every malformed ID as HTTP 400.
     #[must_use]
     pub const fn status(self) -> u16 {
         BAD_REQUEST
     }
 
-    /// The exact message emitted by the pinned JavaScript implementation.
     #[must_use]
     pub const fn message(self) -> &'static str {
         match self.kind {
@@ -52,14 +42,12 @@ enum Resource {
     DiscussionNote,
 }
 
-/// Parsed merge-request and discussion identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscussionId {
     pub merge_request_iid: u64,
     pub discussion_id: String,
 }
 
-/// Parsed merge-request, discussion, and note identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscussionNoteId {
     pub merge_request_iid: u64,
@@ -67,10 +55,6 @@ pub struct DiscussionNoteId {
     pub note_id: u64,
 }
 
-/// Packs a merge-request IID and non-empty colon-free discussion ID.
-///
-/// The original packer validates only the discussion ID; the IID is interpolated
-/// verbatim and is deliberately not parsed or normalized here.
 pub fn pack_discussion_id(
     merge_request_iid: &str,
     discussion_id: &str,
@@ -81,7 +65,6 @@ pub fn pack_discussion_id(
     Ok(format!("{merge_request_iid}:{discussion_id}"))
 }
 
-/// Packs a discussion note ID; like the source, only the discussion ID is checked.
 pub fn pack_discussion_note_id(
     merge_request_iid: &str,
     discussion_id: &str,
@@ -93,10 +76,6 @@ pub fn pack_discussion_note_id(
     ))
 }
 
-/// Parses either a discussion ID or a discussion-note reply ID.
-///
-/// Three-field replies validate the note IID but return only merge-request and
-/// discussion identity, matching `parseReviewReplyId`'s branch contract.
 pub fn parse_review_reply_id(value: &str) -> Result<DiscussionId, GitLabDiscussionIdError> {
     let mut parts = value.split(':');
     let first = parts.next();
@@ -122,7 +101,6 @@ pub fn parse_review_reply_id(value: &str) -> Result<DiscussionId, GitLabDiscussi
     }
 }
 
-/// Parses `mergeRequestIid:discussionId`.
 pub fn parse_discussion_id(value: &str) -> Result<DiscussionId, GitLabDiscussionIdError> {
     let mut parts = value.split(':');
     let first = parts.next();
@@ -138,7 +116,6 @@ pub fn parse_discussion_id(value: &str) -> Result<DiscussionId, GitLabDiscussion
     }
 }
 
-/// Parses `mergeRequestIid:discussionId:noteId`.
 pub fn parse_discussion_note_id(value: &str) -> Result<DiscussionNoteId, GitLabDiscussionIdError> {
     let mut parts = value.split(':');
     let first = parts.next();

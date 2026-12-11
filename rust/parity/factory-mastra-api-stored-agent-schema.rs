@@ -1,15 +1,8 @@
-//! Native port of the shipped stored-agent snapshot config zod schema
-//! (`snapshotConfigSchema` in stored-agents-DcyDMKP2.js) as used by export and
-//! change-request bodies. zod 4 reports every failing union as one `Invalid input`
-//! issue at the union's own path, so union fields only need a validity check; the
-//! non-union fields carry zod's typed messages and nested paths.
-
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 use super::factory_mastra_api_stored_agents::{received, received_or_undefined};
 
-/// `ruleSchema.operator`.
 const RULE_OPERATORS: [&str; 12] = [
     "equals",
     "not_equals",
@@ -29,7 +22,6 @@ fn string_field(map: &Map<String, Value>, key: &str) -> bool {
     map.get(key).is_some_and(Value::is_string)
 }
 
-/// `ruleSchema`.
 fn rule_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -41,8 +33,6 @@ fn rule_valid(value: &Value) -> bool {
             .is_some_and(|operator| RULE_OPERATORS.contains(&operator))
 }
 
-/// `ruleGroupSchema` (`level` 0) and its depth-limited variants: rule groups nest at most
-/// two levels below the top, and the deepest level holds rules only.
 fn rule_group_valid(value: &Value, level: u8) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -60,13 +50,11 @@ fn rule_group_valid(value: &Value, level: u8) -> bool {
         })
 }
 
-/// An optional `rules` key: absent is valid, and `null` is not (zod `optional` takes only `undefined`).
 fn rules_valid(map: &Map<String, Value>) -> bool {
     map.get("rules")
         .is_none_or(|rules| rule_group_valid(rules, 0))
 }
 
-/// `agentInstructionBlockSchema`, discriminated on `type`.
 fn instruction_block_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -79,7 +67,6 @@ fn instruction_block_valid(value: &Value) -> bool {
     }
 }
 
-/// `instructionsSchema`: a string or an array of instruction blocks.
 fn instructions_valid(value: &Value) -> bool {
     value.is_string()
         || value
@@ -87,14 +74,12 @@ fn instructions_valid(value: &Value) -> bool {
             .is_some_and(|blocks| blocks.iter().all(instruction_block_valid))
 }
 
-/// `modelConfigSchema` (passthrough, so extra keys are kept).
 fn model_config_valid(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|map| string_field(map, "provider") && string_field(map, "name"))
 }
 
-/// `toolConfigSchema`, shared by tools, workflows and agents.
 fn tool_config_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -102,14 +87,12 @@ fn tool_config_valid(value: &Value) -> bool {
     map.get("description").is_none_or(Value::is_string) && rules_valid(map)
 }
 
-/// `toolsConfigSchema` and the record-of-tool-config fields.
 fn tool_record_valid(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.values().all(tool_config_valid))
 }
 
-/// `conditionalFieldSchema`: a static value or an array of `{ value, rules? }` variants.
 fn conditional_valid(value: &Value, valid: fn(&Value) -> bool) -> bool {
     valid(value)
         || value.as_array().is_some_and(|variants| {
@@ -121,7 +104,6 @@ fn conditional_valid(value: &Value, valid: fn(&Value) -> bool) -> bool {
         })
 }
 
-/// One zod `Invalid input` issue when an optional union-typed field is present and invalid.
 fn union_issue(
     issues: &mut Vec<Value>,
     body: &Map<String, Value>,
@@ -133,7 +115,6 @@ fn union_issue(
     }
 }
 
-/// A present optional field whose zod type is not a union: `Invalid input: expected {kind}, received {type}`.
 fn typed_issue(
     issues: &mut Vec<Value>,
     body: &Map<String, Value>,
@@ -149,7 +130,6 @@ fn typed_issue(
     }
 }
 
-/// `modelListEntrySchema` elements of `modelList`, with nested paths in zod's shape order.
 fn model_list_issues(body: &Map<String, Value>, issues: &mut Vec<Value>) {
     let Some(value) = body.get("modelList") else {
         return;
@@ -194,21 +174,18 @@ fn model_list_issues(body: &Map<String, Value>, issues: &mut Vec<Value>) {
     }
 }
 
-/// `mcpClientToolsConfigSchema`: `{ tools?: record of tool config }`.
 fn mcp_tools_config_valid(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.get("tools").is_none_or(tool_record_valid))
 }
 
-/// Record of `mcpClientToolsConfigSchema`, used by `integrationTools` and `mcpClients`.
 fn mcp_tools_record_valid(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.values().all(mcp_tools_config_valid))
 }
 
-/// `skillConfigSchema`.
 fn skill_config_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -221,14 +198,12 @@ fn skill_config_valid(value: &Value) -> bool {
             .is_none_or(|strategy| matches!(strategy.as_str(), Some("latest" | "live")))
 }
 
-/// Record of `skillConfigSchema`.
 fn skill_record_valid(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.values().all(skill_config_valid))
 }
 
-/// `screencastOptionsSchema`.
 fn screencast_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -245,7 +220,6 @@ fn screencast_valid(value: &Value) -> bool {
             .all(|key| map.get(*key).is_none_or(Value::is_number))
 }
 
-/// `browserConfigSchema`.
 fn browser_config_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -263,7 +237,6 @@ fn browser_config_valid(value: &Value) -> bool {
         && map.get("screencast").is_none_or(screencast_valid)
 }
 
-/// `browserRefSchema`: only the inline form is accepted.
 fn browser_ref_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         map.get("type").and_then(Value::as_str) == Some("inline")
@@ -271,9 +244,6 @@ fn browser_ref_valid(value: &Value) -> bool {
     })
 }
 
-/// A zod issue from a field validator. `aborted` mirrors zod's `continue: false`: an aborted
-/// issue fails its union option outright, while a non-aborted one (range checks, unknown keys)
-/// lets a sole surviving option report its own messages.
 struct Issue {
     field: String,
     message: String,
@@ -288,7 +258,6 @@ fn aborted_issue(field: &str, message: &str) -> Issue {
     }
 }
 
-/// `Invalid input: expected {expected}, received {type}` for a value of the wrong type.
 fn expected_issue(field: &str, expected: &str, value: Option<&Value>) -> Issue {
     aborted_issue(
         field,
@@ -299,9 +268,6 @@ fn expected_issue(field: &str, expected: &str, value: Option<&Value>) -> Issue {
     )
 }
 
-/// zod 4 `union`: an option with no issues passes. Otherwise, when exactly one option has no
-/// aborting issue, its issues are reported as-is; any other failure is `Invalid input` at the
-/// union path.
 fn union_outcome(field: &str, options: Vec<Vec<Issue>>) -> Vec<Issue> {
     if options.iter().any(Vec::is_empty) {
         return Vec::new();
@@ -315,7 +281,6 @@ fn union_outcome(field: &str, options: Vec<Vec<Issue>>) -> Vec<Issue> {
     }
 }
 
-/// `ratioSampling`: `rate` is `z.number().min(0).max(1)`, so range violations do not abort.
 fn ratio_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
     if map.get("type").and_then(Value::as_str) != Some("ratio") {
         return vec![aborted_issue(field, "Invalid input")];
@@ -338,7 +303,6 @@ fn ratio_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
     }]
 }
 
-/// `scorerConfigSchema.sampling`: `{ type: "none" }` or `{ type: "ratio", rate }`.
 fn sampling_issues(field: &str, value: &Value) -> Vec<Issue> {
     let none = match value
         .as_object()
@@ -355,7 +319,6 @@ fn sampling_issues(field: &str, value: &Value) -> Vec<Issue> {
     union_outcome(field, vec![none, ratio])
 }
 
-/// `scorerConfigSchema`: optional `description` string, optional `sampling`, optional `rules`.
 fn scorer_config_issues(field: &str, value: &Value) -> Vec<Issue> {
     let Some(map) = value.as_object() else {
         return vec![expected_issue(field, "object", Some(value))];
@@ -377,7 +340,6 @@ fn scorer_config_issues(field: &str, value: &Value) -> Vec<Issue> {
     issues
 }
 
-/// `z.record(z.string(), scorerConfigSchema)`: every key's config issues, in key order.
 fn scorer_record_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![expected_issue(field, "record", value)];
@@ -387,7 +349,6 @@ fn scorer_record_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
         .collect()
 }
 
-/// `conditionalFieldSchema(valueSchema)`: the static value, or a list of `{ value, rules? }`.
 fn conditional_issues(
     field: &str,
     value: &Value,
@@ -421,7 +382,6 @@ fn variant_issues(
     issues
 }
 
-/// `scorers: conditionalFieldSchema(z.record(z.string(), scorerConfigSchema)).optional()`.
 fn scorers_issues(body: &Map<String, Value>) -> Vec<Issue> {
     body.get("scorers").map_or_else(Vec::new, |value| {
         conditional_issues("scorers", value, scorer_record_issues)
@@ -430,7 +390,6 @@ fn scorers_issues(body: &Map<String, Value>) -> Vec<Issue> {
 
 const DURABLE_UNKNOWN_KEYS: &str = "Stored-agent durable configuration only accepts cleanupTimeoutMs. Use createDurableAgent({ agent, ...executionOptions }) for durable execution options.";
 
-/// `durableConfigSchema`: a boolean, or a strict object whose only key is `cleanupTimeoutMs`.
 fn durable_issues(body: &Map<String, Value>) -> Vec<Issue> {
     let Some(value) = body.get("durable") else {
         return Vec::new();
@@ -473,12 +432,10 @@ fn durable_object_issues(value: &Value) -> Vec<Issue> {
     issues
 }
 
-/// JavaScript `String.prototype.trim`: Unicode White_Space without U+0085, plus U+FEFF.
 fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 
-/// A non-aborting zod issue, such as a `min`, `max`, or `regex` check.
 fn soft_issue(field: &str, message: &str) -> Issue {
     Issue {
         field: field.to_owned(),
@@ -487,7 +444,6 @@ fn soft_issue(field: &str, message: &str) -> Issue {
     }
 }
 
-/// `z.string().min(1)`: a missing or non-string value aborts, while an empty string does not.
 fn min_one_string_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     match value.and_then(Value::as_str) {
         None => vec![aborted_issue(field, "Invalid input")],
@@ -499,8 +455,6 @@ fn min_one_string_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     }
 }
 
-/// `labelSchema`: `min(1)`, `max(32)`, then the character class. Every check continues, so an
-/// empty label reports both the `min` and the `regex` message.
 fn connection_label_issues(field: &str, label: &str) -> Vec<Issue> {
     let mut issues = Vec::new();
     if label.is_empty() {
@@ -525,7 +479,6 @@ fn connection_label_issues(field: &str, label: &str) -> Vec<Issue> {
     issues
 }
 
-/// `connectionSchema`: `kind`, `toolkit`, `connectionId`, then the optional `label` and `scope`.
 fn connection_issues(field: &str, value: &Value) -> Vec<Issue> {
     let Some(map) = value.as_object() else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -565,7 +518,6 @@ fn connection_issues(field: &str, value: &Value) -> Vec<Issue> {
     issues
 }
 
-/// `connections: z.record(z.string(), z.array(connectionSchema))`.
 fn connections_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -587,7 +539,6 @@ fn connections_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
         .collect()
 }
 
-/// `toolMetaSchema`: an optional non-empty `toolkit` and an optional `description` string.
 fn tool_meta_issues(field: &str, value: &Value) -> Vec<Issue> {
     let Some(map) = value.as_object() else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -611,7 +562,6 @@ fn tool_meta_issues(field: &str, value: &Value) -> Vec<Issue> {
     issues
 }
 
-/// `tools: z.record(z.string(), toolMetaSchema)`.
 fn tools_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -621,8 +571,6 @@ fn tools_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
         .collect()
 }
 
-/// `toolProviderConfigSchema`: the `tools` and `connections` records, then the label
-/// `superRefine`, which zod runs only when the object shape raised no aborting issue.
 fn tool_provider_config_issues(field: &str, value: &Value) -> Vec<Issue> {
     let Some(map) = value.as_object() else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -641,8 +589,6 @@ fn tool_provider_config_issues(field: &str, value: &Value) -> Vec<Issue> {
     issues
 }
 
-/// The `superRefine` over each toolkit with two or more connections: labels must be non-blank
-/// and unique case-insensitively. These issues do not abort.
 fn connection_label_rule_issues(field: &str, connections: &Map<String, Value>) -> Vec<Issue> {
     let mut issues = Vec::new();
     for (toolkit, list) in connections {
@@ -673,7 +619,6 @@ fn connection_label_rule_issues(field: &str, connections: &Map<String, Value>) -
     issues
 }
 
-/// `toolProvidersSchema`: `z.record(z.string(), toolProviderConfigSchema)`.
 fn tool_provider_record_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -683,7 +628,6 @@ fn tool_provider_record_issues(field: &str, value: Option<&Value>) -> Vec<Issue>
         .collect()
 }
 
-/// `toolProviders: conditionalFieldSchema(toolProvidersSchema).optional()`.
 fn tool_providers_issues(body: &Map<String, Value>) -> Vec<Issue> {
     body.get("toolProviders").map_or_else(Vec::new, |value| {
         conditional_issues("toolProviders", value, tool_provider_record_issues)
@@ -698,9 +642,6 @@ fn push_issues(issues: &mut Vec<Value>, found: Vec<Issue>) {
     );
 }
 
-/// `defaultOptionsSchema` (passthrough): every known member, in schema key order. A bad nested
-/// `toolChoice`, `modelSettings`, `tracingOptions`, or `toolCallConcurrency` aborts the whole field
-/// with one issue, while top-level primitive members report their own paths, as the original does.
 fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![expected_issue(field, "object", value)];
@@ -790,7 +731,6 @@ fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
     issues
 }
 
-/// A boolean member that is present but not a boolean, reported at `{field}.{key}`.
 fn push_boolean_field(issues: &mut Vec<Issue>, map: &Map<String, Value>, field: &str, key: &str) {
     if let Some(value) = map.get(key).filter(|value| !value.is_boolean()) {
         issues.push(expected_issue(
@@ -801,8 +741,6 @@ fn push_boolean_field(issues: &mut Vec<Issue>, map: &Map<String, Value>, field: 
     }
 }
 
-/// `tracingOptions`: optional string `traceName`, `spanId`, and `traceId`, and an optional object
-/// `attributes`.
 fn tracing_options_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         optional(map, "traceName", Value::is_string)
@@ -812,8 +750,6 @@ fn tracing_options_valid(value: &Value) -> bool {
     })
 }
 
-/// `toolCallConcurrency`: a number, or an object with an optional `limit` number and an optional
-/// `strategy` of `available` or `called`.
 fn tool_call_concurrency_valid(value: &Value) -> bool {
     value.is_number()
         || value.as_object().is_some_and(|map| {
@@ -824,7 +760,6 @@ fn tool_call_concurrency_valid(value: &Value) -> bool {
         })
 }
 
-/// `toolChoiceSchema`: `auto`, `none`, `required`, or `{ type: 'tool', toolName }`.
 fn tool_choice_valid(value: &Value) -> bool {
     one_of(value, &["auto", "none", "required"])
         || value.as_object().is_some_and(|map| {
@@ -833,7 +768,6 @@ fn tool_choice_valid(value: &Value) -> bool {
         })
 }
 
-/// `modelSettings`: optional numeric settings and an optional string array.
 fn model_settings_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         [
@@ -855,41 +789,34 @@ fn model_settings_valid(value: &Value) -> bool {
     })
 }
 
-/// `defaultOptions: conditionalFieldSchema(defaultOptionsSchema).optional()`.
 fn default_options_issues(body: &Map<String, Value>) -> Vec<Issue> {
     body.get("defaultOptions").map_or_else(Vec::new, |value| {
         conditional_issues("defaultOptions", value, default_options_static)
     })
 }
 
-/// `optional()`: an absent member passes; a present member must satisfy `valid`.
 fn optional(map: &Map<String, Value>, key: &str, valid: impl Fn(&Value) -> bool) -> bool {
     map.get(key).is_none_or(valid)
 }
 
-/// `z.enum([...])` over string values.
 fn one_of(value: &Value, allowed: &[&str]) -> bool {
     value.as_str().is_some_and(|text| allowed.contains(&text))
 }
 
-/// `z.number().nonnegative()`.
 fn nonnegative_number(value: &Value) -> bool {
     value.as_f64().is_some_and(|number| number >= 0.0)
 }
 
-/// `z.number().int().nonnegative()`.
 fn nonnegative_integer(value: &Value) -> bool {
     nonnegative_number(value) && value.as_f64().is_some_and(|number| number.fract() == 0.0)
 }
 
-/// `z.record(z.string(), z.record(z.string(), z.unknown()).optional())`.
 fn record_of_objects(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.values().all(Value::is_object))
 }
 
-/// `messageHistorySchema`: `maxTokens` is nonnegative and `atMaxRemoveTokens` cannot exceed it.
 fn message_history_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -902,7 +829,6 @@ fn message_history_valid(value: &Value) -> bool {
         })
 }
 
-/// `semanticRecallSchema`.
 fn semantic_recall_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         map.get("topK").is_some_and(Value::is_number)
@@ -921,7 +847,6 @@ fn semantic_recall_valid(value: &Value) -> bool {
     })
 }
 
-/// `titleGenerationSchema`: a boolean or the object form.
 fn title_generation_valid(value: &Value) -> bool {
     value.is_boolean()
         || value.as_object().is_some_and(|map| {
@@ -934,7 +859,6 @@ fn title_generation_valid(value: &Value) -> bool {
         })
 }
 
-/// `serializedObservationConfigSchema`.
 fn observation_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         optional(map, "model", Value::is_string)
@@ -950,7 +874,6 @@ fn observation_config_valid(value: &Value) -> bool {
     })
 }
 
-/// `serializedReflectionConfigSchema`.
 fn reflection_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         optional(map, "model", Value::is_string)
@@ -962,7 +885,6 @@ fn reflection_config_valid(value: &Value) -> bool {
     })
 }
 
-/// `serializedObservationalMemoryConfigSchema`: a boolean or the object form.
 fn observational_memory_valid(value: &Value) -> bool {
     value.is_boolean()
         || value.as_object().is_some_and(|map| {
@@ -974,7 +896,6 @@ fn observational_memory_valid(value: &Value) -> bool {
         })
 }
 
-/// `serializedMemoryConfigSchema`: the shared fields plus `hasSemanticRecallDependencies`.
 fn memory_config_valid(map: &Map<String, Value>) -> bool {
     optional(map, "options", |value| {
         value.as_object().is_some_and(|options| {
@@ -995,9 +916,6 @@ fn memory_config_valid(map: &Map<String, Value>) -> bool {
         && optional(map, "observationalMemory", observational_memory_valid)
 }
 
-/// `storedMemoryRefSchema` issues: a `type` discriminator selects the `id` or `inline` branch,
-/// and a legacy untagged config has no `type` key. Refinements report at `memory.options.*`, or
-/// at `memory.config.options.*` for `inline`, whose config is nested under `config`.
 fn memory_static_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(value) = value else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -1023,8 +941,6 @@ fn memory_static_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     }
 }
 
-/// A memory config: aborts at `field` when the shape is invalid, otherwise reports its refinements
-/// under `path`.
 fn memory_config_issues(field: &str, path: &str, map: &Map<String, Value>) -> Vec<Issue> {
     if !memory_config_valid(map) {
         return vec![aborted_issue(field, "Invalid input")];
@@ -1068,31 +984,26 @@ fn memory_config_issues(field: &str, path: &str, map: &Map<String, Value>) -> Ve
     issues
 }
 
-/// `optional(valid)`: an absent key passes; a present `null` or any other value must satisfy `valid`.
 fn optional_valid(map: &Map<String, Value>, key: &str, valid: fn(&Value) -> bool) -> bool {
     map.get(key).is_none_or(valid)
 }
 
-/// `z.record(z.string(), valid)`: a plain object whose every value satisfies `valid`.
 fn record_valid(value: &Value, valid: fn(&Value) -> bool) -> bool {
     value.as_object().is_some_and(|map| map.values().all(valid))
 }
 
-/// `z.array(z.string())`.
 fn string_array_valid(value: &Value) -> bool {
     value
         .as_array()
         .is_some_and(|items| items.iter().all(Value::is_string))
 }
 
-/// `filesystemConfigSchema` and `sandboxConfigSchema`: a `provider` string and a `config` record.
 fn provider_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         string_field(map, "provider") && map.get("config").is_some_and(Value::is_object)
     })
 }
 
-/// `bm25`: a boolean, or an object with optional numeric `k1` and `b`.
 fn bm25_valid(value: &Value) -> bool {
     value.is_boolean()
         || value.as_object().is_some_and(|bm25| {
@@ -1101,7 +1012,6 @@ fn bm25_valid(value: &Value) -> bool {
         })
 }
 
-/// `searchConfigSchema`: every key is optional.
 fn search_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         [
@@ -1119,7 +1029,6 @@ fn search_config_valid(value: &Value) -> bool {
     })
 }
 
-/// `workspaceToolConfigSchema`: optional boolean flags.
 fn workspace_tool_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         ["enabled", "requireApproval", "requireReadBeforeWrite"]
@@ -1128,7 +1037,6 @@ fn workspace_tool_config_valid(value: &Value) -> bool {
     })
 }
 
-/// `workspaceToolsConfigSchema`: optional defaults and a record of per-tool overrides.
 fn workspace_tools_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         optional_valid(map, "enabled", Value::is_boolean)
@@ -1139,8 +1047,6 @@ fn workspace_tools_config_valid(value: &Value) -> bool {
     })
 }
 
-/// `snapshotConfigSchema`, the inline workspace config: `name` is required, every other key optional.
-/// Unknown keys are stripped by zod, so they are accepted.
 fn snapshot_config_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         string_field(map, "name")
@@ -1158,9 +1064,6 @@ fn snapshot_config_valid(value: &Value) -> bool {
     })
 }
 
-/// `workspaceRefSchema`: `id` and `provider` are checked; the `inline` config is the full
-/// `snapshotConfigSchema`. zod reports every nested failure as one `Invalid input` at `workspace`,
-/// because the outer conditional union has no non-aborting option.
 fn workspace_ref_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -1176,14 +1079,12 @@ fn workspace_ref_valid(value: &Value) -> bool {
     }
 }
 
-/// `memory` as a conditional field: absent or `null` is valid, a single ref or a variant array.
 fn memory_issues(body: &Map<String, Value>) -> Vec<Issue> {
     body.get("memory").map_or_else(Vec::new, |value| {
         conditional_issues("memory", value, memory_static_issues)
     })
 }
 
-/// `processorPhaseSchema$1`.
 const PROCESSOR_PHASES: [&str; 6] = [
     "processInput",
     "processInputStep",
@@ -1193,8 +1094,6 @@ const PROCESSOR_PHASES: [&str; 6] = [
     "processToolResult",
 ];
 
-/// `storedProcessorGraphSchema` type-level validity. Empty `enabledPhases` is a non-aborting
-/// refinement and is reported by `processor_graph_empty_phases` instead.
 fn processor_graph_valid(value: &Value) -> bool {
     value
         .as_object()
@@ -1203,8 +1102,6 @@ fn processor_graph_valid(value: &Value) -> bool {
         .is_some_and(|entries| entries.iter().all(|entry| processor_entry_valid(entry, 0)))
 }
 
-/// `processorGraphEntrySchema` at nesting `level`. Level 0 is the top level and nests two
-/// further levels; level 2 is the leaf depth and allows only `step`.
 fn processor_entry_valid(value: &Value, level: u8) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -1247,7 +1144,6 @@ fn processor_entry_valid(value: &Value, level: u8) -> bool {
     }
 }
 
-/// `processorGraphStepSchema` type-level validity, with `enabledPhases` drawn from the phases.
 fn processor_step_valid(value: &Value) -> bool {
     value.as_object().is_some_and(|map| {
         string_field(map, "id")
@@ -1260,7 +1156,6 @@ fn processor_step_valid(value: &Value) -> bool {
     })
 }
 
-/// Paths of empty `enabledPhases` arrays under one entry, for the `min(1)` refinement.
 fn processor_entry_empty_phases(value: &Value, path: &str, out: &mut Vec<String>) {
     let Some(map) = value.as_object() else {
         return;
@@ -1311,7 +1206,6 @@ fn processor_entry_empty_phases(value: &Value, path: &str, out: &mut Vec<String>
     }
 }
 
-/// Paths of empty `enabledPhases` arrays in a processor graph rooted at `prefix`.
 fn processor_graph_empty_phases(graph: &Value, prefix: &str, out: &mut Vec<String>) {
     let entries = graph
         .get("steps")
@@ -1323,10 +1217,6 @@ fn processor_graph_empty_phases(graph: &Value, prefix: &str, out: &mut Vec<Strin
     }
 }
 
-/// zod issues for an `inputProcessors` or `outputProcessors` field, a
-/// `conditionalFieldSchema(storedProcessorGraphSchema).optional()`. A type or enum failure
-/// anywhere collapses to one `Invalid input`; otherwise each empty `enabledPhases` is reported
-/// at its nested path, including inside conditional variants.
 fn processor_field_issues(body: &Map<String, Value>, field: &str, issues: &mut Vec<Value>) {
     let Some(value) = body.get(field) else {
         return;
@@ -1355,8 +1245,6 @@ fn processor_field_issues(body: &Map<String, Value>, field: &str, issues: &mut V
     }
 }
 
-/// zod issues for the snapshot config fields of an export or change-request body, in
-/// `snapshotConfigSchema` key order.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
     typed_issue(&mut issues, body, "name", "string", Value::is_string);

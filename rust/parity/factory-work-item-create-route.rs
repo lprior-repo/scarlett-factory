@@ -1,5 +1,3 @@
-//! Native filing of local work directly into the Work board's Intake phase.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -40,14 +38,12 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
     if !matches!(original, Original::Disabled)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
     {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        // BoardWorkItemRoutes.#resolve rejects an invalid project path as 404 (board-work-items.js:116-121).
         return error(
             StatusCode::NOT_FOUND,
             "Project not found",
@@ -120,7 +116,6 @@ pub(super) async fn handle(
             Err(failure) => return internal(failure, headers),
         }
     };
-    // Mirrors create-work-item.js:69-74.
     let Some(board) = boards.iter().find(|board| board.arrival.id == board_key) else {
         return native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -133,14 +128,12 @@ pub(super) async fn handle(
         .as_deref()
         .is_some_and(|phase| phase != initial.as_str())
     {
-        // Non-initial intake placement uses the second governed move in create-work-item.js:188-215.
         return original::proxy(
             State(original),
             Request::from_parts(parts, Body::from(bytes)),
         )
         .await;
     }
-    // Mirrors create-work-item.js:75-80.
     if let Some(stages) = input.get("stages").and_then(Value::as_array)
         && (stages.len() != 1 || stages[0] != *initial)
     {
@@ -152,8 +145,6 @@ pub(super) async fn handle(
             headers,
         );
     }
-    // Shipped create-work-item.js:69-97 supports every registered board and provider adapter;
-    // this native store currently covers Work plus GitHub/GitLab issue sources.
     if !can_file
         || board_key != "work"
         || initial != "intake"
@@ -176,8 +167,6 @@ pub(super) async fn handle(
     match ready {
         Ok(true) => {}
         Ok(false) => {
-            // Native filing is not safe during split migration; the shipped path copies legacy
-            // parents first (base.js:1020-1025; split-migration.js:63-124).
             return original::proxy(
                 State(original),
                 Request::from_parts(parts, Body::from(bytes)),
@@ -198,14 +187,12 @@ pub(super) async fn handle(
     {
         Ok(Placement::Written(written)) => written,
         Ok(Placement::OutsideContract) => {
-            // Unrecognized upsert/reuse identities remain on the shipped path (create-work-item.js:86-101).
             return original::proxy(
                 State(original),
                 Request::from_parts(parts, Body::from(bytes)),
             )
             .await;
         }
-        // The shipped route maps WorkItemRelationError to 400 (board-work-items.js:293-297).
         Ok(Placement::InvalidParent(message)) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -215,7 +202,6 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, headers),
     };
-    // The shipped handler stamps the route ID before initial entry (create-work-item.js:124-140).
     if let (Some(route_id), Filing::New(id)) = (route_id.as_deref(), &written)
         && let Err(failure) = stamp_intake_route(&storage.pool, LOCAL, &project, id, route_id).await
     {
@@ -272,17 +258,12 @@ enum ImplicitBoard {
     NotRouted(String),
 }
 
-// Mirrors shipped boards/intake-routing.js:126-140,326-350 and
-// work-items/create-work-item.js:26-80.
 async fn resolve_implicit_board(
     pool: &PgPool,
     project: &str,
     boards: &[ArrivalBoard],
     input: &Map<String, Value>,
 ) -> Result<ImplicitBoard, String> {
-    // Shipped storage seeds its default rules before route reads; its catch-all is a real route.
-    // node_modules/@mastra/factory/dist/storage/domains/boards/base.js:731-800;
-    // node_modules/@mastra/factory/dist/boards/work-routes.js:297-350.
     ensure_intake_routes(pool, LOCAL, project)
         .await
         .map_err(|error| error.to_string())?;

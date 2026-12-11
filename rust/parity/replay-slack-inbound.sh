@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Slack channel inbound webhook: the shipped original never registers the route, so every
-# signed, stale or verification POST gets the Hono/Mastra 404 before any signature check runs.
-# Records the original and replays the native candidate with Node off PATH.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)

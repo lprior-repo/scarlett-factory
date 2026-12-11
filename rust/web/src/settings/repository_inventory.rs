@@ -1,7 +1,6 @@
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-/// One linked repository from `environment.repositories`, in the server's position order.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct EnvironmentRepository {

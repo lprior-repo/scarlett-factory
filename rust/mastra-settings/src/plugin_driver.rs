@@ -1,7 +1,3 @@
-//! The plugin driver: one thread owns every plugin runtime for the app's lifetime. As Node's event loop
-//! does in the long-running server, it runs each runtime's timer queue after its load settles, so ref'd
-//! intervals keep firing until the plugin clears them or the app shuts down.
-
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -26,13 +22,11 @@ struct Driver {
 
 static DRIVER: Mutex<Option<Driver>> = Mutex::new(None);
 
-/// A started plugin and the caller waiting on its load, while the load is pending.
 struct Plugin {
     runtime: PluginRuntime,
     reply: Option<Reply>,
 }
 
-/// Starts `input` on the driver, blocking until its load settles. The plugin stays alive afterwards.
 pub fn load(input: String) -> Result<String, String> {
     let (reply, outcome) = mpsc::channel();
     let commands = {
@@ -53,8 +47,6 @@ pub fn load(input: String) -> Result<String, String> {
         .map_err(|_| "plugin driver has shut down".to_owned())?
 }
 
-/// Stops the driver: pending loads fail, and every plugin runtime is torn down. Call once the app shuts
-/// down. A later `load` starts a new driver.
 pub fn shutdown() {
     let running = lock_driver().take();
     if let Some(Driver { commands, thread }) = running {
@@ -116,8 +108,6 @@ fn run(commands: Receiver<Command>) {
     }
 }
 
-/// Pumps every plugin and returns the earliest time a ref'd timer is due. A plugin whose timer throws
-/// is dropped, since Node would exit the process on that uncaught exception.
 fn pump_all(plugins: &mut Vec<Plugin>) -> Option<Instant> {
     let mut earliest: Option<Instant> = None;
     plugins.retain_mut(|plugin| match pump(plugin) {
@@ -140,8 +130,6 @@ fn pump_all(plugins: &mut Vec<Plugin>) -> Option<Instant> {
     earliest
 }
 
-/// Runs the plugin's ready jobs and timers until nothing is ready, replying to its load once settled.
-/// Returns when its next ref'd timer is due, or `None` when it has none.
 fn pump(plugin: &mut Plugin) -> Result<Option<Instant>, String> {
     let Plugin { runtime, reply } = plugin;
     let PluginRuntime {
@@ -174,8 +162,6 @@ fn pump(plugin: &mut Plugin) -> Result<Option<Instant>, String> {
     })
 }
 
-/// Sends the load's outcome once its promise has settled, or unconditionally when `force` is set,
-/// as Node's loop does when nothing ref'd is left to run.
 fn settle(
     ctx: &Ctx<'_>,
     load: &rquickjs::Persistent<rquickjs::Promise<'static>>,
@@ -199,7 +185,6 @@ fn settle(
     Ok(())
 }
 
-/// Runs the callback scope's close: the tick queue, then the microtasks it queued, as Node does after a callback.
 fn run_close(
     ctx: &Ctx<'_>,
     close: &rquickjs::Persistent<rquickjs::Function<'static>>,
@@ -213,8 +198,6 @@ fn run_close(
         .map_err(|err| describe_stack(ctx, err))
 }
 
-/// Drops every plugin: pending loads are cancelled, and each runtime's queued jobs run before its
-/// context and runtime are freed.
 fn shutdown_all(plugins: Vec<Plugin>) {
     for mut plugin in plugins {
         if let Some(waiting) = plugin.reply.take() {

@@ -1,5 +1,3 @@
-//! Native health handler for the isolated Scarlett front door.
-
 #![forbid(unsafe_code)]
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -20,7 +18,6 @@ pub fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
 }
 
 pub fn get(request: &HeaderMap) -> Response {
-    // The deployed endpoint reports that the HTTP process answered, not database readiness.
     let mut response = (
         [(header::CONTENT_TYPE, "application/json")],
         r#"{"success":true}"#,

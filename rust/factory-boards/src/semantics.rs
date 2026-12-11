@@ -1,9 +1,3 @@
-//! Port of `@mastra/factory` boards semantics (`dist/boards/semantics.js`): the flow roles derived
-//! from what each phase declares, plus the phase-context helpers integrations read on every event.
-//!
-//! The original computes `boardFlow` once per board and caches it; Rust does not need the cache
-//! (no reference-counted board objects) so each call derives it fresh.
-
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -15,8 +9,6 @@ use factory_board_engine::factory_contract::{
     has_pull_request, is_pull_request_card, work_item_branch, work_item_branch_source,
 };
 
-/// Board that owns a work item. Rows created before boards were persisted carry no `board`;
-/// they belong to the default board.
 pub fn board_for_work_item(item: &Value) -> String {
     item.get("board")
         .and_then(Value::as_str)
@@ -24,13 +16,10 @@ pub fn board_for_work_item(item: &Value) -> String {
         .unwrap_or_else(|| "work".to_string())
 }
 
-/// The phases a board's pull request loop runs through.
-/// Returns `None` when the board is `None` (original returns empty object).
 pub fn board_flow_for(board: Option<&Board>) -> Option<crate::flow::BoardFlow> {
     board.map(board_flow)
 }
 
-/// Where integrations file new items, and where one lands when no intake route takes it.
 pub fn intake_target(boards: &HashMap<String, Board>) -> Option<Value> {
     let target = boards.get("work").or_else(|| boards.values().next());
     target.map(|board| {
@@ -41,7 +30,6 @@ pub fn intake_target(boards: &HashMap<String, Board>) -> Option<Value> {
     })
 }
 
-/// `intake_target` as a rule context field.
 pub fn with_intake_target(boards: &HashMap<String, Board>) -> Value {
     match intake_target(boards) {
         Some(target) => json!({ "intake": target }),
@@ -49,7 +37,6 @@ pub fn with_intake_target(boards: &HashMap<String, Board>) -> Value {
     }
 }
 
-/// `boardFlow` of the board a card sits on.
 pub fn card_board_flow(boards: &HashMap<String, Board>, item: &Value) -> Value {
     let board_id = board_for_work_item(item);
     let board = boards.get(&board_id);
@@ -59,7 +46,6 @@ pub fn card_board_flow(boards: &HashMap<String, Board>, item: &Value) -> Value {
     }
 }
 
-/// Whether a card in `stage` is still waiting for someone to accept it.
 pub fn awaits_acceptance(board: Option<&Board>, stage: &str) -> bool {
     let Some(board) = board else { return false };
     let phase = board.phases().iter().find(|p| p.key == stage);
@@ -70,14 +56,12 @@ pub fn awaits_acceptance(board: Option<&Board>, stage: &str) -> bool {
     is_resting || is_triage
 }
 
-/// Whether `stage` is the phase where the board reviews pull requests.
 pub fn is_pull_request_review_phase(board: Option<&Board>, stage: &str) -> bool {
     let Some(board) = board else { return false };
     let flow = board_flow(board);
     flow.pull_request_review.as_deref() == Some(stage)
 }
 
-/// Why a move breaks the shape of a card on a board with a pull request loop.
 pub fn pull_request_card_rejection(board: &Board, card: &Value, to_stage: &str) -> Option<String> {
     let flow = board_flow(board);
     let review_phase = flow.pull_request_review.as_deref()?;
@@ -106,7 +90,6 @@ pub fn pull_request_card_rejection(board: &Board, card: &Value, to_stage: &str) 
         return None;
     }
 
-    // Check if to_stage is working
     let to_phase = board.phases().iter().find(|p| p.key == to_stage);
     let to_kind = to_phase.map(|p| p.kind);
     if to_kind != Some(crate::phase::PhaseKind::Working) {
@@ -126,12 +109,10 @@ pub fn pull_request_card_rejection(board: &Board, card: &Value, to_stage: &str) 
     ))
 }
 
-/// `{ flow }` for spreading into an integration rule context.
 pub fn with_board_flow(boards: &HashMap<String, Board>, item: &Value) -> Value {
     json!({ "flow": card_board_flow(boards, item) })
 }
 
-/// Whether a pull request from `headBranch` was opened by the card's own sessions.
 pub fn card_owns_branch(item: &Value, head_branch: Option<&str>) -> bool {
     let Some(head_branch) = head_branch else {
         return false;
@@ -140,7 +121,6 @@ pub fn card_owns_branch(item: &Value, head_branch: Option<&str>) -> bool {
     if branch == head_branch {
         return true;
     }
-    // Check session branches
     let sessions = item.get("sessions").and_then(Value::as_object);
     if let Some(sessions) = sessions {
         for session in sessions.values() {
@@ -152,7 +132,6 @@ pub fn card_owns_branch(item: &Value, head_branch: Option<&str>) -> bool {
     false
 }
 
-/// Whether a source is settled: merged, or closed.
 fn is_settled(source: &Value) -> bool {
     let state = source.get("state").and_then(Value::as_str).or_else(|| {
         source
@@ -169,12 +148,10 @@ fn is_settled(source: &Value) -> bool {
     state == Some("merged") || merged || state == Some("closed")
 }
 
-/// Whether a source is still open.
 fn is_open_pull_request_source(source: &Value) -> bool {
     !is_settled(source)
 }
 
-/// The pull request number a source names.
 fn pull_request_source_number(source: &Value) -> Option<i64> {
     let metadata = source.get("metadata").and_then(Value::as_object);
     for key in &["githubPullRequestNumber", "gitlabMergeRequestIid", "number"] {
@@ -190,7 +167,6 @@ fn pull_request_source_number(source: &Value) -> Option<i64> {
     None
 }
 
-/// Whether a source is trusted.
 fn trusted_pull_request_source(item: &Value, source: &Value) -> bool {
     let metadata = match item.get("metadata").and_then(Value::as_object) {
         Some(m) => m,
@@ -217,7 +193,6 @@ fn trusted_pull_request_source(item: &Value, source: &Value) -> bool {
     !untrusted.iter().any(|u| u == &Value::String(key.clone()))
 }
 
-/// The newest open pull request the card's own sessions opened, other than `except`.
 pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<i64>) -> Option<i64> {
     let sources = item
         .get("workItem")
@@ -259,7 +234,6 @@ pub fn newest_owned_open_pull_request_number(item: &Value, except: Option<i64>) 
     last
 }
 
-/// What a PR review on this card reviews.
 pub fn reviewed_change_request(item: &Value) -> Option<Value> {
     if is_pull_request_card(item) {
         return Some(standalone_change_request(item));
@@ -274,7 +248,6 @@ pub fn reviewed_change_request(item: &Value) -> Option<Value> {
         .map(sourced_change_request)
 }
 
-/// The change request a standalone pull-request card carries in its own metadata.
 fn standalone_change_request(item: &Value) -> Value {
     let metadata = item
         .get("workItem")
@@ -310,7 +283,6 @@ fn standalone_change_request(item: &Value) -> Value {
     })
 }
 
-/// The change request a work item's `pull-request` source names.
 fn sourced_change_request(source: &Value) -> Value {
     let number = pull_request_source_number(source);
     let url = source
@@ -339,7 +311,6 @@ fn sourced_change_request(source: &Value) -> Value {
     result
 }
 
-/// Whether a pass already recorded a verdict on `change`.
 pub fn has_recorded_verdict(item: &Value) -> bool {
     let metadata = item.get("metadata").and_then(Value::as_object);
     let covered = metadata
@@ -358,7 +329,6 @@ pub fn has_recorded_verdict(item: &Value) -> bool {
     verdict.is_some()
 }
 
-/// Whether the rule's card carries a change request its board reviews.
 pub fn reviews_pull_request(context: &Value) -> bool {
     let flow = context.get("flow");
     if flow.is_none() {
@@ -377,7 +347,6 @@ pub fn reviews_pull_request(context: &Value) -> bool {
     has_pull_request(item)
 }
 
-/// What the installed board says `phase` means.
 pub fn resolve_phase_semantics(
     boards: &HashMap<String, Board>,
     board_id: &str,
@@ -388,8 +357,6 @@ pub fn resolve_phase_semantics(
     Some(phase_semantics_value(phase_info))
 }
 
-/// The role a phase carries: its runner context, for working phases only.
-/// Resting and terminal phases declare none, as the installed board does.
 fn role_of(phase_info: &crate::phase::Phase) -> Option<&str> {
     match phase_info.kind {
         crate::phase::PhaseKind::Working => phase_info.role(),
@@ -397,7 +364,6 @@ fn role_of(phase_info: &crate::phase::Phase) -> Option<&str> {
     }
 }
 
-/// `{kind, role?}` for a phase.
 fn phase_semantics_value(phase_info: &crate::phase::Phase) -> Value {
     let mut value = json!({ "kind": phase_info.kind.as_str() });
     if let Some(role) = role_of(phase_info) {
@@ -406,8 +372,6 @@ fn phase_semantics_value(phase_info: &crate::phase::Phase) -> Value {
     value
 }
 
-/// Tool rule the installed board declares for `toolName`, or None when the board is not installed
-/// or declares none. Phase tool grants do not count: only the board-level `tools` map does.
 pub fn resolve_board_tool_rule<'a>(
     boards: &'a HashMap<String, Board>,
     board_id: &str,
@@ -420,19 +384,15 @@ pub fn resolve_board_tool_rule<'a>(
         .find(|rule| rule.name == tool_name)
 }
 
-/// Integration event handlers the installed board declares for cards on it.
-/// Returns None when the board is not installed or has no events.
 pub fn board_event_handlers(
     _boards: &HashMap<String, Board>,
     board_id: Option<&str>,
     _integration: &str,
 ) -> Option<Value> {
-    // The Rust Board struct does not carry events; original returns undefined.
     let _ = board_id?;
     None
 }
 
-/// Board whose event handlers answer an integration evaluation.
 pub fn event_board_id(context: &Value) -> Option<String> {
     let item = context.get("item")?;
     if item.is_null() {
@@ -451,7 +411,6 @@ pub fn event_board_id(context: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// What a card's single current phase means on its installed board.
 pub fn rule_phase_context(boards: &HashMap<String, Board>, item: &Value) -> Option<Value> {
     let stages = item
         .get("stages")
@@ -479,7 +438,6 @@ pub fn rule_phase_context(boards: &HashMap<String, Board>, item: &Value) -> Opti
     Some(result)
 }
 
-/// Whether a persisted card has finished, judged by the board it sits on.
 pub fn is_terminal_work_item(boards: &HashMap<String, Board>, item: &Value) -> bool {
     let semantics = work_item_phase_semantics(boards, item);
     if let Some(semantics) = semantics {
@@ -488,7 +446,6 @@ pub fn is_terminal_work_item(boards: &HashMap<String, Board>, item: &Value) -> b
     false
 }
 
-/// Semantics of the single stage a work item currently occupies.
 pub fn work_item_phase_semantics(boards: &HashMap<String, Board>, item: &Value) -> Option<Value> {
     let stages = item
         .get("stages")
@@ -505,7 +462,6 @@ pub fn work_item_phase_semantics(boards: &HashMap<String, Board>, item: &Value) 
     Some(phase_semantics_value(phase_info))
 }
 
-/// Flow-metric outcomes of each board's phases.
 pub fn board_phase_outcomes(boards: &HashMap<String, Board>) -> impl Fn(&Value, &str) -> String {
     move |item, stage| {
         let board_id = board_for_work_item(item);
@@ -526,7 +482,6 @@ pub fn board_phase_outcomes(boards: &HashMap<String, Board>) -> impl Fn(&Value, 
         if kind == crate::phase::PhaseKind::Resting {
             return "queued".to_string();
         }
-        // Terminal
         let board = match boards.get(&board_id) {
             Some(b) => b,
             None => return "canceled".to_string(),
@@ -548,7 +503,6 @@ pub fn board_phase_outcomes(boards: &HashMap<String, Board>) -> impl Fn(&Value, 
     }
 }
 
-/// Where source-closed rules send a persisted card.
 pub fn resolve_board_closure(boards: &HashMap<String, Board>, item: &Value) -> Option<Value> {
     let board_id = board_for_work_item(item);
     let board = boards.get(&board_id)?;
@@ -590,7 +544,6 @@ pub fn resolve_board_closure(boards: &HashMap<String, Board>, item: &Value) -> O
     }))
 }
 
-/// Rule-context fragment carrying the card's `boardClosure`.
 pub fn with_board_closure(boards: &HashMap<String, Board>, item: &Value) -> Value {
     match resolve_board_closure(boards, item) {
         Some(closure) => json!({ "boardClosure": closure }),
@@ -598,7 +551,6 @@ pub fn with_board_closure(boards: &HashMap<String, Board>, item: &Value) -> Valu
     }
 }
 
-/// `{ phase }` for spreading into an integration rule context.
 pub fn rule_phase_field(boards: &HashMap<String, Board>, item: &Value) -> Value {
     if item.is_null() {
         return Value::Null;
@@ -609,7 +561,6 @@ pub fn rule_phase_field(boards: &HashMap<String, Board>, item: &Value) -> Value 
     }
 }
 
-/// The change request a review session on this card may publish checks for.
 pub fn bound_change_request_number(
     boards: &HashMap<String, Board>,
     item: &Value,
@@ -644,7 +595,6 @@ pub fn bound_change_request_number(
         }
         return Some(number.to_string());
     }
-    // Fallback: trailing digits of external ID
     let external_id = external_source
         .and_then(|es| es.get("externalId"))
         .and_then(Value::as_str);
@@ -657,7 +607,6 @@ pub fn bound_change_request_number(
     None
 }
 
-/// The run of digits ending `value`.
 fn trailing_digits(value: &str) -> Option<String> {
     let mut start = value.len();
     let bytes = value.as_bytes();
@@ -671,7 +620,6 @@ fn trailing_digits(value: &str) -> Option<String> {
     }
 }
 
-// Helper to serialize a BoardFlow to JSON
 fn flow_value(flow: &crate::flow::BoardFlow) -> Value {
     let mut result = json!({
         "initialPhase": flow.initial_phase

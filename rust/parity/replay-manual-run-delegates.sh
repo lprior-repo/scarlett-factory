@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Run after the reference has initialized the disposable PostgreSQL schema and project fixtures.
-# Records the original for run_target Delegate branches (dangling board card, legacy copy declined).
 set -euo pipefail
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2; exit 2; fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then

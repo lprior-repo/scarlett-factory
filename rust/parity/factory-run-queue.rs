@@ -1,6 +1,3 @@
-//! Native queue read from the installed Factory's `routes/run-queue.js`. The
-//! dispatcher supplies server-local slot usage; leases are not slot counters.
-
 use std::collections::HashMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};

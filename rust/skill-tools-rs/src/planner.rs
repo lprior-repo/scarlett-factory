@@ -1,9 +1,3 @@
-//! Native replacement for the retired `planner.nu`: deterministic bead decomposition sessions.
-//!
-//! State lives in YAML session files under `~/.local/share/planner/sessions`; tasks are checked
-//! against the compiled `#Task` contract ([`crate::planner_task_schema`]); beads are written to the
-//! tracker with `bd`.
-
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Read;
@@ -26,49 +20,31 @@ const MAX_DESCRIPTION_BYTES: usize = 1_000_000;
 
 #[derive(Subcommand)]
 pub enum PlannerCommand {
-    /// Initialize a new planning session
     Init {
         #[arg(long)]
         session_id: String,
         #[arg(long)]
         description: String,
     },
-    /// Add a task (JSON) to the planning session
     AddTask {
         session_id: String,
-        /// Task JSON; `-` reads stdin
         #[arg(long, default_value = "-")]
         task_json: String,
     },
-    /// Generate bead markdown from a task
     GenerateBead { session_id: String, task_id: String },
-    /// Validate a generated bead
     Validate { session_id: String, bead_id: String },
-    /// Create a bead in the bd database
     Create { session_id: String, bead_id: String },
-    /// Rewrite descriptions of already created bd issues
     RefreshCreated { session_id: String },
-    /// Generate, validate and create every bead in the session
     Process { session_id: String },
-    /// Show session status
     Status { session_id: String },
-    /// Report session results
     Report { session_id: String },
-    /// List all planning sessions
     List,
-    /// Reset/clear a session
     Reset { session_id: String },
-    /// Show all tasks in a session
     ShowTasks { session_id: String },
-    /// Show generated bead markdown
     ShowBead { session_id: String, bead_id: String },
-    /// Show validation errors
     ShowErrors { session_id: String },
-    /// Show created bead IDs
     ShowCreated { session_id: String },
-    /// Run the quality review on a task
     ReviewTask { session_id: String, task_id: String },
-    /// Run the quality gate on every task
     QualityGate { session_id: String },
 }
 
@@ -114,8 +90,6 @@ pub fn run(command: PlannerCommand) -> Result<()> {
         PlannerCommand::QualityGate { session_id } => quality_gate(&session_id),
     }
 }
-
-// ── value helpers ─────────────────────────────────────────────────────────────
 
 pub fn text(value: Option<&Value>) -> String {
     match value {
@@ -194,8 +168,6 @@ fn on_path(program: &str) -> bool {
     })
 }
 
-// ── repository context ────────────────────────────────────────────────────────
-
 pub struct RepoContext {
     pub repo_root: PathBuf,
     pub repo_name: String,
@@ -262,8 +234,6 @@ fn ensure_beads_directory() -> Result<()> {
     Ok(())
 }
 
-// ── validation and safety ─────────────────────────────────────────────────────
-
 pub fn validate_session_id(session_id: &str) -> Result<()> {
     if session_id.contains('/') || session_id.contains("\\\\") || session_id.contains("..") {
         bail!("Session ID must not contain path separators or '..'");
@@ -296,8 +266,6 @@ fn check_required_files() -> Result<()> {
     }
     Ok(())
 }
-
-// ── session persistence ───────────────────────────────────────────────────────
 
 fn session_path(session_id: &str) -> PathBuf {
     expand(SESSION_DIR).join(format!("{session_id}.yml"))
@@ -333,8 +301,6 @@ fn save_session(session: &Value) -> Result<()> {
         anyhow!("Failed to save session: {error}")
     })
 }
-
-// ── session commands ──────────────────────────────────────────────────────────
 
 fn init(session_id: &str, description: &str) -> Result<()> {
     validate_session_id(session_id)?;

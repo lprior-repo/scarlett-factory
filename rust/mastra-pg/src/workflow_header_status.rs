@@ -11,7 +11,6 @@ pub enum WorkflowHeaderStatusError {
     Database(#[from] sqlx::Error),
 }
 
-/// Load the stored v2 run header fields, omitting `resourceId` when its SQL value is NULL.
 pub async fn load_workflow_run_header(
     pool: &PgPool,
     workflow_name: &str,
@@ -68,7 +67,6 @@ pub async fn load_workflow_run_header(
     .map_err(WorkflowHeaderStatusError::from)
 }
 
-/// Read the v2 run status first, falling back to the newest v1 snapshot status.
 pub async fn load_workflow_run_status(
     pool: &PgPool,
     workflow_name: &str,

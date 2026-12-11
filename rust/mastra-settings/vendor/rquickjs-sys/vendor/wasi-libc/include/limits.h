@@ -5,9 +5,8 @@
 
 #include <features.h>
 
-#include <bits/alltypes.h> /* __LONG_MAX */
+#include <bits/alltypes.h>
 
-/* Support signed or unsigned plain-char */
 
 #if '\xff' > 0
 #define CHAR_MIN 0
@@ -41,7 +40,7 @@
 
 #include <bits/limits.h>
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no pipes */
+#ifdef __wasilibc_unmodified_upstream
 #define PIPE_BUF 4096
 #endif
 #define FILESIZEBITS 64
@@ -65,7 +64,6 @@
 #define LONG_BIT 64
 #endif
 
-/* Implementation choices... */
 
 #if defined(__wasilibc_unmodified_upstream) || defined(_REENTRANT)
 #define PTHREAD_KEYS_MAX 128
@@ -77,16 +75,15 @@
 #define SEM_NSEMS_MAX 256
 #endif
 #define DELAYTIMER_MAX 0x7fffffff
-#ifdef __wasilibc_unmodified_upstream /* WASI has no mq */
+#ifdef __wasilibc_unmodified_upstream
 #define MQ_PRIO_MAX 32768
 #endif
-#ifdef __wasilibc_unmodified_upstream /* WASI has no usernames */
+#ifdef __wasilibc_unmodified_upstream
 #define LOGIN_NAME_MAX 256
 #endif
 
-/* Arbitrary numbers... */
 
-#ifdef __wasilibc_unmodified_upstream /* WASI has no shell commands */
+#ifdef __wasilibc_unmodified_upstream
 #define BC_BASE_MAX 99
 #define BC_DIM_MAX 2048
 #define BC_SCALE_MAX 99
@@ -94,7 +91,7 @@
 #endif
 #define CHARCLASS_NAME_MAX 14
 #define COLL_WEIGHTS_MAX 2
-#ifdef __wasilibc_unmodified_upstream /* WASI has no shell commands */
+#ifdef __wasilibc_unmodified_upstream
 #define EXPR_NEST_MAX 32
 #define LINE_MAX 4096
 #endif
@@ -124,8 +121,6 @@
 
 #endif
 
-/* POSIX/SUS requirements follow. These numbers come directly
- * from SUS and have nothing to do with the host system. */
 
 #define _POSIX_AIO_LISTIO_MAX   2
 #define _POSIX_AIO_MAX          1

@@ -1,5 +1,3 @@
-//! Database-only preflight and mutations for user-session lifecycle routes.
-
 use std::sync::Arc;
 
 use axum::Extension;
@@ -167,8 +165,6 @@ async fn record_owner_transfer_audit(
         .unwrap_or(&audit.session_branch);
     let targets = json!([{"type": "session", "id": audit.session_db_id, "name": target_name}]);
     let metadata = json!({"toOwnerId": audit.new_owner_id, "fromOwnerId": audit.expected_owner_id});
-    // The original passes no actor profile or request context for this event, so the store
-    // writes them as absent/empty (storage/domains/audit/base.js:163-177).
     sqlx::query(
         "INSERT INTO audit_events (id, org_id, actor_id, actor_type, action, targets, metadata, \
          factory_project_id, project_repository_id, context, occurred_at) \
@@ -286,14 +282,6 @@ async fn read_json(
     Ok((parts, value))
 }
 
-// Retirement of a local session: clear the board cards' references (revision bumped, as the
-// original's clearSessionReferences does) and delete the session row, in one transaction.
-// No sandbox is torn down here. Warm sandboxes (spawned processes, mounts) are created only by
-// the sandbox start and conversation-open paths, which the original still serves (see
-// `sandbox/start` in the route registry). Native-only mode has no original, so no warm sandbox
-// can exist there and this retirement is complete. Once sandbox start is ported natively, this
-// path must also destroy the session's tracked process group and directories, as the original's
-// reclaimDeletedSessionSandbox does; until then, comparison mode can leave an original-held VM.
 pub(super) async fn retire_session(
     pool: &PgPool,
     org_id: &str,
@@ -851,11 +839,6 @@ pub(super) async fn visibility(
 
 const RECREATE_UNAVAILABLE: &str = "Recreating sandboxes is not available on this server.";
 
-/// source-control-sessions.js (`POST .../sandbox/recreate`). `sessionManagePermission` answers
-/// 404 across organizations and for another user's private session. Everything else is allowed:
-/// the owner, or an organization admin, and `LocalFactoryAuth.isOrganizationAdmin` is true for
-/// the local user in the local organization. Scarlett's sandbox provider is `local`, so
-/// `sandboxRecreateSupported` is false and the original then answers 503 without changing state.
 pub(super) async fn sandbox_recreate(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,

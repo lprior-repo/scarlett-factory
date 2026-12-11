@@ -1,27 +1,21 @@
-//! Event metadata extracted from a webhook payload (`normalizeGithubWebhookMetadata`).
-
 use serde_json::{Map, Value};
 
-/// Non-empty string, as the original `getString`.
 pub fn get_string(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
 }
 
-/// Finite number, as the original `getNumber`.
 pub fn get_number(value: Option<&Value>) -> Option<f64> {
     value
         .and_then(Value::as_f64)
         .filter(|number| number.is_finite())
 }
 
-/// Object (non-array), as the original `getObject`.
 pub fn get_object(value: Option<&Value>) -> Option<&Map<String, Value>> {
     value.and_then(Value::as_object)
 }
 
-/// Metadata shared by every notification, derived from the payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Metadata {
     pub event: String,
@@ -36,7 +30,6 @@ pub struct Metadata {
     pub installation_id: Option<f64>,
 }
 
-/// Builds the metadata record, including the issue-comment fallback for pull request numbers.
 pub fn normalize(event: &str, delivery_id: &str, payload: &Map<String, Value>) -> Metadata {
     let repository = get_object(payload.get("repository"));
     let issue = get_object(payload.get("issue"));

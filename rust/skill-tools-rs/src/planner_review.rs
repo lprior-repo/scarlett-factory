@@ -1,8 +1,5 @@
-//! Quality reviews of a planner task: contracts, test design and adversarial.
-
 use serde_json::Value;
 
-/// Result of one review pass; `findings` are issues or attacks, `advice` recommendations or improvements.
 pub struct Review {
     pub score: i64,
     pub findings: Vec<String>,
@@ -25,7 +22,6 @@ pub fn grade(score: i64) -> &'static str {
     }
 }
 
-/// Mean of the three review scores, rounded half away from zero (nushell `math round`).
 pub fn overall(scores: [i64; 3]) -> i64 {
     let total: i64 = scores.iter().sum();
     (total as f64 / 3.0).round() as i64

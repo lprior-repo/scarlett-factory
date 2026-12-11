@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compare the original and native scoped working-PR route in the disposable loopback lab.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"

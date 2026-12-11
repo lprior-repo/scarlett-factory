@@ -1,28 +1,7 @@
-//! Decision-attention item projection for persisted `failed` and `proposed` decisions.
-//!
-//! Pure port of the shipped Factory's item construction:
-//! - `routes/attention-providers.js`: `DecisionAttentionProvider.page` (entry and item shape,
-//!   view and search filtering), `failedDecisionAttentionSpec`, `attentionTarget`, `matchesView`,
-//!   `factoryDecisionType`.
-//! - `routes/attention-proposed.js`: `proposedDecisionAttentionSpec` and `proposedAction`.
-//! - `rules/decision-applicability.js`: `decisionRetryable`.
-//! - `rules/dispatch-errors.js`: the pinned `FAILURE_METADATA` label/retry snapshot below.
-//! - `storage/domains/work-items/base.js`: attention identity and `factoryAttentionKey`.
-//! - `boards/semantics.js`: `boardForWorkItem` (`item.board ?? "work"`).
-//! - `routes/contracts.js`: `attentionQuerySchema.search` (JS `trim`, `toLowerCase`, `slice(0, 200)`).
-//!
-//! Out of scope: SQL, routes, paging, the scan budget, `markAllRead`, `counts`, `latest`, and the
-//! overtaken computation. The caller supplies the decision, the linked work item (only when
-//! `workItemId` is truthy and the item was found), the receipt for its user, and `overtaken`.
-//!
-//! Text is UTF-16 (`Text`) so `slice`, `includes`, and unpaired surrogates behave as in
-//! JavaScript. `Option` models `null` or `undefined`; JSON output omits `undefined` fields.
-
 #![forbid(unsafe_code)]
 
 use super::factory_attention_cursor::{DATE_LIMIT_MS, iso_millis};
 
-/// A JavaScript string as UTF-16 code units.
 pub type Text = Vec<u16>;
 
 const TYPE_SLICE: usize = 64;
@@ -36,7 +15,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The decision status this kind lists (`failedDecisionAttentionSpec.status`, `proposed`).
     pub fn status(self) -> &'static str {
         match self {
             Self::AutomationFailed => "failed",
@@ -52,7 +30,6 @@ impl Kind {
     }
 }
 
-/// `attentionQuerySchema.view`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Open,
@@ -60,15 +37,11 @@ pub enum View {
     Archived,
 }
 
-/// The receipt for this decision's identity and the caller's user. `None` in `Input` means no
-/// receipt (unread). `archived` is `receipt.state === "archived"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub archived: bool,
 }
 
-/// `decision.failureCode`: a property that can be missing (a `TypeError` in the original, since
-/// `FAILURE_METADATA[undefined].canRetry` throws), `null`, or a code string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureCodeField<'a> {
     #[cfg(test)]
@@ -78,8 +51,6 @@ pub enum FailureCodeField<'a> {
 }
 
 impl<'a> FailureCodeField<'a> {
-    /// Converts PostgreSQL `failure_code` through installed `isStoredFactoryDispatchFailureCode`.
-    /// Retired known codes remain valid; null or invalid values are persisted as `null`.
     pub fn from_stored(code: Option<&'a str>) -> Self {
         match code {
             Some(code) if failure_metadata(code).is_some() => Self::Code(code),
@@ -94,8 +65,6 @@ pub struct Session<'a> {
     pub thread_id: &'a str,
 }
 
-/// The linked work item fields the projection reads. `title`, `board`: `None` is `null` or
-/// missing. `sessions`: role to session, in the record's key order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedItem<'a> {
     pub id: &'a str,
@@ -104,13 +73,10 @@ pub struct LinkedItem<'a> {
     pub sessions: Vec<(&'a str, Session<'a>)>,
 }
 
-/// The persisted decision row. `payload_*` is `decision.decision.{type,stage,role}` when that
-/// property is a string; `None` otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision<'a> {
     pub id: &'a str,
     pub status: &'a str,
-    /// `None` and `Some("")` are both falsy in the original: no linked item is read.
     pub work_item_id: Option<&'a str>,
     pub payload_type: Option<&'a str>,
     pub payload_stage: Option<&'a str>,
@@ -127,13 +93,11 @@ pub struct Input<'a> {
     pub kind: Kind,
     pub factory_project_id: &'a str,
     pub decision: Decision<'a>,
-    /// Set only when the caller found the linked item.
     pub linked: Option<LinkedItem<'a>>,
     pub receipt: Option<Receipt>,
     pub overtaken: bool,
 }
 
-/// `query.search` after JavaScript trim/lowercase/UTF-16 slicing; `None` for absent or empty search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query<'a> {
     pub view: View,
@@ -142,14 +106,10 @@ pub struct Query<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// A linked item with no `title` was searched: `item.title.toLowerCase()` throws.
     MissingTitle,
     #[cfg(test)]
-    /// The failed spec reads `FAILURE_METADATA[failureCode]` and `failureCode` is missing.
     MissingFailureCode,
-    /// `FAILURE_METADATA[code]` is absent, so `.canRetry` throws.
     UnknownFailureCode(String),
-    /// The instant is outside `Date`'s range, so `toISOString` throws.
     DateOutOfRange(i64),
 }
 
@@ -172,8 +132,6 @@ pub enum Target {
     },
 }
 
-/// The failed spec's `extra`: `failureCode` (`None` is `null`) and `canRetry` (`None` is
-/// `undefined`, which the original omits from JSON).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub failure_code: Option<String>,
@@ -199,13 +157,10 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Projection {
-    /// `resumeCursor`: the stream position after this entry.
     pub resume: Position,
     pub item: Item,
 }
 
-/// `toLowerCase` on UTF-16 units. Valid runs use `str::to_lowercase`, which applies the final
-/// sigma rule as JavaScript does; unpaired surrogates pass through unchanged.
 fn js_lowercase_units(units: &[u16]) -> Text {
     let mut out = Vec::with_capacity(units.len());
     let mut run = String::new();
@@ -231,8 +186,6 @@ fn text_slice(value: &str, limit: usize) -> Text {
     value.encode_utf16().take(limit).collect()
 }
 
-/// `String.prototype.includes`. The needle is non-empty at every call site (the search is
-/// falsy-filtered first); an empty needle matches, as in JavaScript.
 fn includes(haystack: &[u16], needle: &[u16]) -> bool {
     needle.is_empty()
         || haystack
@@ -240,7 +193,6 @@ fn includes(haystack: &[u16], needle: &[u16]) -> bool {
             .any(|window| window == needle)
 }
 
-/// `factoryDecisionType`: the payload type sliced to 64 units, or `"unknown"`.
 fn decision_type(decision: &Decision<'_>) -> Text {
     match decision.payload_type {
         Some(value) => text_slice(value, TYPE_SLICE),
@@ -248,7 +200,6 @@ fn decision_type(decision: &Decision<'_>) -> Text {
     }
 }
 
-/// `proposedAction`.
 fn proposed_action(decision: &Decision<'_>) -> Text {
     if decision.payload_type == Some("transition")
         && let Some(stage) = decision.payload_stage
@@ -279,7 +230,6 @@ fn matches_view(view: View, receipt: Option<Receipt>) -> bool {
     }
 }
 
-/// The `title`/`matches` checks of both specs; they read only the linked title.
 fn title_matches(linked: Option<&LinkedItem<'_>>, search: &[u16]) -> Result<bool, Error> {
     match linked {
         None => Ok(false),
@@ -317,11 +267,8 @@ fn matches_search(
     Ok(includes(&lowered_type, search))
 }
 
-/// `FAILURE_METADATA` label and `canRetry` as the failed spec reads them.
 struct FailureMeta {
-    /// `None` for an inherited key, whose `label` is `undefined`.
     label: Option<Text>,
-    /// `None` for an inherited key, whose `canRetry` is `undefined`.
     can_retry: Option<bool>,
 }
 
@@ -347,7 +294,6 @@ fn failure_meta(field: FailureCodeField<'_>) -> Result<FailureMeta, Error> {
     }
 }
 
-/// Snapshot of `dist/rules/dispatch-errors.js` FAILURE_METADATA.
 fn failure_metadata(code: &str) -> Option<(&'static str, bool)> {
     Some(match code {
         "session_unavailable" => ("Factory session unavailable", true),
@@ -406,8 +352,6 @@ fn inherited_key(code: &str) -> bool {
     )
 }
 
-/// `decisionRetryable(record, overtaken)`: `status === "failed" && !overtaken && canRetry`.
-/// The value is `None` when `canRetry` is `undefined`.
 fn decision_retryable(
     decision: &Decision<'_>,
     overtaken: bool,
@@ -423,7 +367,6 @@ fn board_of(item: &LinkedItem<'_>) -> String {
     item.board.unwrap_or("work").to_owned()
 }
 
-/// `attentionTarget(decision, item)`.
 fn target_of(decision: &Decision<'_>, linked: Option<&LinkedItem<'_>>) -> Target {
     let Some(item) = linked else {
         return Target::Rules;
@@ -445,10 +388,6 @@ fn target_of(decision: &Decision<'_>, linked: Option<&LinkedItem<'_>>) -> Target
     }
 }
 
-/// `project(input, query)`: one decision's entry, or `None` when the view or search excludes it.
-///
-/// Order follows `DecisionAttentionProvider.page`: view, then search, then item construction.
-/// A failed decision's metadata errors surface only for decisions that reach construction.
 pub fn project(input: &Input<'_>, query: &Query<'_>) -> Result<Option<Projection>, Error> {
     let decision = &input.decision;
     if !matches_view(query.view, input.receipt) {
@@ -539,7 +478,6 @@ pub fn project(input: &Input<'_>, query: &Query<'_>) -> Result<Option<Projection
     }))
 }
 
-/// `Date.prototype.toISOString` for an in-range instant, including the expanded year form.
 pub fn iso_from_millis(ms: i64) -> Result<String, Error> {
     if ms.unsigned_abs() > DATE_LIMIT_MS as u64 {
         return Err(Error::DateOutOfRange(ms));
@@ -548,7 +486,6 @@ pub fn iso_from_millis(ms: i64) -> Result<String, Error> {
 }
 
 impl Item {
-    /// `JSON.stringify` of the wire item, with keys in the original's insertion order.
     pub fn to_json(&self) -> String {
         let mut out = String::with_capacity(256);
         out.push('{');
@@ -640,8 +577,6 @@ fn push_str(out: &mut String, value: &str) {
     push_units(out, &value.encode_utf16().collect::<Vec<u16>>());
 }
 
-/// `JSON.stringify` string body: escapes `"`, `\`, and controls below U+0020 (lowercase hex for
-/// `\u00XX`), and writes each unpaired surrogate as `\uXXXX`.
 fn push_units(out: &mut String, units: &[u16]) {
     out.push('"');
     for decoded in char::decode_utf16(units.iter().copied()) {

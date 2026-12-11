@@ -1,15 +1,10 @@
-//! Putting one card on another board (`boards/relocate.js` `moveCardToBoard`): which cards may
-//! move, where they land, and the writes that move them. The store and board registry are traits.
-
 use serde_json::{Map, Value};
 
 use crate::board::{Board, Boards};
 use crate::store::DependencyError;
 
-/// Rows that predate persisted boards sit on Work.
 pub const DEFAULT_BOARD: &str = "work";
 
-/// The role whose session marks a legacy planner on a Work card in Planning.
 const LEGACY_PLAN_ROLE: &str = "plan";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +24,6 @@ impl MoveOutcome {
     }
 }
 
-/// Boards by id, as the original's board registry reads them.
 pub trait BoardRegistry {
     fn board(&self, id: &str) -> Option<&Board>;
 }
@@ -40,7 +34,6 @@ impl BoardRegistry for Boards {
     }
 }
 
-/// The guarded board write: the row must still hold `expected_revision` and `expected_board`.
 pub struct BoardUpdate<'a> {
     pub org_id: &'a str,
     pub id: &'a str,
@@ -57,33 +50,25 @@ pub struct SupersedeDecisions<'a> {
     pub work_item_id: &'a str,
 }
 
-/// The work-item writes a move makes. `supersede_decisions` stamps the original's `new Date()`
-/// itself: the caller supplies the clock.
 pub trait WorkItemStore {
-    /// `Ok(false)` when the guarded write matched no row.
     fn update_board(&self, update: &BoardUpdate<'_>) -> Result<bool, DependencyError>;
     fn supersede_decisions(&self, args: &SupersedeDecisions<'_>) -> Result<(), DependencyError>;
 }
 
-/// The card as the move reads it.
 pub struct CardSnapshot<'a> {
     pub org_id: &'a str,
     pub id: &'a str,
     pub factory_project_id: &'a str,
     pub revision: u64,
-    /// `None` for a row that predates persisted boards (reads as Work).
     pub board: Option<&'a str>,
     pub stages: &'a [String],
-    /// Session keys of the card. Only key presence matters: a `null` value still counts.
     pub sessions: &'a Map<String, Value>,
 }
 
-/// `effectiveBoard(item)`: the board a card sits on, Work for rows that predate boards.
 pub fn effective_board<'a>(card: &CardSnapshot<'a>) -> &'a str {
     card.board.unwrap_or(DEFAULT_BOARD)
 }
 
-/// Put one card on `target_board`, at `target_stage` or the board's initial phase.
 pub fn move_card_to_board<W: WorkItemStore, R: BoardRegistry>(
     store: &W,
     boards: &R,
@@ -128,7 +113,6 @@ pub fn move_card_to_board<W: WorkItemStore, R: BoardRegistry>(
     supersede_moved(store, card)
 }
 
-/// The optimistic board write. `false` when the store refused it or another write won the card.
 fn update_board<W: WorkItemStore>(
     store: &W,
     user_id: &str,
@@ -151,7 +135,6 @@ fn update_board<W: WorkItemStore>(
     }
 }
 
-/// The decision supersede that follows a written move.
 fn supersede_moved<W: WorkItemStore>(
     store: &W,
     card: &CardSnapshot<'_>,
@@ -167,8 +150,6 @@ fn supersede_moved<W: WorkItemStore>(
     }
 }
 
-/// A held stage lets the card move when it is not terminal, no legacy planner sits in it, and
-/// no session is attached to its role.
 fn may_leave_stage(
     board: &Board,
     board_id: &str,
@@ -187,7 +168,6 @@ fn may_leave_stage(
     }
 }
 
-/// Whether a Work card in Planning still holds its planner under the old `plan` key.
 fn holds_legacy_planner(board_id: &str, stage: &str, sessions: &Map<String, Value>) -> bool {
     board_id == DEFAULT_BOARD && stage == "planning" && sessions.contains_key(LEGACY_PLAN_ROLE)
 }

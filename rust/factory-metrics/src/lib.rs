@@ -1,9 +1,3 @@
-//! Pure logic of the Factory metrics subsystem (`@mastra/factory` `dist/metrics/*`).
-//!
-//! Ported: metric-group and interval configuration, the in-process counter/timing
-//! aggregator with its per-tick record budget, intake sweep metrics, and sandbox phase
-//! and command labels.
-
 mod config;
 mod intake;
 mod metrics;

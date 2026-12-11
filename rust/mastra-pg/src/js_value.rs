@@ -1,14 +1,8 @@
-//! JavaScript value semantics for the message content paths: strings are UTF-16 code units
-//! (so lone surrogates from a field-by-field spread survive), `JSON.stringify` key order
-//! (array-index keys first), truthiness and object spread.
-
 use indexmap::IndexMap;
 use serde_json::{Number, Value};
 
-/// A JS string: its UTF-16 code units, lone surrogates included.
 pub type JsStr = Vec<u16>;
 
-/// A JSON-compatible JS value. Object keys keep insertion order, as JS objects do.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum JsValue {
     #[default]
@@ -20,19 +14,15 @@ pub enum JsValue {
     Object(IndexMap<JsStr, JsValue>),
 }
 
-/// Encodes a Rust string as its UTF-16 code units.
 pub fn js_str(text: &str) -> JsStr {
     text.encode_utf16().collect()
 }
 
-/// Decodes code units to a Rust string; each lone surrogate becomes U+FFFD, as Node's UTF-8
-/// encoder writes it.
 pub fn js_text(units: &[u16]) -> String {
     String::from_utf16_lossy(units)
 }
 
 impl JsValue {
-    /// The value under `key` of an object; `None` for other kinds or missing keys.
     pub fn get(&self, key: &str) -> Option<&JsValue> {
         match self {
             JsValue::Object(entries) => entries.get(&js_str(key)),
@@ -40,7 +30,6 @@ impl JsValue {
         }
     }
 
-    /// A string value from Rust text.
     pub fn string(text: &str) -> JsValue {
         JsValue::Str(js_str(text))
     }
@@ -64,7 +53,6 @@ impl From<&Value> for JsValue {
     }
 }
 
-/// JS truthiness: `null`, `false`, `0` and `""` are falsy; everything else is truthy.
 pub fn truthy(value: &JsValue) -> bool {
     match value {
         JsValue::Null => false,
@@ -75,9 +63,6 @@ pub fn truthy(value: &JsValue) -> bool {
     }
 }
 
-/// Copies the own enumerable entries of `source` into `target`, as `{...source}` does.
-/// A string spreads one entry per UTF-16 code unit, so astral characters split into lone
-/// surrogates exactly as in JS.
 pub fn spread_into(target: &mut IndexMap<JsStr, JsValue>, source: &JsValue) {
     match source {
         JsValue::Object(entries) => {
@@ -99,8 +84,6 @@ pub fn spread_into(target: &mut IndexMap<JsStr, JsValue>, source: &JsValue) {
     }
 }
 
-/// Equality as JS `===` sees a stored value against a JSON filter value: numbers compare by
-/// value whatever their JSON encoding; strings compare code unit by code unit.
 pub fn same_as_json(actual: &JsValue, expected: &Value) -> bool {
     match (actual, expected) {
         (JsValue::Number(a), Value::Number(_)) => a.as_f64() == expected.as_f64(),
@@ -111,8 +94,6 @@ pub fn same_as_json(actual: &JsValue, expected: &Value) -> bool {
     }
 }
 
-/// Serialises like `JSON.stringify`: integer-like keys (array indices) come first in
-/// ascending order, then the remaining keys in insertion order.
 pub fn js_stringify(value: &JsValue) -> String {
     let mut out = String::new();
     write_js(value, &mut out);
@@ -139,8 +120,6 @@ fn write_js(value: &JsValue, out: &mut String) {
     }
 }
 
-/// Writes a JSON string literal: lone surrogates and control characters are escaped with
-/// lowercase `\uXXXX`, as `JSON.stringify` does.
 fn write_js_str(units: &[u16], out: &mut String) {
     out.push('"');
     for decoded in char::decode_utf16(units.iter().copied()) {
@@ -186,7 +165,6 @@ fn write_object(entries: &IndexMap<JsStr, JsValue>, out: &mut String) {
     out.push('}');
 }
 
-/// The canonical decimal form of an array index (`0..2^32-2`), as JS treats integer keys.
 fn array_index(key: &[u16]) -> Option<u32> {
     let text = String::from_utf16(key).ok()?;
     let index: u32 = text.parse().ok()?;

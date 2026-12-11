@@ -1,15 +1,8 @@
-//! Structural validation of a serialized dynamic-workflow graph.
-//!
-//! Ported from pinned Mastra Core `packages/core/src/workflows/dynamic/validate/structure.ts`
-//! (`validateWorkflowStructure`; source revision f342fd8c07f68339b254d15efa4ce91028efb116).
-//! The caller provides the graph and ID from a `WorkflowValidationInput`.
-
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 use crate::workflow_leaf_paths::visit_workflow_leaves;
 
-/// Returns structural issues in the same order and shape as Mastra's validator.
 pub fn validate_workflow_structure(workflow_id: &str, graph: &[Value]) -> Vec<Value> {
     let mut issues = Vec::new();
     if graph.is_empty() {
@@ -32,7 +25,6 @@ pub fn validate_workflow_structure(workflow_id: &str, graph: &[Value]) -> Vec<Va
         );
     });
 
-    // Legacy sleep ids are reserved but do not themselves create duplicate-id issues.
     for entry in graph {
         if matches!(entry["type"].as_str(), Some("sleep" | "sleepUntil"))
             && let Some(id) = entry["id"].as_str().filter(|id| !id.is_empty())

@@ -1,7 +1,3 @@
-//! Replays `parity/om/reflector_ladder.json`, captured from the pinned `@mastra/memory` dist by
-//! `parity/om/gen_om_reflector_ladder.mjs`, against `mastra_memory::om::reflector_ladder`: the escalating
-//! compression ladder with scripted model replies. Every attempt's prompt must match the original byte for
-//! byte, and so must the committed reflection, usage and error.
 use std::error::Error;
 
 use mastra_memory::om::reflector_ladder::{LadderError, ModelReply, Usage, run_reflector_ladder};

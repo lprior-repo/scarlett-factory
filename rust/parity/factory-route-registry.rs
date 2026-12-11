@@ -1,5 +1,3 @@
-//! Exact route-registration view captured from Scarlett's shipped Hono app.
-
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -72,8 +70,6 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
             return welcome_html(request.headers());
         }
-        // `/mcp` is the original's MCP handler path. With MCP disabled, Hono has no route there:
-        // GET/HEAD fall through to the welcome page and every other method is a 404.
         if mcp_path(request.uri().path()) {
             return match *request.method() {
                 Method::GET | Method::HEAD => welcome_html(request.headers()),
@@ -85,9 +81,6 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
     original::proxy(State(original), request).await
 }
 
-/// Exact `GET /api` body from the deployer's `rootHandler`; only `${baseUrl}` varies.
-/// `baseUrl` is `new URL(req.url).origin` in the original: lowercased host, default port dropped.
-/// Source: node_modules/@mastra/deployer/dist/server/index.js:4326-4449.
 fn api_root_html(request_headers: &HeaderMap) -> Response {
     let host = request_headers
         .get(axum::http::header::HOST)
@@ -105,7 +98,6 @@ fn api_root_html(request_headers: &HeaderMap) -> Response {
     response
 }
 
-/// `http://<host>` normalized exactly as WHATWG origin serialization: lowercase host, default `:80` dropped.
 fn http_origin(host: &str) -> String {
     match url::Url::parse(&format!("http://{host}")) {
         Ok(parsed) => parsed.origin().ascii_serialization(),
@@ -113,9 +105,6 @@ fn http_origin(host: &str) -> String {
     }
 }
 
-// Byte-exact `GET /api/openapi.json` body captured from the original (`openapi-fixture/openapi.orig.json`,
-// 3255142 bytes, sha256 c19de745...). The original generates it from its route table at startup;
-// refresh this snapshot by recapturing that response from a running original.
 fn openapi_json(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
@@ -127,8 +116,6 @@ fn openapi_json(request_headers: &HeaderMap) -> Response {
     response
 }
 
-/// Exact `GET /swagger-ui` body from the shipped lab's deployer docs route (`isDev` enabled;
-/// lab index.mjs:6826, deployer server/index.js:5178). Captured byte-for-byte from the original.
 fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
@@ -141,8 +128,6 @@ fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
 }
 
 fn welcome_html(request_headers: &HeaderMap) -> Response {
-    // Exact deployer welcomeHtml output, with only its default API-prefix interpolations.
-    // Source: node_modules/@mastra/deployer/dist/server/index.js:4453-4868.
     let html = include_str!("factory-welcome-template.html");
     let mut response = (
         StatusCode::OK,
@@ -180,7 +165,6 @@ pub(super) fn should_serve_vite_html_fallback(
     vite_html_fallback(method, path, request_headers, true)
 }
 
-/// With MCP disabled the original registers no `/mcp` route, so its HTML navigations get the UI shell.
 pub(super) fn should_serve_vite_html_fallback_mcp_disabled(
     method: &Method,
     path: &str,
@@ -203,7 +187,6 @@ fn vite_html_fallback(
             matches!(prefix, "api" | "web" | "auth" | "connect" | "health")
                 || (mcp_routes && prefix == "mcp")
         });
-    // The shipped lab runs `isDev: true` (docs enabled), so `GET /swagger-ui` is the SwaggerUI page.
     let swagger_ui = path == "/swagger-ui";
     let is_registered = is_registered(method, path)
         || (*method == Method::HEAD && is_registered(&Method::GET, path));
@@ -225,7 +208,6 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
 
 fn path_matches(template: &str, path: &str) -> bool {
     let mut template_segments = template.split('/').peekable();
-    // Hono matches decoded path segments; a segment that does not decode stays raw.
     let mut path_segments = path
         .split('/')
         .map(|segment| {
@@ -237,7 +219,6 @@ fn path_matches(template: &str, path: &str) -> bool {
         match (t, p) {
             (None, None) => return true,
             (Some("*"), _) => return true,
-            // Parameterized segments must match non-empty values
             (Some(segment), Some(value)) if segment.starts_with(':') && !value.is_empty() => {}
             (Some(segment), Some(value)) if segment == value => {}
             (Some(segment), None) if segment.starts_with(':') && segment.ends_with('?') => {}

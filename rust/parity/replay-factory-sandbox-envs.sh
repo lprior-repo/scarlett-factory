@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run inside an isolated Factory lab; only the original lifecycle starts npm.
 set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
@@ -82,8 +81,6 @@ native=$recording/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SANDBOX_ENVS=yes\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
 
-# Warm the fresh schema before inserting fixtures. The primary key and the
-# whole database belong to this test; another run never shares this instance.
 start original
 stop
 sql -f "$source_dir/project-storage-fixtures.sql"
@@ -132,8 +129,6 @@ revision() {
 stored() {
     sql -c "SELECT value FROM factory_sandbox_envs WHERE org_id = 'local' AND project_id = '$project' AND name = '$name'"
 }
-# Both the original and Rust writes must yield envelopes decryptable by the
-# installed Factory implementation. Only this isolated assertion uses Node.
 check_secret() {
     local expected=$1 envelope=$2
     [[ $envelope == mastra:factory-secret:v1:* && $envelope != *"$expected"* ]]
@@ -230,8 +225,6 @@ exercise native
 cmp "$recording/original.outcomes" "$recording/native.outcomes"
 cmp "$recording/original.audit.jsonl" "$recording/native.audit.jsonl"
 
-# A failure publishing the revision must roll back the native variable write,
-# and no audit success event may exist for the rolled-back request.
 cleanup_lifecycle
 sql <<'SQL'
 CREATE FUNCTION parity_refuse_sandbox_revision() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -249,9 +242,6 @@ http 500 PUT "/$name" -H 'Content-Type: application/json' \
 stop
 cleanup_lifecycle
 
-# Keyless startup: the shipped entry reads FACTORY_CREDENTIAL_ENCRYPTION_KEY with
-# requiredEnv while loading (src/mastra/index.ts:137), so the original never serves
-# the Factory handler without a key. Native must refuse startup the same way.
 no_key_log=$recording/no-key.log
 no_key_status=0
 env -u FACTORY_CREDENTIAL_ENCRYPTION_KEY PORT="$port" timeout 30 "$native" >"$no_key_log" 2>&1 || no_key_status=$?

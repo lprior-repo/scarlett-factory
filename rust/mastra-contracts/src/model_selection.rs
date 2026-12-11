@@ -1,5 +1,3 @@
-//! Factory model-pack selection and credential scope, independent of storage and the controller.
-
 use std::borrow::Borrow;
 
 use serde_json::Value;
@@ -11,7 +9,6 @@ pub enum StoredModelSelection<'a> {
     SingleModel,
 }
 
-/// Parse persisted thread metadata, ignoring any unrecognized fields.
 pub fn parse_stored_model_selection(value: &Value) -> Option<StoredModelSelection<'_>> {
     match value.get("kind")?.as_str()? {
         "default" => Some(StoredModelSelection::DefaultPack),
@@ -25,9 +22,6 @@ pub fn parse_stored_model_selection(value: &Value) -> Option<StoredModelSelectio
     }
 }
 
-/// Resolve the chosen pack without copying it. A missing named pack falls back
-/// to the configured default, but a persisted single-model choice never does.
-/// With no persisted choice, only a matching default pack's first model is used.
 pub fn resolve_model_selection<'a>(
     packs: &'a [Value],
     default_pack_id: Option<&str>,
@@ -51,7 +45,6 @@ pub fn resolve_model_selection<'a>(
     }
 }
 
-/// Match the first stored pack with this ID; a null ID is distinct from an absent field.
 pub fn find_model_pack<T: Borrow<Value>>(
     packs: impl IntoIterator<Item = T>,
     id: Option<&str>,
@@ -85,8 +78,6 @@ pub enum CredentialScope {
 }
 
 impl ProjectModelScope {
-    /// Hybrid projects bill unattended runs to the Factory and interactive
-    /// sessions to the owner. Explicit Factory and user scopes do not vary.
     pub const fn effective(self, context: ModelContext) -> CredentialScope {
         match (self, context) {
             (Self::Factory, _) | (Self::Hybrid, ModelContext::WorkItemRun) => {

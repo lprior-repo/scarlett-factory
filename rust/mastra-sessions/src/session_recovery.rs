@@ -1,23 +1,11 @@
-//! Which thread and memory resource a resumed session recovers onto, from the original's
-//! `getSession` (routes-BZIBhu2P.mjs:7382). A live session wins; otherwise the stored thread
-//! under the same id is looked up and, when it exists, the session is bound to that thread.
-
 use crate::Thread;
 
-/// The resource and thread a session is created with when resumed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveredSession {
     pub resource_id: String,
-    /// The thread the session is bound to. Only a stored thread under the session id binds one.
     pub thread_id: Option<String>,
 }
 
-/// Mirrors `controller.createSession({ resourceId, threadId, resumeOnly })` in `getSession`.
-///
-/// `live_resource_id` is `Some` when a live session exists under `session_id`, carrying its
-/// resource id; the thread is then not looked up. `thread` is the stored thread under
-/// `session_id`, or `None` when none exists. `resourceId` is the live session's resource, else
-/// the thread's, else the session id itself.
 pub fn recover_session(
     live_resource_id: Option<&str>,
     thread: Option<&Thread>,

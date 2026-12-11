@@ -1,18 +1,3 @@
-//! Native discovery of the original SKILL.md records on the Factory skill mount, as
-//! `readFactorySkillOriginals(codeSkills)` in the shipped `@mastra/factory` 0.32.0-alpha.12
-//! (`dist/skills/catalog.js`) resolves them through `FactorySkillSource` and
-//! `resolveLocalFactorySkillsPath` (`dist/workspace.js`), with no repository source and no
-//! created skills.
-//!
-//! Caller contract, outside this module: pass the process working directory (the oracle's
-//! `process.cwd()`) and the rendered SKILL.md text of each code skill. The app supplies no code
-//! skills: `src/mastra/index.ts` passes no `skills` option to `MastraFactory`. The nine bundled
-//! texts are embedded from `factory-skill-originals-assets/` (provenance in its `MANIFEST.tsv`),
-//! so nothing is read from `node_modules` at runtime.
-//!
-//! Uses the same original records as the project overlay projection.
-//! Not covered here: YAML/frontmatter parsing, override storage, and routes.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -22,8 +7,6 @@ use std::path::{Path, PathBuf};
 
 use super::factory_skill_overrides_read::{Origin, Original};
 
-/// The bundled originals, `factory-skill-originals-assets/<name>/SKILL.md`, byte-identical to
-/// `@mastra/factory` 0.32.0-alpha.12 `factory-skills/<name>/SKILL.md`.
 const BUNDLED: [(&str, &str); 9] = [
     (
         "configure-factory-rules",
@@ -63,7 +46,6 @@ const BUNDLED: [(&str, &str); 9] = [
     ),
 ];
 
-/// One discovered original, owning its name and text. `as_original` gives the borrowed view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OriginalRecord {
     name: String,
@@ -81,8 +63,6 @@ impl OriginalRecord {
     }
 }
 
-/// The local skills root, per `resolveLocalFactorySkillsPath(cwd)`: the first candidate that
-/// exists, whatever its file type. Candidates are tried in the oracle's order.
 pub(super) fn resolve_local_root(cwd: &Path) -> Option<PathBuf> {
     let public_parent = if cwd.file_name() == Some(OsStr::new("public")) {
         cwd.parent().map(|parent| parent.join("factory-skills"))
@@ -102,15 +82,6 @@ pub(super) fn resolve_local_root(cwd: &Path) -> Option<PathBuf> {
     .find(|candidate| candidate.exists())
 }
 
-/// The originals of every directory on the mount, sorted by name in UTF-16 code-unit order (the
-/// oracle's default `Array.prototype.sort`).
-///
-/// Layers merge as `FactorySkillSource.readdir` does: bundled, then local, then code, and the
-/// last entry of a name decides whether it is a directory. Each name then resolves as
-/// `FactorySkillSource.#layerFor` does: code, then a local `<name>/SKILL.md` that exists (even as
-/// a directory or unreadable, which skips the name with no bundled fallback), then bundled.
-///
-/// Errors reading the local root propagate. A name whose winning SKILL.md cannot be read is skipped.
 pub(super) fn discover_originals(
     local_root: Option<&Path>,
     code: &[(&str, &str)],
@@ -144,7 +115,6 @@ pub(super) fn discover_originals(
         .collect())
 }
 
-/// Resolve one name for a write without loading every other file in the catalog.
 pub(super) fn discover_named_original(
     local_root: Option<&Path>,
     name: String,
@@ -198,7 +168,6 @@ fn read_original(
     })
 }
 
-/// `LocalSkillSource.readdir`'s type: a symlink takes its target's type, and a broken one is a file.
 fn entry_is_directory(entry: &fs::DirEntry) -> bool {
     match entry.file_type() {
         Ok(file_type) if file_type.is_symlink() => {

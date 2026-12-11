@@ -1,7 +1,3 @@
-//! Port of `issueToIngress` in `integrations/jira/issue-reconciler.js`: the shape a listed Jira
-//! issue takes before the Jira rules see it. The reconciler runtime that calls it is not ported.
-
-/// An issue as the Jira rules receive it. Optional fields are `None` where the original holds `null`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IngressIssue {
     pub id: String,
@@ -20,7 +16,6 @@ pub struct IngressIssue {
     pub updated_at: String,
 }
 
-/// The fields `issueToIngress` reads from a listed issue. Missing values stay `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedIssue {
     pub identifier: String,
@@ -37,8 +32,6 @@ pub struct ListedIssue {
     pub updated_at: String,
 }
 
-/// `issueToIngress(issueRef, issue)`: the issue ref becomes `id`; `state`, `stateType` and
-/// `priorityLabel` default to `""`; `project` comes from the listed `source`; `site` is always `null`.
 pub fn issue_to_ingress(issue_ref: &str, issue: &ListedIssue) -> IngressIssue {
     IngressIssue {
         id: issue_ref.to_owned(),

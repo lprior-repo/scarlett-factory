@@ -1,5 +1,3 @@
-//! Validate a Factory order edit before touching the board registry or route lock.
-
 use std::collections::HashSet;
 
 use serde_json::Value;

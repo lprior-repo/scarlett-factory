@@ -1,5 +1,3 @@
-//! Parity with `session/environment-repositories.js` (`resolveSessionRepositories`).
-
 mod common;
 
 use common::{TestResult, array, fixture, str_of};

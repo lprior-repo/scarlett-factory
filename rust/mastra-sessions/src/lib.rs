@@ -1,9 +1,3 @@
-//! Pure session identity rules ported from Scarlett's installed Factory
-//! `session/*` modules: title normalization, memory resource selection, thread
-//! listing, thread stamps, title mirroring, idle unload bookkeeping, and
-//! source-control session creation rules. Storage and controller I/O stay with
-//! the caller; every function here takes the already-loaded values.
-
 use std::future::Future;
 
 pub mod first_exec_capture;
@@ -29,7 +23,6 @@ async fn warn_on_persist_failure<F, E>(
     }
 }
 
-/// A session row as the identity rules read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionIdentity {
     pub session_id: String,
@@ -46,8 +39,6 @@ pub enum Visibility {
     Private,
 }
 
-/// A controller thread: its id, the memory resource it lives on, and its
-/// `updatedAt` in epoch milliseconds (used to pick the newest thread).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thread {
     pub id: String,
@@ -55,7 +46,6 @@ pub struct Thread {
     pub updated_at_ms: i64,
 }
 
-/// JavaScript truthiness for an optional string: absent and empty are both falsy.
 pub(crate) fn truthy(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }

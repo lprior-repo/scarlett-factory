@@ -1,15 +1,11 @@
-//! Factory attention cursors shared by listing and bulk receipt writes.
-
 use base64::{Engine, engine::general_purpose};
 use serde_json::Value;
 
 use super::factory_decision_query::{MILLIS_PER_DAY, date_millis, decode_base64url};
 use super::factory_projects::is_uuid;
 
-/// `Date`'s representable range: ±8.64e15 milliseconds from the epoch.
 pub(super) const DATE_LIMIT_MS: i64 = 8_640_000_000_000_000;
 
-/// Attention kinds in `attentionKindSchema` order; each kind has its own provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "kebab-case"))]
 pub(super) enum AttentionKind {
@@ -42,8 +38,6 @@ impl AttentionKind {
     }
 }
 
-/// A `[occurredAt, id]` stream position. The time is always inside `Date`'s range, as the
-/// original's `Date` values are; construction fails otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct Position {
@@ -65,8 +59,6 @@ impl Position {
         &self.id
     }
 }
-/// `encodeAttentionCursor`: a JSON object in the order given, `null` for a kind without a
-/// position, base64url without padding. Callers pass each kind at most once.
 pub(super) fn encode_attention_cursor(cursors: &[(AttentionKind, Option<&Position>)]) -> String {
     let mut json = String::from("{");
     cursors
@@ -92,31 +84,24 @@ pub(super) fn encode_attention_cursor(cursors: &[(AttentionKind, Option<&Positio
     json.push('}');
     general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes())
 }
-/// A `before` value the original rejects with `invalid_cursor`.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct InvalidAttentionCursor;
 
-/// The parsed `before` cursor. A kind is absent (not requested), active from the start (`null`),
-/// or resumes at a position.
 #[derive(Debug, Default)]
 pub(super) struct AttentionCursor {
     slots: [Option<Option<Position>>; 3],
 }
 
 impl AttentionCursor {
-    /// The original's `before.has(kind)`.
     pub(super) fn contains(&self, kind: AttentionKind) -> bool {
         self.slots[kind.slot()].is_some()
     }
 
-    /// The original's `before.get(kind)`: `None` for an active kind from its start.
     pub(super) fn incoming(&self, kind: AttentionKind) -> Option<&Position> {
         self.slots[kind.slot()].as_ref().and_then(Option::as_ref)
     }
 }
 
-/// `attentionCursorSchema`: a missing or empty value is no cursor. A JSON array is the legacy
-/// single `automation-failed` position.
 pub(super) fn parse_attention_cursor(
     value: Option<&str>,
 ) -> Result<Option<AttentionCursor>, InvalidAttentionCursor> {
@@ -154,7 +139,6 @@ pub(super) fn parse_attention_cursor(
     }
 }
 
-/// `parseAttentionStreamPosition`: `[time, id]`, both strings, a valid UUID, and a valid date.
 fn parse_stream_position(value: &Value) -> Option<Position> {
     let Value::Array(parts) = value else {
         return None;
@@ -168,7 +152,6 @@ fn parse_stream_position(value: &Value) -> Option<Position> {
     Position::new(date_millis(time)?, id.clone())
 }
 
-/// `JSON.stringify` for a string: escapes quotes, backslashes and control characters only.
 fn push_json_string(out: &mut String, value: &str) {
     out.push('"');
     value.chars().for_each(|c| match c {
@@ -189,7 +172,6 @@ fn push_json_string(out: &mut String, value: &str) {
     out.push('"');
 }
 
-/// `Date.prototype.toISOString` for a time inside `Date`'s range.
 pub(super) fn iso_millis(millis: i64) -> String {
     let days = millis.div_euclid(MILLIS_PER_DAY);
     let within_day = millis.rem_euclid(MILLIS_PER_DAY);
@@ -207,7 +189,6 @@ pub(super) fn iso_millis(millis: i64) -> String {
     format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z")
 }
 
-/// Howard Hinnant's `civil_from_days`, exact across `Date`'s full range.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);

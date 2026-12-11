@@ -1,9 +1,3 @@
-//! Batched SQL hydration for linked-item projection and overtaken decision state.
-//!
-//! Persisted `work` and custom-board phase contexts are loaded from the scoped board tables.
-//! Retired Review rows are resolved using the provider's project-level open-card rule.
-//! The adapter does not read legacy `work_items`; callers must use it only after split readiness.
-
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
@@ -12,7 +6,6 @@ use sqlx::{PgPool, Row};
 
 use super::factory_decision_attention::{LinkedItem, Session};
 
-// Deferred decisions reference the board card ID, not the underlying work item ID.
 const LINKED_ITEMS_SQL: &str = "SELECT b.id::text AS id, w.title, b.board, b.sessions \
     FROM factory_board_items b JOIN factory_work_items w \
       ON w.id::text = b.work_item_id AND w.org_id = b.org_id \
@@ -87,7 +80,6 @@ impl StoredLinkedItem {
     }
 }
 
-/// Loads all found linked items in one statement; absent work-item IDs are omitted.
 pub(super) async fn linked_items(
     pool: &PgPool,
     org_id: &str,
@@ -164,8 +156,6 @@ struct OvertakenCard {
     alias_review: bool,
 }
 
-/// Computes overtaken decision IDs with three bounded batch reads, not per-decision queries.
-/// A decision whose linked item is absent is overtaken, matching the shipped provider.
 pub(super) async fn overtaken_decision_ids(
     pool: &PgPool,
     org_id: &str,
@@ -192,7 +182,6 @@ pub(super) async fn overtaken_decision_ids(
         }
         let board: Option<String> = row.try_get("board")?;
         let board = board.unwrap_or_else(|| "work".to_owned());
-        // Phase roles are keyed by the linked item's resolved board, including custom boards.
         if !board_keys.contains(&board) {
             board_keys.push(board.clone());
         }

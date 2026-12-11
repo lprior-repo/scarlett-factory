@@ -1,8 +1,5 @@
-//! GitLab access-token type selection in the integration SDK and Scarlett wrapper.
-
 use crate::js_whitespace;
 
-/// The two token scopes accepted by the GitLab integration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessTokenType {
     Personal,
@@ -18,7 +15,6 @@ impl AccessTokenType {
     }
 }
 
-/// The selected nonempty SDK value was neither `personal` nor `group`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidAccessTokenType;
 
@@ -31,7 +27,6 @@ impl std::fmt::Display for InvalidAccessTokenType {
 
 impl std::error::Error for InvalidAccessTokenType {}
 
-/// Explicit configuration wins over the environment, including when empty.
 pub fn sdk_access_token_type(
     explicit_config: Option<&str>,
     environment: Option<&str>,
@@ -49,8 +44,6 @@ pub fn sdk_access_token_type(
     }
 }
 
-/// Mirrors Scarlett's wrapper projection exactly: only the untrimmed, lowercase
-/// string `group` selects group scope; all other values select personal scope.
 pub fn scarlett_access_token_type(value: Option<&str>) -> AccessTokenType {
     match value {
         Some("group") => AccessTokenType::Group,

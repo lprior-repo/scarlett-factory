@@ -1,5 +1,3 @@
-//! Merge a newly produced Core step result with its persisted workflow result.
-
 use std::borrow::Cow;
 
 use mastra_contracts::{
@@ -48,10 +46,6 @@ pub enum WorkflowStepMergeError {
     Steps(#[from] WorkflowStepReadError),
 }
 
-/// Merge and append a Core step result under a fenced, locked run transaction.
-///
-/// Returns `None` when the workflow run does not exist. A due state checkpoint is attempted after
-/// commit and cannot change the append sequence returned to the caller.
 pub async fn merge_workflow_run_step_result(
     pool: &PgPool,
     request: WorkflowStepMergeRequest<'_>,

@@ -1,9 +1,3 @@
-//! Port of `integrations/gitlab/api.js` (`GitLabApiClient`).
-//!
-//! Direct mode speaks HTTP through [`HttpTransport`]; platform mode routes
-//! through [`PlatformProxy`]. Both share one request core, so paths, query
-//! strings, bodies and error mapping match in either mode.
-
 mod encode;
 mod endpoints;
 mod url;
@@ -20,13 +14,10 @@ use serde_json::Value;
 
 use encode::query_suffix;
 
-/// Direct-mode request timeout (`AbortSignal.timeout(15e3)`).
 pub const DIRECT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 const REDACTED: &str = "[REDACTED]";
 
-/// `GitLabApiError`. `code` follows the original constructor: 401/403 map to
-/// `gitlab_auth_failed`, everything else to `gitlab_request_failed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitLabApiError {
     pub status: Option<u16>,
@@ -49,13 +40,6 @@ impl GitLabApiError {
     }
 }
 
-/// Everything `api.js` can throw.
-///
-/// * `Config`: constructor validation (plain `Error` in the original).
-/// * `Api`: `GitLabApiError`, including the 404 raised by `getIssue`.
-/// * `MalformedResponse`: a 2xx body that is not JSON, or a body whose shape the
-///   original then dereferences (`.map` / `.find` on a non-array, or a `null` element).
-/// * `Confirm`: a `confirmInstance` failure, propagated unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitLabClientError {
     Config(String),
@@ -77,8 +61,6 @@ impl fmt::Display for GitLabClientError {
 
 impl std::error::Error for GitLabClientError {}
 
-/// One outbound HTTP request in direct mode. Headers are fixed by the client:
-/// `accept`, `private-token`, and `content-type` when a body is present.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: &'static str,
@@ -94,26 +76,17 @@ pub struct HttpResponse {
     pub body: String,
 }
 
-/// Network I/O for direct mode. `Err` is a transport failure (connection
-/// refused, timeout, ...). HTTP status failures are `Ok` responses.
 pub trait HttpTransport {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String>;
 }
 
-/// One call through a platform connection proxy. `path` already includes the query string.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProxyRequest {
     pub method: &'static str,
     pub path: String,
-    /// `None` when the original passed no body (`undefined`).
     pub body: Option<Value>,
 }
 
-/// Failure reported by the connection proxy.
-///
-/// `status` is set for HTTP-level failures. `detail` is set only when the
-/// adapter received a `MastraConnectError`; the original prefers it over
-/// `message` in that case and ignores it otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyError {
     pub status: Option<u16>,
@@ -121,10 +94,7 @@ pub struct ProxyError {
     pub message: String,
 }
 
-/// Platform connection proxy. `confirm_instance` is optional in the original,
-/// so the default is a no-op.
 pub trait PlatformProxy {
-    /// `Ok(None)` is `undefined` in the original, which a null payload also maps to.
     fn proxy(
         &self,
         connection_id: &str,
@@ -148,7 +118,6 @@ enum Backend<'a> {
     },
 }
 
-/// One request query pair. `None` is skipped, as `undefined` is in the original.
 pub(crate) type Query<'q> = &'q [(&'q str, Option<String>)];
 
 pub struct GitLabApiClient<'a> {
@@ -156,7 +125,6 @@ pub struct GitLabApiClient<'a> {
 }
 
 impl<'a> GitLabApiClient<'a> {
-    /// Direct-mode constructor (`GitLabApiClientConfig`).
     pub fn direct(
         base_url: &str,
         access_token: &str,
@@ -179,7 +147,6 @@ impl<'a> GitLabApiClient<'a> {
         })
     }
 
-    /// Platform-mode constructor (`PlatformGitLabApiClientConfig`).
     pub fn platform(
         connection_id: &str,
         proxy: &'a dyn PlatformProxy,
@@ -197,8 +164,6 @@ impl<'a> GitLabApiClient<'a> {
         })
     }
 
-    /// Shared request core (`#request`). Returns `None` for `undefined` (204, or a
-    /// null platform payload); a direct 2xx JSON `null` stays `Some(Value::Null)`.
     pub(crate) fn request(
         &self,
         method: &'static str,
@@ -221,8 +186,6 @@ impl<'a> GitLabApiClient<'a> {
     }
 }
 
-/// Platform transport: the proxy performs the call, with the instance checks
-/// around it (confirm before writes, after reads).
 fn platform_request(
     proxy: &dyn PlatformProxy,
     connection_id: &str,
@@ -259,8 +222,6 @@ fn platform_request(
     Ok(data)
 }
 
-/// Direct transport: one HTTP call with the private token, mapping non-2xx
-/// responses to errors with the token redacted.
 fn direct_request(
     transport: &dyn HttpTransport,
     base_url: &str,
@@ -302,8 +263,6 @@ fn direct_request(
         .map_err(|error| GitLabClientError::MalformedResponse(error.to_string()))
 }
 
-/// `extractError`: the first non-empty string `message`, then `error`, else a
-/// status fallback. Non-object JSON falls through to the fallback, as in the original.
 fn extract_error(body: &str, status: u16) -> String {
     if let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(body) {
         for key in ["message", "error"] {
@@ -317,7 +276,6 @@ fn extract_error(body: &str, status: u16) -> String {
     format!("GitLab API request failed ({status})")
 }
 
-/// `split(token).join("[REDACTED]")`: replaces every occurrence of the token.
 fn redact(text: &str, access_token: &str) -> String {
     text.replace(access_token, REDACTED)
 }

@@ -1,6 +1,3 @@
-//! Plugin registry (`plugins.json`) parsing and global/project merge, mirroring
-//! `@mastra/code-sdk/dist/plugins/registry.js` (`validatePluginRegistry`, `mergePluginRegistries`).
-
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_provider::DataError;
 use serde_json::{Map, Value};
@@ -35,20 +32,15 @@ pub struct PluginRecord {
     pub entry: String,
     pub ref_: Option<String>,
     pub version: Option<String>,
-    /// Only string and boolean values survive validation, as in `validatePluginConfigValues`.
     pub config: Option<Map<String, Value>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PluginRegistry {
-    /// Same order as `Object.entries` on the validated object: array-index keys ascending, then
-    /// the rest in insertion order.
     pub plugins: Vec<(String, PluginRecord)>,
-    /// Sorted, de-duplicated string ids (membership only is observable).
     pub disabled_plugins: Vec<String>,
 }
 
-/// One merged record, after the project-over-global rule and the disabled-list rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergedPlugin {
     pub id: String,
@@ -57,14 +49,12 @@ pub struct MergedPlugin {
     pub blocked: bool,
 }
 
-/// `loadPluginRegistry`: a missing file or unparsable JSON yields an empty registry.
 pub fn load_registry_text(text: Option<&str>) -> PluginRegistry {
     text.and_then(|t| serde_json::from_str::<Value>(t).ok())
         .map(|raw| validate_registry(&raw))
         .unwrap_or_default()
 }
 
-/// `validatePluginRegistry`: malformed containers collapse to empty; malformed records are skipped.
 pub fn validate_registry(raw: &Value) -> PluginRegistry {
     let Some(plugins) = raw.get("plugins").and_then(Value::as_object) else {
         return PluginRegistry::default();
@@ -95,8 +85,6 @@ pub fn validate_registry(raw: &Value) -> PluginRegistry {
     }
 }
 
-/// `Object.entries` order: canonical array-index keys (integers below 2^32 - 1) ascending, then
-/// every other key in insertion order.
 fn js_entry_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
     let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
     let mut named: Vec<(&String, &Value)> = Vec::new();
@@ -119,8 +107,6 @@ fn canonical_index(key: &str) -> Option<u32> {
     (index != u32::MAX && index.to_string() == key).then_some(index)
 }
 
-/// `s.trim().length === 0` in JavaScript: the string holds only ECMAScript WhiteSpace and
-/// LineTerminator code points. Rust's `char::is_whitespace` differs (it has U+0085 and not U+FEFF).
 fn is_js_blank(s: &str) -> bool {
     s.chars().all(|c| {
         matches!(
@@ -170,15 +156,10 @@ fn validate_record(record: &Map<String, Value>) -> Option<PluginRecord> {
     })
 }
 
-/// The ICU root collator that `String.prototype.localeCompare` uses under Node 24 (ICU 78.2,
-/// CLDR 48) with default options. Pinned against Node in `rust/parity/collation-vectors.jsonl`.
 pub fn id_collator() -> Result<CollatorBorrowed<'static>, DataError> {
     Collator::try_new(Default::default(), Default::default())
 }
 
-/// `mergePluginRegistries`: a project record replaces a global record with the same id, every
-/// id in either disabled list is blocked, and the result sorts project first, then by id under
-/// `localeCompare` (stable, so canonically equal ids keep merge order).
 pub fn merge_registries(
     global: &PluginRegistry,
     project: &PluginRegistry,

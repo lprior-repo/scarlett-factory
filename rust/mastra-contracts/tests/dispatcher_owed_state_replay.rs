@@ -1,8 +1,3 @@
-//! Replays the owed tool-result reconcile state captured from the shipped `rules/dispatcher.js`
-//! (`dispatcher_owed_state_original.json`). Each scenario is a sequence of steps; the captured
-//! trace lists, per step, the reconcile starts (`R`) and loop delays (`T:<ms>`) in order. The model
-//! must emit the same trace.
-
 use mastra_contracts::factory_dispatch_owed::OwedReconcile;
 use mastra_contracts::factory_dispatch_policy::next_cycle_delay_ms;
 use serde_json::Value;
@@ -18,7 +13,6 @@ fn field<'a>(value: &'a Value, key: &str) -> Check<&'a Value> {
         .ok_or_else(|| format!("fixture is missing {key}").into())
 }
 
-/// One dispatcher cycle at `now_ms`: the owed transitions, then the delay the loop schedules.
 fn cycle(owed: &mut OwedReconcile, now_ms: i64, active: bool, events: &mut Vec<String>) {
     if owed.begin_cycle(now_ms, active, false) {
         events.push("R".to_owned());

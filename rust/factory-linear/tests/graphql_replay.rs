@@ -1,8 +1,3 @@
-//! Replays captured GraphQL scenarios from `tests/fixtures/linear-replay.json`
-//! through the real `Client` operations. The scripted transport checks every
-//! outbound request (URL, bearer header, query text, variables) against the
-//! recording, then returns the recorded response.
-
 mod common;
 
 use common::*;
@@ -10,7 +5,6 @@ use factory_linear::error::LinearError;
 use factory_linear::graphql::Client;
 use serde_json::Value;
 
-/// Like [`replay`] for operations whose recorded value is `null` on absence.
 fn replay_optional(name: &str, op: impl FnOnce(&Client<'_>) -> Result<Option<Value>, LinearError>) {
     replay(name, |client| {
         op(client).map(|value| value.unwrap_or(Value::Null))

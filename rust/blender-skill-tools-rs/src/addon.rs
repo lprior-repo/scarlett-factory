@@ -1,7 +1,3 @@
-//! `addon-template`: writes a Blender 4.2+ extension skeleton (manifest, package, operators, panel,
-//! preferences). No Blender is needed: the files are rendered from Rust constants, so the repo
-//! carries no authored Python template. Placeholders: `__ID__`, `__PREFIX__`, `__NAME__`.
-
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Value, json};
@@ -10,13 +6,10 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Args)]
 pub struct AddonArgs {
-    /// Extension id: lowercase letters, digits and underscores; starts with a letter. Permanent.
     #[arg(long, default_value = "my_tool")]
     pub id: String,
-    /// Display name in the manifest and panels.
     #[arg(long, default_value = "My Tool")]
     pub name: String,
-    /// Directory to create (the package root). Existing files are overwritten.
     #[arg(long)]
     pub dest: PathBuf,
 }
@@ -146,7 +139,6 @@ def menu_func(self, context):
     self.layout.operator("__ID__.offset_selected")
 "#;
 
-/// Checks the extension id against the manifest rules (lowercase letters, digits, underscores).
 pub fn validate_id(id: &str) -> Result<()> {
     let mut chars = id.chars();
     let starts_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
@@ -160,8 +152,6 @@ pub fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Checks the display name: 1-64 characters of a-z, A-Z, 0-9, space and `_-.()`, starting with a
-/// letter or digit. Quotes, backslashes, control characters and newlines are rejected outright.
 pub fn validate_name(name: &str) -> Result<()> {
     let ok_char = |c: char| c.is_ascii_alphanumeric() || " _-.()".contains(c);
     let starts_ok = name
@@ -176,8 +166,6 @@ pub fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Escapes a string for a TOML basic string or a Python double-quoted literal: backslash, quote
-/// and control characters (as `\uXXXX`, valid in both languages).
 pub fn escape_string_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -191,13 +179,10 @@ pub fn escape_string_literal(s: &str) -> String {
     out
 }
 
-/// Class-name prefix: the id without underscores, uppercased (`my_tool` -> `MYTOOL`).
 pub fn class_prefix(id: &str) -> String {
     id.replace('_', "").to_ascii_uppercase()
 }
 
-/// Renders `(relative path, contents)` for the package. The name is validated first, then escaped
-/// for each literal context (the manifest is TOML, the modules are Python).
 pub fn render(args: &AddonArgs) -> Result<Vec<(&'static str, String)>> {
     validate_id(&args.id)?;
     validate_name(&args.name)?;
@@ -217,7 +202,6 @@ pub fn render(args: &AddonArgs) -> Result<Vec<(&'static str, String)>> {
     ])
 }
 
-/// Writes the package under `args.dest` and reports the files written.
 pub fn run(args: &AddonArgs) -> Result<Value> {
     let files = render(args)?;
     fs::create_dir_all(&args.dest)?;

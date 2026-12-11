@@ -46,12 +46,11 @@ int lre_canonicalize(uint32_t c, bool is_unicode);
 bool lre_is_cased(uint32_t c);
 bool lre_is_case_ignorable(uint32_t c);
 
-/* char ranges */
 
 typedef struct {
-    int len; /* in points, always even */
+    int len;
     int size;
-    uint32_t *points; /* points sorted by increasing value */
+    uint32_t *points;
     void *mem_opaque;
     void *(*realloc_func)(void *opaque, void *ptr, size_t size);
 } CharRange;
@@ -113,7 +112,6 @@ int unicode_normalize(uint32_t **pdst, const uint32_t *src, int src_len,
                       UnicodeNormalizationEnum n_type,
                       void *opaque, void *(*realloc_func)(void *opaque, void *ptr, size_t size));
 
-/* Unicode character range functions */
 
 int unicode_script(CharRange *cr,
                    const char *script_name, bool is_ext);
@@ -124,7 +122,6 @@ typedef void UnicodeSequencePropCB(void *opaque, const uint32_t *buf, int len);
 int unicode_sequence_prop(const char *prop_name, UnicodeSequencePropCB *cb, void *opaque,
                           CharRange *cr);
 
-/* Code point type categories (ASCII fast path table) */
 enum {
     UNICODE_C_SPACE  = (1 << 0),
     UNICODE_C_DIGIT  = (1 << 1),
@@ -166,7 +163,7 @@ static inline int lre_is_space(uint32_t c) {
 }
 
 #ifdef __cplusplus
-} /* extern "C" { */
+}
 #endif
 
-#endif /* LIBUNICODE_H */
+#endif

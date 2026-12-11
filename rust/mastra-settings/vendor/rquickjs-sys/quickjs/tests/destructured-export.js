@@ -4,7 +4,6 @@ import * as mod from "./destructured-export.js";
 export const { a, b, c } = { a: 1, b: 2, c: 3 };
 export const d = 4;
 
-/* array destructuring targets must be exported too */
 export const [e, f] = [5, 6];
 export const [g, ...h] = [7, 8, 9];
 export let [{ i }, [j]] = [{ i: 10 }, [11]];
