@@ -12,7 +12,7 @@ if (($# == 2)) && { [[ $2 != /* ]] || [[ ! -x $2 ]]; }; then
 fi
 native_binary=${2:-}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Run against a fresh disposable Scarlett database.\n' >&2
     exit 2
 fi
@@ -78,11 +78,11 @@ healthy() { curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; }
 serve() {
     if [[ -n $native_binary && $native_mode == yes ]]; then
         server_log=$proof/native.log
-        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base##*:} "$setsid_bin" "$native_binary" \
+        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base#
             >> "$proof/native.log" 2>&1 &
     else
         server_log=$proof/original.log
-        PORT=${base##*:} "$setsid_bin" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+        PORT=${base#
     fi
     server=$!
     wait_for healthy

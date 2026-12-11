@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 export XDG_CACHE_HOME=$tmp/cache
 parent=$XDG_CACHE_HOME/scarlett-replay-labs
 export SCARLETT_PARITY_DISPOSABLE_DB=yes
-export DATABASE_URL=postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity
+export DATABASE_URL=postgres://factory:factory@127.0.0.1:54347/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=test FACTORY_STATE_SECRET=test
 export PGHOST=127.0.0.1 PGPORT=54347 PGUSER=factory PGPASSWORD=test
 export SCARLETT_LAB_NODE_MODULES=$tmp/node_modules

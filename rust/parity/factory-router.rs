@@ -889,6 +889,34 @@ pub fn router(
             any(factory_mastra_api_agent_generate::refused_stream_ui),
         )
         .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-network-tool-call",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/send-tool-approval",
+            any(factory_mastra_api_tool_approval::handle),
+        )
+        .route(
             "/api/auth/capabilities",
             any(factory_mastra_api_auth::capabilities),
         )
@@ -1730,6 +1758,10 @@ pub fn router(
             any(original::proxy)
                 .get(source_control_settings_or_original)
                 .post(source_control_settings_write_or_original),
+        )
+        .route(
+            "/web/source-control/projects/{id}/sessions",
+            any(original::proxy).get(factory_source_control_sessions::source_control_sessions),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

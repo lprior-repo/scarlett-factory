@@ -18,3 +18,4 @@ test-pg-data/
 
 __pycache__/
 *.pyc
+/target/

@@ -10,7 +10,7 @@ if (($# != 3)); then
     exit 2
 fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-    ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
+    ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'The board replay needs the disposable parity database.\n' >&2
     exit 2
 fi
@@ -73,7 +73,7 @@ jq -e '.passed == 16 and .total == 16 and .fallback.names == []' "$proof/replay.
 serve() {
     local log=$1
     shift
-    PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
+    PORT=${base#
     server=$!
     for ((i=0; i<200; i++)); do
         if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
