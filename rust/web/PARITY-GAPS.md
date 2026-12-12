@@ -18,12 +18,12 @@ Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA
 | `/factories/:id/work/config/:phase` | Work phase config |
 | `/factories/:id/boards/:board/config` | Board config |
 | `/factories/:id/boards/:board/config/:phase` | Board phase config |
-| `/factories/:id/cards/:workItemId` | Card detail; metadata editor + timeline; loads via work-items API |
 | `/factories/:id/new-board` | Create board |
 | `/factories/:id/rules` | Decision rules |
 | `/factories/:id/activity` | Activity (home, per original) |
 | `/factories/:id/metrics` | Metrics (home, per original) |
 | `/factories/:id/audit` | Audit (home, per original) |
+| `/factories/:id/cards/:workItemId` | Card detail with title, ID, and a metadata editor; browser/API parity not verified by this audit. |
 | `/factories/:id/overview` | Overview |
 | `/factories/:id/attention` | Attention |
 | `/factories/:id/knowledge` | Knowledge |
@@ -44,7 +44,6 @@ Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA
 | `/threads/:tid` | Channel thread |
 | `/signin` | Sign-in page; `return_to_route` accepts only safe internal paths (rejects off-origin/absolute) |
 | `/settings/:section` (non-factory) | Global settings with factory picker (`GlobalSettings`); redirects to first factory's settings when no picker choice |
-| `/factories/:id/cards/:workItemId` | Card detail (`CardPage` backed by `CardMetadataEditor`) |
 | Legacy aliases (`preferences`, `personal-models`, `factory-memory`, `environment`) | Redirect to canonical |
 
 Settings sections: account, preferences, repositories, models, connections, skills, factory-details. All implemented.
