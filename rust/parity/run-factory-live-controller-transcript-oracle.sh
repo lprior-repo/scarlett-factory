@@ -60,7 +60,7 @@ replay() {
   while IFS= read -r line; do
     [[ -n $line ]] || continue
     name=$(jq -r .name <<<"$line"); method=$(jq -r .method <<<"$line"); path=$(jq -r .path <<<"$line")
-    local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w "%{http_code}")
+    local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w "%{http_code}")
     while IFS= read -r -d "" header; do args+=(-H "$header"); done < <(jq -j "(.headers // {}) | to_entries[] | \"\\(.key): \\(.value)\\u0000\"" <<<"$line")
     status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
     jq -ncS --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '"'"'
@@ -93,7 +93,7 @@ psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=
   -f <(. "$ROOT/sql/factory-live-controller-transcript-fixtures.sh"; factory_live_controller_transcript_fixtures_sql)
 start_original; replay "$inputs" "$LAB/original-seeded"; stop_server
 start_native; replay "$inputs" "$LAB/native-seeded"
-curl -sS --max-time 10 -o "$LAB/capture-native.json" "http://127.0.0.1:4127$capture_path"
+curl -sS --max-time 60 -o "$LAB/capture-native.json" "http://127.0.0.1:4127$capture_path"
 stop_server
 compare_pair "$LAB/original-seeded" "$LAB/native-seeded"
 jq -e --slurpfile cap "$ROOT/factory-live-controller-http-original.json" '"'"'

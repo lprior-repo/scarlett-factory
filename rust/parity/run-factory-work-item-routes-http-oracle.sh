@@ -59,10 +59,10 @@ run_inner() {
   printf 'Work-item mutation route refusal oracle matched.\n'
   env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
     SCARLETT_PARITY_DISPOSABLE_DB=yes \
-    "$ROOT/replay-factory-work-item-legacy-delete.sh" "$APP" "$BINARY"
+    SCARLETT_PARITY_PG_PORT=54339 TARGET_REAPER_RUN_ROOT=${TARGET_REAPER_RUN_ROOT:-nested} "$ROOT/replay-factory-work-item-legacy-delete.sh" "$APP" "$BINARY"
   env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
     SCARLETT_PARITY_DISPOSABLE_DB=yes \
-    "$ROOT/replay-factory-work-item-create.sh" "$APP" "$RECORDER" "$BINARY"
+    SCARLETT_PARITY_PG_PORT=54339 TARGET_REAPER_RUN_ROOT=${TARGET_REAPER_RUN_ROOT:-nested} "$ROOT/replay-factory-work-item-create.sh" "$APP" "$RECORDER" "$BINARY"
 }
 
 if [[ ${1:-} == --inner ]]; then

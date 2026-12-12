@@ -54,3 +54,14 @@ The run exceeded the one-hour tool cap, so it was executed in three resumed segm
 - status-voice: regenerate with `regen-factory-status-voice-versions.sh` before judging.
 
 Logs: `~/.cache/tmp/replay-logs/sr.*/<script>.run.log`. This gate is distinct from the app-lift replay gate recorded in `rust-anything-gate-status.md`.
+
+## Follow-up (same day, after `52ae12e98c`)
+
+Re-run per script against a rebuilt debug binary:
+
+- Now passing: replay-manual-run-preflight, replay-jira-platform-status, run-factory-mastra-api-agent-controller-http-oracle, run-factory-work-item-routes-http-oracle, run-factory-session-reads-http-oracle, run-factory-controller-thread-messages-http-oracle, replay-session-mutations (still passing).
+- Harness fixes: resting-transitions fixture uuids and a dedicated card-gone fixture (item 7 had been moved to the Work board by the terminal step); manual-run-preflight records under the lab; work-item-routes nests the scratch root and pins the PG port; oracle curl timeouts raised to 60s; jira-platform-status accepts an ELF recorder.
+- Route work: malformed project and repository ids answer the original's 500 `invalid input syntax for type uuid`; session mutations check the session before parsing the body; transcript reads answer `Thread not found` for a missing or foreign thread, return an empty page with the true total for oversized offsets, order rows by `createdAtZ` (falling back to local-time `createdAt`) with the original's locale tie-break, and canonicalize plain-string and format-1 content. Anything the narrow transcript route cannot decide falls through to the generic agent-controller handler, which validates the query; it no longer ends at 501.
+- Still red: replay-resting-transitions (recovery step). The in-tree dispatch worker (`factory-dispatch-runtime.rs`) claims every `sendMessage` decision and its `execute` is a feed touch only, so a decision for a card with an active run binding is marked `succeeded` where the original leaves it `pending`. This is a route-slice gap, not a harness problem.
+- Still red, unchanged: intake-mutations (native 400 `invalid_binding` vs original 404 html for some binding and config paths), the mcp, observability and request-gate oracles (first curl never returns on the debug build), webhook-ingress (GitLab note and merge-request hooks), provider-capability-source (pinned source unavailable), method-fallthrough (83 of 1231 cases differ, down from 85; the rest are Mastra API validation bodies and intake routes the original lab does not serve).
+- `units::factory_credential_writer` needs an isolated PostgreSQL and fails without one; unrelated to these changes.

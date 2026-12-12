@@ -300,7 +300,7 @@ async fn list(
     };
     let direction = query.direction.as_sql();
     let base_sql = format!(
-        "SELECT id, content::text AS content, role, type AS kind, \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 ORDER BY \"createdAt\" {direction}, \"id\" {direction}"
+        "SELECT id, content::text AS content, role, type AS kind, \"createdAtZ\" AS created_at_z, \"createdAt\" AS created_at, thread_id, \"resourceId\" AS resource_id, (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 ORDER BY \"createdAt\" {direction}, \"id\" {direction}"
     );
     let rows = match query.per_page {
         PerPage::All => {

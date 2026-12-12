@@ -55,7 +55,7 @@ run_inner() {
   capture() {
     local label=$1 method=$2 path=$3 mode=${4:-}
     local raw="$LAB/$label.raw" body="$LAB/$label.body"
-    local -a args=(--path-as-is -sS --max-time 10 -H "Host: 127.0.0.1:$APP_PORT" -H 'Origin: http://localhost:3000')
+    local -a args=(--path-as-is -sS --max-time 60 -H "Host: 127.0.0.1:$APP_PORT" -H 'Origin: http://localhost:3000')
     if [[ $method == HEAD ]]; then args+=(--head); else args+=(-X "$method"); fi
     case $mode in
       preflight) args+=(-H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: Authorization,Content-Type') ;;

@@ -44,12 +44,12 @@ run_inner() {
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       name=$(jq -r '.name' <<<"$line"); method=$(jq -r '.method' <<<"$line"); path=$(jq -r '.path' <<<"$line"); body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson|if has("bindings") then .bindings |= map(.createdAt="<time>") else . end) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson|if type == "object" and has("bindings") then .bindings |= map(.createdAt="<time>") else . end) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$ROOT/factory-intake-mutations-inputs.jsonl"
   }
   dump_rows() {
@@ -62,10 +62,10 @@ run_inner() {
       createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
       if [[ $kind == original ]]; then
         start_app original "$scenario"
-        curl -fsS --max-time 10 http://127.0.0.1:4127/web/factory/projects >/dev/null
+        curl -fsS --max-time 60 http://127.0.0.1:4127/web/factory/projects >/dev/null
       else
         start_app original "$scenario"
-        curl -fsS --max-time 10 http://127.0.0.1:4127/web/factory/projects >/dev/null
+        curl -fsS --max-time 60 http://127.0.0.1:4127/web/factory/projects >/dev/null
         stop_app
       fi
       psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -c \

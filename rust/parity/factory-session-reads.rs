@@ -1,7 +1,9 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{
+    DateTime, Duration, Local, LocalResult, NaiveDateTime, Offset, SecondsFormat, TimeZone, Utc,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::cmp::Reverse;
+use std::cmp::Ordering;
 
 use super::factory_projects::is_uuid;
 
@@ -11,6 +13,7 @@ pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub(super) enum Read {
     Denied,
+    ThreadNotFound,
     Native(Value),
     UseOriginal,
 }
@@ -34,6 +37,7 @@ pub(super) struct MessageRow {
     pub(super) role: String,
     pub(super) kind: Option<String>,
     pub(super) created_at_z: Option<DateTime<Utc>>,
+    pub(super) created_at: Option<NaiveDateTime>,
     pub(super) thread_id: String,
     pub(super) resource_id: String,
     pub(super) total: i64,
@@ -66,7 +70,7 @@ pub(super) const COUNT_SQL: &str =
 // `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
 // Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
 const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind, \
-    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    \"createdAtZ\" AS created_at_z, \"createdAt\" AS created_at, thread_id, \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
@@ -93,21 +97,18 @@ pub(super) async fn get<'a>(
         }) => resource,
         _ => session_id.to_owned(),
     };
-    if resource.is_empty() {
-        return Ok(Read::UseOriginal);
-    }
     if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
         return Ok(Read::Denied);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     };
     if thread
         .resource_id
         .as_deref()
-        .is_some_and(|owner| owner != resource)
+        .is_some_and(|owner| !owner.is_empty() && owner != resource)
     {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     }
 
     let (limit, offset) = match query.per_page {
@@ -115,12 +116,21 @@ pub(super) async fn get<'a>(
             return Ok(Read::Native(page_json(Vec::new(), 0, &query, false)));
         }
         PerPage::Count(per_page) => match query.page.checked_mul(per_page) {
-            Some(offset) if offset <= MAX_SAFE_INTEGER => (Some(per_page as i64), offset),
-            _ => return Ok(Read::UseOriginal),
+            Some(offset) if offset <= i64::MAX as u64 && per_page <= i64::MAX as u64 => {
+                (Some(per_page as i64), offset)
+            }
+            _ => {
+                let total = sqlx::query_scalar::<_, i64>(COUNT_SQL)
+                    .bind(thread_id)
+                    .bind(&resource)
+                    .fetch_one(pool)
+                    .await? as u64;
+                return Ok(Read::Native(page_json(Vec::new(), total, &query, false)));
+            }
         },
         PerPage::All => (None, 0),
     };
-    let mut rows = sqlx::query_as::<_, MessageRow>(PAGE_SQL)
+    let rows = sqlx::query_as::<_, MessageRow>(PAGE_SQL)
         .bind(thread_id)
         .bind(&resource)
         .bind(limit)
@@ -139,22 +149,34 @@ pub(super) async fn get<'a>(
         }
     };
 
-    rows.sort_unstable_by_key(|row| Reverse(row.created_at_z.map(|at| at.timestamp_millis())));
-    let mut messages = Vec::with_capacity(rows.len());
-    let mut previous = None;
+    if rows.iter().any(|row| !row.id.is_ascii()) {
+        return Ok(Read::UseOriginal);
+    }
+    let mut timed = Vec::with_capacity(rows.len());
     for row in &rows {
-        let Some(created) = row.created_at_z else {
+        let Some(created) = message_time(row) else {
             return Ok(Read::UseOriginal);
         };
-        let millis = created.timestamp_millis();
-        if previous == Some(millis) || !matches!(row.role.as_str(), "user" | "assistant") {
+        timed.push((created, row));
+    }
+    timed.sort_by(|(left_at, left), (right_at, right)| {
+        right_at
+            .timestamp_millis()
+            .cmp(&left_at.timestamp_millis())
+            .then_with(|| locale_compare(&right.id, &left.id))
+    });
+    let mut messages = Vec::with_capacity(timed.len());
+    for (created, row) in &timed {
+        if row.role == "system" {
+            continue;
+        }
+        if !matches!(row.role.as_str(), "user" | "assistant" | "tool") {
             return Ok(Read::UseOriginal);
         }
-        previous = Some(millis);
-        let Some(content) = canonical_content(&row.content) else {
+        let Some((content, typed)) = transcript_content(&row.content) else {
             return Ok(Read::UseOriginal);
         };
-        messages.push(message_json(row, created, content));
+        messages.push(message_json_typed(row, *created, content, typed));
     }
 
     let has_more = match query.per_page {
@@ -341,6 +363,15 @@ pub(super) fn canonical_content(raw: &str) -> Option<Value> {
 }
 
 pub(super) fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Value) -> Value {
+    message_json_typed(row, created, content, true)
+}
+
+pub(super) fn message_json_typed(
+    row: &MessageRow,
+    created: DateTime<Utc>,
+    content: Value,
+    typed: bool,
+) -> Value {
     let mut message = json!({
         "id": row.id,
         "role": row.role,
@@ -352,11 +383,84 @@ pub(super) fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Va
     if let Some(kind) = row
         .kind
         .as_deref()
-        .filter(|kind| !kind.is_empty() && *kind != "v2")
+        .filter(|kind| typed && !kind.is_empty() && *kind != "v2")
     {
         message["type"] = json!(kind);
     }
     message
+}
+
+pub(super) fn transcript_content(raw: &str) -> Option<(Value, bool)> {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Object(map)) => match map.get("format").and_then(Value::as_u64) {
+            Some(2) => canonical_content(raw).map(|content| (content, true)),
+            Some(1) => Some((json!({"format": 2, "parts": []}), false)),
+            _ => None,
+        },
+        Ok(Value::String(text)) => Some((plain_text_content(&text), false)),
+        Err(_) => Some((plain_text_content(raw), false)),
+        Ok(_) => None,
+    }
+}
+
+fn plain_text_content(text: &str) -> Value {
+    json!({
+        "format": 2,
+        "parts": [{"type": "text", "text": text}],
+        "content": text,
+    })
+}
+
+pub(super) fn message_time(row: &MessageRow) -> Option<DateTime<Utc>> {
+    row.created_at_z
+        .or_else(|| row.created_at.map(local_naive_to_utc))
+}
+
+fn local_naive_to_utc(naive: NaiveDateTime) -> DateTime<Utc> {
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(at) => at.with_timezone(&Utc),
+        LocalResult::Ambiguous(first, _) => first.with_timezone(&Utc),
+        LocalResult::None => {
+            let offset = Local
+                .offset_from_local_datetime(&(naive - Duration::days(1)))
+                .earliest()
+                .map_or(0, |offset| offset.fix().local_minus_utc());
+            DateTime::from_naive_utc_and_offset(naive - Duration::seconds(i64::from(offset)), Utc)
+        }
+    }
+}
+
+const COLLATION_PUNCTUATION: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+
+fn collation_weight(byte: u8) -> Option<u16> {
+    match byte {
+        b'\t' => Some(1),
+        b'\n' => Some(2),
+        0x0b => Some(3),
+        0x0c => Some(4),
+        b'\r' => Some(5),
+        b' ' => Some(6),
+        b'0'..=b'9' => Some(100 + u16::from(byte - b'0')),
+        b'a'..=b'z' => Some(200 + u16::from(byte - b'a')),
+        b'A'..=b'Z' => Some(200 + u16::from(byte - b'A')),
+        _ => COLLATION_PUNCTUATION
+            .bytes()
+            .position(|candidate| candidate == byte)
+            .map(|index| 10 + index as u16),
+    }
+}
+
+pub(super) fn locale_compare(left: &str, right: &str) -> Ordering {
+    let primary = |text: &str| -> Vec<u16> { text.bytes().filter_map(collation_weight).collect() };
+    let tertiary = |text: &str| -> Vec<u8> {
+        text.bytes()
+            .filter(|byte| collation_weight(*byte).is_some())
+            .map(|byte| u8::from(byte.is_ascii_uppercase()))
+            .collect()
+    };
+    primary(left)
+        .cmp(&primary(right))
+        .then_with(|| tertiary(left).cmp(&tertiary(right)))
 }
 
 pub(super) fn page_json(messages: Vec<Value>, total: u64, query: &Query, has_more: bool) -> Value {

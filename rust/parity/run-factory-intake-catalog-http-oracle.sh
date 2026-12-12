@@ -66,7 +66,7 @@ run_inner() {
       else
         body=$(jq -c '.body // empty' <<<"$line")
       fi
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
@@ -200,7 +200,7 @@ SQL
     >"$inputs"
 
   start_original original
-  curl -fsS --max-time 10 http://127.0.0.1:4129/web/intake/config >/dev/null
+  curl -fsS --max-time 60 http://127.0.0.1:4129/web/intake/config >/dev/null
   pg_dump -h 127.0.0.1 -p $PG_PORT -U factory -Fc -f "$baseline" ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   replay original >"$LAB/original.jsonl"
   stop_app

@@ -213,6 +213,13 @@ async fn source_control_settings_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
+    if let Some(message) = factory_projects::pg_uuid_syntax_error(&repository_id) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "internal_error", "message": message}),
+            request.headers(),
+        );
+    }
     match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
         Ok(Some(body)) if body.get("error").is_some() => {
             native_json(StatusCode::CONFLICT, body, request.headers())
@@ -563,20 +570,33 @@ struct TranscriptPath {
 async fn transcript_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<factory_mastra_api_agent_controller::Registry>>,
     path: Result<Path<TranscriptPath>, PathRejection>,
     request: Request,
 ) -> Response {
     use factory_session_reads::Read;
 
+    macro_rules! generic {
+        ($original:expr, $storage:expr, $request:expr) => {
+            factory_mastra_api_agent_controller::handle(
+                State($original),
+                Extension($storage),
+                Extension(registry.clone()),
+                $request,
+            )
+            .await
+        };
+    }
+
     if !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
+        return generic!(original, storage, request);
     }
     let (Some(integrations), Ok(Path(path)), Some(query)) = (
         storage.cold_session_integrations,
         path,
         query_pairs(&request),
     ) else {
-        return original::proxy(State(original), request).await;
+        return generic!(original, storage, request);
     };
     let pairs = query
         .iter()
@@ -596,10 +616,15 @@ async fn transcript_or_original(
             json!({"error": "Session not found"}),
             request.headers(),
         ),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
+        Ok(Read::ThreadNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Thread not found"}),
+            request.headers(),
+        ),
+        Ok(Read::UseOriginal) => generic!(original, storage, request),
         Err(error) => {
             eprintln!("Native transcript fallback: {error}");
-            original::proxy(State(original), request).await
+            generic!(original, storage, request)
         }
     }
 }

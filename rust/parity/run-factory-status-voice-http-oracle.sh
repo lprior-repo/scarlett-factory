@@ -56,7 +56,7 @@ run_inner() {
       name=$(jq -r '.name' <<<"$line")
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
-      args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       if jq -e 'has("body")' <<<"$line" >/dev/null; then

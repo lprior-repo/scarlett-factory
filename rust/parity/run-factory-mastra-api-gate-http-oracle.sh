@@ -50,7 +50,7 @@ run_inner() {
       if [[ $method == HEAD ]]; then
         status=$(raw_head "$path" "$body" "${hdrs[@]}")
       else
-        local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}' -X "$method" -o "$LAB/body")
+        local -a args=(-sS --max-time 60 -D "$LAB/headers" -w '%{http_code}' -X "$method" -o "$LAB/body")
         for header in "${hdrs[@]}"; do args+=(-H "$header"); done
         [[ -z $body ]] || args+=(--data-binary "$body")
         status=$(curl "${args[@]}" "http://127.0.0.1:4129$path")

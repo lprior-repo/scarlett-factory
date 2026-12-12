@@ -122,7 +122,7 @@ replay() {
     method=$(jq -r '.method' <<<"$line")
     path=$(jq -r '.path' <<<"$line")
     : >"$LAB/body"
-    local -a args=(-sS --max-time 10 -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+    local -a args=(-sS --max-time 60 -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
     if [[ $method == HEAD ]]; then args+=(--head); else args+=(-X "$method"); fi
     while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
     status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")

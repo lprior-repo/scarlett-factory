@@ -174,14 +174,16 @@ race_same_key() {
 }
 race_card_gone() {
     local input=$1 backend blocked
+    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000099','local','$project','Fixture 9',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
+        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}9','local','$project','71000000-0000-4000-8000-000000000099','triage-lab','[\"queued\"]','[{\"stage\":\"queued\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
     coproc CARD_GATE { exec psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1; }
     local gate=$CARD_GATE_PID
-    printf "BEGIN; SELECT pg_backend_pid(); DELETE FROM factory_board_items WHERE id='%s7';\n" "$ids" >&"${CARD_GATE[1]}"
+    printf "BEGIN; SELECT pg_backend_pid(); DELETE FROM factory_board_items WHERE id='%s9';\n" "$ids" >&"${CARD_GATE[1]}"
     read -r -t 5 backend <&"${CARD_GATE[0]}"
     [[ $backend =~ ^[0-9]+$ ]]
     local audit_before
     audit_before=$(sql -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project'")
-    post card-gone 7 422 "$input" & local poster=$!
+    post card-gone 9 422 "$input" & local poster=$!
     for ((i=0; i<100; i++)); do
         blocked=$(sql -c "WITH RECURSIVE waiting(pid) AS (
             VALUES ($backend) UNION SELECT a.pid FROM pg_stat_activity a
@@ -370,8 +372,8 @@ SQL
     [[ $first_absent == "$replay_absent" ]] || { printf '%s absent-card replay transitionId %s != %s\n' "$mode" "$replay_absent" "$first_absent" >&2; exit 1; }
     delta_absent=$(cat "$root/$mode.absent-delta")
     [[ $delta_absent == "1 0 1" ]] || { printf '%s absent-card delta (ingress evaluation audit) %s, expected 1 0 1\n' "$mode" "$delta_absent" >&2; exit 1; }
-    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-8000-000000000098','local','$project','Fixture 8',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
-        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}8','local','$project','71000000-0000-4000-8000-8000-000000000098','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
+    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000098','local','$project','Fixture 8',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
+        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}8','local','$project','71000000-0000-4000-8000-000000000098','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
     sql -c "UPDATE factory_board_phases SET next_phases='[]' WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
     sleep 2
     refused_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")

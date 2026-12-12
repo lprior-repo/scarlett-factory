@@ -48,7 +48,7 @@ run_inner() {
       name=$(jq -r '.name' <<<"$line")
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")

@@ -72,7 +72,7 @@ SQL
         version=$(psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAtq -v ON_ERROR_STOP=1 -c "SELECT id FROM $version_table WHERE \"$parent_column\"='$resource_id' ORDER BY \"versionNumber\" DESC LIMIT 1")
         path=${path//@latest/$version}
       fi
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")

@@ -366,6 +366,22 @@ pub(super) async fn owner(
         return not_found(request.headers());
     };
     let integrations = storage.integrations;
+    let session = match find_session(&storage.pool, integrations, &session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return not_found(request.headers()),
+        Err(error) => {
+            return internal_error(
+                request.headers(),
+                "Native session ownership preflight failed",
+                &error,
+            );
+        }
+    };
+    let readable = session.user_id == LOCAL
+        || (session.visibility == "org" && session.factory_project_id.is_some());
+    if !readable {
+        return not_found(request.headers());
+    }
     let (parts, body) = match read_json(request).await {
         Ok(parsed) => parsed,
         Err((parts, StatusCode::PAYLOAD_TOO_LARGE)) => {
@@ -389,22 +405,6 @@ pub(super) async fn owner(
             "Invalid expectedOwnerId",
             StatusCode::BAD_REQUEST,
         );
-    }
-    let session = match find_session(&storage.pool, integrations, &session_id).await {
-        Ok(Some(session)) => session,
-        Ok(None) => return not_found(&parts.headers),
-        Err(error) => {
-            return internal_error(
-                &parts.headers,
-                "Native session ownership preflight failed",
-                &error,
-            );
-        }
-    };
-    let readable = session.user_id == LOCAL
-        || (session.visibility == "org" && session.factory_project_id.is_some());
-    if !readable {
-        return not_found(&parts.headers);
     }
     if session.user_id == LOCAL {
         return native_json(

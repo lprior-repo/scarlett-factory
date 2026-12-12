@@ -56,7 +56,7 @@ run_inner() {
       [[ $path != *'@latest'* ]] || path=${path//@latest/$(version_id DESC)}
       [[ $path != *'@first'* ]] || path=${path//@first/$(version_id ASC)}
       body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -D "$LAB/headers" -w '%{http_code}')
       if [[ $method == HEAD ]]; then
         args+=(-I -o /dev/null)
       else

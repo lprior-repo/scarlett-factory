@@ -16,7 +16,7 @@ run_inner() {
   }
   seed_provider_and_thread() {
     local status
-    status=$(curl -sS --max-time 10 -X PUT -H 'Content-Type: application/json' \
+    status=$(curl -sS --max-time 60 -X PUT -H 'Content-Type: application/json' \
       --data-binary '{"key":"parity-session-model-fake-key"}' \
       -o "$LAB/credential-seed.body" -w '%{http_code}' \
       http://127.0.0.1:4127/web/config/providers/openai/key)
@@ -92,7 +92,7 @@ run_inner() {
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
       body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")

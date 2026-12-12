@@ -104,7 +104,7 @@ run_inner() {
         broken=1
       fi
       mark=$(wc -l <"$LAB/fixture.log")
-      status=$(curl -sS --max-time 10 -X POST -o "$LAB/$kind.$name.body" -w '%{http_code}' -H "content-type: application/json" -H "x-github-event: $event" -H "x-github-delivery: delivery-$name" -H "x-hub-signature-256: $sig" --data-binary "$body" http://127.0.0.1:4127/web/github/webhook 2>/dev/null || true)
+      status=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.$name.body" -w '%{http_code}' -H "content-type: application/json" -H "x-github-event: $event" -H "x-github-delivery: delivery-$name" -H "x-hub-signature-256: $sig" --data-binary "$body" http://127.0.0.1:4127/web/github/webhook 2>/dev/null || true)
       if (( broken )); then psql_q "alter table factory_project_repositories_parity_off rename to factory_project_repositories" >/dev/null; fi
       snapshot >"$after"
       { printf '== %s status=%s\n' "$name" "$status"; cat "$LAB/$kind.$name.body"; printf '\n'; tail -n +$((mark+1)) "$LAB/fixture.log" | sed -n 's/^[0-9.]* fixture \([A-Z]*\) \(.*\)$/github \1 \2/p'; diff "$before" "$after" || true; } >>"$LAB/$kind.out"
@@ -119,7 +119,7 @@ run_inner() {
       esac
       gbefore=$LAB/$kind.$gname.before; gafter=$LAB/$kind.$gname.after
       snapshot >"$gbefore"
-      gstatus=$(curl -sS --max-time 10 -X POST -o "$LAB/$kind.$gname.body" -w '%{http_code}' "${gheaders[@]}" --data-binary "$gbody" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+      gstatus=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.$gname.body" -w '%{http_code}' "${gheaders[@]}" --data-binary "$gbody" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
       snapshot >"$gafter"
       { printf '== %s status=%s\n' "$gname" "$gstatus"; cat "$LAB/$kind.$gname.body"; printf '\n'; diff "$gbefore" "$gafter" || true; } >>"$LAB/$kind.out"
     done <"$GITLAB_CASES"

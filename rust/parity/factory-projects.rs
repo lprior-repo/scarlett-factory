@@ -347,6 +347,38 @@ pub(super) fn replace_default_model(
     Ok(())
 }
 
+pub(super) fn pg_uuid_syntax_error(id: &str) -> Option<String> {
+    let bytes = id.as_bytes();
+    let (braced, mut rest) = match bytes.first() {
+        Some(b'{') => (true, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    for index in 0..16 {
+        if rest.len() < 2 || !rest[0].is_ascii_hexdigit() || !rest[1].is_ascii_hexdigit() {
+            return Some(uuid_syntax_message(id));
+        }
+        rest = &rest[2..];
+        if rest.first() == Some(&b'-') && index % 2 == 1 && index < 15 {
+            rest = &rest[1..];
+        }
+    }
+    if braced {
+        if rest.first() != Some(&b'}') {
+            return Some(uuid_syntax_message(id));
+        }
+        rest = &rest[1..];
+    }
+    if rest.is_empty() {
+        None
+    } else {
+        Some(uuid_syntax_message(id))
+    }
+}
+
+fn uuid_syntax_message(id: &str) -> String {
+    format!("invalid input syntax for type uuid: \"{id}\"")
+}
+
 pub(super) fn is_uuid(id: &str) -> bool {
     let bytes = id.as_bytes();
     bytes.len() == 36

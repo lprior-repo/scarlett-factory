@@ -16,9 +16,10 @@ done </proc/net/dev
 original_root=$(realpath -e -- "$1")
 fixture=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-rust_anything=$(command -v rust-anything) || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
+rust_anything=${RECORDER:-$(command -v rust-anything)} || { printf 'Missing rust-anything CLI.\n' >&2; exit 2; }
 rust_anything=$(realpath -e -- "$rust_anything")
 node_bin=$(realpath -e -- "$(command -v node)") || { printf 'Missing node.\n' >&2; exit 2; }
+if [[ $(head -c4 -- "$rust_anything") == $'\x7fELF' ]]; then ra_cmd=("$rust_anything"); else ra_cmd=("$node_bin" "$rust_anything"); fi
 for tool in curl jq realpath ss tail initdb pg_ctl createdb; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
@@ -113,7 +114,7 @@ for profile in "${cases[@]}"; do
         "MASTRA_PLATFORM_ACCESS_TOKEN=synthetic-platform-token"
         "MASTRA_INTEGRATIONS_API_URL=http://127.0.0.1:44208/$fixture_profile" "${project_env[@]}")
     report=$work/$name.replay.json
-    if ! "${clean[@]}" "$node_bin" "$rust_anything" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
+    if ! "${clean[@]}" "${ra_cmd[@]}" app replay "$staged" --build "$native_wrapper" --json >"$report"; then
         cat "$report" >&2
         exit 1
     fi

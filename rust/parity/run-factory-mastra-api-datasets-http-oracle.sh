@@ -68,7 +68,7 @@ run_inner() {
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line" | sed "s/@datasetId/$dataset_id/g; s/@itemId/$item_id/g; s/@purgeItemId/$purge_item_id/g; s/@resultId/$result_id/g; s/@version/$version/g")
       body=$(jq -r '.body // empty' <<<"$line" | sed "s/@batchItemId/$batch_item_id/g; s/@itemId/$item_id/g")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")

@@ -293,6 +293,13 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
+    if let Some(message) = super::factory_projects::pg_uuid_syntax_error(&id) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"internal_error","message":message}),
+            request.headers(),
+        );
+    }
     match project_sessions(&storage.pool, &id, integrations).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
         Ok(Read::ProjectNotFound) => native_raw_json(
