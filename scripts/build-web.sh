@@ -13,12 +13,17 @@ if ! grep -Fq "/assets/$loader" "$ui/index.html" ||
   printf 'Incomplete Dioxus bundle. Check esbuild and rebuild with a clean Dioxus output directory.\n' >&2
   exit 1
 fi
+while IFS= read -r asset; do
+  if [[ "$asset" == */* || ! -f "$ui/assets/$asset" || ! -s "$ui/assets/$asset" ]]; then
+    printf 'Missing or invalid bundled asset: %s\n' "$asset" >&2
+    exit 1
+  fi
+done <<<"$assets"
 if (($# == 0)); then
   printf '%s\n' "$ui"
   exit
 fi
 install -Dm644 "$ui/index.html" "$1/index.html"
 while IFS= read -r asset; do
-  [[ "$asset" != */* && -s "$ui/assets/$asset" ]]
   install -Dm644 "$ui/assets/$asset" "$1/assets/$asset"
 done <<<"$assets"
