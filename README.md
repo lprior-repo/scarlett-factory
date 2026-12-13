@@ -110,7 +110,7 @@ Continue with the [issue-to-pull-request walkthrough](https://factory.mastra.ai/
 
 ## Opt-in native service candidate
 
-The native Rust server is still a loopback parity candidate with unported Factory routes. It is not ready to replace the currently installed production service or support the Velvet feeder. Its startup performs database schema checks and migrations, so evaluate it only against a separate disposable copy of Factory data. Do not point it at the live Factory database.
+The native Rust server still has unported Factory routes. Its startup checks and migrates the database schema. For evaluation, use a separate disposable copy of Factory data. Keep the live Factory database on the existing service until the remaining cutover checks pass.
 
 Create a separate evaluation database and protect its environment file. Preserve any existing configuration when repeating setup.
 
