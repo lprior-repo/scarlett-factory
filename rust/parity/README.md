@@ -825,6 +825,18 @@ rust-anything app replay "$lab/project-patch-replay" --build "$candidate" --json
 
 All 22 cases matched with zero fallback. They cover validation and persistence of model scope, pack contents and defaults, legacy fields, and name and description. A separate authorization replay verifies that a requested foreign organization cannot read or modify local project settings.
 
+## Interrupted provider streams
+
+Run these checks separately in the loopback-only lab with the shipped reference app and the Rust release binary. Use a fresh artifact directory for each run.
+
+```sh
+oracle=rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh
+STREAM_CANCEL_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/cancel" bash "$oracle" "$APP" "$candidate"
+STREAM_MEMORY_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/memory" bash "$oracle" "$APP" "$candidate"
+```
+
+The cancellation check holds back the terminal provider event and disconnects the client after a text delta. Compare the before, in-flight, disconnected and control counts in each `*.cancel.jsonl`. Rust must close the upstream connection, preserve the seed messages and token count through the disconnect, and save the next completed turn. The reference service can continue producing after a disconnect, so the check records that behavior separately. The memory check compares completed HTTP exchanges and provider requests.
+
 ## Stateful Factory lifecycle
 
 The stateful scenario is separate from the one-request-at-a-time HTTP recording. It follows the project's and card's server-assigned IDs and advances the revision rather than comparing generated UUIDs. On a fresh reset in the same isolated lab, start the selected server on a free local port:

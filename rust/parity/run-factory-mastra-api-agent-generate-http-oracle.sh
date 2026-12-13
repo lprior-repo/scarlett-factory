@@ -11,6 +11,9 @@ run_inner() {
     https-override) provider_env=(OPENAI_BASE_URL=https://provider.test/v1/ ANTHROPIC_BASE_URL=https://provider.test/v1/) ;;
     *) printf 'Unknown PROVIDER_ENDPOINTS: %s\n' "$PROVIDER_ENDPOINTS" >&2; return 2 ;;
   esac
+  if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
+    provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4132/v1)
+  fi
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
@@ -165,11 +168,16 @@ SELECT id || '-previous', id,
 FROM mastra_threads WHERE id IN ('temporal-edge', 'temporal-below', 'temporal-legacy', 'temporal-reuse-user', 'temporal-reuse-assistant');
 SQL
     fi
-    replay >"$LAB/$kind.jsonl"
+    if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
+      node "$ROOT/factory-oracle-stream-cancel.mjs" "$kind" "$database_url" | tee "$LAB/$kind.cancel.jsonl"
+    else
+      replay >"$LAB/$kind.jsonl"
+    fi
     stop_app
     if [[ -n $tls ]]; then stop_tls; fi
     stop_fake
   done
+  [[ ${STREAM_CANCEL_ORACLE:-no} != yes ]] || return 0
   if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
     jq -es '
       def parts: .body.messages[1].content.parts | map(.type);
@@ -229,7 +237,11 @@ else
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
-  if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
+  if [[ ${STREAM_CANCEL_ORACLE:-no} == yes && ( ${PROVIDER_ENDPOINTS:-loopback} != loopback || ${STREAM_MEMORY_ORACLE:-no} == yes || -n ${ORACLE_INPUTS:-} ) ]]; then
+    printf 'The cancellation replay needs its own loopback provider and inputs.\n' >&2
+    exit 2
+  fi
+  if [[ ${STREAM_MEMORY_ORACLE:-no} == yes || ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
     command -v psql >/dev/null || { printf 'Missing required tool: psql\n' >&2; exit 2; }
   fi
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
@@ -280,6 +292,7 @@ else
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
+    --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \
     --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
     --setenv ORACLE_INPUTS "${ORACLE_INPUTS:-}" \
