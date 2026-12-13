@@ -87,9 +87,7 @@ trap rollback EXIT
 install -d -m 0755 -- "$stage/bin"
 install -m 0755 -- "$bin" "$stage/bin/dev"
 check_mode "$stage/bin/dev"
-ui=$("$root/scripts/build-web.sh")
-install -d -m 0755 -- "$stage/share/scarlett"
-cp -R -- "$ui" "$stage/share/scarlett/studio"
+"$root/scripts/build-web.sh" "$stage/share/scarlett/studio"
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
 chmod 0755 -- "$stage/bin/dev"

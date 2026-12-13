@@ -821,8 +821,26 @@ Locked tests passed for the app (504 passed, 38 ignored), web (18), sandbox (34)
 
 Chromium reproduced a stale approval receipt before the fix. A new pending approval now clears it. The dependency-bearing publication lab also exposed host rustdoc 1.100.1 trying to read Rust 1.97.1 artifacts. Using the staged rustdoc fixed the failed documentation test. With a vendored registry crate, live local Qwen completed intake through Done. Separate browser runs fetched the pinned commit, applied a patch, ran locked tests and checked both publication outcomes after restart. The authenticated disposable HTTPS remote received exactly one push on approval and none on denial. Scripted tests also covered an existing branch, branch creation during publication, revocation, missing verification and failed-outcome isolation.
 
+### Repository setup, remote publication and restart through `ce82a50d7` on 2026-12-13
+
+The isolated lift of the runtime from `68f5b6dc1` passed all 148 cases with zero skips, blockers or fallback. Removing two offline generators after reproducing their fixtures left the six existing attestations unchanged. The obligations check passed.
+
+GitHub token mode matched eight original HTTP responses and the normalized database changes over isolated HTTPS. Both implementations rejected a mismatched repository ID and a read-only repository and returned the same 500 response on an upstream failure. A separate GitHub App fixture exercised token exchange, installation identity, 403 retention and 404 removal. These tests used synthetic accounts. All 61 existing project source-control comparisons passed. Chromium exercised account and repository selection, network failure and retry, stale rows, read-only rejection, successful linking, reload and a 320px layout. The full onboarding and board scenario recorded zero fallback calls.
+
+Qwen read pinned GitHub revision `e3e2ecdef`, checked a nested Cargo package, and moved a card to Done. Chromium and live Qwen exercised publication and denial on authenticated disposable HTTPS Git. The hosted publication used a scripted model and the approved account. The Rust release fetched `880d61f2a`, applied a README change, ran locked tests in `rust/scarlett-health-rs`, and pushed new branch `codex/native-service-setup-880d61f2`. The exact parent, approved tree, changed path and restart transcript were checked before fast-forwarding main to `efee411d5`.
+
+Locked suites passed for app (505 passed, 38 ignored), web (20), turn (231), sandbox (35), browser-parity and mastra-harness. Formatting and all-target Clippy with warnings denied passed for each. Both Velvet worker service comparisons passed bounded startup, restart and shutdown checks in isolation.
+
+A read-only snapshot of the existing local Factory public schema was restored into temporary PostgreSQL with external networking disabled. Two native boots passed readiness, health, UI and exact project ID checks. Both SIGTERM exits returned zero. Counts stayed at three projects, 45 board items and 7,186 messages. The source database was never used as the native server’s target.
+
+### Installed release checks on 2026-12-13
+
+With cached Cargo dependencies and Dioxus tools, the installer built offline without Node, npm, the root package manifest, installed Mastra or root vendor packages. The first test hid the package manifest behind an unreadable file. Dioxus silently substituted an unbundled loader and Chromium showed a blank page. Repeating that installation now fails before switching releases. With the manifest absent, a fresh build succeeded. Only 3.2 MB of current assets shipped from a 107 MB output directory. Two standalone packages matched the service UI byte for byte.
+
+All three unit definitions passed systemd verification. The temporary install passed the restored-data restart checks and bounded comparisons for both workers. Chromium passed onboarding, live board changes, credentials, settings and repository linking with zero recorded fallback calls in the broad UI run. Separate live Qwen runs exercised approval and denial of publication to disposable authenticated HTTPS Git, including a restart after each decision. No host units were activated.
+
 ### Remaining failures
 
-- The source-language check exited 1 with 599 flagged files among 4,514 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
+- The source-language check exited 1 with 596 flagged files among 4,511 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
 - In a disposable copy, deleting both root capture scripts and their eight bindings invalidated all six existing attestations. The scripts and bindings remain in place.
-- Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer parity, hosted repository publication and migration of existing production data remain open. The host deployment is unchanged.
+- Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer parity, GitHub App OAuth setup, by-slug GitLab linking, automatic backlog ingestion and full production cutover remain open. The host deployment is unchanged.
