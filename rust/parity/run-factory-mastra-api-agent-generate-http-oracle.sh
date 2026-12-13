@@ -156,13 +156,13 @@ SELECT marker, :'thread', json_build_object('format',2,'content',marker,'parts',
         ELSE '{}'::jsonb END))::text, role, 'v2', at, at, 'local'
 FROM history;
 INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
-SELECT id, 'local', id, now(), now() FROM (VALUES ('temporal-edge'), ('temporal-below'), ('temporal-legacy')) AS t(id);
+SELECT id, 'local', id, now(), now() FROM (VALUES ('temporal-edge'), ('temporal-below'), ('temporal-legacy'), ('temporal-reuse-user'), ('temporal-reuse-assistant')) AS t(id);
 INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
 SELECT id || '-previous', id,
     ('{"format":2,"content":"Task started.","parts":[{"type":"text","text":"Task started.","createdAt":1796126400000}]}'::jsonb ||
       CASE WHEN id='temporal-legacy' THEN '{"metadata":"legacy"}'::jsonb ELSE '{}'::jsonb END)::text,
-    'assistant', 'v2', '2026-12-01 11:55:00', '2026-12-01 11:55:00+00', 'local'
-FROM mastra_threads WHERE id IN ('temporal-edge', 'temporal-below', 'temporal-legacy');
+    CASE WHEN id='temporal-reuse-user' THEN 'user' ELSE 'assistant' END, 'v2', '2026-12-01 11:55:00', '2026-12-01 11:55:00+00', 'local'
+FROM mastra_threads WHERE id IN ('temporal-edge', 'temporal-below', 'temporal-legacy', 'temporal-reuse-user', 'temporal-reuse-assistant');
 SQL
     fi
     replay >"$LAB/$kind.jsonl"

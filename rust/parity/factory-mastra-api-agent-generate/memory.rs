@@ -135,6 +135,11 @@ pub(super) async fn prepare(
     };
     let incoming = (call.agent_id == "code-agent" && call.stream && single_user_turn)
         .then(|| temporal::prepare(input, &mut history));
+    let turns = if incoming.as_ref().is_some_and(|i| i.recalled) {
+        &[]
+    } else {
+        turns
+    };
     let Some(wire) = memory_wire(call, &history, turns) else {
         return Ok(None);
     };
@@ -488,6 +493,22 @@ impl Run {
             })
     }
 
+    fn recalled(&self, role: &str) -> Option<&Value> {
+        let input = self.incoming.as_ref().filter(|i| i.recalled)?;
+        self.history
+            .last()
+            .filter(|m| m["role"] == role && m["id"] == input.id)
+    }
+
+    fn continuation(&self) -> Option<&Value> {
+        self.recalled("assistant").filter(|m| {
+            self.task_steps.is_empty()
+                && m["content"]["parts"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().all(|p| p["type"] == "text"))
+        })
+    }
+
     fn boundary(&self) -> Option<&Value> {
         self.history.get(self.incoming.as_ref()?.boundary?)
     }
@@ -620,7 +641,7 @@ impl Run {
                 created_at: Some(&row.created_at),
             })
             .collect();
-        mastra_memory::save_messages(pool, &messages).await
+        mastra_memory::append_turn(pool, &messages, self.continuation()).await
     }
 
     fn provider_name(&self) -> &'static str {
@@ -681,7 +702,7 @@ pub(super) enum StreamOutcome<'a> {
 
 impl Run {
     fn stream_messages(&self, timestamp: i64) -> (Vec<Value>, Vec<Value>) {
-        let history = self
+        let mut history = self
             .history
             .iter()
             .flat_map(|message| {
@@ -690,7 +711,11 @@ impl Run {
                     &message["content"],
                 )
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if self.recalled("user").is_some() {
+            let input = history.pop().into_iter().collect();
+            return (history, input);
+        }
         let input = self
             .input_rows(timestamp)
             .map(|(role, content)| stream_message(role, &content))
@@ -719,7 +744,11 @@ impl Run {
             }
             StreamOutcome::Failure { text, error } => (text, None, Some(error)),
         };
-        let mut parts = Vec::with_capacity(if error.is_some() { 2 } else { 1 });
+        let prior = self.continuation().filter(|_| error.is_none());
+        let mut parts = prior
+            .and_then(|m| m["content"]["parts"].as_array())
+            .cloned()
+            .unwrap_or_default();
         if error.is_none() || !text.is_empty() {
             parts.push(assistant_text_part(
                 text,
@@ -740,7 +769,20 @@ impl Run {
             },
             "parts":parts,
         });
-        let id = Uuid::new_v4().to_string();
+        let (id, timestamp, created_at) = match prior {
+            Some(message) => (
+                message["id"].as_str().unwrap_or_default().to_owned(),
+                message["createdAt"]
+                    .as_str()
+                    .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                    .map_or(assistant_ms, |at| at.timestamp_millis()),
+                message["createdAt"]
+                    .as_str()
+                    .unwrap_or(&created_at)
+                    .to_owned(),
+            ),
+            None => (Uuid::new_v4().to_string(), assistant_ms, created_at),
+        };
         self.save(
             pool,
             user_at,
@@ -754,7 +796,7 @@ impl Run {
         Ok(Some(StreamAssistant {
             id,
             content,
-            timestamp: assistant_ms,
+            timestamp,
         }))
     }
 }
@@ -856,6 +898,33 @@ pub(super) struct StreamFinish<'a> {
 }
 
 impl StreamFinish<'_> {
+    pub(super) fn merge_continuation(&self, payload: &mut Value) {
+        let Some(prior) = self.run.continuation() else {
+            return;
+        };
+        if !self.assistant.as_ref().is_some_and(|a| prior["id"] == a.id) {
+            return;
+        }
+        let Some(all) = payload["messages"]["all"].as_array_mut() else {
+            return;
+        };
+        let [.., previous, reply] = all.as_mut_slice() else {
+            return;
+        };
+        if let (Some(head), Some(tail)) = (
+            previous["content"].as_array_mut(),
+            reply["content"].as_array_mut(),
+        ) {
+            head.append(tail);
+            let merged = json!([previous]);
+            all.pop();
+            payload["messages"]["nonUser"] = merged.clone();
+            let step = &mut payload["output"]["steps"][0];
+            step["content"] = json!([]);
+            step["response"]["messages"] = merged;
+        }
+    }
+
     pub(super) fn response(self, metadata: &Value) -> Value {
         let mut response = metadata.clone();
         if let Some(metadata) = response.as_object_mut() {

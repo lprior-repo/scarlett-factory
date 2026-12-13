@@ -9,6 +9,7 @@ pub(super) struct Input {
     pub id: String,
     pub part_ms: Option<i64>,
     pub inserted: bool,
+    pub recalled: bool,
     pub boundary: Option<usize>,
 }
 
@@ -28,12 +29,15 @@ pub(super) fn prepare(input: &Value, history: &mut Vec<Value>) -> Input {
                 .find_map(|part| part.pointer("/providerOptions/mastra/createdAt")?.as_i64())
         });
     let mut input = Input {
+        recalled: history.iter().any(|m| m["id"] == id),
         id,
         part_ms,
         inserted: false,
         boundary: None,
     };
-    if let Some(marker) = reminder(&input, history, Utc::now().timestamp_millis()) {
+    if !input.recalled
+        && let Some(marker) = reminder(&input, history, Utc::now().timestamp_millis())
+    {
         input.boundary = history.iter().rposition(|m| m["role"] == "assistant");
         history.push(marker);
         input.inserted = true;
@@ -50,9 +54,6 @@ fn reminder(input: &Input, history: &[Value], now: i64) -> Option<Value> {
     let mut messages = Vec::new();
     for (index, msg) in history.iter().enumerate() {
         let id = msg["id"].as_str()?;
-        if id == input.id {
-            return None;
-        }
         if index != previous && !id.starts_with("__temporal_") {
             continue;
         }

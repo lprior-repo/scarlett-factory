@@ -2,12 +2,13 @@ use crate::memory_messages::ORDER_KEY;
 use crate::om_record::{GENERATION_ORDER, OM_TABLE};
 use serde_json::Value;
 use sqlx::PgPool;
+use std::collections::HashSet;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
     #[error("Thread {0} not found")]
     ThreadNotFound(String),
-    #[error("Message belongs to a different thread")]
+    #[error("Message ID is outside the permitted write scope")]
     MessageScope,
     #[error("memory storage query failed: {0}")]
     Database(#[from] sqlx::Error),
@@ -118,6 +119,27 @@ pub async fn thread_exists(
 }
 
 pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result<(), MemoryError> {
+    write_messages(pool, messages, true, None).await
+}
+
+pub async fn append_turn(
+    pool: &PgPool,
+    messages: &[NewMessage<'_>],
+    prior: Option<&Value>,
+) -> Result<(), MemoryError> {
+    let mut ids = HashSet::with_capacity(messages.len());
+    if messages.iter().any(|m| !ids.insert(m.id)) {
+        return Err(MemoryError::MessageScope);
+    }
+    write_messages(pool, messages, false, prior).await
+}
+
+async fn write_messages(
+    pool: &PgPool,
+    messages: &[NewMessage<'_>],
+    upsert: bool,
+    prior: Option<&Value>,
+) -> Result<(), MemoryError> {
     if messages.is_empty() {
         return Ok(());
     }
@@ -141,13 +163,38 @@ pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result
         }
     }
     for message in messages {
+        if let Some(prior) = prior.filter(|p| p["id"] == message.id) {
+            if message.role != "assistant"
+                || prior["role"] != "assistant"
+                || prior["threadId"] != message.thread_id
+                || prior["resourceId"] != message.resource_id
+            {
+                return Err(MemoryError::MessageScope);
+            }
+            let saved = sqlx::query(
+                r#"UPDATE mastra_messages SET content=$4
+                   WHERE id=$1 AND thread_id=$2 AND "resourceId"=$3
+                     AND role='assistant' AND content::jsonb=$5"#,
+            )
+            .bind(message.id)
+            .bind(message.thread_id)
+            .bind(message.resource_id)
+            .bind(message.content)
+            .bind(&prior["content"])
+            .execute(&mut *tx)
+            .await?;
+            if saved.rows_affected() == 0 {
+                return Err(MemoryError::MessageScope);
+            }
+            continue;
+        }
         let saved = sqlx::query(
             r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
                VALUES ($1,$2,$3,$4,
                    CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2') ELSE 'v2' END,
                    COALESCE($5::timestamptz,NOW()),COALESCE($5::timestamptz,NOW()),$6)
                ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type
-               WHERE mastra_messages.thread_id=EXCLUDED.thread_id AND mastra_messages."resourceId"=EXCLUDED."resourceId""#,
+               WHERE $7 AND mastra_messages.thread_id=EXCLUDED.thread_id AND mastra_messages."resourceId"=EXCLUDED."resourceId""#,
         )
         .bind(message.id)
         .bind(message.thread_id)
@@ -155,6 +202,7 @@ pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result
         .bind(message.role)
         .bind(message.created_at)
         .bind(message.resource_id)
+        .bind(upsert)
         .execute(&mut *tx)
         .await?;
         if saved.rows_affected() == 0 {

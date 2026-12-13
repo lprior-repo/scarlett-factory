@@ -198,6 +198,9 @@ impl Projection {
     }
 
     fn finish_step(&self, out: &mut String, mut step: Value, memory: Option<StreamFinish<'_>>) {
+        if let Some(stored) = &memory {
+            stored.merge_continuation(&mut step);
+        }
         if let Some(tasks) = &self.tasks {
             tasks.steps.text(&self.ctx, &mut step);
         }
