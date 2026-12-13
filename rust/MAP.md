@@ -166,7 +166,7 @@ For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/f
 
 ### Source-control configuration
 
-`src/mastra/index.ts` `sourceControlIntegrations()` is ported as `SourceControlConfig` in [`app/src/environment.rs`](app/src/environment.rs), exported from the `dev` library target. It is built once at startup; a missing `requiredEnv` key stops startup. The loopback GitLab probe reads its token and base URL from it. The GitHub App and GitLab token-type and webhook-secret fields have no consumer in the candidate yet: the GitHub and GitLab integration handlers (Mastra slices 11 and 12) will consume them, and they stay `pub` on the library type until then. `factory-route-registry.rs` still reads `GITLAB_ACCESS_TOKEN` directly; it is outside this port's scope.
+The native local server builds [source-control configuration](app/src/environment.rs) once at startup. A GitLab token now enables the [direct client](parity/README.md#direct-gitlab-reads-and-registration) without parity flags. With a synthetic group token, the previous release returned 501 without contacting the fixture. The rebuilt release sent an authenticated user lookup and returned 200. The release passed 148 recorded HTTP cases with zero fallback, including GitLab status and invalid webhook credentials. Chromium rendered persisted GitHub and GitLab repository inventory without making any upstream calls. Full webhook ingestion and hosted deployment remain open. The bounded response limits are native resource safeguards with no equivalent in the shipped client.
 
 ### Independent inventory and replay lanes
 

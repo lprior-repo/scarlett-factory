@@ -231,7 +231,9 @@ Temporary checkouts are removed when the run releases its workspace. After a cra
 
 ### Direct GitLab reads and registration
 
-For the isolated direct GitLab profile, the native server handles issue and merge-request detail, merge-request subscriptions, and project registration with the original local tenant and repository boundaries. Set `SCARLETT_PARITY_NATIVE_ONLY=yes`; supply a synthetic `GITLAB_ACCESS_TOKEN` and a `GITLAB_BASE_URL` on `127.0.0.1` in the lab. This profile does not connect to real GitLab instances, start polling, or process webhooks.
+Set `GITLAB_ACCESS_TOKEN` in the local server environment to enable direct GitLab status, project discovery and registration, issue and merge-request detail, and merge-request subscriptions. For a group token set `GITLAB_ACCESS_TOKEN_TYPE=group`. The default is personal. The server uses `https://gitlab.com` unless you set `GITLAB_BASE_URL` to a trusted HTTPS instance or a loopback HTTP fixture. Omit credentials, query parameters and fragments from the URL. Restart after changing these settings. Hosted deployments with `MASTRA_DEPLOYMENT_ID` do not use this direct client.
+
+The client does not follow redirects. Each successful response is limited to 8 MiB and error details to 64 KiB. This integration does not start polling or provide full webhook ingestion. The lab uses synthetic tokens and a loopback fixture. Pass the native Rust Anything executable as the recorder and put its directory first on PATH. Several replays also run the recorder with Node unavailable, so an npm launcher will fail.
 
 The native server matched 20 recorded HTTP responses: five each for issues, merge requests, subscriptions, and registration. The read cases covered validation, tenant boundaries, missing upstream records, and subscription target precedence. Registration reused the recorded installation ID on repeat; a separate first-registration check generated a fresh UUID and verified the stored org, user, host, and connection type.
 

@@ -78,7 +78,7 @@ if PATH="$work/no-node" command -v node >/dev/null 2>&1 || PATH="$work/no-node" 
   printf 'Native PATH unexpectedly exposes Node or npm.\n' >&2; exit 2
 fi
 native_wrapper=$work/native-without-node
-printf '#!/bin/bash\nexport PATH=%q SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
+printf '#!/bin/bash\nexport PATH=%q\nexec %q "$@"\n' \
   "$work/no-node" "$candidate" >"$native_wrapper"
 chmod +x "$native_wrapper"
 
@@ -173,17 +173,17 @@ start_mode() {
       PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory DATABASE_URL="$DATABASE_URL" \
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=gitlab-project-identity-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes \
+      FACTORY_STATE_SECRET=gitlab-project-identity-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token \
       GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=http://127.0.0.1:43935/projects/paginated \
       PORT=4128 HOST=127.0.0.1 npm --prefix "$lab" run dev >"$log" 2>&1 &
   else
     setsid env -i "PATH=$work/no-node" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC \
       PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory DATABASE_URL="$DATABASE_URL" \
-      SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+      SCARLETT_PARITY_DISPOSABLE_DB=yes \
       MASTRA_TELEMETRY_DISABLED=1 \
       RUST_ANYTHING_FALLBACK_LOG="$log.fallback" \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=gitlab-project-identity-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes \
+      FACTORY_STATE_SECRET=gitlab-project-identity-replay GITLAB_ACCESS_TOKEN=synthetic-gitlab-token \
       GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=http://127.0.0.1:43935/projects/paginated \
       PORT=4128 HOST=127.0.0.1 "$native_wrapper" >"$log" 2>&1 &
   fi

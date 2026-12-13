@@ -236,7 +236,7 @@ case $REPLAY_CASE in
   ''|luna-gitlab-access-token-base-url-token-type|luna-gitlab-webhook-secret-rejects-invalid-token)
     export GITLAB_ACCESS_TOKEN=synthetic-gitlab-token GITLAB_ACCESS_TOKEN_TYPE=group
     export GITLAB_BASE_URL=http://127.0.0.1:43933/success
-    export GITLAB_WEBHOOK_SECRET=app-replay-gitlab-webhook SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes
+    export GITLAB_WEBHOOK_SECRET=app-replay-gitlab-webhook
     ;;
 esac
 case $REPLAY_CASE in

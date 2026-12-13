@@ -68,7 +68,7 @@ clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 T
     FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY"
     FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" HOST=127.0.0.1 PORT="$port"
     GITLAB_ACCESS_TOKEN="$GITLAB_ACCESS_TOKEN" GITLAB_BASE_URL="$GITLAB_BASE_URL"
-    GITLAB_ACCESS_TOKEN_TYPE=personal SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes)
+    GITLAB_ACCESS_TOKEN_TYPE=personal)
 start_original() {
     setsid "${clean[@]}" npm --prefix "$lab" run dev >"$proof/original.log" 2>&1 &
     app_pid=$!

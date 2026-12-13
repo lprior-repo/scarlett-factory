@@ -105,10 +105,10 @@ use self::result::{
 use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
 use super::{
     Original, ProjectReads, factory_js_text, factory_projects, native_json, native_raw_json,
-    plain_loopback_request,
 };
 
-const RESPONSE_BYTES: usize = 64 * 1024;
+const RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const ERROR_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const LOCAL: &str = "local";
 type ReadResult = Result<Option<Value>, StatusResponse>;
@@ -124,14 +124,14 @@ pub(crate) struct DirectGitLab {
 impl DirectGitLab {
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
         let config = parse_gitlab_config(base_url)
-            .ok_or("GitLab parity requires a plain HTTP 127.0.0.1 URL")?;
+            .ok_or("GitLab requires an HTTPS URL or loopback HTTP URL without credentials, query or fragment")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
         if access_token.is_empty()
             || !access_token
                 .bytes()
                 .all(|byte| (b' '..=b'~').contains(&byte))
         {
-            return Err("GitLab parity requires a nonempty printable ASCII token".into());
+            return Err("GitLab requires a nonempty printable ASCII token".into());
         }
         let mut token = HeaderValue::from_str(access_token)?;
         token.set_sensitive(true);
@@ -406,14 +406,19 @@ fn respond(response: StatusResponse, headers: &HeaderMap) -> Response {
 }
 
 async fn bounded_body(response: &mut reqwest::Response) -> Result<Vec<u8>, &'static str> {
+    let limit = if response.status().is_success() {
+        RESPONSE_BYTES
+    } else {
+        ERROR_BYTES
+    };
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|error| fetch_message(&error, "terminated"))?
     {
-        if chunk.len() > RESPONSE_BYTES - body.len() {
-            return Err("GitLab API response exceeded the parity body limit");
+        if chunk.len() > limit - body.len() {
+            return Err("GitLab API response exceeded the body limit");
         }
         body.extend_from_slice(&chunk);
     }
@@ -433,24 +438,11 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    eprintln!(
-        "GitLab status route called: method={} path={}",
-        request.method(),
-        request.uri().path()
-    );
-    let has_gitlab = storage.gitlab.is_some();
-    let is_get = request.method() == Method::GET;
-    let is_loopback = plain_loopback_request(&request);
-    eprintln!(
-        "GitLab status debug: has_gitlab={} is_get={} is_loopback={}",
-        has_gitlab, is_get, is_loopback
-    );
     let Some(status) = storage
         .gitlab
         .as_ref()
         .filter(|_| request.method() == Method::GET)
     else {
-        eprintln!("GitLab status proxying to original");
         return crate::units::factory_route_registry::fallback(State(original), request).await;
     };
     if let Some(refusal) = tenant_refusal(&request) {
@@ -471,7 +463,27 @@ pub(super) async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use super::path_segment;
+    use super::{ERROR_BYTES, RESPONSE_BYTES, bounded_body, path_segment, reqwest};
+
+    #[tokio::test]
+    async fn response_limits_allow_full_pages_and_bound_error_details() {
+        for (status, limit) in [(200, RESPONSE_BYTES), (503, ERROR_BYTES)] {
+            for size in [limit, limit + 1] {
+                let mut response = reqwest::Response::from(
+                    axum::http::Response::builder()
+                        .status(status)
+                        .body(vec![0u8; size])
+                        .unwrap(),
+                );
+                let result = bounded_body(&mut response).await.map(|body| body.len());
+                if size == limit {
+                    assert_eq!(result, Ok(limit));
+                } else {
+                    assert_eq!(result, Err("GitLab API response exceeded the body limit"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn invalid_escape_runs_stay_raw_while_other_runs_decode() {

@@ -51,26 +51,19 @@ fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
     Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
 }
 
-fn disposable_database_url() -> Result<String, Box<dyn Error>> {
+fn database_url() -> Result<String, Box<dyn Error>> {
     launch_environment::var("DATABASE_URL")
         .filter(|url| !url.trim().is_empty())
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
-fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
+fn source_control_integrations(gitlab: bool) -> Result<&'static [&'static str], Box<dyn Error>> {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
-        Ok("github,gitlab") => Ok(&["github", "gitlab"]),
+        Ok("github,gitlab" | "gitlab") => Ok(&["github", "gitlab"]),
         Ok("github") => Ok(&["github"]),
-        Ok("gitlab") => Ok(&["github", "gitlab"]),
+        Err(std::env::VarError::NotPresent) if gitlab => Ok(&["github", "gitlab"]),
         Err(std::env::VarError::NotPresent) => Ok(&["github"]),
         _ => Err("unknown disposable source-control fixture configuration".into()),
-    }
-}
-
-fn session_repository_registered(config: &environment::SourceControlConfig) -> bool {
-    match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL") {
-        Err(std::env::VarError::NotPresent) => config.github.is_some() || config.gitlab.is_some(),
-        _ => true,
     }
 }
 
@@ -214,7 +207,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return serve_health_only(address).await;
     }
     launch_environment::load(launch_root::root())?;
-    let database_url = disposable_database_url()?;
+    let database_url = database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
         _ => {
@@ -245,16 +238,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(1);
         }
     }
-    let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
-    let cold_session_integrations: Option<&'static [&'static str]> =
-        (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref() == Ok("yes")).then(|| {
-            if integrations.contains(&"gitlab") {
-                &["github", "gitlab"][..]
-            } else {
-                &["github"][..]
-            }
-        });
+    let gitlab = source_control_config
+        .gitlab
+        .as_ref()
+        .filter(|_| launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none())
+        .map(|auth| {
+            let base = auth
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("https://gitlab.com");
+            units::gitlab::DirectGitLab::new(base, &auth.access_token).map(Arc::new)
+        })
+        .transpose()?;
+    let integrations = source_control_integrations(gitlab.is_some())?;
+    let version_control_configured =
+        source_control_config.github.is_some() || source_control_config.gitlab.is_some();
+    let cold_session_integrations = (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref()
+        == Ok("yes"))
+    .then_some(integrations);
     let ui_routes = UiRoutes {
         studio: match launch_environment::var("MASTRACODE_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
@@ -325,21 +329,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         catalog_environment::CatalogState::Unavailable
     };
-    let gitlab = (native_only
-        && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
-        && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
-    .then_some(source_control_config.gitlab.as_ref())
-    .flatten()
-    .map(|gitlab_auth| {
-        let base_url = gitlab_auth
-            .base_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("https://gitlab.com");
-        units::gitlab::DirectGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
-    })
-    .transpose()?;
     let original = delegation::Original::Disabled;
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
@@ -427,9 +416,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         pool,
         split_window,
         integrations,
-        session_repository_registered: session_repository_registered(&source_control_config),
-        version_control_configured: source_control_config.github.is_some()
-            || source_control_config.gitlab.is_some(),
+        session_repository_registered: version_control_configured
+            || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some(),
+        version_control_configured,
         native_features,
         mcp_configuration: mcp_configuration.clone(),
         absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")

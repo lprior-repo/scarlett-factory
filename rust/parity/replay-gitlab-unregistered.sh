@@ -65,13 +65,13 @@ record() {
     shift 2
     mkdir -- "$dir"
     "$recorder" app record "$dir" --name gitlab-unregistered --http --no-traps \
-        --inputs "$record_inputs" --ready 'GET /health' --ready-timeout 30 -- \
+        --inputs "$record_inputs" --ready 'GET /health' --ready-timeout 120 -- \
         env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false "$@" npm --prefix "$lab" run dev
 }
 
 record "$recording/native" "$inputs"
 record "$recording/token" "$token_inputs" \
-    "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes "GITLAB_BASE_URL=$fake_gitlab"
+    "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=$fake_gitlab"
 for dir in "$recording/native" "$recording/token"; do
     if grep -R -l --include='*.toml' --include='*.body' -e 'native_route_unavailable' -e '^status = 501$' "$dir" >&2; then
         printf 'Recorded original response contains the native-only 501 sentinel in %s.\n' "$dir" >&2
@@ -80,10 +80,10 @@ for dir in "$recording/native" "$recording/token"; do
 done
 
 native=$recording/run-without-token
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
+printf '#!/bin/bash\nexport PATH=/nonexistent\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
 native_token=$recording/run-with-token
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes GITLAB_ACCESS_TOKEN=%q GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=%q\nexec %q "$@"\n' \
+printf '#!/bin/bash\nexport PATH=/nonexistent GITLAB_ACCESS_TOKEN=%q GITLAB_ACCESS_TOKEN_TYPE=personal GITLAB_BASE_URL=%q\nexec %q "$@"\n' \
     "$token" "$fake_gitlab" "$candidate" > "$native_token"
 chmod +x "$native_token"
 

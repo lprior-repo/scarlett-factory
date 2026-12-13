@@ -9,6 +9,17 @@ pub(super) struct GitLabConfig {
     pub(super) endpoint_host: String,
 }
 
+fn api_url(base_url: &Url, resource: &str) -> Option<Url> {
+    let mut url = base_url.clone();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .extend(["api", "v4", resource]);
+    Some(url)
+}
+
 pub(super) fn parse_gitlab_config(raw_base_url: &str) -> Option<GitLabConfig> {
     let base_url = raw_base_url
         .trim_matches(factory_js_text::is_whitespace)
@@ -50,16 +61,8 @@ pub(super) fn parse_gitlab_config(raw_base_url: &str) -> Option<GitLabConfig> {
         None => base_url.host_str()?.to_owned(),
     };
 
-    let user_url = Url::parse(&format!(
-        "{}/api/v4/user",
-        base_url.as_str().trim_end_matches('/')
-    ))
-    .ok()?;
-    let projects_url = Url::parse(&format!(
-        "{}/api/v4/projects",
-        base_url.as_str().trim_end_matches('/')
-    ))
-    .ok()?;
+    let user_url = api_url(&base_url, "user")?;
+    let projects_url = api_url(&base_url, "projects")?;
     Some(GitLabConfig {
         user_url,
         projects_url,
@@ -113,14 +116,30 @@ mod tests {
 
     #[test]
     fn accepts_empty_query_and_fragment_markers_like_url_search_and_hash() {
-        assert!(parse_gitlab_config("https://gitlab.com?").is_some());
-        assert!(parse_gitlab_config("https://gitlab.com#").is_some());
+        let query = parse_gitlab_config("https://gitlab.com?");
+        assert!(
+            matches!(&query, Some(value) if value.user_url.as_str() == "https://gitlab.com/api/v4/user")
+        );
+        assert!(
+            matches!(&query, Some(value) if value.projects_url.as_str() == "https://gitlab.com/api/v4/projects")
+        );
+
+        let fragment = parse_gitlab_config("https://gitlab.com#");
+        assert!(
+            matches!(&fragment, Some(value) if value.user_url.as_str() == "https://gitlab.com/api/v4/user")
+        );
+        assert!(
+            matches!(&fragment, Some(value) if value.projects_url.as_str() == "https://gitlab.com/api/v4/projects")
+        );
     }
 
     #[test]
     fn uses_normalized_url_host_and_preserves_encoded_path_segments() {
         let config = parse_gitlab_config(" http://127.0.0.1:80/%C3%A9/// ");
         assert!(matches!(&config, Some(value) if value.user_url.path() == "/%C3%A9/api/v4/user"));
+        assert!(
+            matches!(&config, Some(value) if value.user_url.as_str() == "http://127.0.0.1/%C3%A9/api/v4/user")
+        );
         assert!(matches!(&config, Some(value) if value.endpoint_host == "127.0.0.1"));
         assert!(
             matches!(&config, Some(value) if value.projects_url.path() == "/%C3%A9/api/v4/projects")

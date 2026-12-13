@@ -122,7 +122,7 @@ for profile in "${profiles[@]}"; do
   mkdir -- "$recording/$name"
   "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=http://127.0.0.1:43935/mrs/$base_profile" \
     "$recorder" app record "$recording/$name" --name "$name" --http --no-traps --port 4128 \
-      --inputs "$input" --ready 'GET /health' --json -- npm --prefix "$lab" run dev >"$recording/$name.record.json" || {
+      --inputs "$input" --ready 'GET /health' --ready-timeout 120 --json -- npm --prefix "$lab" run dev >"$recording/$name.record.json" || {
         cat "$recording/$name.record.json" >&2; exit 1;
       }
   jq -e '.cases == 1 and (.recorded | length == 1)' "$recording/$name.record.json" >/dev/null || { cat "$recording/$name.record.json" >&2; echo "Recorder did not preserve one response for $name." >&2; exit 1; }

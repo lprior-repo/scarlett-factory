@@ -95,7 +95,7 @@ for profile in "${profiles[@]}"; do
     mkdir -- "$recording/$name"
     "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" "GITLAB_ACCESS_TOKEN_TYPE=$token_type" "GITLAB_BASE_URL=$base_url" \
       "$recorder" app record "$recording/$name" --name "$name" --http --no-traps \
-        --port 4128 --inputs "$input" --ready 'GET /health' --json \
+        --port 4128 --inputs "$input" --ready 'GET /health' --ready-timeout 120 --json \
         -- npm --prefix "$lab" run dev >"$recording/$name.record.json" || {
           cat "$recording/$name.record.json" >&2
           exit 1

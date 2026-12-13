@@ -109,7 +109,8 @@ fn response(
 
 fn project_json(id: u32) -> String {
     format!(
-        "{{\"id\":{id},\"name\":\"fixture-project-{id}\",\"path_with_namespace\":\"fixture-group/project-{id}\",\"web_url\":\"http://gitlab.invalid/fixture-group/project-{id}\",\"default_branch\":\"main\"}}"
+        "{{\"id\":{id},\"name\":\"fixture-project-{id}\",\"path_with_namespace\":\"fixture-group/project-{id}\",\"web_url\":\"http://gitlab.invalid/fixture-group/project-{id}\",\"default_branch\":\"main\",\"description\":\"{}\"}}",
+        "a".repeat(1024)
     )
 }
 
