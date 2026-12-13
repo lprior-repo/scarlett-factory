@@ -82,11 +82,11 @@ JS
 seed_value=scarlett-oauth-start-lab
 clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
     HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-    SCARLETT_PARITY_DISPOSABLE_DB=yes "SCARLETT_OAUTH_LAB_SEED=$seed_value" MASTRA_TELEMETRY_DISABLED=1
+    SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     FACTORY_STATE_SECRET=scarlett-oauth-start)
-original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false "NODE_OPTIONS=--import=$root/oauth-seed.mjs")
-env_text=$(printf '%q ' "${clean_env[@]}")
+original_env=("${clean_env[@]}" "SCARLETT_OAUTH_LAB_SEED=$seed_value" MASTRA_AUTO_REFRESH_PROVIDERS=false "NODE_OPTIONS=--import=$root/oauth-seed.mjs")
+env_text=$(printf '%q ' "${clean_env[@]}" "SCARLETT_OAUTH_LAB_SEED=$seed_value")
 printf '#!/bin/bash\nexec %s PATH=/no-node SCARLETT_PARITY_NATIVE_ONLY=yes %q "$@"\n' "$env_text" "$candidate" > "$root/run-native"
 chmod +x "$root/run-native"
 cat > "$root/inputs.jsonl" <<JSON
@@ -111,8 +111,12 @@ record() {
     jq -e '.total == 5 and .passed == 5 and ((.fallback | .cases) // 0) == 0' "$dir/replay.json"
 }
 record recorded
-grep -Fq '{"sessionId":"[..]","instructions":' "$root/recorded/rust/app-cases/http/start-anthropic.body"
+grep -Fq '"kind":"paste-code","url":"https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e' \
+    "$root/recorded/rust/app-cases/http/start-anthropic.body"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+driver_target=$root/oauth-token-driver
+CARGO_TARGET_DIR=$driver_target cargo build --locked --manifest-path "$here/../parity-harness-rs/Cargo.toml" --bin oauth_token_fake
+upstream_driver=$driver_target/debug/oauth_token_fake
 tls_port=4155
 upstream_port=4156
 tls_dir=$root/tls
@@ -126,16 +130,32 @@ openssl x509 -req -in "$tls_dir/server.csr" -CA "$tls_dir/ca.pem" -CAkey "$tls_d
     -out "$tls_dir/server.pem" -days 2 -extfile "$tls_dir/san.ext" >/dev/null 2>&1
 upstream_log=$root/upstream.jsonl
 : > "$upstream_log"
-python3 "$here/oauth-token-fake.py" "$upstream_log" "$tls_port" "$upstream_port" "$tls_dir" > "$root/upstream.log" 2>&1 &
-upstream=$!
+upstream_plain_log=$root/upstream-plain.log
+upstream_tls_log=$root/upstream-tls.log
+socat -d -d "TCP-LISTEN:$upstream_port,bind=127.0.0.1,reuseaddr,fork" "EXEC:$upstream_driver $upstream_log" > "$upstream_plain_log" 2>&1 &
+upstream_plain=$!
+socat -d -d "OPENSSL-LISTEN:$tls_port,bind=127.0.0.1,reuseaddr,fork,cert=$tls_dir/server.pem,key=$tls_dir/server.key,verify=0" \
+    "EXEC:$upstream_driver $upstream_log" > "$upstream_tls_log" 2>&1 &
+upstream_tls=$!
 for ((attempt=0; attempt<100; attempt++)); do
-    grep -Fqx ready "$root/upstream.log" 2>/dev/null && break
+    if (exec 3<>"/dev/tcp/127.0.0.1/$upstream_port") 2>/dev/null \
+        && (exec 3<>"/dev/tcp/127.0.0.1/$tls_port") 2>/dev/null; then
+        break
+    fi
     sleep .1
 done
-grep -Fqx ready "$root/upstream.log"
+((attempt < 100)) || { cat "$upstream_plain_log" "$upstream_tls_log" >&2; exit 1; }
+stop_upstream() {
+    for pid in "${upstream_plain:-}" "${upstream_tls:-}"; do
+        [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
+        [[ -z $pid ]] || wait "$pid" 2>/dev/null || true
+    done
+    upstream_plain=; upstream_tls=
+}
+trap stop_upstream EXIT
 native_token_env="SCARLETT_PARITY_ANTHROPIC_TOKEN_URL=http://127.0.0.1:$upstream_port/v1/oauth/token"
-live_original_env=("${original_env[@]}" "NODE_EXTRA_CA_CERTS=$tls_dir/ca.pem" "CONSOLE_TLS_PORT=$tls_port"
-    "NODE_OPTIONS=--import=$root/oauth-seed.mjs --require=$here/oauth-token-preload.cjs")
+live_original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false "NODE_EXTRA_CA_CERTS=$tls_dir/ca.pem" "CONSOLE_TLS_PORT=$tls_port"
+    "NODE_OPTIONS=--require=$here/oauth-token-preload.cjs")
 
 
 server=
@@ -161,7 +181,7 @@ stop() {
         server=
     fi
 }
-trap stop EXIT
+trap 'stop; stop_upstream' EXIT
 psql_row() {
     psql "$expected_db" -XAtq -v ON_ERROR_STOP=1 -c "$1"
 }
@@ -210,7 +230,6 @@ original_del_expired=$(delete_session expired-session)
 original_c=$(delete_session "$native_c")
 stop
 [[ -z $(psql_row "SELECT 1 FROM oauth_login_sessions") ]]
-trap - EXIT
 
 [[ $original_del_a == "$native_del_b" && $native_del_b == "$original_c" ]] || {
     printf 'Cross-side delete bodies differ:\n original:  %s\n native:    %s\n original2: %s\n' \
@@ -282,12 +301,11 @@ complete_transcript() {
         and all(.[]; .body.state == .body.code_verifier)' "$root/upstream-$side.raw.jsonl" >/dev/null
     jq -cS '.body.code_verifier = "[..]" | .body.state = "[..]"' "$root/upstream-$side.raw.jsonl" > "$root/upstream-$side.jsonl"
 }
-trap 'stop; kill "$upstream" 2>/dev/null || true' EXIT
+trap 'stop; stop_upstream' EXIT
 complete_transcript native
 complete_transcript original
 trap - EXIT
-kill "$upstream"
-wait "$upstream" 2>/dev/null || true
+stop_upstream
 cmp -s "$root/complete-native.txt" "$root/complete-original.txt" || {
     diff -u "$root/complete-original.txt" "$root/complete-native.txt" >&2
     exit 1

@@ -6,7 +6,6 @@ AUTHORIZED_BOTS='Ops-Bot[bot], ,ops-extra[bot]'
 SCRIPT=$(realpath -e -- "$0")
 CASES=$(dirname "$SCRIPT")/webhook-ingress-cases.txt
 GITLAB_CASES=$(dirname "$SCRIPT")/webhook-ingress-gitlab-cases.txt
-FIXTURE=$(dirname "$SCRIPT")/github-api-fixture.py
 DB=scarlett_rust_parity
 
 gitlab_body() {
@@ -76,7 +75,8 @@ SQL
     fi
   }
   start_fixture() {
-    python3 "$FIXTURE" "$LAB/leaf.pem" "$LAB/leaf-key.pem" 443 >"$LAB/fixture.log" 2>&1 &
+    socat "OPENSSL-LISTEN:443,bind=127.0.0.1,reuseaddr,fork,cert=$LAB/leaf.pem,key=$LAB/leaf-key.pem,verify=0" \
+      "EXEC:$LAB/driver/debug/github_api_fixture" >"$LAB/fixture.log" 2>&1 &
     fixture=$!
     local deadline=$((SECONDS + 20))
     until [[ $(curl -s --max-time 2 --cacert "$LAB/ca.pem" -o /dev/null -w '%{http_code}' https://api.github.com/repos/o/r/collaborators/octocat/permission) == 200 ]]; do
@@ -184,6 +184,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
 fi
 LAB=$(mktemp -d /tmp/wh.XXXXXX); chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+CARGO_TARGET_DIR="$LAB/driver" cargo build --quiet --locked --manifest-path "$(dirname "$SCRIPT")/../parity-harness-rs/Cargo.toml" --bin github_api_fixture
 rustc --edition=2024 "$(dirname "$SCRIPT")/gitlab-issue-read-fixture.rs" -o "$LAB/gitlab-api"
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
 ln -s "$APP_SRC/node_modules" "$LAB/app/node_modules"

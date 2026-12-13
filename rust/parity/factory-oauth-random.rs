@@ -6,6 +6,7 @@ use sha2::{Digest as _, Sha256};
 
 const LAB_SEED_ENV: &str = "SCARLETT_OAUTH_LAB_SEED";
 const LAB_DATABASE_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+const LAB_NODE_STARTUP_RANDOM_BYTES: usize = 176;
 
 struct LabStream {
     seed: Vec<u8>,
@@ -49,8 +50,15 @@ fn lab_seed(get: impl Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
     get(LAB_SEED_ENV).map(String::into_bytes)
 }
 
+fn seeded_lab_stream(seed: Vec<u8>) -> LabStream {
+    let mut stream = LabStream::new(seed);
+    let mut startup = [0; LAB_NODE_STARTUP_RANDOM_BYTES];
+    stream.fill(&mut startup);
+    stream
+}
+
 static LAB: LazyLock<Option<Mutex<LabStream>>> = LazyLock::new(|| {
-    lab_seed(|key| std::env::var(key).ok()).map(|seed| Mutex::new(LabStream::new(seed)))
+    lab_seed(|key| std::env::var(key).ok()).map(|seed| Mutex::new(seeded_lab_stream(seed)))
 });
 
 fn lab_stream() -> Option<&'static Mutex<LabStream>> {
@@ -156,5 +164,24 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn lab_stream_starts_after_original_node_boot_random_draws() {
+        let mut stream = seeded_lab_stream(b"scarlett-oauth-start-lab".to_vec());
+        let mut bytes = [0_u8; 32];
+        stream.fill(&mut bytes);
+        let verifier = URL_SAFE_NO_PAD.encode(bytes);
+        assert_eq!(verifier, "DnyoU6nvBgGSn7jdl2whGdnUjtbP2yvXAffxWOsD_hU");
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+            "Hs8t3SjJwZT0bG4v0q3vsB1d7UHDl5jWHqtWZ83xUro"
+        );
+        let mut uuid = [0_u8; 16];
+        stream.fill(&mut uuid);
+        uuid[6] = (uuid[6] & 0x0f) | 0x40;
+        uuid[8] = (uuid[8] & 0x3f) | 0x80;
+        let hex: String = uuid.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hex, "773cad22238a47928df0015c3aae93ba");
     }
 }
