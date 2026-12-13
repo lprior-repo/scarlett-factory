@@ -92,18 +92,19 @@ fn cancel_stops_a_running_tool_call() -> TestResult {
 }
 
 fn wait_for_test_binary(temp: &Path) -> TestResult {
-    let deps = temp.join("target").join("debug").join("deps");
     for _ in 0..1800 {
-        if std::fs::read_dir(&deps).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|entry| entry.file_name().to_string_lossy().starts_with("slow-"))
+        if std::fs::read_dir(temp)?.flatten().any(|job| {
+            std::fs::read_dir(job.path().join("target/debug/deps")).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy().starts_with("slow-"))
+            })
         }) {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!("the test binary never appeared under {}", deps.display()).into())
+    Err(format!("the test binary never appeared under {}", temp.display()).into())
 }
 
 fn has_process_group_member(pgid: u32) -> bool {

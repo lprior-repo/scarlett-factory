@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -7,7 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -15,9 +13,6 @@ use crate::bwrap::BwrapPlan;
 use crate::paths::Scope;
 use crate::{JobOutcome, JobSpec, JobStatus, SandboxError, Toolchain};
 
-const BWRAP: &str = "/usr/bin/bwrap";
-const PRLIMIT: &str = "/usr/bin/prlimit";
-const PKILL: &str = "/usr/bin/pkill";
 const CHUNK_SIZE: usize = 8192;
 const REAP_ROUNDS: u32 = 100;
 const REAP_INTERVAL: Duration = Duration::from_millis(10);
@@ -32,24 +27,34 @@ pub async fn run(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
-    let scope = Scope::new(spec.roots.clone())?;
-    ensure_present(BWRAP)?;
+    let configured = Scope::new(spec.roots.clone())?;
+    let job = tempfile::Builder::new()
+        .prefix("job-")
+        .tempdir_in(configured.temp())
+        .map_err(|error| staging_error(configured.temp(), error))?;
+    let scope = Scope::new(crate::AllowedRoots {
+        worktree: configured.worktree().into(),
+        temp: job.path().into(),
+    })?;
     crate::bwrap::ensure_isolated_root()?;
-    if spec.cpu_seconds.is_some() {
-        ensure_present(PRLIMIT)?;
-    }
     stage_toolchain(&spec.toolchain, scope.temp())?;
     stage_vendor(scope.worktree(), scope.temp(), spec.staging_limit_bytes)?;
     let plan = BwrapPlan::build(&spec, &scope)?;
-    let argv = command_argv(&spec, &plan);
-    let Some((program, args)) = argv.split_first() else {
-        return Err(SandboxError::Spawn {
-            message: String::from("sandbox command is empty"),
-        });
+    let mut command = if let Some(cpu) = spec.cpu_seconds {
+        ensure_present("/usr/bin/prlimit")?;
+        let mut command = tokio::process::Command::new("/usr/bin/prlimit");
+        command
+            .arg(format!("--cpu={cpu}"))
+            .arg("--")
+            .args(plan.argv());
+        command
+    } else {
+        let mut command = tokio::process::Command::new("/usr/bin/bwrap");
+        command.args(plan.argv().iter().skip(1));
+        command
     };
-    let mut command = Command::new(program);
     command
-        .args(args)
+        .env_clear()
         .current_dir(plan.cwd())
         .process_group(0)
         .stdout(Stdio::piped())
@@ -495,17 +500,6 @@ fn stage_toolchain(toolchain: &Toolchain, temp: &Path) -> Result<(), SandboxErro
     )
 }
 
-fn command_argv(spec: &JobSpec, plan: &BwrapPlan) -> Vec<OsString> {
-    let mut argv: Vec<OsString> = Vec::new();
-    if let Some(cpu) = spec.cpu_seconds {
-        argv.push(OsString::from(PRLIMIT));
-        argv.push(OsString::from(format!("--cpu={cpu}")));
-        argv.push(OsString::from("--"));
-    }
-    argv.extend_from_slice(plan.argv());
-    argv
-}
-
 async fn pump_stream<S>(
     stream: Option<S>,
     total: Arc<AtomicUsize>,
@@ -578,7 +572,7 @@ async fn cancel_watched(cancel: &mut watch::Receiver<bool>) -> bool {
 }
 
 async fn kill_group(pgid: u32) {
-    let _ = Command::new(PKILL)
+    let _ = tokio::process::Command::new("/usr/bin/pkill")
         .arg("-KILL")
         .arg("-g")
         .arg(pgid.to_string())

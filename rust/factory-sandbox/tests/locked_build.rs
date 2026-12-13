@@ -48,7 +48,13 @@ fn fixture_crate(worktree: &Path) -> TestResult {
     std::fs::create_dir_all(worktree.join("src"))?;
     std::fs::write(
         worktree.join("src/lib.rs"),
-        "#[test]\nfn harmless() {\n    assert_eq!(2 + 2, 4);\n}\n",
+        r#"#[test]
+fn source_is_read_only() {
+    let failure = std::fs::write("src/lib.rs", "modified").unwrap_err();
+    assert_eq!(failure.kind(), std::io::ErrorKind::ReadOnlyFilesystem);
+    assert!(std::env::var_os("SCARLETT_GIT_TOKEN").is_none());
+}
+"#,
     )?;
     Ok(())
 }
@@ -202,6 +208,7 @@ async fn locked_cargo_test_runs_in_the_sandbox() -> TestResult {
         "{}",
         outcome.stdout
     );
+    assert_eq!(std::fs::read_dir(temp.path())?.count(), 0);
     Ok(())
 }
 

@@ -59,7 +59,7 @@ fn policy_ops(scope: &Scope, cwd: &Path) -> Vec<OsString> {
             .into_iter()
             .flat_map(|(target, link)| vec![OsString::from("--symlink"), target, link]),
     );
-    argv.extend(bind_ops("--bind", scope.worktree(), scope.worktree()));
+    argv.extend(bind_ops("--ro-bind", scope.worktree(), scope.worktree()));
     argv.extend(bind_ops("--bind", temp, temp));
     argv.extend(dir_ops(scope));
     argv.extend(flag_value("--chdir", cwd));
@@ -252,7 +252,7 @@ pub fn ensure_isolated_root() -> Result<(), SandboxError> {
 fn probe_isolated_root() -> Result<(), SandboxError> {
     ensure_present(BWRAP)?;
     ensure_present(SH)?;
-    let mut command = std::process::Command::new(BWRAP);
+    let mut command = std::process::Command::new("/usr/bin/bwrap");
     command
         .arg("--unshare-all")
         .arg("--die-with-parent")
@@ -366,7 +366,7 @@ mod tests {
         ];
         expected.extend(lib64_symlink_ops());
         expected.extend(vec![
-            "--bind".into(),
+            "--ro-bind".into(),
             scope.worktree().as_os_str().to_owned(),
             scope.worktree().as_os_str().to_owned(),
             "--bind".into(),
