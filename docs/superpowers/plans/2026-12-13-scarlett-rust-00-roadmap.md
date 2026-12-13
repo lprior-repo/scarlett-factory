@@ -1,0 +1,152 @@
+# Scarlett Outcome Layer: Roadmap and Library Map
+
+**Revised 2026-12-13.** The first version of this roadmap planned a Rust rewrite from nothing. That was wrong: `main` already holds a Rust port of the Factory under `rust/` (about 65 standalone crates), checked against recorded output from the Node original. This version plans only what the port does not have.
+
+**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (exported copy of the design doc; live copy at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN). Its Section 19 ("Scarlett today") and Section 22 (build plan) describe the pre-port state and are out of date; this roadmap replaces them.
+
+## Decisions already made
+
+| Decision | Source |
+|---|---|
+| Rust only. No TypeScript, JavaScript or Python is added. | Lewis; also `AGENTS.md` |
+| Agents and model calls use `rig-core`. | Lewis; already true in `rust/factory-turn` (`rig-core =0.47.1`) |
+| YAML is parsed with saphyr (`serde-saphyr`). | Lewis; the port already uses `saphyr` and `serde-saphyr` |
+| Scarlett never runs a shell and does not start external programs. | Lewis |
+| Git goes through gix (gitoxide). | Lewis |
+| Cargo goes through library crates, not the `cargo` program. | Lewis |
+| A maintained crate does the job wherever one exists. | Lewis |
+
+## Repository rules this work follows (`AGENTS.md`)
+
+- Each crate under `rust/` is its own package with its own `Cargo.lock`. No workspace at the repository root.
+- No code comments.
+- Lints: `unsafe_code = "forbid"`; Clippy denies `unwrap_used`, `expect_used`, `panic`.
+- Gate for a touched crate: `cargo test --locked --manifest-path rust/<crate>/Cargo.toml`, `cargo clippy --locked --all-targets --manifest-path … -- -D warnings`, `cargo fmt --manifest-path … --check`.
+- A port needs a replay against captured original output. The outcome layer is new capability with no Node original, so it has no replay; it is tested by spec clauses and property tests instead.
+- Postgres access uses `sqlx` 0.8 with `chrono`. Tests that need a database are `#[ignore]` and run with `-- --include-ignored`.
+
+## What the port already has (do not rebuild)
+
+| Need from the design | What exists | Where |
+|---|---|---|
+| Stations | Board phases, stored per project. The Work board is `intake` (resting), `triage`, `planning`, `execute`, `pr-review` (working), `done`, `canceled` (terminal). | `factory_board_phases`; seed in `rust/factory-boards/src/work_seed.rs` |
+| "Entered station X at time T" | `stage_history` on every card: `{stage, enteredAt, exitedAt, by}` | `factory_board_items.stage_history` (jsonb) |
+| Throughput, lead time, work in progress | Computed for the metrics page | `rust/parity/factory-metrics.rs`, `factory-metrics-storage.rs` |
+| Run start and end | `factory_open_runs`, written at one point in the code. Rows are deleted 24 hours after they close. | `rust/parity/factory-dispatch-runtime.rs` (`Effects::run`), `rust/mastra-pg/src/factory_open_runs.rs` |
+| WIP limits | Dispatcher lanes with caps (interactive, automated, bookkeeping) | `rust/mastra-contracts/src/factory_dispatch_policy.rs`, `rust/factory-dispatcher/src/slots.rs` |
+| Model choice | Per project and per mode pack (build, plan, fast roles) with a pack fallback chain | `rust/mastra-contracts/src/model_selection.rs`, `rust/mastra-settings-core/src/packs.rs` |
+| Sandbox for Cargo | Bubblewrap, started as a program | `rust/factory-sandbox` |
+| Feeder and merger | Native workers | `rust/velvet-feeder-rs`, `rust/velvet-merge-rs` |
+| Audit trail | `audit_events`, append-only, human moves only | `rust/parity/factory-audit-write.rs` |
+
+## What does not exist (this roadmap)
+
+Per-phase wait and flow efficiency. The constraint. Durable run history with model and cost. Failure classes. Objectives and key results. Cheap, mid and smart tiers with escalation. A phase-to-model table. Holdout checks. A daily scoreboard.
+
+## Track A: the outcome layer (new code)
+
+Each plan ships something that works alone. Plans are written in full just before they run.
+
+| # | Plan | Delivers | Touches existing code? |
+|---|---|---|---|
+| A1 | **Flow report** (`2026-12-13-scarlett-outcome-01-flow-report.md`) | `scarlett-flow`: flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from `stage_history` | No. Read-only on Postgres. |
+| A2 | Outcome events | Append-only `scarlett.event` table. Run start and end recorded with model, tokens, cost and failure class at the one run choke point. Stage moves recorded by a database trigger on `factory_board_items`, so the 13 places that update it stay untouched. Gives true efficiency, first-pass yield and cost per card. | Yes: one call site in `factory-dispatch-runtime.rs`, one migration |
+| A3 | Goals and key results | `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. | Hooks into the merge worker |
+| A4 | Tiered routing | Tiers mapped onto mode packs; a phase-to-model table; escalation after N failed tries; a 5% exploring share. Every setting states a reason and a removal metric. | Yes: model selection |
+| A5 | Contracts and holdout checks | Open-decisions record on each contract; holdout tests the generator never sees; failures report the clause id only | Yes: review phase |
+| A6 | Daily scoreboard | One report per day from A1 to A3 data | No |
+| A7 | Improvement engine | Weekly constraint pick, failure-class counts, scaffolding removal experiment on a replay suite | No |
+
+`rust/outcome/types` (built and reviewed before the port was found) holds the failure classes, evidence levels and ids that A2 needs. Its `Station` enum is wrong for this repository (phases are per-board data, not a fixed list) and is replaced by phase keys in A2.
+
+## Track B: remove shell and program starts from the port
+
+Inventory of `Command::new` in production code, and the library that replaces each. Every replacement must keep that crate's replay fixtures passing. Nothing here is started until Lewis confirms the scope.
+
+| Where | Starts | Replace with | Status |
+|---|---|---|---|
+| `rust/parity/factory-turn-checkout.rs` | `git` clone, checkout, apply, push | `gix` for clone, checkout and commit | **Blocked on push:** gix 0.91.0 has no push. See open decisions. |
+| `rust/velvet-merge-rs` | `git`, `gh`, `jj`, `moon` | `gix` (fetch, worktree, merge); GitHub REST over the existing `reqwest` for comments; drop `jj` | `moon` has no library. See open decisions. |
+| `rust/velvet-feeder-rs` | `bd` | Read the beads store directly | Needs the beads storage format. See open decisions. |
+| `rust/app` | `gh auth token` | The stored GitHub credential the port already manages | Small |
+| `rust/factory-sandbox` | `bwrap`, `prlimit`, `pkill`, then `cargo test` or `cargo check` | `hakoniwa` (namespaces, Landlock, seccomp, limits as a library); the `cargo` crate for build and test | The sandboxed side is still a separate process: our own binary re-executed inside the sandbox. The `cargo` library itself starts `rustc` and the test binaries. |
+| `rust/mastra-sandbox`, `rust/skill-tools-rs` | `/bin/sh -c`, `bash -c` | Nothing: these are the ported "run a command" agent tools | Under the no-shell rule they are not wired into agents. See open decisions. |
+| `rust/replay-db-rs`, `browser-parity`, `parity-harness-rs` | `initdb`, `pg_ctl`, `chromedriver` | Left alone: test labs, not the product | Out of scope |
+
+## Track C: cutover to Node-free
+
+Owned by the existing port slices (`AGENTS.md`, "Cutover definition of done"). Not planned here. Track A does not block it and does not depend on it.
+
+## Library map: what we do not write
+
+| Job | Library | Used in |
+|---|---|---|
+| Postgres | `sqlx` 0.8 (the port's version) | A1, A2 |
+| Time | `chrono` (the port's choice) | A1, A2 |
+| Command line | `clap` | A1 |
+| Errors | `thiserror` | A1 |
+| Property tests | `proptest` | A1, A2 |
+| YAML with line-accurate errors | `serde-saphyr` | A3, A4 |
+| Field validation | `garde` | A3, A4 |
+| JSON Schema for config files and tool arguments | `schemars` | A3, A4 |
+| Enum to string and back | `strum` | A2 (already in `rust/outcome/types`) |
+| Builders | `bon` | A2 (already in `rust/outcome/types`) |
+| Git | `gix` | Track B |
+| Cargo build, test, workspace graph | `cargo` (library) | Track B, A5 |
+| Lock file and manifest parsing | `cargo-lock`, `cargo-util-schemas` | A3, A5 |
+| Process isolation | `hakoniwa` | Track B |
+| Model calls | `rig-core` (already in `factory-turn`) | A4 |
+| Path allow and deny lists | `globset` | A5 |
+| Content hashes | `blake3` | A5 |
+| Changed-line counts | `tokei` | A4 |
+
+Dropped from the first version: `git2` (replaced by gix), `octocrab` (the port already talks to GitHub with `reqwest`), `cargo_metadata` and `guppy` (both start `cargo metadata` as a program), `jiff` (the port uses `chrono`), `tower` and `restate-sdk` (the port has its own dispatcher).
+
+## Where each principle lands
+
+| Principle (design section) | Mechanism | Built in |
+|---|---|---|
+| Outcome over output (1, 17) | Key results with executable checks; `spec_NNN_*` test names | A3; naming from A1 on |
+| Outcome Loop and feedback (3, 6) | Outcome check at the merge commit, stored per card | A3 |
+| Hypothesis on every card (4, 7) | Hypothesis field required when a card is planned | A3 |
+| Four flow metrics and the constraint (5, 10) | `scarlett-flow` over `stage_history` | A1 |
+| Plan vs actual, Flow Distribution (8) | Velocity grouped by the card's `triage_type`; planned or unplanned flag | A1 (grouping); A3 (flag) |
+| Capacity from history (9) | Velocity from A1 feeds planning | A1, A3 |
+| Improvement loop (11) | Failure-class counts; one constraint picked per week | A2, A7 |
+| Outcome Tree and budgets (12) | Budget in `goals.yaml`; spend per goal from run events | A2, A3 |
+| Unified cadence (13) | Daily scoreboard, weekly constraint pick | A6, A7 |
+| Outcome domains (14) | `domain` on every objective | A3 |
+| One-piece flow, pull, WIP limits (15) | Existing dispatcher lanes; load per phase reported | Exists; A1 reports it |
+| Small batches (15) | Changed-line limit per card, counted with `tokei` | A4 |
+| Tiered routing with escalation (16) | Tiers on mode packs, phase-to-model table, escalation | A4 |
+| Contract principle (16) | Locked tests behind protected paths | A5 |
+| Rust excellence standard (17) | Clippy denials, replay or spec tests, property tests, mutation testing on pure code | Every plan |
+| Control loop: sensors, actuators (18.1) | Sensors: `stage_history` and run events. Actuators: lane caps and routing settings. | A1, A2 (sensors); A4 (actuators) |
+| Bitter Lesson: scaffolding is temporary (18.2) | Each routing setting carries a reason and a removal metric, or the config is rejected | A4 |
+| Generator behind one interface (18.3) | `rig-core` stays inside `factory-turn` | Exists |
+| Goodhart: visible, holdout, reality (18.4) | Holdout checks | A5 |
+| Open decisions on every contract (18.5) | Typed record on the contract | A5 |
+| Protected core, authority levels (18.6) | Outcome crates and gates behind protected paths | A5 |
+| Typed failure responses (18.7) | `FailureClass` on every failed run event | A2 (record); A4 (response) |
+| Near-miss accounting, evidence levels (18.7) | Fields on run events | A2 |
+| Independent layers (18.7) | Sandbox gate, review phase, holdout, outcome check | Exists (first two); A5, A3 |
+| Scaffolding removal experiment (18.8) | Replay suite with one setting switched off | A7 |
+| Exploring share (18.8) | 5% of cards routed to a cheaper configuration | A4 |
+| Slack at the constraint (18.9) | Merge worker takes one change per pass; its dwell is measured | Exists; A1 measures |
+| Crash-only, event sourcing (18.11) | Append-only events with idempotent keys | A2 |
+| Test oracles (18.11) | Property tests on the flow calculation; the port's replays are differential tests | A1; exists |
+| Amdahl's law (18.11) | The serial phase shows up as the constraint | A1 |
+| Statistical process control (18.11) | Control limits before reacting to a metric | A6 |
+| Gall's law (18.11) | A1 reads data that already exists before anything is added | This roadmap |
+| Information hiding (18.11) | One crate imports each unstable library (`rig-core`, `cargo`, `gix`) | Track B, A4 |
+| No shell | Track B inventory; new crates deny `std::process::Command::new` in `clippy.toml` | A1 on; Track B |
+
+## Open decisions for Lewis
+
+| Decision | Why it is open | Recommendation |
+|---|---|---|
+| Push without the `git` program | gix 0.91.0 cannot push. The port pushes to GitHub and to plain HTTPS Git servers. | GitHub and GitLab: create the commit through their APIs. Plain HTTPS remotes: keep `git push` as the one listed exception until gix ships push. |
+| `moon ci` in the merge worker | `moon` is a program with no library. | Replace the gate with the `cargo` library plus the checks `moon ci` runs, listed explicitly. |
+| `bd` in the feeder | Beads is a program. | Read its store directly, once the format is confirmed. |
+| The ported shell tools (`mastra-sandbox`, `skill-tools-rs`) | They exist to match the Node original, which gives agents a shell. | Keep them for parity tests; do not register them as agent tools. |
+| Does Track B start now or after cutover? | Changing how the port runs Git and Cargo while cutover evidence is being collected risks both. | After cutover, except the small `gh auth token` fix. |

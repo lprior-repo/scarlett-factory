@@ -1,0 +1,7 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "Scarlett never runs a shell; programs start only in scarlett-sandbox (Plan 2)" },
+]
