@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+capture_http() {
+  CAPTURE_HTTP_TIMEOUT=20 bash "$root/capture-controller-http.sh" "$root/capture-web-project-source-control.jsonl"
+}
+
+normalize() {
+  jq -ncj --slurpfile http "$1" --slurpfile rows "$2" '
+    def uuid: "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    def fixture: test("^5c000000-0000-4000-8000-[0-9a-f]{12}$");
+    {requests:$http[0], after:$rows[0]}
+    | (reduce (.. | strings | scan(uuid; "i")) as $id ({};
+         if ($id | fixture) or has($id) then . else .[$id] = "<uuid-\(length)>" end)) as $ids
+    | walk(
+        if type != "string" then .
+        elif test("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$") and (startswith("2026-02-") | not) then "<time>"
+        else gsub("(?<id>\(uuid))"; $ids[.id] // .id; "i")
+        end)
+  '
+}
+
 dump_rows() {
   local db=$1
   local connections links repositories sessions session_repositories intake
@@ -100,11 +119,10 @@ if [[ ${1:-} == --inner ]]; then
   stop
   psql -Xq -v ON_ERROR_STOP=1 "$db" -f "$root/sql/web-project-source-control-fixtures.sql"
   start original
-  node "$root/capture-web-project-source-control.mjs" >"$LAB/http.json"
+  capture_http >"$LAB/http.json"
   stop
   dump_rows "$db" >"$LAB/rows.json"
-  jq -n --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" \
-    '{requests:$http[0], after:$rows[0]}' | node "$root/web-project-source-control-normalize.mjs" >"$LAB/original.json"
+  normalize "$LAB/http.json" "$LAB/rows.json" >"$LAB/original.json"
   if [[ -n $BINARY ]]; then
     dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
@@ -113,11 +131,10 @@ if [[ ${1:-} == --inner ]]; then
     stop
     psql -Xq -v ON_ERROR_STOP=1 "$db" -f "$root/sql/web-project-source-control-fixtures.sql"
     start native
-    node "$root/capture-web-project-source-control.mjs" >"$LAB/native.json"
+    capture_http >"$LAB/native.json"
     stop
     dump_rows "$db" >"$LAB/native-rows.json"
-    jq -n --slurpfile native "$LAB/native.json" --slurpfile rows "$LAB/native-rows.json" \
-      '{requests:$native[0], after:$rows[0]}' | node "$root/web-project-source-control-normalize.mjs" >"$LAB/native-full.json"
+    normalize "$LAB/native.json" "$LAB/native-rows.json" >"$LAB/native-full.json"
     if ! diff -u <(jq -S . "$LAB/original.json") <(jq -S . "$LAB/native-full.json"); then
       cat "$LAB/native.log" >&2
       exit 1

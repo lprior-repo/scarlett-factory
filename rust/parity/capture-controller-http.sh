@@ -9,7 +9,7 @@ while IFS= read -r request; do
   name=$(jq -r .name <<<"$request")
   method=$(jq -r .method <<<"$request")
   path=$(jq -r .path <<<"$request")
-  args=(-sS --max-time 5 --path-as-is -X "$method" -D "$work/headers" -o "$work/body" -w "%{http_code}")
+  args=(-sS --max-time "${CAPTURE_HTTP_TIMEOUT:-5}" --path-as-is -X "$method" -D "$work/headers" -o "$work/body" -w "%{http_code}")
   while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$request")
   if jq -e 'has("body")' <<<"$request" >/dev/null; then
     body=$(jq -r '.body | if type == "string" then . else tojson end' <<<"$request")
