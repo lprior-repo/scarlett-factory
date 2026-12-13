@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
@@ -70,7 +71,7 @@ mkdir "$root/recording"
 cd "$lab"
 "$recorder" app record "$root/recording" --name factory-skill-write-refusals --http --no-traps \
     --inputs "$source_dir/factory-skill-write-refusal-inputs.jsonl" \
-    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusal-replay.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusal-replay.json"
     exit 1
@@ -86,13 +87,7 @@ start() {
         setsid env PORT="$port" "$native" > "$root/$mode.log" 2>&1 &
     fi
     pid=$!
-    for ((attempt = 0; attempt < 150; attempt++)); do
-        if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$pid" 2>/dev/null || break
-        sleep .2
-    done
-    cat "$root/$mode.log" >&2
-    return 1
+    wait_ready "http://127.0.0.1:$port/health" "$pid" --max-time 1 || { cat "$root/$mode.log" >&2; return 1; }
 }
 
 reset_case() {

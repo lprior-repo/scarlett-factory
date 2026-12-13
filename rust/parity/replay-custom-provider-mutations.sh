@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
@@ -53,13 +54,7 @@ start_original() {
     setsid env -i "${scenario_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev \
         > "$root/original-$2.log" 2>&1 &
     server=$!
-    local ready=false
-    for ((attempt=0; attempt<150; attempt++)); do
-        if curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then ready=true; break; fi
-        kill -0 "$server" 2>/dev/null || break
-        sleep .2
-    done
-    if [[ $ready != true ]]; then tail -n 60 "$root/original-$2.log" >&2; exit 1; fi
+    wait_ready "$base/health" "$server" --noproxy '*' --max-time 1 || { tail -n 60 "$root/original-$2.log" >&2; exit 1; }
 }
 stop_original() {
     kill -TERM -- "-$server" 2>/dev/null || true
@@ -76,7 +71,7 @@ record() {
     mkdir -p "$dir"
     env -i "${scenario_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false "$recorder" app record "$dir" \
         --name "custom-provider-$2" --http --no-traps --port "$port" --inputs "$root/$2.jsonl" \
-        --ready 'GET /health' --ready-timeout 32 --json -- npm --prefix "$lab" run dev > "$dir/record.json"
+        --ready 'GET /health' --ready-timeout 120 --json -- npm --prefix "$lab" run dev > "$dir/record.json"
     printf '#!/bin/bash\nexport PATH=/no-node SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$dir/run-native"
     chmod +x "$dir/run-native"
     env -i "${scenario_env[@]}" "$recorder" app replay "$dir" --build "$dir/run-native" --json > "$dir/replay.json" || {

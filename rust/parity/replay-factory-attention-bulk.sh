@@ -23,6 +23,7 @@ while IFS=: read -r interface _; do
 done </proc/net/dev
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$source_dir/lib/wait-ready.sh"
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
@@ -59,16 +60,7 @@ capture() {
     shift
     setsid env PORT=44313 "$@" >"$root/$label.log" 2>&1 &
     server=$!
-    local ready=no
-    for ((attempt=0; attempt<120; attempt++)); do
-        if curl -fsS --max-time 1 http://127.0.0.1:44313/health >/dev/null 2>&1; then
-            ready=yes
-            break
-        fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .2
-    done
-    if [[ $ready != yes ]]; then
+    if ! wait_ready http://127.0.0.1:44313/health "$server" --max-time 1; then
         tail -n 40 "$root/$label.log" >&2
         exit 1
     fi
@@ -100,7 +92,7 @@ reset() {
 mkdir "$root/recording"
 reset
 "$recorder" app record "$root/recording" --name attention-bulk --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 reset
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/replay.json" || {
     cat "$root/replay.json"

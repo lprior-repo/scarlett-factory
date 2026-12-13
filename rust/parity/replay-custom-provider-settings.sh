@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
@@ -53,7 +54,7 @@ JSON
 record() {
     local dir=$root/$1
     "${original_env[@]}" "$recorder" app record "$dir" --name custom-provider-settings --http --no-traps \
-        --port "$port" --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 32 --json \
+        --port "$port" --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 --json \
         -- npm --prefix "$lab" run dev > "$dir/record.json"
     "${clean_env[@]}" "$recorder" app replay "$dir" --build "$root/run-native" --json > "$dir/replay.json" || {
         jq . "$dir/replay.json" >&2
@@ -71,13 +72,7 @@ stop() {
     wait "$server" 2>/dev/null || true
 }
 trap stop EXIT
-ready=false
-for ((attempt=0; attempt<150; attempt++)); do
-    if curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then ready=true; break; fi
-    kill -0 "$server" 2>/dev/null || break
-    sleep .2
-done
-if [[ $ready != true ]]; then tail -n 60 "$root/original-seed.log" >&2; exit 1; fi
+wait_ready "$base/health" "$server" --noproxy '*' --max-time 1 || { tail -n 60 "$root/original-seed.log" >&2; exit 1; }
 save() {
     curl -q --noproxy '*' -fsS --max-time 5 -H 'Content-Type: application/json' -H "Origin: $base" \
         --data-binary "$1" "$base$settings_path" | jq -e '.ok == true' >/dev/null

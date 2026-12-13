@@ -9,6 +9,8 @@ fi
 while IFS=: read -r interface _; do
     [[ ! $interface =~ ^[[:space:]]*[^[:space:]]+$ || ${interface//[[:space:]]/} == lo ]] || exit 2
 done </proc/net/dev
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$source_dir/lib/wait-ready.sh"
 lab=$(realpath -e -- "$1") candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
@@ -29,11 +31,7 @@ chmod +x "$root/native"
 start() {
     setsid env HOST=127.0.0.1 PORT="$port" RUST_ANYTHING_FALLBACK_JOURNAL="$root/$mode.journal" "$@" >"$root/$mode.log" 2>&1 &
     pid=$!
-    for ((i=0; i<150; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$pid" 2>/dev/null || break
-        sleep .1
-    done
+    if wait_ready "$base/health" "$pid" --max-time 1; then return; fi
     cat "$root/$mode.log" >&2; return 1
 }
 post() {
@@ -140,24 +138,25 @@ SQL
         and ([.audit[]|select(.context.userAgent=="source-parity/race")|.action]==["factory.work_item.created","factory.work_item.updated"])' "$root/$mode.storage.json" >/dev/null
     curl -fsS --max-time 8 "$base$url?workItemId=$card" >"$root/$mode.read.json"
     jq -e --arg id "$card" '.workItems|length==1 and .[0].id==$id and .[0].stages==["planning"] and .[0].metadata=={}' "$root/$mode.read.json" >/dev/null
-    ids=$(jq -cn --arg project "$project" --arg card "$card" --arg work "$work" --arg gl "$lab_card" --arg gw "$lab_work" \
+    post unsupported 200 "$url" "$(jq -c '.title="Custom integration" | .externalSource.integrationId="unsupported"' <<<"$github")"
+    snapshot >"$root/$mode.custom-storage.json"
+    custom_card=$(jq -er .workItem.id "$root/$mode.unsupported.json")
+    custom_work=$(jq -er .workItem.workItemId "$root/$mode.unsupported.json")
+    ids=$(jq -cn --arg cc "$custom_card" --arg cw "$custom_work" --arg project "$project" --arg card "$card" --arg work "$work" --arg gl "$lab_card" --arg gw "$lab_work" \
         --arg other "$other" --arg oc "$other_card" --arg ow "$other_work" --arg rc "$race_card" --arg rw "$race_work" \
-        '{($project):"project",($card):"github-card",($work):"github-work",($gl):"gitlab-card",($gw):"gitlab-work",($other):"other-project",($oc):"other-card",($ow):"other-work",($rc):"race-card",($rw):"race-work"}')
-    for label in github identical gitlab amend absent empty cleared independent storage invalid-parent-51 invalid-parent-53; do
+        '{($cc):"custom-card",($cw):"custom-work",($project):"project",($card):"github-card",($work):"github-work",($gl):"gitlab-card",($gw):"gitlab-work",($other):"other-project",($oc):"other-card",($ow):"other-work",($rc):"race-card",($rw):"race-work"}')
+    for label in github identical gitlab amend absent empty cleared independent storage unsupported custom-storage invalid-parent-51 invalid-parent-53; do
         jq -cS --argjson ids "$ids" 'walk(if type=="object" then del(.createdAt,.updatedAt,.changedAt,.enteredAt,.syncedAt)
             elif type=="string" then ($ids[.] // (if startswith("work-item:") then (split(":") | "work-item:"+$ids[.[1]]+":"+.[2]) else . end)) else . end)' \
             "$root/$mode.$label.json" >"$root/$mode.$label.normalized"
     done
     if [[ $mode == native ]]; then
         [[ ! -s $root/native.journal ]]
-        post unsupported 501 "$url" "$(jq -c '.externalSource.integrationId="unsupported"' <<<"$github")"
-        snapshot >"$root/native.unsupported.snapshot.json"
-        cmp "$root/native.storage.json" "$root/native.unsupported.snapshot.json"
     fi
     stop
     sql -c "DELETE FROM factory_work_item_sources WHERE id='$attached'"
 done
-for label in github identical gitlab amend absent empty cleared independent storage invalid-parent-51 invalid-parent-53; do
+for label in github identical gitlab amend absent empty cleared independent storage unsupported custom-storage invalid-parent-51 invalid-parent-53; do
     diff -u "$root/original.$label.normalized" "$root/native.$label.normalized"
 done
 printf 'Issue filing, source reuse, storage, audit, scoped identity, concurrent filing, and rollback matched: %s\n' "$root"
