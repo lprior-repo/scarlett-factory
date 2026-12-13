@@ -4,14 +4,14 @@ use sqlx::{PgConnection, types::Json};
 
 use super::factory_work_item_create_store::{Error, Filing, Placement};
 use super::factory_work_item_parent::{self, Relation};
-use super::factory_work_item_patch_source::{Identity, IssueProvider, json_changed, plan_reuse};
+use super::factory_work_item_patch_source::{Identity, issue_facts, json_changed, plan_reuse};
 use super::factory_work_item_wire::{CardWireError, card_wire, owns_provider_key};
 
 pub(super) const IDENTITY_CONSTRAINT: &str =
     "factory_work_item_sources_project_provider_external_unique";
 
 pub(super) struct Issue<'a> {
-    provider: IssueProvider,
+    integration: &'a str,
     external_id: &'a str,
     url: Option<&'a str>,
 }
@@ -22,14 +22,14 @@ impl<'a> Issue<'a> {
             return None;
         }
         Some(Self {
-            provider: IssueProvider::parse(source["integrationId"].as_str()?)?,
+            integration: source["integrationId"].as_str()?,
             external_id: source["externalId"].as_str()?,
             url: source["url"].as_str(),
         })
     }
 
     pub(super) fn split_board(&self, metadata: &mut Map<String, Value>) {
-        metadata.retain(|key, _| !owns_provider_key(self.provider.integration(), "issue", key));
+        metadata.retain(|key, _| !owns_provider_key(self.integration, "issue", key));
     }
 
     pub(super) async fn insert(
@@ -41,10 +41,10 @@ impl<'a> Issue<'a> {
         metadata: Option<&Map<String, Value>>,
         now: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
-        let integration = self.provider.integration();
+        let integration = self.integration;
         let external_id = format!("issue:{}", self.external_id);
         let key = format!("{integration}:{external_id}");
-        let facts = self.provider.facts(self.url, metadata);
+        let facts = issue_facts(integration, self.url, metadata);
         let owned: Map<_, _> = metadata
             .into_iter()
             .flatten()
@@ -85,7 +85,7 @@ impl<'a> Issue<'a> {
         board_key: &str,
         input: &Map<String, Value>,
     ) -> Result<Option<Placement>, Error> {
-        let integration = self.provider.integration();
+        let integration = self.integration;
         let key = format!("{integration}:issue:{}", self.external_id);
         let placed: Option<(String, String, Value)> = sqlx::query_as(
             "SELECT b.id::text, b.work_item_id, to_jsonb(b) FROM factory_board_items b
@@ -120,10 +120,8 @@ impl<'a> Issue<'a> {
             || source["source_type"] != "issue"
             || !source["workspace_id"].is_null()
             || source["external_id"] != external.as_str())
-        .then_some(Identity {
-            provider: integration,
-            integration_id: integration,
-            source_type: "issue",
+        .then(|| Identity {
+            integration_id: integration.to_owned(),
             external_id: external,
         });
         if let Some(identity) = &identity {

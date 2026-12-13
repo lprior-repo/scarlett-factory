@@ -16,17 +16,15 @@ struct SourcePatch {
 }
 
 pub(super) struct Identity {
-    pub(super) provider: &'static str,
-    pub(super) integration_id: &'static str,
-    pub(super) source_type: &'static str,
+    pub(super) integration_id: String,
     pub(super) external_id: String,
 }
 
 impl Identity {
     pub(super) fn apply(&self, source: &mut Value) {
-        source["provider"] = self.provider.into();
-        source["integration_id"] = self.integration_id.into();
-        source["source_type"] = self.source_type.into();
+        source["provider"] = self.integration_id.as_str().into();
+        source["integration_id"] = self.integration_id.as_str().into();
+        source["source_type"] = "issue".into();
         source["external_id"] = self.external_id.as_str().into();
         source["workspace_id"] = Value::Null;
     }
@@ -70,9 +68,9 @@ impl MetadataPatch {
                  ELSE COALESCE(metadata, '{}'::jsonb) || $10::jsonb END, \
              revision = revision + 1, \
              provider = CASE WHEN $13 THEN $14 ELSE provider END, \
-             integration_id = CASE WHEN $13 THEN $15 ELSE integration_id END, \
-             source_type = CASE WHEN $13 THEN $16 ELSE source_type END, \
-             external_id = CASE WHEN $13 THEN $17 ELSE external_id END, \
+             integration_id = CASE WHEN $13 THEN $14 ELSE integration_id END, \
+             source_type = CASE WHEN $13 THEN 'issue' ELSE source_type END, \
+             external_id = CASE WHEN $13 THEN $15 ELSE external_id END, \
              workspace_id = CASE WHEN $13 THEN NULL ELSE workspace_id END, \
              updated_at = date_trunc('milliseconds', statement_timestamp()), \
              synced_at = date_trunc('milliseconds', statement_timestamp()) \
@@ -91,9 +89,7 @@ impl MetadataPatch {
         .bind(patch.url.is_some())
         .bind(patch.url.flatten())
         .bind(patch.identity.is_some())
-        .bind(patch.identity.as_ref().map(|id| id.provider))
-        .bind(patch.identity.as_ref().map(|id| id.integration_id))
-        .bind(patch.identity.as_ref().map(|id| id.source_type))
+        .bind(patch.identity.as_ref().map(|id| id.integration_id.as_str()))
         .bind(patch.identity.as_ref().map(|id| id.external_id.as_str()))
         .fetch_one(conn)
         .await?;
@@ -135,15 +131,7 @@ fn plan_edit(
 ) -> Option<MetadataPatch> {
     let integration = source["integration_id"].as_str()?;
     let kind = source["source_type"].as_str()?;
-    let provider = match (integration, kind) {
-        (_, "slack-thread") | ("slack", _) => Provider::Slack,
-        ("github", _) => Provider::GitHub,
-        ("gitlab", _) => Provider::GitLab,
-        ("jira", _) => Provider::Jira,
-        ("linear", _) => Provider::Linear,
-        ("incidentio", _) => Provider::IncidentIo,
-        _ => Provider::Custom,
-    };
+    let provider = Provider::for_source(integration, kind);
     let mut joined = board["metadata"].as_object().cloned().unwrap_or_default();
     if let Some(raw) = source["metadata"].as_object() {
         joined.extend(raw.iter().map(|(key, value)| (key.clone(), value.clone())));
@@ -223,43 +211,31 @@ pub(super) struct IssueFacts<'a> {
     pub(super) author: Option<&'a str>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum IssueProvider {
-    GitHub,
-    GitLab,
+impl Provider {
+    fn for_source(integration: &str, kind: &str) -> Self {
+        match (integration, kind) {
+            (_, "slack-thread") | ("slack", _) => Self::Slack,
+            ("github", _) => Self::GitHub,
+            ("gitlab", _) => Self::GitLab,
+            ("jira", _) => Self::Jira,
+            ("linear", _) => Self::Linear,
+            ("incidentio", _) => Self::IncidentIo,
+            _ => Self::Custom,
+        }
+    }
 }
 
-impl IssueProvider {
-    pub(super) fn parse(integration: &str) -> Option<Self> {
-        match integration {
-            "github" => Some(Self::GitHub),
-            "gitlab" => Some(Self::GitLab),
-            _ => None,
-        }
-    }
-
-    pub(super) fn integration(self) -> &'static str {
-        match self {
-            Self::GitHub => "github",
-            Self::GitLab => "gitlab",
-        }
-    }
-
-    pub(super) fn facts<'a>(
-        self,
-        url: Option<&str>,
-        metadata: Option<&'a Map<String, Value>>,
-    ) -> IssueFacts<'a> {
-        let provider = match self {
-            Self::GitHub => Provider::GitHub,
-            Self::GitLab => Provider::GitLab,
-        };
-        IssueFacts {
-            key: provider.key("issue", url, metadata.unwrap_or(&Map::new())),
-            state: metadata.and_then(|map| provider.state(map)),
-            labels: metadata.into_iter().flat_map(labels).collect(),
-            author: metadata.and_then(|map| provider.author(map)),
-        }
+pub(super) fn issue_facts<'a>(
+    integration: &str,
+    url: Option<&str>,
+    metadata: Option<&'a Map<String, Value>>,
+) -> IssueFacts<'a> {
+    let provider = Provider::for_source(integration, "issue");
+    IssueFacts {
+        key: provider.key("issue", url, metadata.unwrap_or(&Map::new())),
+        state: metadata.and_then(|map| provider.state(map)),
+        labels: metadata.into_iter().flat_map(labels).collect(),
+        author: metadata.and_then(|map| provider.author(map)),
     }
 }
 

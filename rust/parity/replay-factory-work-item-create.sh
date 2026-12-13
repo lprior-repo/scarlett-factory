@@ -205,21 +205,40 @@ mismatch() {
     loose "$root/$mode.$kind-reuse.json" > "$root/$mode.$kind-reuse.normalized"
     loose "$root/$mode.$kind.storage.json" > "$root/$mode.$kind.storage.normalized"
 }
-mismatches() {
-    local mode=$1 kind
+issues() {
+    local mode=$1 kind project url request first part
     for kind in integration type workspace external-id; do mismatch "$mode" "$kind"; done
+    for kind in beads jira linear incidentio gitlab; do
+        post "$mode" "$kind-project" "$projects" 201 "{\"name\":\"Issue from $kind\"}"
+        project=$(jq -er '.project.id' "$root/$mode.$kind-project.json")
+        url="$projects/$project/work-items"
+        request=$(jq -cn --arg kind "$kind" '{title:"[vb-123] Work",description:"Fixture",board:"work",
+            externalSource:{integrationId:$kind,type:"issue",externalId:($kind+":vb-123")}}')
+        post "$mode" "$kind-file" "$url" 200 "$request"
+        first=$(jq -er '.workItem.id' "$root/$mode.$kind-file.json")
+        post "$mode" "$kind-reuse" "$url" 200 "$(jq -c '.title="Updated" | .metadata={
+            identifier:"ISSUE-123",state:"open",labels:["bug"],author:"fixture",tag:"local"}' <<<"$request")"
+        jq -e --arg id "$first" '.workItem.id == $id and .workItem.title == "Updated"' "$root/$mode.$kind-reuse.json"
+        snapshot_mismatch "$project" > "$root/$mode.$kind.storage.json"
+        jq -e --arg kind "$kind" '(.cards|length)==1 and (.works|length)==1 and (.sources|length)==1
+            and .sources[0].provider==$kind and .sources[0].source_key==($kind+":issue:"+$kind+":vb-123")' "$root/$mode.$kind.storage.json"
+        for part in file reuse; do loose "$root/$mode.$kind-$part.json" > "$root/$mode.$kind-$part.normalized"; done
+        loose "$root/$mode.$kind.storage.json" > "$root/$mode.$kind.storage.normalized"
+    done
 }
 
 start original env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 inspect original
-mismatches original
+issues original
 stop
 start native "$native"
 inspect native
-mismatches native
+issues native
 stop
-for part in first second storage; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
-for kind in integration type workspace external-id; do
+for kind in beads jira linear incidentio gitlab; do
+    diff -u "$root/original.$kind-file.normalized" "$root/native.$kind-file.normalized"
+done
+for kind in integration type workspace external-id beads jira linear incidentio gitlab; do
     diff -u "$root/original.$kind-reuse.normalized" "$root/native.$kind-reuse.normalized"
     diff -u "$root/original.$kind.storage.normalized" "$root/native.$kind.storage.normalized"
 done
