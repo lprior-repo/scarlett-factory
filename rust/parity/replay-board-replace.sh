@@ -4,6 +4,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
@@ -45,13 +46,7 @@ serve() {
     shift
     PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
     server=$!
-    for ((i=0; i<200; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
-    cat "$log" >&2
-    return 1
+    wait_ready "$base/health" "$server" || { cat "$log" >&2; return 1; }
 }
 request() {
     local method=$1 route=$2 data=$3 output=$4
@@ -153,6 +148,26 @@ exercise() {
         "$dir/after-failure.json" > "$dir/normalized.json"
     jq -e '.board.revision == 3 and .board.name == "Race winner" and
         ([.audits[] | select(.action == "factory.board.updated")] | length) == 2' "$dir/normalized.json" >/dev/null
+    exercise_work_board_metadata "$dir/work-edit"
+}
+exercise_work_board_metadata() {
+    local dir=$1 work_path=$collection/work
+    mkdir -p "$dir"
+    get "$work_path" > "$dir/before.body"
+    jq '.board | .name="Work metadata parity" | .description="Default board metadata edit" |
+        .phases |= map(if .key == "intake" then (.name="Queue" | .description="Waiting for work")
+            elif .key == "planning" then (.name="Plan" | .description="Planning label") else . end) |
+        {name,description,phases,expectedRevision:.revision}' "$dir/before.body" > "$dir/patch.json"
+    [[ $(request PATCH "$work_path" "$dir/patch.json" "$dir/edited.body") == 200 ]]
+    get "$work_path" > "$dir/after.body"
+    cmp "$dir/edited.body" "$dir/after.body"
+    jq -e '.board.name == "Work metadata parity" and .board.description == "Default board metadata edit" and
+        ([.board.phases[] | select(.key == "intake") | [.name,.description]] == [["Queue","Waiting for work"]]) and
+        ([.board.phases[] | select(.key == "planning") | [.name,.description]] == [["Plan","Planning label"]])' \
+        "$dir/after.body" >/dev/null
+    jq -S '[.board.phases[] | del(.name,.description)]' "$dir/before.body" > "$dir/config-before.json"
+    jq -S '[.board.phases[] | del(.name,.description)]' "$dir/after.body" > "$dir/config-after.json"
+    cmp "$dir/config-before.json" "$dir/config-after.json"
 }
 
 pg <<SQL
@@ -181,6 +196,8 @@ stop_server
 for kind in create no-op changed detail catalog stale occupied race-success race-stale rollback; do
     cmp "$root/original/$kind.body" "$root/native-live/$kind.body"
 done
+cmp "$root/original/work-edit/edited.body" "$root/native-live/work-edit/edited.body"
+cmp "$root/original/work-edit/config-after.json" "$root/native-live/work-edit/config-after.json"
 cmp "$root/original/normalized.json" "$root/native-live/normalized.json"
 
 review_path=$collection/review

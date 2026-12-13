@@ -63,9 +63,6 @@ pub(super) async fn handle(
         Err(error) => return internal(&error, headers),
     }
     let reset = request.method() == Method::POST;
-    if !reset && key == WORK_BOARD_KEY {
-        return original::proxy(State(original), request).await;
-    }
     if !valid_board_key(&key) {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -324,6 +321,9 @@ async fn replace(
     let Ok(current) = serde_json::from_value::<BoardDefinition>(stored.definition) else {
         return Ok(Replacement::Delegate);
     };
+    if !reset && key == WORK_BOARD_KEY && !same_work_phase_config(&current, &board) {
+        return Ok(Replacement::Delegate);
+    }
     if !reset && revision == expected && same_definition(&current, &board) {
         return Ok(Replacement::Unchanged);
     }
@@ -451,6 +451,21 @@ fn same_definition(left: &BoardDefinition, right: &BoardDefinition) -> bool {
                 .eq(unique(&stored_next_phases(b, &right.phases)))
             && (a.kind != "working" || same_working_phase(a, b))
     })
+}
+
+fn same_work_phase_config(left: &BoardDefinition, right: &BoardDefinition) -> bool {
+    left.phases.len() == right.phases.len()
+        && left.phases.iter().zip(&right.phases).all(|(left, right)| {
+            left.key == right.key
+                && left.kind == right.kind
+                && left.next_phases == right.next_phases
+                && left.runner == right.runner
+                && left.auto_start == right.auto_start
+                && left.auto_start_when == right.auto_start_when
+                && left.exit_tool == right.exit_tool
+                && left.tools == right.tools
+                && left.outcomes == right.outcomes
+        })
 }
 
 fn unique<T: PartialEq>(values: &[T]) -> impl Iterator<Item = &T> {

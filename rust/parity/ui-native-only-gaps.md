@@ -31,3 +31,9 @@ The following checks used Chromium against the Rust server, a release Dioxus bui
 | Test a 320 by 640 viewport. | New board and Board settings initially overflowed by 17 and 57 CSS pixels. Both now fit the 305-pixel content width. Routing, card detail, Models, Repositories, Factory details, Skills and Connections also fit. |
 
 The automated [browser scenario](../browser-parity/src/main.rs) checks the WASM response, invalid title rejection, an independent concurrent edit, HTTP 409 with both stored revisions unchanged, draft retention and explicit discard. In-memory drafts survive in-app navigation for an existing card. Closing the tab or reloading the document clears unsaved drafts. The UI checks do not exercise every integration or provider credential flow.
+
+### Multi-board and concurrency checks
+
+With a custom board in the same project, the Rust UI created a Work card and a custom card. The custom card advanced from `start` to `finish` and retained both history entries at revision 2 after reload. Renaming Work, cancelling reset and then confirming reset preserved the existing cards. The session sidebar showed the empty state. A title of 500 emoji also saved successfully.
+
+Ten parallel manual creates in a fresh project initially returned success with just two distinct display numbers. Repeating this after the transaction fix produced ten cards numbered 1 through 10. The native smoke run recorded 68 requests, no failures and no fallback calls. The release Chromium scenario also finished without fallback.
