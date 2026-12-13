@@ -618,6 +618,7 @@ fn merge(config: &Config, env: &mut Env) -> Result<()> {
     if matches!(config.mode.as_str(), "merge-active" | "merge-group-active") {
         return active_merge(config, &command, &coord, env, &state);
     }
+    let main = run(&["/usr/bin/git", "rev-parse", "main"], &coord, env)?;
     let started = Instant::now();
     let mut worker = Worker::start(&command, &coord, env, false)?;
     let effects = config.home.join("effects");
@@ -641,15 +642,17 @@ fn merge(config: &Config, env: &mut Env) -> Result<()> {
         elapsed.as_secs_f64()
     );
     let key = format!("#1@{}", head.to_lowercase());
-    wait_for(&format!("{flavor} merge state write"), || exists(&state))?;
-    let saved: Value = serde_json::from_str(&fs::read_to_string(&state)?)?;
-    ensure!(
-        saved
-            .get("deferred")
-            .and_then(|deferred| deferred.get(&key))
-            .is_some_and(truthy),
-        "{flavor} missing deferred key {key}: {saved}"
-    );
+    let expected = json!({
+        "deferred": { (key.clone()): main },
+        "main": { "sha": main, "green": false },
+        "refused": {}
+    });
+    wait_for(&format!("{flavor} deferred state {expected}"), || {
+        fs::read(&state)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|saved| saved == expected)
+    })?;
     stop(&mut worker, &format!("{flavor} first start"))?;
     let effects_before = fs::read_to_string(&effects)?;
     let mut restarted = Worker::start(&command, &coord, env, false)?;
@@ -677,17 +680,6 @@ fn merge(config: &Config, env: &mut Env) -> Result<()> {
         OBSERVE.as_secs()
     );
     Ok(())
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(map) => !map.is_empty(),
-        Value::Bool(true) => true,
-    }
 }
 
 fn mtime_ns(path: &Path) -> Result<u128> {
