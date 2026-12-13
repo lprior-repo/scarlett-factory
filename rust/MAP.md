@@ -1125,3 +1125,7 @@ The Rust web client now shares a project feed between the sidebar, board and att
 ## Native session status on 2026-12-13
 
 [Session rows](parity/factory-session-rows.rs) now read running threads and pending tool approvals from the runtime. The filter, status group and card summary use the live state. Turn events wake project listeners when tools wait or finish. The original session-rows and session-activity replays passed. The empty-controller capture lab cannot park a live provider request. In the isolated Rust dispatch lab a Qwen turn appeared under `status=waiting` before each of four browser decisions and its transcript survived restart. The separate activity endpoint still returns a cold snapshot. Locked app tests passed with 488 passed and 38 ignored, plus Clippy and formatting. The release HTTP replay matched 148 of 148 cases with no fallback.
+
+### Controller fixture provenance on 2026-12-13
+
+Retired eight one-time JS drivers and helpers from factory-turn, factory-stream and mastra-agent. Their historical paths in the recordings identify the capture sources at `359fe5e75`. The recordings and Rust replay assertions remain unchanged. Locked tests, all-target Clippy and formatting passed on the three crates after deletion, including the controller event, approval, credential effect and side session replays.
