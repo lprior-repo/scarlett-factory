@@ -53,6 +53,13 @@
 {"name":"experiment-compare-invalid-count","method":"POST","path":"/api/datasets/@datasetId/compare","headers":{"Content-Type":"application/json"},"body":"{\"experimentIds\":[\"oracle-experiment\"]}"}
 {"name":"experiment-compare-invalid-baseline","method":"POST","path":"/api/datasets/@datasetId/compare","headers":{"Content-Type":"application/json"},"body":"{\"experimentIds\":[\"oracle-experiment\",\"oracle-experiment-2\"],\"baselineId\":\"does-not-exist\"}"}
 {"name":"experiment-compare-delete-second","method":"DELETE","path":"/api/datasets/@datasetId/experiments/oracle-experiment-2"}
+{"name":"experiment-global-create","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-global\"}"}
+{"name":"experiment-global-submit","method":"POST","path":"/api/datasets/@datasetId/experiments/oracle-global/results","headers":{"Content-Type":"application/json"},"body":"{\"itemId\":\"@itemId\",\"output\":\"test\"}"}
+{"name":"experiment-global-delete-other-project","method":"DELETE","path":"/api/experiments/oracle-global?projectId=other-project"}
+{"name":"experiment-global-still-exists","method":"GET","path":"/api/experiments/oracle-global"}
+{"name":"experiment-global-delete","method":"DELETE","path":"/api/experiments/oracle-global"}
+{"name":"experiment-global-deleted","method":"GET","path":"/api/experiments/oracle-global"}
+{"name":"experiment-global-delete-again","method":"DELETE","path":"/api/experiments/oracle-global"}
 {"name":"datasets-experiments-after-create","method":"GET","path":"/api/datasets/@datasetId/experiments"}
 {"name":"experiments-after-create","method":"GET","path":"/api/experiments"}
 {"name":"datasets-experiment-create-only-agent","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-agent-experiment\",\"name\":\"oracle agent\",\"targetType\":\"agent\",\"targetId\":\"code-agent\"}"}

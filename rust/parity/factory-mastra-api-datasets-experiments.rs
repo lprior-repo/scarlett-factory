@@ -413,6 +413,11 @@ pub(super) async fn experiments(
     if method == Method::GET && segments.is_empty() {
         return list_experiments(pool, headers, query, None, 10).await;
     }
+    if method == Method::DELETE
+        && let [id] = segments.as_slice()
+    {
+        return delete_experiment(pool, headers, None, id, query).await;
+    }
     if method == Method::GET && segments == ["review-summary"] {
         return match sqlx::query_scalar::<_, Value>("SELECT COALESCE(jsonb_agg(jsonb_build_object('experimentId',\"experimentId\",'total',total,'needsReview',\"needsReview\",'reviewed',reviewed,'complete',complete)),'[]'::jsonb) FROM (SELECT \"experimentId\",COUNT(*)::int total,SUM(CASE WHEN status='needs-review' THEN 1 ELSE 0 END)::int \"needsReview\",SUM(CASE WHEN status='reviewed' THEN 1 ELSE 0 END)::int reviewed,SUM(CASE WHEN status='complete' THEN 1 ELSE 0 END)::int complete FROM mastra_experiment_results GROUP BY \"experimentId\") r").fetch_one(pool).await {
             Ok(counts) => native_json(StatusCode::OK, json!({"counts":counts}), headers),
@@ -534,53 +539,56 @@ pub(super) async fn update_experiment(
 pub(super) async fn delete_experiment(
     pool: &PgPool,
     headers: &HeaderMap,
-    dataset_id: &str,
+    dataset_id: Option<&str>,
     experiment_id: &str,
+    query: &str,
 ) -> Response {
-    let mut transaction = match pool.begin().await {
-        Ok(transaction) => transaction,
-        Err(_) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error deleting experiment"}),
-                headers,
-            );
-        }
-    };
-    let exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2)",
-    )
-    .bind(experiment_id)
-    .bind(dataset_id)
-    .fetch_one(&mut *transaction)
-    .await;
-    if !matches!(exists, Ok(true)) {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Experiment not found: {experiment_id}")}),
-            headers,
-        );
-    }
-    if sqlx::query("DELETE FROM mastra_experiment_results WHERE \"experimentId\"=$1")
+    let organization = query_value(query, "organizationId");
+    let project = query_value(query, "projectId");
+    let deleted = async {
+        let mut transaction = pool.begin().await?;
+        let row = sqlx::query(
+            r#"SELECT id FROM mastra_experiments WHERE id=$1
+               AND ($2::text IS NULL OR "datasetId"=$2)
+               AND ($3::text IS NULL OR "organizationId"=$3)
+               AND ($4::text IS NULL OR "projectId"=$4) FOR UPDATE"#,
+        )
         .bind(experiment_id)
-        .execute(&mut *transaction)
-        .await
-        .is_err()
-        || sqlx::query("DELETE FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2")
+        .bind(dataset_id)
+        .bind(&organization)
+        .bind(&project)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if row.is_none() {
+            return Ok::<_, sqlx::Error>(false);
+        }
+        sqlx::query(r#"DELETE FROM mastra_experiment_results WHERE "experimentId"=$1"#)
             .bind(experiment_id)
-            .bind(dataset_id)
             .execute(&mut *transaction)
-            .await
-            .is_err()
-        || transaction.commit().await.is_err()
-    {
-        return native_json(
+            .await?;
+        sqlx::query("DELETE FROM mastra_experiments WHERE id=$1")
+            .bind(experiment_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+    .await;
+    match deleted {
+        Ok(false) if dataset_id.is_some() || organization.is_none() && project.is_none() => {
+            native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {experiment_id}")}),
+                headers,
+            )
+        }
+        Ok(_) => native_json(StatusCode::OK, json!({"success":true}), headers),
+        Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error deleting experiment"}),
             headers,
-        );
+        ),
     }
-    native_json(StatusCode::OK, json!({"success":true}), headers)
 }
 
 pub(super) async fn submit_result(

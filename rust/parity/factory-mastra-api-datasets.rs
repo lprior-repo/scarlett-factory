@@ -362,7 +362,14 @@ pub(super) async fn handle(
             update_experiment(&storage.pool, request, dataset_id, experiment_id).await
         }
         (Method::DELETE, [dataset_id, "experiments", experiment_id]) => {
-            delete_experiment(&storage.pool, request.headers(), dataset_id, experiment_id).await
+            delete_experiment(
+                &storage.pool,
+                request.headers(),
+                Some(dataset_id),
+                experiment_id,
+                &query,
+            )
+            .await
         }
         (
             Method::PATCH,
