@@ -1,9 +1,13 @@
 use super::js_text::{js_number_text, safe_slice_units, utf16_len};
 use super::observer_datetime::{format_observer_date, format_observer_time, observer_zone};
-use super::observer_format::{ObserverLine, ObserverLineContext, format_observer_lines};
+use super::observer_format::{
+    ObserverLine, ObserverLineContext, ObserverToolFormatting, create_tool_formatting_state,
+    format_observer_lines,
+};
 use super::prompt::{build_observer_system_prompt, built_in_extractors};
 use mastra_memory::om::message::OmMessage;
 use serde_json::Value;
+use std::borrow::Cow;
 
 const HISTORY_HEADER: &str = "## New Message History to Observe\n\n";
 const HISTORY_FOOTER: &str = "\n\n---\n\n## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Add your new observations in the format specified in your instructions.";
@@ -19,7 +23,8 @@ struct MessageLine<'a> {
     date: Option<String>,
     time: Option<String>,
     title: String,
-    body: &'a str,
+    body: Cow<'a, str>,
+    tool: bool,
 }
 
 pub fn text_request_for_messages(
@@ -39,16 +44,17 @@ pub fn text_request_for_messages(
         ));
     }
     user_content.push(HISTORY_HEADER.to_owned());
-    for message in messages {
-        let group = message_lines(message, zone)?;
+    let mut tools = create_tool_formatting_state(messages);
+    for (index, message) in messages.iter().enumerate() {
+        let group = message_lines(message, zone, index, &mut tools)?;
         let lines: Vec<_> = group
             .iter()
             .map(|line| ObserverLine {
                 date: line.date.as_deref(),
                 time: line.time.as_deref(),
                 title: &line.title,
-                body: line.body,
-                always_show_time: false,
+                body: &line.body,
+                always_show_time: line.tool,
             })
             .collect();
         let (text, next_context) = format_observer_lines(&lines, &context);
@@ -67,10 +73,12 @@ pub fn text_request_for_messages(
 fn message_lines<'a>(
     message: &'a OmMessage,
     zone: super::observer_datetime::ObserverZone,
+    index: usize,
+    tools: &mut ObserverToolFormatting<'_>,
 ) -> Option<Vec<MessageLine<'a>>> {
     let title = message_title(message)?;
     let mut lines = Vec::new();
-    let mut push = |body: &'a str, title: &str, timestamp: Option<i64>| {
+    let mut push = |body: Cow<'a, str>, title: String, timestamp: Option<i64>, tool: bool| {
         if body.is_empty() {
             return;
         }
@@ -78,35 +86,39 @@ fn message_lines<'a>(
         lines.push(MessageLine {
             date: timestamp.map(|ms| format_observer_date(ms, zone)),
             time: timestamp.map(|ms| format_observer_time(ms, zone)),
-            title: title.to_owned(),
+            title,
             body,
+            tool,
         });
     };
     let content = &message.content;
     if message.id.starts_with("__temporal_")
         && let Some(text) = temporal_gap_text(content)
     {
-        push(text, "", message.created_at_ms);
+        push(text.into(), String::new(), message.created_at_ms, false);
     } else if let Some(parts) = content["parts"]
         .as_array()
         .filter(|parts| !parts.is_empty())
     {
-        for part in parts {
+        for (part_index, part) in parts.iter().enumerate() {
+            let at = part_timestamp(part.get("createdAt"), message.created_at_ms);
             let (body, label) = match part["type"].as_str()? {
                 "text" => (part["text"].as_str()?, title.as_str()),
                 "reasoning" => (part["reasoning"].as_str()?, "Reasoning"),
+                "tool-invocation" => {
+                    tools.render((index, part_index), part, |title, body| {
+                        push(body.into(), title, at, true)
+                    })?;
+                    continue;
+                }
                 "step-start" => continue,
                 kind if kind.starts_with("data-") => continue,
                 _ => return None,
             };
-            push(
-                body,
-                label,
-                part_timestamp(part.get("createdAt"), message.created_at_ms),
-            );
+            push(body.into(), label.to_owned(), at, false);
         }
     } else if let Some(text) = content.as_str().or_else(|| content["content"].as_str()) {
-        push(text, &title, message.created_at_ms);
+        push(text.into(), title, message.created_at_ms, false);
     } else if !content.is_object()
         || content.get("content").is_some()
         || content.get("parts").is_some()
@@ -306,6 +318,11 @@ mod tests {
         for part in [
             json!({"type":"image","image":"data:image/png;base64,AA=="}),
             json!({"type":"tool-invocation"}),
+            json!({"type":"tool-invocation","toolInvocation":{
+                "toolCallId":"img","toolName":"preview","state":"result","result":{
+                    "type":"content","value":[{"type":"image-url","url":"https://example.invalid/card.png"}]
+                }
+            }}),
         ] {
             let message = OmMessage {
                 id: "attachment".to_owned(),

@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use mastra_memory::om::message::OmMessage;
+use super::observer_truncate::format_tool_result_for_observer;
+use super::tool_arguments::format_observer_tool_arguments;
+use mastra_memory::om::message::{OmMessage, ToolOutcome, tool_outcome};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,5 +189,62 @@ pub fn create_tool_formatting_state(messages: &[OmMessage]) -> ObserverToolForma
         occurrences,
         emitted_calls: HashSet::new(),
         emitted_outcomes: HashSet::new(),
+    }
+}
+
+impl ObserverToolFormatting<'_> {
+    pub(super) fn render(
+        &mut self,
+        loc: (usize, usize),
+        part: &Value,
+        mut emit: impl FnMut(String, String),
+    ) -> Option<()> {
+        let invocation = part.get("toolInvocation")?;
+        let key = ToolCallKey::of(invocation);
+        let occurrence = *self.occurrences.get(&loc)?;
+        let call = |signature: &Value| {
+            Some((
+                format!("Tool Call {}", signature["toolName"].as_str()?),
+                format_observer_tool_arguments(signature.get("args"), None),
+            ))
+        };
+        let Some(exchange) = self.exchanges.get(&key) else {
+            let (title, args) = call(invocation)?;
+            emit(title, args);
+            return Some(());
+        };
+        if occurrence == exchange.first_occurrence && self.emitted_calls.insert(key.clone()) {
+            let signature = match exchange.signature? {
+                ToolSignature::Call { invocation, .. } => invocation,
+                ToolSignature::Terminal => exchange.terminal?.invocation,
+            };
+            let (title, args) = call(signature)?;
+            emit(title, args);
+        }
+        if exchange
+            .terminal
+            .is_some_and(|terminal| terminal.occurrence == occurrence)
+            && self.emitted_outcomes.insert(key)
+        {
+            let (kind, body) = match tool_outcome(part).ok()? {
+                ToolOutcome::Result { value, .. }
+                    if super::observer_attachments::has_tool_attachments(value) =>
+                {
+                    return None;
+                }
+                ToolOutcome::Result { value, is_error } => (
+                    if is_error { "Error" } else { "Result" },
+                    format_tool_result_for_observer(value, None),
+                ),
+                ToolOutcome::Denied(reason) => ("Denied", reason.to_owned()),
+                ToolOutcome::Error(error) => ("Error", error),
+                ToolOutcome::Empty(text) => ("Result", text.to_owned()),
+            };
+            emit(
+                format!("Tool {kind} {}", invocation["toolName"].as_str()?),
+                body,
+            );
+        }
+        Some(())
     }
 }

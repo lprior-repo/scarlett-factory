@@ -145,57 +145,21 @@ fn count_tool_invocation(part: &Value) -> Result<Option<PartCount>, OmError> {
             )?;
             count
         }
-        Some("result") => {
+        Some("result" | "output-denied" | "output-error") => {
             let mut count = count_tool_call_signature(invocation)?;
             count.extra_messages = 1;
-            match tool_result_for_counting(part, invocation) {
-                Some(result) if result.as_str().is_none_or(|text| !is_blank(text)) => {
-                    if has_attachment_content(result) {
-                        return Err(OmError::UnsupportedPart(
-                            "tool-result attachment content".to_owned(),
-                        ));
-                    }
-                    let serialized = stringify_tool_result(result);
-                    count.tokens += estimate_text(&serialized);
-                    if !result.is_string() {
+            match tool_outcome(part)? {
+                ToolOutcome::Result { value, .. } => {
+                    count.tokens += estimate_text(&stringify_tool_result(value));
+                    if !value.is_string() {
                         count.overhead_delta -= 12;
                     }
                 }
-                _ => {
-                    let error_text = tool_error_text(invocation);
-                    let is_error = invocation.get("isError").is_some_and(is_truthy);
-                    let fallback = match (is_error, is_blank(&error_text)) {
-                        (true, true) => TOOL_EXECUTION_FAILED.to_owned(),
-                        (true, false) => error_text,
-                        (false, _) => EMPTY_TOOL_RESULT.to_owned(),
-                    };
-                    count.tokens += estimate_text(&fallback);
+                ToolOutcome::Error(text) => count.tokens += estimate_text(&text),
+                ToolOutcome::Denied(text) | ToolOutcome::Empty(text) => {
+                    count.tokens += estimate_text(text)
                 }
             }
-            count
-        }
-        Some("output-denied") => {
-            let mut count = count_tool_call_signature(invocation)?;
-            count.extra_messages = 1;
-            let reason = match approval_reason(invocation) {
-                Value::Null => TOOL_CALL_NOT_APPROVED,
-                Value::String(text) if !is_blank(text) => text,
-                Value::String(_) => TOOL_CALL_NOT_APPROVED,
-                _ => return Err(OmError::InvalidField("toolInvocation.approval.reason")),
-            };
-            count.tokens += estimate_text(reason);
-            count
-        }
-        Some("output-error") => {
-            let mut count = count_tool_call_signature(invocation)?;
-            count.extra_messages = 1;
-            let error_text = tool_error_text(invocation);
-            let message = if is_blank(&error_text) {
-                TOOL_EXECUTION_FAILED.to_owned()
-            } else {
-                error_text
-            };
-            count.tokens += estimate_text(&message);
             count
         }
         _ => return Ok(None),
@@ -222,10 +186,51 @@ fn count_tool_call_signature(invocation: &Value) -> Result<PartCount, OmError> {
     Ok(count)
 }
 
-fn tool_result_for_counting<'a>(part: &'a Value, invocation: &'a Value) -> Option<&'a Value> {
-    part.pointer("/providerMetadata/mastra/modelOutput")
-        .filter(|value| !value.is_null())
-        .or_else(|| invocation.get("result"))
+pub enum ToolOutcome<'a> {
+    Result { value: &'a Value, is_error: bool },
+    Error(String),
+    Denied(&'a str),
+    Empty(&'static str),
+}
+
+pub fn tool_outcome(part: &Value) -> Result<ToolOutcome<'_>, OmError> {
+    let invocation = &part["toolInvocation"];
+    match invocation["state"].as_str() {
+        Some("output-denied") => {
+            return Ok(ToolOutcome::Denied(match approval_reason(invocation) {
+                Value::String(text) if !is_blank(text) => text,
+                Value::Null | Value::String(_) => TOOL_CALL_NOT_APPROVED,
+                _ => return Err(OmError::InvalidField("toolInvocation.approval.reason")),
+            }));
+        }
+        Some("result") => {
+            let is_error = invocation.get("isError").is_some_and(is_truthy);
+            if let Some(value) = part
+                .pointer("/providerMetadata/mastra/modelOutput")
+                .filter(|value| !value.is_null())
+                .or_else(|| invocation.get("result"))
+                .filter(|result| result.as_str().is_none_or(|text| !is_blank(text)))
+            {
+                if has_attachment_content(value) {
+                    return Err(OmError::UnsupportedPart(
+                        "tool-result attachment content".to_owned(),
+                    ));
+                }
+                return Ok(ToolOutcome::Result { value, is_error });
+            }
+            if !is_error {
+                return Ok(ToolOutcome::Empty(EMPTY_TOOL_RESULT));
+            }
+        }
+        Some("output-error") => {}
+        _ => return Err(OmError::InvalidField("toolInvocation.state")),
+    }
+    let error = tool_error_text_to_string(invocation.get("errorText"));
+    Ok(ToolOutcome::Error(if is_blank(&error) {
+        TOOL_EXECUTION_FAILED.to_owned()
+    } else {
+        error
+    }))
 }
 
 fn approval_reason(invocation: &Value) -> &Value {
@@ -235,10 +240,9 @@ fn approval_reason(invocation: &Value) -> &Value {
         .unwrap_or(&NULL)
 }
 
-fn tool_error_text(invocation: &Value) -> String {
-    match invocation.get("errorText") {
+pub fn tool_error_text_to_string(error_text: Option<&Value>) -> String {
+    match error_text {
         None | Some(Value::Null) => String::new(),
-        Some(Value::String(text)) => text.clone(),
         Some(other) => stringify_tool_result(other),
     }
 }

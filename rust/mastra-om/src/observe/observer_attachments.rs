@@ -62,6 +62,13 @@ impl ToolResultAttachment {
     }
 }
 
+pub(super) fn has_tool_attachments(result: &Value) -> bool {
+    result["type"] == "content"
+        && result["value"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|part| map_block(part).is_some()))
+}
+
 fn map_block(block: &Value) -> Option<ToolResultAttachment> {
     let block = block.as_object()?;
     let str_field = |key: &str| block.get(key).and_then(Value::as_str).map(str::to_owned);

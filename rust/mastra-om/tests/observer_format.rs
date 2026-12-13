@@ -99,11 +99,26 @@ fn messages_from(case: &Value) -> Result<Vec<OmMessage>, String> {
                 id: text(message, "id")?.to_owned(),
                 role: text(message, "role")?.to_owned(),
                 message_type: None,
-                created_at_ms: None,
+                created_at_ms: message["createdAt"].as_i64(),
                 content: message.get("content").cloned().unwrap_or(Value::Null),
             })
         })
         .collect()
+}
+
+#[test]
+fn mixed_tool_history_matches_the_installed_observer_request() -> TestResult {
+    let capture: Value = serde_json::from_str(include_str!("fixtures/observer-tool-history.json"))?;
+    let messages = messages_from(&capture)?;
+    let mut request =
+        mastra_om::observe::request::text_request_for_messages(&messages, Some("UTC"), None, None)
+            .ok_or("tool history rejected")?;
+    request
+        .user_content
+        .pop()
+        .ok_or("missing task instructions")?;
+    assert_eq!(json!(request.user_content), capture["expected"]);
+    Ok(())
 }
 
 #[test]

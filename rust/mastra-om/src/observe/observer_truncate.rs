@@ -107,9 +107,4 @@ pub fn format_tool_result_for_observer(value: &Value, max_tokens: Option<u64>) -
     truncate_string_by_tokens(&text, max_tokens.unwrap_or(DEFAULT_TOOL_RESULT_TOKENS)).into_owned()
 }
 
-pub fn tool_error_text_to_string(error_text: Option<&Value>) -> String {
-    match error_text {
-        None | Some(Value::Null) => String::new(),
-        Some(value) => stringify_tool_result(value),
-    }
-}
+pub use mastra_memory::om::message::tool_error_text_to_string;
