@@ -1040,3 +1040,7 @@ MCP routes (round 6): nothing new. `factory-mcp` covers `/mcp` decisions (slice 
 
 `new Date(string)` parsing (`src/js_date.rs`, submodules `es5`, `legacy`, `token`, `compose`) reproduces V8's ISO reader and legacy fallback. The corpus test replays 4010 Node 20 `Date.parse` results (`tests/fixtures/js_date_corpus.json`) under TZ=UTC and TZ=Asia/Kolkata with zero mismatches. Years beyond chrono's ±262143 range are not represented.
 
+
+## Native browser verification on 2026-12-12
+
+The Dioxus router now resolves the Preferences link to the implemented section. An obsolete explicit redirect to Account shadowed the general settings route. The native browser test follows both onboarding steps, checks the Preferences URL, changes the theme and verifies it survives reload. The Rust route test also covers deep links. The acceptance oracle is the [Dioxus browser scenario](parity/README.md#dioxus-browser-acceptance). The shipped Node UI has a different router and onboarding flow, so its HTTP capture cannot establish this client interaction.

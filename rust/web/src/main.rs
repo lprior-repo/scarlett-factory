@@ -168,8 +168,6 @@ enum Route {
         project_id: String,
         board_id: String,
     },
-    #[route("/factories/:project_id/settings/preferences")]
-    SettingsPreferences { project_id: String },
     #[route("/factories/:project_id/settings/personal-models")]
     SettingsPersonalModels { project_id: String },
     #[route("/factories/:project_id/settings/factory-memory")]
@@ -701,11 +699,6 @@ fn SettingsIndex(project_id: String) -> Element {
 }
 
 #[component]
-fn SettingsPreferences(project_id: String) -> Element {
-    rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
-}
-
-#[component]
 fn SettingsPersonalModels(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "models".into() } } }
 }
@@ -933,10 +926,12 @@ mod tests {
             route("/factories/f1/settings/board?board=ops"),
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
         ));
-        assert!(matches!(
-            route("/factories/f1/settings/models"),
-            Route::Settings { section, .. } if section == "models"
-        ));
+        for page in ["models", "preferences"] {
+            assert!(matches!(
+                route(&format!("/factories/f1/settings/{page}")),
+                Route::Settings { section, .. } if section == page
+            ));
+        }
         assert!(matches!(
             route("/settings/models"),
             Route::GlobalSettings { section } if section == "models"
