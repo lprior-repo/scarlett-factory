@@ -35,6 +35,7 @@ impl Drop for ReplayDb {
             return;
         }
         let _ = pg_ctl_stop_command(self.tools.pg_ctl_path(), &self.data_dir)
+            .into_std()
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();

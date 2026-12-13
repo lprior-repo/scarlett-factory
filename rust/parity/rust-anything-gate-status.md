@@ -696,3 +696,9 @@ The native release passed the queued dispatch lab and the live local Qwen progre
 In the in-app browser, a fresh Rust server with Dioxus assets and an unavailable executable search path completed onboarding and created a new Work card. Editing the description advanced revision 1 to 2. Moving Intake to Done advanced it to 3. Reloading showed the edited description, revision 3 and both stage history entries.
 
 The obligations check passed with six existing attestations. The source-language check still found 681 offenders. No exemptions were added. The first isolated lift after the packaging fix had 16 blockers including a removed outbound HTTP dependency, plugin interpreter and vendor checks, process launch checks and missing disposable test settings. Running the workflow tests separately requires their own PostgreSQL database and guards. The HTTP reset checks the recorded port 55451 exactly.
+
+## Isolated lift and populated startup on 2026-12-13
+
+The isolated index snapshot of `182401e17` plus the replay database command cleanup returned `lifted: true` with an empty blocker list. All 148 cases passed with zero skips and zero fallback. The cleanup passes the output future to the timeout helper and keeps subprocess construction at each launch site. No waiver was added. This measurement precedes the later browser and board fixes.
+
+A subsequent startup check used a private populated database copy containing three projects and 193 threads. The native release booted twice and served health, readiness, the HTML entry point and WASM. It shut down on SIGTERM. The original service and its database were left in place.
