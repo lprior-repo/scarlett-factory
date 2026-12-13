@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::NaiveDate;
+
 const MAX_RETRIES: u32 = 2;
 const INITIAL_DELAY_MS: f64 = 2000.0;
 const BACKOFF_FACTOR: f64 = 2.0;
@@ -103,31 +105,37 @@ fn http_date_epoch_ms(text: &str) -> Option<f64> {
         }
         (y, _) => y,
     };
-    let month = MONTHS.iter().position(|m| *m == month)? as i64 + 1;
+    let year = i32::try_from(year).ok()?;
+    let month = month.parse::<chrono::Month>().ok()?.number_from_month();
     let day: i64 = day.parse().ok()?;
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    let date = NaiveDate::from_ymd_opt(year, month, 1)?
+        .checked_add_signed(chrono::Duration::days(day - 1))?;
     let mut clock = time.split(':').map(str::parse::<i64>);
     let (hours, minutes, seconds) = (
         clock.next()?.ok()?,
         clock.next()?.ok()?,
         clock.next()?.ok()?,
     );
-    let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hours * 3600 + minutes * 60 + seconds;
-    Some(seconds as f64 * 1000.0)
-}
-
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    if !(0..=24).contains(&hours) || !(0..=59).contains(&minutes) || seconds < 0 {
+        return None;
+    }
+    let seconds = if seconds < 60 { seconds } else { 0 };
+    let (date, hours) = if hours == 24 {
+        if minutes != 0 || seconds != 0 {
+            return None;
+        }
+        (date.succ_opt()?, 0)
+    } else {
+        (date, hours)
+    };
+    Some(
+        date.and_hms_opt(hours as u32, minutes as u32, seconds as u32)?
+            .and_utc()
+            .timestamp_millis() as f64,
+    )
 }
 
 #[cfg(test)]
@@ -224,5 +232,25 @@ mod tests {
             http_date_epoch_ms("Sun, 06 Nov 1994 08:49:37 GMT"),
             Some(784_111_777_000.0)
         );
+    }
+
+    #[test]
+    fn legacy_date_cases_match_messages_retry_behavior() {
+        for (date, expected) in [
+            ("Sunday, 06-Nov-49 08:49:37 GMT", Some(2_519_801_377_000.0)),
+            ("Sunday, 06-Nov-50 08:49:37 GMT", Some(-604_422_623_000.0)),
+            ("Mon, 06 Nov 1994 08:49:47 GMT", Some(784_111_787_000.0)),
+            ("Sun, 32 Oct 1994 08:49:37 GMT", None),
+            ("Sun, 06 Nov 1994 08:49:60 GMT", Some(784_111_740_000.0)),
+            ("Sun, 06 Nov 1994 24:00:00 GMT", Some(784_166_400_000.0)),
+            ("Sun, 06 Nov 1994 08:49:47 PST", None),
+            (
+                "Sun, 06 NOVEMBER 1994 08:49:37 GMT",
+                Some(784_111_777_000.0),
+            ),
+            ("Sun, 06 Nov 999999999999999999999 08:49:37 GMT", None),
+        ] {
+            assert_eq!(http_date_epoch_ms(date), expected, "{date}");
+        }
     }
 }
