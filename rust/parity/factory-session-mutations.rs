@@ -923,7 +923,15 @@ async fn start_memory_resource(
             Visibility::Org
         },
     };
-    Ok(memory_resource_of(&identity, own.as_ref(), run_bound))
+    let resource = memory_resource_of(&identity, own.as_ref(), run_bound);
+    super::factory_mastra_api_agent_controller::open_sandbox_thread(
+        pool,
+        session_id,
+        &resource,
+        &session.user_id,
+    )
+    .await?;
+    Ok(resource)
 }
 
 pub(super) async fn sandbox_start(

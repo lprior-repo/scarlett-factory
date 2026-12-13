@@ -692,12 +692,7 @@ async fn attach(
         }
     };
     let thread = if create_thread {
-        let mut metadata = tags.clone();
-        metadata.insert("ownerId".to_owned(), json!("mastra-code"));
-        metadata.insert("createdBy".to_owned(), json!("mastra-code"));
-        metadata.insert("currentModeId".to_owned(), json!("build"));
-        metadata.insert("currentModelId".to_owned(), json!(model));
-        metadata.insert("modelPersistenceVersion".to_owned(), json!(2));
+        let mut metadata = thread_metadata(tags.clone(), "mastra-code", model);
         if live.is_some() {
             metadata.insert("factorySessionId".to_owned(), json!(create.id));
         }
@@ -771,6 +766,41 @@ async fn latest_thread(
         .bind(resource).bind(sqlx::types::Json(scope)).fetch_optional(conn).await.map(|row| row.map(ThreadRow::from))
 }
 
+fn thread_metadata(mut tags: Map<String, Value>, owner: &str, model: &str) -> Map<String, Value> {
+    tags.insert("ownerId".into(), json!(owner));
+    tags.insert("createdBy".into(), json!(owner));
+    tags.insert("currentModeId".into(), json!("build"));
+    tags.insert("currentModelId".into(), json!(model));
+    tags.insert("modelPersistenceVersion".into(), json!(2));
+    tags
+}
+
+pub(in crate::units) async fn open_sandbox_thread(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+    owner: &str,
+) -> Result<(), sqlx::Error> {
+    let metadata = thread_metadata(Map::new(), owner, &build_model());
+    let mut tx = pool.begin().await?;
+    insert_thread(&mut tx, Some(id), resource, metadata)
+        .await
+        .map_err(thread_error)?;
+    sqlx::query(super::permissions_write::HYDRATE_THRESHOLDS_SQL)
+        .bind(id)
+        .bind(resource)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+fn thread_error(error: CreateError) -> sqlx::Error {
+    match error {
+        CreateError::Database(e) => e,
+        other => sqlx::Error::Protocol(other.to_string()),
+    }
+}
+
 pub(in crate::units) async fn ensure_thread(
     pool: &PgPool,
     id: &str,
@@ -785,11 +815,10 @@ pub(in crate::units) async fn ensure_thread(
         metadata.insert("factoryProjectRepositoryId".into(), json!(repository));
     }
     let mut conn = pool.acquire().await?;
-    match insert_thread(&mut conn, Some(id), resource, metadata).await {
-        Ok(_) => Ok(()),
-        Err(CreateError::Database(e)) => Err(e),
-        Err(e) => Err(sqlx::Error::Protocol(e.to_string())),
-    }
+    insert_thread(&mut conn, Some(id), resource, metadata)
+        .await
+        .map_err(thread_error)?;
+    Ok(())
 }
 
 async fn insert_thread(

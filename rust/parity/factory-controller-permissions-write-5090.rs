@@ -42,7 +42,7 @@ UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object
     || jsonb_build_object('permissionRules', $1::jsonb),
     "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
 FROM stamp WHERE id = $2 AND "resourceId" = $3"#;
-const HYDRATE_THRESHOLDS_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
+pub(super) const HYDRATE_THRESHOLDS_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
 UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
     THEN metadata ELSE '{}'::jsonb END)
     || (CASE WHEN jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'

@@ -47,6 +47,7 @@ impl StartLive for SessionHandle {
 
 pub struct PgThreadMetadata {
     pool: PgPool,
+    resource: Option<String>,
     handle: Handle,
 }
 
@@ -56,9 +57,10 @@ impl ThreadMetadataStore for PgThreadMetadata {
             .handle
             .block_on(
                 sqlx::query_scalar::<_, Option<Value>>(
-                    "SELECT metadata FROM mastra_threads WHERE id = $1",
+                    r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
                 )
                 .bind(thread_id)
+                .bind(self.resource.as_deref())
                 .fetch_optional(&self.pool),
             )
             .map_err(sql_error)?
@@ -77,11 +79,12 @@ impl ThreadMetadataStore for PgThreadMetadata {
                     r#"UPDATE mastra_threads
                        SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
                            "updatedAt" = NOW(), "updatedAtZ" = NOW()
-                       WHERE id = $1"#,
+                       WHERE id = $1 AND "resourceId" = $4"#,
                 )
                 .bind(thread_id)
                 .bind(key)
                 .bind(value)
+                .bind(self.resource.as_deref())
                 .execute(&self.pool),
             )
             .map_err(sql_error)?;
@@ -166,6 +169,10 @@ pub async fn start_session_sandbox(
 ) -> StartOutcome {
     let threads = PgThreadMetadata {
         pool,
+        resource: memory
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .cloned(),
         handle: Handle::current(),
     };
     let joined = tokio::task::spawn_blocking(move || {

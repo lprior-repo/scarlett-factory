@@ -53,7 +53,7 @@ load_fixtures() {
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-mutation-fixtures.sql"
   pg <<'SQL' >/dev/null
 INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at)
-SELECT gen_random_uuid(), 'parity-title-org-other', project_repository_id, factory_project_id, org_id, user_id, 'fixture/org-other', base_branch, title, 'org', created_at, updated_at
+SELECT '76500000-0000-4000-8000-000000000020', 'parity-title-org-other', project_repository_id, factory_project_id, org_id, user_id, 'fixture/org-other', base_branch, title, 'org', created_at, updated_at
 FROM source_control_sessions WHERE session_id = 'parity-title-other-user'
 AND NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id = 'parity-title-org-other');
 UPDATE source_control_sessions SET visibility = 'private' WHERE session_id = 'parity-title-other-user';
@@ -62,7 +62,7 @@ SQL
 mention_state() {
   local sql
   sql=$(pg <<'SQL'
-SELECT string_agg(format('SELECT %L AS tbl, t::text AS row FROM %I t WHERE t::text LIKE %L', table_name, table_name, '%parity-title-main%'), ' UNION ALL ' ORDER BY table_name)
+SELECT string_agg(format('SELECT %L AS tbl, t::text AS row FROM %I t WHERE t::text LIKE %L OR t::text LIKE %L', table_name, table_name, '%parity-title-main%', '%parity-title-org-other%'), ' UNION ALL ' ORDER BY table_name)
 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
 SQL
 )
@@ -72,7 +72,7 @@ make_inputs "$root/inputs.jsonl"
 load_fixtures
 mention_state >"$root/before.tsv"
 PORT=$original_port "$recorder" app record "$root" --name session-sandbox-start --http --no-traps \
-  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
+  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 mention_state >"$root/original-after.tsv"
 for f in "$root"/rust/app-cases/http/*.toml; do n=$(basename "$f" .toml); printf "CASE %s %s BODY %s\n" "$n" "$(grep "^status" "$f")" "$(cut -c1-400 "$root/rust/app-cases/http/$n.body")" >&2; done
@@ -83,6 +83,9 @@ assert_case() {
   grep -Fxq "status = $status" "$http/$name.toml"
   [[ $(<"$http/$name.body") == "$body" ]]
 }
+for name in start-local-owner start-org-other-owner; do
+  assert_case "$name" 409 '{"error":"This session has no sandbox to start."}'
+done
 assert_case start-private-foreign 404 '{"error":"Session not found"}'
 assert_case start-foreign-org 404 '{"error":"Session not found"}'
 assert_case start-missing 404 '{"error":"Session not found"}'
