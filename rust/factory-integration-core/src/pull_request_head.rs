@@ -92,41 +92,48 @@ fn recorded_delivery_id(card: &WorkItemCard, input: &HeadInput<'_>) -> Value {
     }
 }
 
+pub fn head_update(card: &WorkItemCard, input: &HeadInput<'_>) -> Option<WorkItemUpdate> {
+    let head_at = input.head_at?;
+    if input
+        .owned_pull_request_number
+        .is_some_and(|owned| !owned_by_card(card, owned))
+    {
+        return None;
+    }
+    let recorded_at = card
+        .metadata
+        .get("pullRequestHeadAt")
+        .and_then(Value::as_f64);
+    if recorded_at.is_some_and(|recorded| recorded >= head_at as f64) {
+        return None;
+    }
+    Some(WorkItemUpdate {
+        org_id: card.org_id.clone(),
+        id: card.id.clone(),
+        expected_revision: card.revision,
+        patch: json!({
+            "metadata": {
+                "pullRequestHeadSha": input.head_sha,
+                "pullRequestHeadAt": head_at,
+                "pullRequestHeadDeliveryId": recorded_delivery_id(card, input),
+            }
+        }),
+    })
+}
+
 pub fn record_pull_request_head(
     store: &dyn WorkItemStore,
     input: &HeadInput<'_>,
 ) -> Result<(), Failure> {
-    let Some(head_at) = input.head_at else {
+    if input.head_at.is_none() {
         return Ok(());
-    };
+    }
     for _ in 0..MAX_ATTEMPTS {
         let Some(card) = store.get(input.org_id, input.id)? else {
             return Ok(());
         };
-        if input
-            .owned_pull_request_number
-            .is_some_and(|owned| !owned_by_card(&card, owned))
-        {
+        let Some(update) = head_update(&card, input) else {
             return Ok(());
-        }
-        let recorded_at = card
-            .metadata
-            .get("pullRequestHeadAt")
-            .and_then(Value::as_f64);
-        if recorded_at.is_some_and(|recorded| recorded >= head_at as f64) {
-            return Ok(());
-        }
-        let update = WorkItemUpdate {
-            org_id: card.org_id.clone(),
-            id: card.id.clone(),
-            expected_revision: card.revision,
-            patch: json!({
-                "metadata": {
-                    "pullRequestHeadSha": input.head_sha,
-                    "pullRequestHeadAt": head_at,
-                    "pullRequestHeadDeliveryId": recorded_delivery_id(&card, input),
-                }
-            }),
         };
         match store.update(&update) {
             Ok(()) => return Ok(()),
