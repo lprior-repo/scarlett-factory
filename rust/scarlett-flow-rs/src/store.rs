@@ -62,16 +62,15 @@ pub fn work_board() -> Board {
 
 pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
     let options = PgConnectOptions::from_str(database_url).map_err(|_| StoreError::InvalidUrl)?;
-    if let Some((_, after)) = database_url.rsplit_once('@') {
-        let host = options.get_host();
-        let host = host.strip_prefix('[').unwrap_or(host);
-        let after = after.strip_prefix('[').unwrap_or(after);
-        let named = after
-            .get(..host.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(host));
-        if !named {
-            return Err(StoreError::InvalidUrl);
-        }
+    let after_scheme = database_url
+        .split_once("://")
+        .map_or(database_url, |(_, rest)| rest);
+    let past_authority = after_scheme
+        .find(['/', '?', '#'])
+        .and_then(|end| after_scheme.get(end..))
+        .unwrap_or("");
+    if past_authority.contains('@') {
+        return Err(StoreError::InvalidUrl);
     }
     let options = options.options([("default_transaction_read_only", "on")]);
     let target = format!(
