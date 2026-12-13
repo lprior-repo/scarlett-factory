@@ -19,9 +19,7 @@ export CARGO_TARGET_DIR="$target_dir"
 cargo build --locked --release --manifest-path "$repo_root/rust/app/Cargo.toml"
 cargo build --locked --release --manifest-path "$repo_root/rust/velvet-feeder-rs/Cargo.toml"
 cargo build --locked --release --manifest-path "$repo_root/rust/velvet-merge-rs/Cargo.toml"
-ui=$(cd rust/web && dx build --platform web --release --locked --json-output |
-  jq -Rer 'fromjson? | .json? | fromjson? | .BuildsFinished.client.path // empty')
-test -s "$ui/index.html"
+ui=$("$repo_root/scripts/build-web.sh")
 root="$HOME/.local/lib/scarlett-native"
 mkdir -p "$root"
 release=$(mktemp -d "$root/release.XXXXXXXX")

@@ -10,7 +10,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) [ $# -ge 2 ] || die "--prefix needs a directory"; prefix="$2"; shift 2 ;;
     --bin) [ $# -ge 2 ] || die "--bin needs a path"; bin="$2"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) printf 'Usage: %s --prefix DIRECTORY --bin RUST_SERVER\n' "${0##*/}"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -22,7 +22,7 @@ marker='scarlett-build-mode:native-only'
 check_mode() {
   local out
   out=$("$1" --build-mode 2>/dev/null) || die "$1 --build-mode failed"
-  [ "$out" = "$marker" ] || die "$1 reports build mode '$out'; need a native-only build (--features native-only)"
+  [ "$out" = "$marker" ] || die "$1 reports build mode '$out', expected '$marker'"
 }
 check_mode "$bin"
 
@@ -87,7 +87,9 @@ trap rollback EXIT
 install -d -m 0755 -- "$stage/bin"
 install -m 0755 -- "$bin" "$stage/bin/dev"
 check_mode "$stage/bin/dev"
-"$root/scripts/build-studio-assets.sh" --out "$stage/share/scarlett/studio"
+ui=$("$root/scripts/build-web.sh")
+install -d -m 0755 -- "$stage/share/scarlett"
+cp -R -- "$ui" "$stage/share/scarlett/studio"
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
 chmod 0755 -- "$stage/bin/dev"

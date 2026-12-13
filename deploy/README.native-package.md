@@ -4,6 +4,30 @@ This is a release-artifact checklist, not a service installer or a production
 cutover. This checklist does not establish how Scarlett is deployed. Do not
 reuse a deployed service's configuration or database to qualify this package.
 
+## Standalone Dioxus package
+
+With the locked Cargo dependencies cached and the Dioxus CLI, Wasm target
+and jq installed, run the following from the repository root.
+
+```bash
+export CARGO_NET_OFFLINE=true
+binary=$(rust/parity/launch-native-release.sh --build-only)
+prefix=$(mktemp -d)
+scripts/package-native.sh --prefix "$prefix" --bin "$binary"
+"$prefix/bin/dev" --build-mode
+```
+
+The server discovers the packaged Dioxus files under
+`current/share/scarlett/studio` relative to the installed executable.
+Run it from a clean directory with a dedicated database and encryption key.
+A project-local UI or an explicit `MASTRACODE_UI_DIST` can override the
+installed assets. Repeating the packaging command switches the current
+release and retains the previous one. This package contains the server and
+UI only. The user service installer also builds both workers. Both paths
+use `scripts/build-web.sh`.
+
+The following receipt checklist describes a separate offline review bundle.
+
 ## Inputs and build receipt
 
 Build the Rust `dev` server from `rust/app/Cargo.toml` and the Dioxus web
