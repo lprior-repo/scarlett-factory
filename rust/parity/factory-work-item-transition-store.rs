@@ -16,7 +16,11 @@ macro_rules! card_query {
               AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid AND b.board = $4
            AND NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
-               AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id)
+               AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
+               HAVING count(*) > 1 OR count(*) <> count(*) FILTER (WHERE
+                   s.provider = 'beads' AND s.integration_id = 'beads' AND s.source_type = 'issue'
+                   AND s.role = 'origin' AND s.external_id LIKE 'issue:beads:%'
+                   AND s.workspace_id IS NULL AND s.url IS NULL))
            AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
                AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
                AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5))

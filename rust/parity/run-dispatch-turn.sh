@@ -43,7 +43,12 @@ fixtures=slice-03-fixtures
 outcome=done
 mode=${1:-}
 publish=no
+filing='{"title":"Test the fixture","board":"work","stages":["intake"]}'
 case $mode in
+  --beads)
+    mode=--progression
+    filing='{"title":"[vb-123] Test the fixture","description":"Synthetic Beads task","board":"work","externalSource":{"integrationId":"beads","type":"issue","externalId":"beads:vb-123"}}'
+    ;;
   --handoff) outcome=advance ;;
   --publish|--deny-publish|--unverified-publish|--conflict-publish)
     [[ $mode == --publish || $mode == --deny-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
@@ -145,7 +150,7 @@ if [[ $publish == yes ]]; then
   mv "$lab/mapped.json" "$lab/repositories.json"
 fi
 path="/web/factory/projects/$project"
-card=$(post "$path/work-items" '{"title":"Test the fixture","board":"work","stages":["intake"]}' | jq -er '.workItem')
+card=$(post "$path/work-items" "$filing" | jq -er '.workItem')
 item=$(jq -er '.id' <<<"$card")
 request=$(jq -c --arg instructions "$instructions" '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:$instructions}' <<<"$card")
 automation="$path/work-items/$item/automation-runs"

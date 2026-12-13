@@ -3,6 +3,7 @@ set -euo pipefail
 if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2; exit 2; fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Refusing a database not explicitly marked disposable.\n' >&2; exit 2
@@ -59,12 +60,7 @@ start() {
     setsid env HOST=127.0.0.1 PORT="${base##*:}" RUST_ANYTHING_FALLBACK_JOURNAL="$root/$mode.journal" \
         "$@" > "$root/$mode.log" 2>&1 &
     pid=$!
-    for ((i=0; i<180; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$pid" 2>/dev/null || break
-        sleep .2
-    done
-    cat "$root/$mode.log" >&2; return 1
+    wait_ready "$base/health" "$pid" || { cat "$root/$mode.log" >&2; return 1; }
 }
 post() {
     local mode=$1 label=$2 path=$3 status=$4 body=$5 observed
@@ -225,13 +221,26 @@ issues() {
         for part in file reuse; do loose "$root/$mode.$kind-$part.json" > "$root/$mode.$kind-$part.normalized"; done
         loose "$root/$mode.$kind.storage.json" > "$root/$mode.$kind.storage.normalized"
     done
+    post "$mode" bead-project "$projects" 201 '{"name":"Native Beads lane"}'
+    project=$(jq -er '.project.id' "$root/$mode.bead-project.json")
+    url="$projects/$project/work-items"
+    post "$mode" bead "$url" 200 '{"title":"[vb-456] Native issue","description":"Synthetic Beads task","board":"work","externalSource":{"integrationId":"beads","type":"issue","externalId":"beads:vb-456"}}'
+    first=$(jq -er '.workItem.id' "$root/$mode.bead.json")
+    request='{"board":"work","stage":"planning","expectedRevision":1,"requestId":"8b000000-0000-4000-8000-000000000012","cause":"velvet feeder dispatched vb-456"}'
+    post "$mode" plan "$url/$first/transition" 200 "$request"
+    post "$mode" retry "$url/$first/transition" 200 "$request"
+    jq -e --arg id "$first" '.result | .status=="accepted" and .itemId==$id and .stage=="planning"
+        and .revision==2 and (.decisions|length)==1 and .decisions[0].skillName=="factory-plan"' "$root/$mode.plan.json"
+    diff -u <(jq -S . "$root/$mode.plan.json") <(jq -S . "$root/$mode.retry.json")
+    loose "$root/$mode.plan.json" > "$root/$mode.plan.normalized"
+    [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions WHERE factory_project_id='$project' AND work_item_id='$first'") == 1 ]]
 }
 
 start original env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 inspect original
 issues original
 stop
-start native "$native"
+start native env SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:1/v1 SCARLETT_TURN_MODEL=fixture "$native"
 inspect native
 issues native
 stop
@@ -242,6 +251,6 @@ for kind in integration type workspace external-id beads jira linear incidentio 
     diff -u "$root/original.$kind-reuse.normalized" "$root/native.$kind-reuse.normalized"
     diff -u "$root/original.$kind.storage.normalized" "$root/native.$kind.storage.normalized"
 done
-for part in first second storage facts-card custom-card; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
+for part in first second storage facts-card custom-card plan; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
 [[ ! -s $root/native.journal ]]
 printf 'HTTP refusal, split-card, parent relation, entry receipt, audit, and immediate-read comparisons matched. Evidence: %s\n' "$root"
