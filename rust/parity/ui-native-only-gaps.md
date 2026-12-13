@@ -42,7 +42,7 @@ Ten parallel manual creates in a fresh project initially returned success with j
 
 The lifecycle scenario passed at 1200, 768, 390 and 320 CSS pixels in disposable Chromium sessions. The three smaller widths used a temporary Chrome DevTools viewport override. The checked-in scenario now measures the document width at 320 × 640 on the two-phase creation form and Work board settings. It fails on horizontal overflow. The scenario passed again with these assertions and no fallback.
 
-Separate runs passed for linked repository inventory and Factory switching, model pack editing, and custom endpoints. The repository fixture needs both GitHub and GitLab enabled. The model pack scenario needs the personal preferences cleared by the catalog replay. With synthetic credentials the provider fixture logged eight requests covering model discovery, a chat reply, edits and diagnostic failures. The browser also checked secret retention, scoped deletion and picker refresh. Each run reported zero fallback calls.
+Separate runs passed for linked repository inventory, environment membership changes and Factory switching, model pack editing, and custom endpoints. The repository fixture needs both GitHub and GitLab enabled. The model pack scenario needs the personal preferences cleared by the catalog replay. With synthetic credentials the provider fixture logged eight requests covering model discovery, a chat reply, edits and diagnostic failures. The browser also checked secret retention, scoped deletion and picker refresh. Each run reported zero fallback calls.
 
 ### Recovery from a missing phase
 

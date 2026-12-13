@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 use serde::Deserialize;
 
+use super::{EnvironmentPatch, RepositoryMembership, commit};
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct EnvironmentRepository {
@@ -41,11 +43,28 @@ impl EnvironmentRepository {
 }
 
 #[component]
-pub(super) fn RepositoryInventory(repositories: Vec<EnvironmentRepository>) -> Element {
+pub(super) fn RepositoryInventory(
+    project_id: String,
+    repositories: Vec<EnvironmentRepository>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let pending = use_signal(|| false);
+    let failure = use_signal(|| None);
+    let toggle = use_callback(move |membership| {
+        spawn(commit(
+            project_id.clone(),
+            EnvironmentPatch::Repositories([membership]),
+            pending,
+            failure,
+            on_saved,
+        ));
+    });
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-repository-inventory",
             h2 { id: "settings-repository-inventory", "Linked repositories" }
-            p { class: "muted", "Read-only. Repositories linked to this factory, in service order." }
+            if let Some(message) = failure() {
+                p { class: "error", role: "alert", "{message}" }
+            }
             if repositories.is_empty() {
                 p { role: "status", "No repositories are linked to this factory." }
             } else {
@@ -70,6 +89,21 @@ pub(super) fn RepositoryInventory(repositories: Vec<EnvironmentRepository>) -> E
                             if repository.last_build_status == BuildStatus::Failed {
                                 if let Some(error) = repository.last_build_error.as_deref() {
                                     p { class: "error", role: "alert", "{error}" }
+                                }
+                            }
+                            if let Some(slug) = repository.slug.as_deref() {
+                                button {
+                                    r#type: "button",
+                                    "data-repository-toggle": "{slug}",
+                                    disabled: pending(),
+                                    onclick: {
+                                        let id = repository.project_repository_id.clone();
+                                        move |_| toggle.call(RepositoryMembership {
+                                            project_repository_id: id.clone(),
+                                            in_environment: !repository.in_environment,
+                                        })
+                                    },
+                                    if repository.in_environment { "Exclude from environment" } else { "Include in environment" }
                                 }
                             }
                         }

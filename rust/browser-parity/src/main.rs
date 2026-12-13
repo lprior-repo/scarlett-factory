@@ -739,6 +739,13 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
     {
         return Err("repository inventory rendered unexpected items or out-of-org metadata".into());
     }
+    let hidden_controls = s.count(&format!(
+        "{inventory}//li[.//strong='Repository details unavailable']//button[@data-repository-toggle]"
+    ))?;
+    if hidden_controls != 0 {
+        return Err("repository without visible metadata rendered an environment toggle".into());
+    }
+    verify_repository_environment_toggle(s, base, project)?;
     let layout = s.exec("const list = document.querySelector('.repository-inventory'); return { columns: getComputedStyle(list.querySelector('dl')).gridTemplateColumns.split(' ').length, excluded: getComputedStyle(list.querySelector('[data-membership=Excluded]')).borderTopStyle };")?;
     if layout != json!({"columns": 2, "excluded": "dashed"}) {
         return Err(format!("unexpected desktop inventory layout: {layout}").into());
@@ -750,8 +757,45 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
     }
     verify_factory_switcher(s, base, project)?;
     println!(
-        "PASS: ordered linked repositories, hidden metadata, membership, no-history state, narrow layout, and factory switching"
+        "PASS: ordered linked repositories, environment toggle persistence, hidden metadata, no-history state, narrow layout, and factory switching"
     );
+    Ok(())
+}
+
+fn verify_repository_environment_toggle(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let settings = format!("{base}/factories/{project}/settings/repositories");
+    let button = |state: &str, label: &str| {
+        format!("//li[@data-membership='{state}']//button[@data-repository-toggle='acme-gl/alpha' and normalize-space(.)='{label}']")
+    };
+    let active = button("Active", "Exclude from environment");
+    let excluded = button("Excluded", "Include in environment");
+    let unaffected = "//li[@data-membership='Active'][.//strong='acme/alpha']";
+    s.find(unaffected)?;
+    let link = "e1000000-0000-4000-8000-000000000005";
+    let replacement = "e1000000-0000-4000-8000-0000000000ee";
+    let replace = |from: &str, to: &str| {
+        load_fixture(&format!(
+            "UPDATE factory_project_repositories SET id='{to}' WHERE id='{from}'"
+        ))
+    };
+    replace(link, replacement)?;
+    let stale = s.click(&active).and_then(|_| {
+        s.find("//section[@aria-labelledby='settings-repository-inventory']//p[@role='alert' and .='Factory returned HTTP 404']")
+    });
+    replace(replacement, link)?;
+    stale?;
+    s.find(&active)?;
+    for (before, after) in [(&active, &excluded), (&excluded, &active)] {
+        s.click(before)?;
+        s.find(after)?;
+        if s.count("//p[@role='alert' and .='Factory returned HTTP 404']")? != 0 {
+            return Err("stale repository error remained after a successful retry".into());
+        }
+        s.find(unaffected)?;
+        s.navigate(&settings)?;
+        s.find(after)?;
+        s.find(unaffected)?;
+    }
     Ok(())
 }
 

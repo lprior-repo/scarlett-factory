@@ -230,11 +230,17 @@ struct EnvironmentResponse {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct EnvironmentPatch<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sandbox_working_directory: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workspace_setup_command: Option<&'a str>,
+enum EnvironmentPatch {
+    SandboxWorkingDirectory(String),
+    WorkspaceSetupCommand(String),
+    Repositories([RepositoryMembership; 1]),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RepositoryMembership {
+    project_repository_id: String,
+    in_environment: bool,
 }
 
 fn environment_path(project_id: &str) -> String {
@@ -249,7 +255,7 @@ async fn load_environment(project_id: &str) -> Result<Environment, ApiError> {
     )
 }
 
-async fn save_environment(project_id: &str, patch: &EnvironmentPatch<'_>) -> Result<(), ApiError> {
+async fn save_environment(project_id: &str, patch: &EnvironmentPatch) -> Result<(), ApiError> {
     let response = Request::patch(&environment_path(project_id))
         .header("accept", "application/json")
         .json(patch)?
@@ -412,9 +418,10 @@ fn PreferenceSettings() -> Element {
 
 #[component]
 fn RepositorySettings(project_id: String) -> Element {
-    let environment = use_resource(use_reactive!(|project_id| async move {
+    let mut environment = use_resource(use_reactive!(|project_id| async move {
         load_environment(&project_id).await
     }));
+    let refresh = move |()| environment.restart();
     match &*environment.read() {
         Some(Ok(loaded)) => {
             let fingerprint = format!(
@@ -433,13 +440,14 @@ fn RepositorySettings(project_id: String) -> Element {
                     key: "{fingerprint}",
                     project_id: project_id.clone(),
                     environment: loaded.clone(),
-                    on_saved: move |()| {
-                        let mut environment = environment;
-                        environment.restart();
-                    },
+                    on_saved: refresh,
                 }
                 SandboxEnvsBlock { project_id: project_id.clone() }
-                RepositoryInventory { repositories: loaded.repositories.clone() }
+                RepositoryInventory {
+                    project_id: project_id.clone(),
+                    repositories: loaded.repositories.clone(),
+                    on_saved: refresh,
+                }
                 EnvironmentBuildHistory { project_id: project_id.clone() }
             }
         }
@@ -477,10 +485,7 @@ fn EnvironmentForm(
             spawn(async move {
                 commit(
                     project_id,
-                    EnvironmentPatch {
-                        sandbox_working_directory: Some(&value),
-                        workspace_setup_command: None,
-                    },
+                    EnvironmentPatch::SandboxWorkingDirectory(value),
                     pending,
                     failure,
                     on_saved,
@@ -503,10 +508,7 @@ fn EnvironmentForm(
                 confirm_clear.set(false);
                 commit(
                     project_id,
-                    EnvironmentPatch {
-                        sandbox_working_directory: None,
-                        workspace_setup_command: Some(&value),
-                    },
+                    EnvironmentPatch::WorkspaceSetupCommand(value),
                     pending,
                     failure,
                     on_saved,
@@ -570,7 +572,7 @@ fn EnvironmentForm(
 
 async fn commit(
     project_id: String,
-    patch: EnvironmentPatch<'_>,
+    patch: EnvironmentPatch,
     mut pending: Signal<bool>,
     mut failure: Signal<Option<String>>,
     on_saved: EventHandler<()>,
