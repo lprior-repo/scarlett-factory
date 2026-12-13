@@ -141,7 +141,9 @@ pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result
     for message in messages {
         let saved = sqlx::query(
             r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
-               VALUES ($1,$2,$3,$4,'v2',COALESCE($5::timestamptz,NOW()),COALESCE($5::timestamptz,NOW()),$6)
+               VALUES ($1,$2,$3,$4,
+                   CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2') ELSE 'v2' END,
+                   COALESCE($5::timestamptz,NOW()),COALESCE($5::timestamptz,NOW()),$6)
                ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type
                WHERE mastra_messages.thread_id=EXCLUDED.thread_id AND mastra_messages."resourceId"=EXCLUDED."resourceId""#,
         )
