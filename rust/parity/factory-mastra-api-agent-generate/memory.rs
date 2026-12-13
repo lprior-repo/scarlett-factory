@@ -182,13 +182,16 @@ async fn estimate_history(
         };
         let mut updated = None;
         for (index, part) in parts.iter().enumerate() {
+            let metadata = &part["providerMetadata"];
             if part["type"] == "text"
-                && part["providerMetadata"].is_null()
+                && matches!(metadata, Value::Null | Value::Object(_))
+                && matches!(metadata["mastra"], Value::Null | Value::Object(_))
+                && metadata["mastra"]["tokenEstimate"].is_null()
                 && let Some(text) = part["text"].as_str()
             {
                 let next = updated.get_or_insert_with(|| content.clone());
-                next["parts"][index]["providerMetadata"] =
-                    json!({"mastra":{"tokenEstimate":token_estimate("text", text)}});
+                next["parts"][index]["providerMetadata"]["mastra"]["tokenEstimate"] =
+                    token_estimate("text", text);
             }
         }
         if let Some(updated) = updated {
