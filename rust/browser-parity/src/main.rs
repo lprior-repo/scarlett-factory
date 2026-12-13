@@ -211,7 +211,15 @@ fn verify_tool_decision(s: &Session<'_>, base: &str, fixture: &ToolDecisionFixtu
         "{section}//button[normalize-space(.)='{}']",
         action
     ))?;
-    s.find(&format!("//p[@data-tool-submitted={id}]"))?;
+    let receipt = format!("//p[@data-tool-submitted={id}]");
+    if fixture.approved && fixture.tool_name == "factory_read_file" {
+        s.find("//section[@data-tool-approval and @data-tool-name='factory_apply_patch']")?;
+        if s.count(&receipt)? != 0 {
+            return Err("read approval receipt remained beside the pending patch".into());
+        }
+    } else {
+        s.find(&receipt)?;
+    }
     if s.count(&section)? != 0 {
         return Err("answered tool is still awaiting approval".into());
     }

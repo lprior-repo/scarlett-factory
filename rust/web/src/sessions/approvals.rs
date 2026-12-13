@@ -50,6 +50,7 @@ pub(super) fn ToolApprovals(
         events.listen("error", move |_| pending.set(None))?;
         events.listen("message", move |event| match feed::decode(event) {
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
+                submitted.set(None);
                 pending.set(Some(request));
                 failure.set(None);
             }
@@ -76,8 +77,14 @@ pub(super) fn ToolApprovals(
             let input = json!({"toolCallId": id, "approved": approved});
             match api::post::<Answer>(&path, &input).await {
                 Ok(response) if response.ok => {
-                    clear_matching(pending, &id);
-                    submitted.set(Some((id, approved)));
+                    let newer_pending = pending
+                        .peek()
+                        .as_ref()
+                        .is_some_and(|call| call.tool_call_id != id);
+                    if !newer_pending {
+                        clear_matching(pending, &id);
+                        submitted.set(Some((id, approved)));
+                    }
                 }
                 Ok(response) if matches_id(pending, &id) => {
                     clear_matching(pending, &id);
