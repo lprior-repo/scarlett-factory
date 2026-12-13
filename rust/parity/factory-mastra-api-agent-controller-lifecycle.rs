@@ -535,6 +535,7 @@ pub(super) async fn handle(
             headers,
         );
     }
+    let body = body.filter(|_| super::json_request(headers));
     let create = match Create::parse(body) {
         Ok(create) => create,
         Err(issues) => {

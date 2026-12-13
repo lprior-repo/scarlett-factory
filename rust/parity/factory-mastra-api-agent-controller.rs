@@ -77,25 +77,21 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use mastra_contracts::v8_json_diagnostic::json_parse_error;
-use mastra_pg::thread_session_store::load_thread;
-use ring::error::Unspecified;
-use ring::rand::{SecureRandom, SystemRandom};
-use sqlx::PgPool;
-
-use super::factory_request_auth::resolve_request_auth;
 use super::{
-    Original, ProjectReads, factory_session_reads, local_mutation_request, native_json, original,
-    plain_loopback_request,
+    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
 };
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const BODY_LIMIT: usize = 4_718_592;
-async fn malformed_json_body(body: Body, headers: &HeaderMap) -> Option<Response> {
-    let content_type = headers
+fn json_request(headers: &HeaderMap) -> bool {
+    headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if !content_type.contains("application/json") {
+        .is_some_and(|value| value.contains("application/json"))
+}
+
+async fn malformed_json_body(body: Body, headers: &HeaderMap) -> Option<Response> {
+    if !json_request(headers) {
         return None;
     }
     let bytes = to_bytes(body, BODY_LIMIT).await.ok()?;
@@ -194,185 +190,6 @@ fn malformed_body(bytes: &[u8]) -> Option<Value> {
     json_parse_error(&String::from_utf8_lossy(bytes)).map(|message| {
         json!({"error":"Invalid request body","issues":[{"field":"body","message":message}]})
     })
-}
-
-fn random_uuid(random: &dyn SecureRandom) -> Result<String, Unspecified> {
-    let mut bytes = [0_u8; 16];
-    random.fill(&mut bytes)?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = bytes
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    ))
-}
-
-fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecified> {
-    Ok(json!({
-        "controllerId":"code",
-        "sessionId":"",
-        "resourceId":"",
-        "threadId":random_uuid(random)?,
-    }))
-}
-
-fn resource_session_response(
-    resource_id: &str,
-    random: &dyn SecureRandom,
-) -> Result<Value, Unspecified> {
-    Ok(json!({
-        "controllerId":"code",
-        "sessionId":resource_id,
-        "resourceId":resource_id,
-        "threadId":random_uuid(random)?,
-    }))
-}
-
-async fn addressed_create(
-    storage: &ProjectReads,
-    session_id: Option<&str>,
-    resource_id: Option<&str>,
-    thread_id: Option<&str>,
-) -> Option<(StatusCode, Value)> {
-    let integrations = storage.integrations;
-    match factory_session_reads::create_reachable(
-        &storage.pool,
-        session_id.or(resource_id),
-        resource_id,
-        integrations,
-    )
-    .await
-    {
-        Ok(true) => {}
-        Ok(false) => {
-            return Some((StatusCode::NOT_FOUND, json!({"error":"Session not found"})));
-        }
-        Err(error) => {
-            eprintln!("Native controller create fallback: {error}");
-            return None;
-        }
-    }
-    if resource_id.is_none()
-        && let Some(session_id) = session_id
-    {
-        match factory_session_reads::create_ownership_unavailable(
-            &storage.pool,
-            session_id,
-            integrations,
-        )
-        .await
-        {
-            Ok(true) => {
-                return Some((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"Factory session ownership is unavailable."}),
-                ));
-            }
-            Ok(false) => {}
-            Err(error) => {
-                eprintln!("Native controller create fallback: {error}");
-                return None;
-            }
-        }
-    }
-    let target = session_id.or(resource_id)?;
-    if let Some(thread_id) = thread_id {
-        return Some(
-            match create_addressed_thread(&storage.pool, target, resource_id, thread_id).await {
-                Ok(response) => response,
-                Err(error) => {
-                    eprintln!("Native controller thread create failed: {error}");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"error creating controller session"}),
-                    )
-                }
-            },
-        );
-    }
-    match resource_session_response(target, &SystemRandom::new()) {
-        Ok(response) => Some((StatusCode::OK, response)),
-        Err(_) => Some((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"error creating controller session"}),
-        )),
-    }
-}
-
-async fn create_addressed_thread(
-    pool: &PgPool,
-    target: &str,
-    resource_id: Option<&str>,
-    thread_id: &str,
-) -> Result<(StatusCode, Value), sqlx::Error> {
-    let resource = match resource_id {
-        Some(resource) => resource.to_owned(),
-        None => thread_resource(pool, target)
-            .await?
-            .unwrap_or_else(|| target.to_owned()),
-    };
-    let stored = match thread_resource(pool, thread_id).await? {
-        Some(stored) => stored,
-        None => {
-            let Some(metadata) = initial_thread_metadata() else {
-                return Ok((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"error creating controller session"}),
-                ));
-            };
-            sqlx::query(
-                r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
-                   VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
-            )
-            .bind(thread_id)
-            .bind(&resource)
-            .bind(metadata)
-            .execute(pool)
-            .await?;
-            thread_resource(pool, thread_id).await?.unwrap_or_default()
-        }
-    };
-    if stored != resource {
-        return Ok((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": format!("Thread not found: {thread_id}")}),
-        ));
-    }
-    Ok((
-        StatusCode::OK,
-        json!({
-            "controllerId":"code",
-            "sessionId":target,
-            "resourceId":resource,
-            "threadId":thread_id,
-        }),
-    ))
-}
-
-async fn thread_resource(pool: &PgPool, thread_id: &str) -> Result<Option<String>, sqlx::Error> {
-    Ok(load_thread(pool, thread_id)
-        .await?
-        .and_then(|thread| thread.resource_id))
-}
-
-fn initial_thread_metadata() -> Option<Value> {
-    let (_, pack) = mastra_settings_core::packs::get_builtin_mode_pack("openai")?;
-    let model = pack.models.get("build")?.as_str()?;
-    Some(json!({
-        "currentModeId":"build",
-        "currentModelId":model,
-        "modelPersistenceVersion":2,
-        "ownerId":"mastra-code",
-        "createdBy":"mastra-code",
-    }))
 }
 
 fn json_kind(value: &Value) -> &'static str {
@@ -784,7 +601,6 @@ pub(super) async fn handle(
         )
         .await;
     }
-    let viewer = resolve_request_auth(&request);
     let (parts, body) = request.into_parts();
     if parts.method == Method::POST
         && let [
@@ -997,24 +813,13 @@ pub(super) async fn handle(
         )
         .await;
     }
-    if parsed_body.is_none()
-        && let Some(raw) = raw_body.as_ref()
-        && let Ok(text) = std::str::from_utf8(raw)
-        && !text.trim().is_empty()
-        && let Some(message) = mastra_contracts::v8_json_diagnostic::json_parse_error(text)
+    let is_json = json_request(&parts.headers);
+    let parsed_body = parsed_body.filter(|_| is_json);
+    if let Some(contract) = contract
+        && (is_json || !matches!(contract, BodyContract::Object))
     {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{"field": "body", "message": message}]
-            }),
-            &parts.headers,
-        );
-    }
-    if let Some(contract) = contract {
-        let malformed = match (raw_body.as_deref(), parsed_body.as_ref()) {
-            (Some(bytes), None) if !bytes.is_empty() => malformed_body(bytes),
+        let malformed = match (is_json, raw_body.as_deref(), parsed_body.as_ref()) {
+            (true, Some(bytes), None) if !bytes.is_empty() => malformed_body(bytes),
             _ => None,
         };
         if let Some(error) =
@@ -1128,42 +933,6 @@ pub(super) async fn handle(
             controller_not_found(id),
             &parts.headers,
         );
-    }
-    if path.ends_with("/sessions") {
-        if viewer.is_err() {
-            return native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                &parts.headers,
-            );
-        }
-        let addressed = |key: &str| {
-            parsed_body
-                .as_ref()
-                .and_then(|body| body.get(key))
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-        };
-        let session_id = addressed("sessionId");
-        let resource_id = addressed("resourceId");
-        if session_id.is_none() && resource_id.is_none() {
-            let Ok(response) = create_session_response(&SystemRandom::new()) else {
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"error creating controller session"}),
-                    &parts.headers,
-                );
-            };
-            return native_json(StatusCode::OK, response, &parts.headers);
-        }
-        let thread_id = addressed("threadId");
-        if let Some((status, response)) =
-            addressed_create(&storage, session_id, resource_id, thread_id).await
-        {
-            return native_json(status, response, &parts.headers);
-        }
-        let body = raw_body.map_or_else(Body::empty, Body::from);
-        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {

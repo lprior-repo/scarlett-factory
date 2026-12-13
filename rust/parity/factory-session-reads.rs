@@ -222,47 +222,6 @@ fn digits(value: &str) -> Option<u64> {
         .filter(|number| *number <= MAX_SAFE_INTEGER)
 }
 
-pub(super) async fn create_reachable(
-    pool: &PgPool,
-    session_id: Option<&str>,
-    resource_id: Option<&str>,
-    integrations: &[&str],
-) -> Result<bool, sqlx::Error> {
-    if let Some(session_id) = session_id {
-        if session_row(pool, session_id, integrations)
-            .await?
-            .is_some_and(|session| !can_view(&session))
-        {
-            return Ok(false);
-        }
-        let resource = match thread_row(pool, session_id).await? {
-            Some(Thread {
-                resource_id: Some(resource),
-            }) => resource,
-            _ => session_id.to_owned(),
-        };
-        if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
-            return Ok(false);
-        }
-    }
-    match resource_id {
-        Some(resource_id) => reaches_resource(pool, resource_id, integrations).await,
-        None => Ok(true),
-    }
-}
-
-pub(super) async fn create_ownership_unavailable(
-    pool: &PgPool,
-    session_id: &str,
-    integrations: &[&str],
-) -> Result<bool, sqlx::Error> {
-    if is_uuid(session_id) {
-        return Ok(false);
-    }
-    Ok(session_row(pool, session_id, integrations).await?.is_none()
-        && thread_row(pool, session_id).await?.is_none())
-}
-
 pub(super) async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>, sqlx::Error> {
     sqlx::query_as::<_, Thread>(THREAD_SQL)
         .bind(id)

@@ -95,6 +95,7 @@ pub(super) async fn set_resource(
             headers,
         );
     }
+    let body = body.filter(|_| super::json_request(headers));
     if let Some(error) =
         super::validation_failure(super::BodyContract::Required(&["newResourceId"]), body)
     {
