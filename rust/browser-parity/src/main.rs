@@ -639,6 +639,61 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.wait_text("Server concurrent edit")?;
     s.wait_text("Saved by another editor.")?;
 
+    if !is_uuid(&project) || !is_uuid(item_id) {
+        return Err("multi-stage browser fixture requires UUID project and card IDs".into());
+    }
+    let before_multi = work_item(http, &cards, "Server concurrent edit")?;
+    let set_stages = |stages: &str, history: &str| {
+        load_fixture(&format!(
+            "UPDATE factory_board_items SET stages='{stages}'::jsonb, stage_history={history},
+                revision=revision+1, updated_at=clock_timestamp(), changed_at=clock_timestamp()
+             WHERE org_id='local' AND factory_project_id='{project}' AND id='{item_id}'::uuid;
+             UPDATE factory_board_versions SET version=gen_random_uuid()::text, updated_at=clock_timestamp()
+             WHERE org_id='local' AND factory_project_id='{project}'"
+        ))
+    };
+    set_stages(
+        r#"["intake","planning"]"#,
+        "stage_history || jsonb_build_array(jsonb_build_object('stage','planning','enteredAt',clock_timestamp(),'by','local'))",
+    )?;
+    let seeded_multi = work_item(http, &cards, "Server concurrent edit")?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.wait_text("Stage: intake, planning")?;
+    s.find("//*[normalize-space(.)='Moving a work item requires a single active stage.']")?;
+    if s.count("//label[normalize-space(.)='Move to']")? != 0 {
+        return Err("multi-stage card still offers a move control".into());
+    }
+    let multi_stage = work_item(http, &cards, "Server concurrent edit")?;
+    if seeded_multi["stages"] != json!(["intake", "planning"])
+        || seeded_multi["revision"]
+            != before_multi["revision"]
+                .as_u64()
+                .ok_or("missing revision")?
+                + 1
+        || !seeded_multi["stageHistory"]
+            .as_array()
+            .is_some_and(|history| {
+                history.iter().any(|entry| {
+                    entry["stage"] == "planning"
+                        && entry["exitedAt"].is_null()
+                        && entry["enteredAt"]
+                            .as_str()
+                            .is_some_and(|value| !value.is_empty())
+                })
+            })
+        || multi_stage["stages"] != seeded_multi["stages"]
+        || multi_stage["revision"] != seeded_multi["revision"]
+        || multi_stage["stageHistory"] != seeded_multi["stageHistory"]
+    {
+        return Err(format!("multi-stage refusal changed the card: {multi_stage}").into());
+    }
+    set_stages(
+        r#"["intake"]"#,
+        "stage_history - (jsonb_array_length(stage_history)-1)",
+    )?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.wait_text("Stage: intake")?;
+
     s.click(&format!("{}//option[@value='canceled']", field("Move to")))?;
     s.click(&button("Move work item"))?;
     s.wait_text("Stage: canceled")?;

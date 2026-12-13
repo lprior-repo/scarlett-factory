@@ -234,6 +234,36 @@ issues() {
     diff -u <(jq -S . "$root/$mode.plan.json") <(jq -S . "$root/$mode.retry.json")
     loose "$root/$mode.plan.json" > "$root/$mode.plan.normalized"
     [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions WHERE factory_project_id='$project' AND work_item_id='$first'") == 1 ]]
+
+    post "$mode" multi-stage-project "$projects" 201 '{"name":"Multi-stage transition"}'
+    project=$(jq -er '.project.id' "$root/$mode.multi-stage-project.json")
+    url="$projects/$project/work-items"
+    post "$mode" multi-stage-seed "$url" 200 '{"title":"Multi-stage transition","board":"work"}'
+    first=$(jq -er '.workItem.id' "$root/$mode.multi-stage-seed.json")
+    sql -c "WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now)
+        UPDATE factory_board_items b SET stages='[\"intake\",\"planning\"]'::jsonb, revision=2,
+            stage_history=b.stage_history || jsonb_build_array(jsonb_build_object('stage','planning','enteredAt',stamp.now,'by','local')),
+            updated_at=stamp.now FROM stamp
+        WHERE b.org_id='local' AND b.factory_project_id='$project' AND b.id='$first'::uuid"
+    post "$mode" multi-stage-cancel "$url/$first/transition" 422 \
+        '{"board":"work","stage":"canceled","expectedRevision":2,"requestId":"8b000000-0000-4000-8000-000000000013","cause":"move multi-stage card to canceled"}'
+    jq -e --arg id "$first" '.result | .status=="rejected" and .itemId==$id and
+        .code=="invalid_transition" and
+        .reason=="The work item does not have one canonical phase on the requested board."' \
+        "$root/$mode.multi-stage-cancel.json"
+    curl -fsS --max-time 8 "$base$url" > "$root/$mode.multi-stage-readback.json"
+    jq -e --arg id "$first" '(.cursor | test("^[0-9]{13}$")) and
+        any(.workItems[]; .id==$id and .stages==["intake","planning"] and
+        .revision==2 and [.stageHistory[].stage]==["intake","planning"])' \
+        "$root/$mode.multi-stage-readback.json"
+    [[ $(sql -c "SELECT count(*) FROM factory_rule_ingress i
+        JOIN factory_rule_evaluations e ON e.ingress_id=i.id::text
+        JOIN audit_events a ON a.factory_project_id=i.factory_project_id AND a.metadata->>'transitionId'=i.result->>'transitionId'
+        WHERE i.factory_project_id='$project' AND i.identity='human:local:8b000000-0000-4000-8000-000000000013'
+        AND i.result->>'itemId'='$first' AND i.result->>'code'='invalid_transition'
+        AND a.action='factory.work_item.transition_rejected'") == 1 ]]
+    loose "$root/$mode.multi-stage-cancel.json" > "$root/$mode.multi-stage-cancel.normalized"
+    loose "$root/$mode.multi-stage-readback.json" | jq 'del(.cursor)' > "$root/$mode.multi-stage-readback.normalized"
 }
 
 start original env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
@@ -251,6 +281,6 @@ for kind in integration type workspace external-id beads jira linear incidentio 
     diff -u "$root/original.$kind-reuse.normalized" "$root/native.$kind-reuse.normalized"
     diff -u "$root/original.$kind.storage.normalized" "$root/native.$kind.storage.normalized"
 done
-for part in first second storage facts-card custom-card plan; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
+for part in first second storage facts-card custom-card plan multi-stage-cancel multi-stage-readback; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
 [[ ! -s $root/native.journal ]]
 printf 'HTTP refusal, split-card, parent relation, entry receipt, audit, and immediate-read comparisons matched. Evidence: %s\n' "$root"

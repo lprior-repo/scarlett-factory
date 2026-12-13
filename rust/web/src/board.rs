@@ -239,22 +239,22 @@ fn render_phase(
 }
 
 fn move_targets(phases: &[api::Phase], stages: &[String]) -> Vec<api::Phase> {
+    let [stage] = stages else {
+        return Vec::new();
+    };
+    let Some(from) = phases.iter().find(|phase| phase.key == *stage) else {
+        return Vec::new();
+    };
     phases
         .iter()
         .filter(|target| {
-            !stages.contains(&target.key)
-                && stages.iter().any(|stage| {
-                    phases
-                        .iter()
-                        .find(|phase| phase.key == *stage)
-                        .is_some_and(|from| {
-                            from.next_phases
-                                .as_ref()
-                                .map_or(from.kind != api::PhaseKind::Terminal, |next| {
-                                    next.contains(&target.key)
-                                })
-                        })
-                })
+            target.key != *stage
+                && from
+                    .next_phases
+                    .as_ref()
+                    .map_or(from.kind != api::PhaseKind::Terminal, |next| {
+                        next.contains(&target.key)
+                    })
         })
         .cloned()
         .collect()
@@ -386,7 +386,9 @@ fn CardDetails(
                 project_id: project_id.clone(), work_item_id: card.read().id.clone(),
                 refresh: card_refresh, on_saved: move |_| on_refresh.call(()), on_item: move |_| {}
             }
-            if !targets.read().is_empty() {
+            if card.read().stages.len() != 1 {
+                p { class: "muted", "Moving a work item requires a single active stage." }
+            } else if !targets.read().is_empty() {
                 MoveForm { project_id, board_id, card, targets, status, on_refresh, submitting }
             }
             match status() {

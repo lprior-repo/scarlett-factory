@@ -254,44 +254,9 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use crate::fresh_schema::ensure_public_schema;
-    use crate::fresh_schema::tests::scratch_database;
-    use sqlx::{Connection, PgConnection};
+    use crate::fresh_schema::tests::Lab;
 
     const PROJECT: &str = "fixture-project";
-
-    async fn open(tag: &str) -> Result<Option<(PgPool, PgConnection, String)>, Box<dyn Error>> {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            eprintln!(
-                "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
-            );
-            return Ok(None);
-        };
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-            eprintln!(
-                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
-            );
-            return Ok(None);
-        }
-        let (admin, options, name) = scratch_database(&database_url, tag).await?;
-        let mut connection = PgConnection::connect_with(&options).await?;
-        ensure_public_schema(&mut connection).await?;
-        connection.close().await?;
-        let pool = PgPool::connect_with(options).await?;
-        Ok(Some((pool, admin, name)))
-    }
-
-    async fn finish(
-        pool: PgPool,
-        mut admin: PgConnection,
-        name: String,
-    ) -> Result<(), Box<dyn Error>> {
-        pool.close().await;
-        sqlx::query(&format!("DROP DATABASE {name}"))
-            .execute(&mut admin)
-            .await?;
-        Ok(())
-    }
 
     fn object(value: Value) -> Result<Map<String, Value>, Box<dyn Error>> {
         match value {
@@ -328,57 +293,58 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn concurrent_manual_cards_get_distinct_numbers() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("manual_numbers").await? else {
+        let Some(lab) = Lab::open("manual_numbers").await? else {
             return Ok(());
         };
         tokio::try_join!(
-            filed_sessions(&pool, json!({"title":"One"})),
-            filed_sessions(&pool, json!({"title":"Two"})),
-            filed_sessions(&pool, json!({"title":"Three"})),
+            filed_sessions(&lab.pool, json!({"title":"One"})),
+            filed_sessions(&lab.pool, json!({"title":"Two"})),
+            filed_sessions(&lab.pool, json!({"title":"Three"})),
         )?;
         let numbers: Vec<i32> = sqlx::query_scalar(
             "SELECT (metadata->>'cardNumber')::int FROM factory_board_items ORDER BY 1",
         )
-        .fetch_all(&pool)
+        .fetch_all(&lab.pool)
         .await?;
         assert_eq!(numbers, [1, 2, 3]);
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires fresh disposable PostgreSQL"]
     async fn sessions_absent_are_stored_as_an_empty_object() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("create_sessions_absent").await? else {
+        let Some(lab) = Lab::open("create_sessions_absent").await? else {
             return Ok(());
         };
-        let stored = filed_sessions(&pool, json!({"title": "Fixture"})).await?;
+        let stored = filed_sessions(&lab.pool, json!({"title": "Fixture"})).await?;
         assert_eq!(stored, json!({}));
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_null_and_non_object_scalars_are_stored_as_empty() -> Result<(), Box<dyn Error>>
     {
-        let Some((pool, admin, name)) = open("create_sessions_scalars").await? else {
+        let Some(lab) = Lab::open("create_sessions_scalars").await? else {
             return Ok(());
         };
         for sessions in [json!(null), json!(5), json!(true)] {
             let stored =
-                filed_sessions(&pool, json!({"title": "Fixture", "sessions": sessions})).await?;
+                filed_sessions(&lab.pool, json!({"title": "Fixture", "sessions": sessions}))
+                    .await?;
             assert_eq!(stored, json!({}));
         }
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_object_entries_are_stamped_with_the_filer() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("create_sessions_object").await? else {
+        let Some(lab) = Lab::open("create_sessions_object").await? else {
             return Ok(());
         };
         let stored = filed_sessions(
-            &pool,
+            &lab.pool,
             json!({"title": "Fixture", "sessions": {"dev": {"status": "ok"}}}),
         )
         .await?;
@@ -386,16 +352,17 @@ mod tests {
             stored,
             json!({"dev": {"status": "ok", "startedBy": "lewis"}})
         );
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_string_spreads_its_characters_as_entries() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("create_sessions_string").await? else {
+        let Some(lab) = Lab::open("create_sessions_string").await? else {
             return Ok(());
         };
-        let stored = filed_sessions(&pool, json!({"title": "Fixture", "sessions": "ab"})).await?;
+        let stored =
+            filed_sessions(&lab.pool, json!({"title": "Fixture", "sessions": "ab"})).await?;
         assert_eq!(
             stored,
             json!({
@@ -403,17 +370,17 @@ mod tests {
                 "1": {"0": "b", "startedBy": "lewis"}
             })
         );
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_with_non_bmp_text_fail_and_write_no_card() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("create_sessions_surrogate").await? else {
+        let Some(lab) = Lab::open("create_sessions_surrogate").await? else {
             return Ok(());
         };
         let result = file_work_card(
-            &pool,
+            &lab.pool,
             &SplitWindow::default(),
             "local",
             "lewis",
@@ -433,10 +400,10 @@ mod tests {
             "factory_rule_evaluations",
         ] {
             let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-                .fetch_one(&pool)
+                .fetch_one(&lab.pool)
                 .await?;
             assert_eq!(rows, 0, "{table} kept a row from the rolled-back filing");
         }
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 }

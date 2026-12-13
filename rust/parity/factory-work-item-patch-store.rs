@@ -808,48 +808,13 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use crate::fresh_schema::ensure_public_schema;
-    use crate::fresh_schema::tests::scratch_database;
+    use crate::fresh_schema::tests::Lab;
     use serde_json::json;
-    use sqlx::{Connection, PgConnection};
 
     const PROJECT: &str = "73000000-0000-4000-8000-0000000000a0";
     const BOARD: &str = "73000000-0000-4000-8000-000000000001";
     const WORK: &str = "73000000-0000-4000-8000-000000000002";
     const CARD: &str = "73000000-0000-4000-8000-000000000003";
-
-    async fn open(tag: &str) -> Result<Option<(PgPool, PgConnection, String)>, Box<dyn Error>> {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            eprintln!(
-                "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
-            );
-            return Ok(None);
-        };
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-            eprintln!(
-                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
-            );
-            return Ok(None);
-        }
-        let (admin, options, name) = scratch_database(&database_url, tag).await?;
-        let mut connection = PgConnection::connect_with(&options).await?;
-        ensure_public_schema(&mut connection).await?;
-        connection.close().await?;
-        let pool = PgPool::connect_with(options).await?;
-        Ok(Some((pool, admin, name)))
-    }
-
-    async fn finish(
-        pool: PgPool,
-        mut admin: PgConnection,
-        name: String,
-    ) -> Result<(), Box<dyn Error>> {
-        pool.close().await;
-        sqlx::query(&format!("DROP DATABASE {name}"))
-            .execute(&mut admin)
-            .await?;
-        Ok(())
-    }
 
     async fn seed(pool: &PgPool, sessions: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -904,13 +869,13 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires fresh disposable PostgreSQL"]
     async fn concurrent_edits_commit_once_and_check_both_revisions() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("patch_revision").await? else {
+        let Some(lab) = Lab::open("patch_revision").await? else {
             return Ok(());
         };
-        seed(&pool, "{}").await?;
+        seed(&lab.pool, "{}").await?;
         let window = SplitWindow::default();
         let edit = |name: &'static str, version| {
-            let pool = &pool;
+            let pool = &lab.pool;
             let window = &window;
             async move {
                 let mut fields = Map::new();
@@ -935,10 +900,10 @@ mod tests {
              JOIN factory_work_items w ON w.id::text = b.work_item_id WHERE b.id = $1::uuid",
         )
         .bind(CARD)
-        .fetch_one(&pool)
+        .fetch_one(&lab.pool)
         .await?;
         assert_eq!(persisted, (winner.to_owned(), 4, 4));
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     async fn patch_sessions(pool: &PgPool, sessions: Value) -> Result<Outcome, Box<dyn Error>> {
@@ -960,33 +925,33 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_stamps_supplied_roles_and_keeps_others() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("patch_sessions_merge").await? else {
+        let Some(lab) = Lab::open("patch_sessions_merge").await? else {
             return Ok(());
         };
-        seed(&pool, r#"{"dev":{"status":"old"},"qa":{"n":1}}"#).await?;
-        let outcome = patch_sessions(&pool, json!({"dev": {"status": "new"}})).await?;
+        seed(&lab.pool, r#"{"dev":{"status":"old"},"qa":{"n":1}}"#).await?;
+        let outcome = patch_sessions(&lab.pool, json!({"dev": {"status": "new"}})).await?;
         assert!(matches!(outcome, Outcome::Updated { changed: true, .. }));
         assert_eq!(
-            stored_sessions(&pool).await?,
+            stored_sessions(&lab.pool).await?,
             json!({"dev": {"status": "new", "startedBy": "lewis"}, "qa": {"n": 1}})
         );
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_merges_into_null_stored_sessions() -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("patch_sessions_null").await? else {
+        let Some(lab) = Lab::open("patch_sessions_null").await? else {
             return Ok(());
         };
-        seed(&pool, "null").await?;
-        let outcome = patch_sessions(&pool, json!({"dev": {"status": "new"}})).await?;
+        seed(&lab.pool, "null").await?;
+        let outcome = patch_sessions(&lab.pool, json!({"dev": {"status": "new"}})).await?;
         assert!(matches!(outcome, Outcome::Updated { changed: true, .. }));
         assert_eq!(
-            stored_sessions(&pool).await?,
+            stored_sessions(&lab.pool).await?,
             json!({"dev": {"status": "new", "startedBy": "lewis"}})
         );
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 
     async fn durable_state(pool: &PgPool) -> Result<Value, Box<dyn Error>> {
@@ -1017,18 +982,18 @@ mod tests {
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_with_non_object_is_invalid_and_writes_nothing()
     -> Result<(), Box<dyn Error>> {
-        let Some((pool, admin, name)) = open("patch_sessions_invalid").await? else {
+        let Some(lab) = Lab::open("patch_sessions_invalid").await? else {
             return Ok(());
         };
-        seed(&pool, r#"{"dev":{"status":"old"}}"#).await?;
-        let before = durable_state(&pool).await?;
-        let outcome = patch_sessions(&pool, json!("x")).await?;
+        seed(&lab.pool, r#"{"dev":{"status":"old"}}"#).await?;
+        let before = durable_state(&lab.pool).await?;
+        let outcome = patch_sessions(&lab.pool, json!("x")).await?;
         assert!(matches!(outcome, Outcome::InvalidPatch));
-        assert_eq!(durable_state(&pool).await?, before);
+        assert_eq!(durable_state(&lab.pool).await?, before);
         assert_eq!(
-            stored_sessions(&pool).await?,
+            stored_sessions(&lab.pool).await?,
             json!({"dev": {"status": "old"}})
         );
-        finish(pool, admin, name).await
+        lab.finish().await
     }
 }

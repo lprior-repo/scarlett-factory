@@ -8,6 +8,8 @@ use super::factory_work_item_parent;
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
     WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3";
+const CANONICAL_PHASE_REASON: &str =
+    "The work item does not have one canonical phase on the requested board.";
 
 macro_rules! card_query {
     ($columns:literal $(, $lock:literal)?) => {
@@ -188,7 +190,7 @@ async fn commit_once(
         return refuse_absent(tx, request).await;
     };
     let Some(from) = stage(&stages) else {
-        return Ok(Outcome::OutsideContract);
+        return refuse(tx, request, title, None, CANONICAL_PHASE_REASON).await;
     };
     match verdict(from, allows) {
         Ok(()) => {}
@@ -196,7 +198,7 @@ async fn commit_once(
         Err(Some(_)) if i64::from(snapshot_revision) != request.expected => {
             return stale_before_verdict(tx, request, title, from, snapshot_revision).await;
         }
-        Err(Some(reason)) => return refuse(tx, request, title, from, &reason).await,
+        Err(Some(reason)) => return refuse(tx, request, title, Some(from), &reason).await,
     }
     if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
@@ -321,7 +323,9 @@ async fn commit_legacy(
         return Ok(Some(Outcome::OutsideContract));
     }
     let Some(from) = stage(&stages) else {
-        return Ok(Some(Outcome::OutsideContract));
+        return refuse(tx, request, title, None, CANONICAL_PHASE_REASON)
+            .await
+            .map(Some);
     };
     match verdict(from, allows) {
         Ok(()) => {}
@@ -331,7 +335,9 @@ async fn commit_legacy(
                 stale_before_verdict(tx, request, title, from, revision).await?,
             ));
         }
-        Err(Some(reason)) => return Ok(Some(refuse(tx, request, title, from, &reason).await?)),
+        Err(Some(reason)) => {
+            return Ok(Some(refuse(tx, request, title, Some(from), &reason).await?));
+        }
     }
     if !lock_board(&mut tx, request).await? {
         return Ok(Some(Outcome::OutsideContract));
@@ -459,9 +465,7 @@ fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<()
         Some(Allowance::Allowed) => Ok(()),
         Some(Allowance::Outside) => Err(None),
         Some(Allowance::Refused(reason)) => Err(Some(reason)),
-        None => Err(Some(
-            "The work item does not have one canonical phase on the requested board.".to_owned(),
-        )),
+        None => Err(Some(CANONICAL_PHASE_REASON.to_owned())),
     }
 }
 
@@ -613,13 +617,13 @@ async fn refuse(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
     title: String,
-    from: &str,
+    from: Option<&str>,
     reason: &str,
 ) -> Result<Outcome, sqlx::Error> {
     let result = record_refusal(tx, request, reason).await?;
     Ok(Outcome::Evaluated {
         result,
-        from: Some(from.to_owned()),
+        from: from.map(str::to_owned),
         title: Some(title),
         changed: false,
         queued: false,
@@ -749,56 +753,12 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use crate::fresh_schema::ensure_public_schema;
-    use crate::fresh_schema::tests::scratch_database;
-    use sqlx::{Connection, PgConnection, PgPool};
+    use crate::fresh_schema::tests::Lab;
 
     const PROJECT: &str = "fixture-project";
     const BOARD: &str = "72000000-0000-4000-8000-000000000001";
     const WORK: &str = "72000000-0000-4000-8000-000000000002";
     const CARD: &str = "72000000-0000-4000-8000-000000000003";
-
-    struct Lab {
-        pool: PgPool,
-        admin: PgConnection,
-        name: String,
-    }
-
-    impl Lab {
-        async fn open(tag: &str) -> Result<Option<Self>, Box<dyn Error>> {
-            let Ok(database_url) = std::env::var("DATABASE_URL") else {
-                eprintln!(
-                    "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
-                );
-                return Ok(None);
-            };
-            if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-                eprintln!(
-                    "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
-                );
-                return Ok(None);
-            }
-            let (admin, options, name) = scratch_database(&database_url, tag).await?;
-            let mut connection = PgConnection::connect_with(&options).await?;
-            ensure_public_schema(&mut connection).await?;
-            connection.close().await?;
-            let pool = PgPool::connect_with(options).await?;
-            Ok(Some(Self { pool, admin, name }))
-        }
-
-        async fn finish(self) -> Result<(), Box<dyn Error>> {
-            let Self {
-                pool,
-                mut admin,
-                name,
-            } = self;
-            pool.close().await;
-            sqlx::query(&format!("DROP DATABASE {name}"))
-                .execute(&mut admin)
-                .await?;
-            Ok(())
-        }
-    }
 
     async fn seed(
         pool: &PgPool,
@@ -894,13 +854,68 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn card_in_several_stages_has_no_canonical_phase() -> Result<(), Box<dyn Error>> {
+    async fn card_in_several_stages_is_rejected_without_mutation() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_multi_stage").await? else {
             return Ok(());
         };
         seed(&lab.pool, r#"["queued","held"]"#, None, 3).await?;
+        let history = json!([
+            {"stage":"queued","enteredAt":"2026-01-02T00:00:00.000Z","by":"fixture"},
+            {"stage":"held","enteredAt":"2026-01-02T00:00:01.000Z","by":"fixture"}
+        ]);
+        sqlx::query("UPDATE factory_board_items SET stage_history = $2 WHERE id = $1::uuid")
+            .bind(CARD)
+            .bind(sqlx::types::Json(&history))
+            .execute(&lab.pool)
+            .await?;
         let ingress = "barrier-multi-stage";
-        assert_outside(lab, &request(ingress, 1, 3), |_| Some(Allowance::Allowed)).await
+        let before: (Value, Value, i32) = sqlx::query_as(
+            "SELECT stages, stage_history, revision FROM factory_board_items WHERE id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&lab.pool)
+        .await?;
+        let request = request(ingress, 1, 3);
+        let outcome = commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?;
+        let result = match outcome {
+            Outcome::Evaluated {
+                result,
+                from: None,
+                changed: false,
+                queued: false,
+                ..
+            } => result,
+            _ => return Err("expected a recorded canonical-phase rejection".into()),
+        };
+        assert_eq!(result["status"], "rejected");
+        assert_eq!(result["code"], "invalid_transition");
+        assert_eq!(result["itemId"], CARD);
+        assert_eq!(result["reason"], CANONICAL_PHASE_REASON);
+        let after: (Value, Value, i32) = sqlx::query_as(
+            "SELECT stages, stage_history, revision FROM factory_board_items WHERE id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert_eq!(after, before);
+        let receipts: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress WHERE identity = $1")
+                .bind(ingress)
+                .fetch_one(&lab.pool)
+                .await?;
+        let evaluations: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON i.id::text = e.ingress_id WHERE i.identity = $1",
+        )
+        .bind(ingress)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert_eq!(receipts, 1);
+        assert_eq!(evaluations, 1);
+        assert!(matches!(
+            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Replay(replayed) if replayed == result
+        ));
+        lab.finish().await
     }
 
     #[tokio::test]

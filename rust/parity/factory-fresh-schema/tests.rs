@@ -1,13 +1,52 @@
 use std::error::Error;
 
 use sqlx::postgres::PgConnectOptions;
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, PgPool};
 use std::str::FromStr;
 
 use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
 use crate::units::factory_pg_collection::{
     CollectionSchema, Column, ColumnType, ensure_collection,
 };
+
+pub(crate) struct Lab {
+    pub(crate) pool: PgPool,
+    admin: PgConnection,
+    name: String,
+}
+
+impl Lab {
+    pub(crate) async fn open(tag: &str) -> Result<Option<Self>, Box<dyn Error>> {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!(
+                "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
+            );
+            return Ok(None);
+        };
+        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+            eprintln!(
+                "ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in to the disposable database test"
+            );
+            return Ok(None);
+        }
+        let (admin, options, name) = scratch_database(&database_url, tag).await?;
+        let mut connection = PgConnection::connect_with(&options).await?;
+        ensure_public_schema(&mut connection).await?;
+        connection.close().await?;
+        let pool = PgPool::connect_with(options).await?;
+        Ok(Some(Self { pool, admin, name }))
+    }
+
+    pub(crate) async fn finish(self) -> Result<(), Box<dyn Error>> {
+        let name = self.name;
+        let mut admin = self.admin;
+        self.pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .execute(&mut admin)
+            .await?;
+        Ok(())
+    }
+}
 
 pub(crate) async fn scratch_database(
     database_url: &str,
