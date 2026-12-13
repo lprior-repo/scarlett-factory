@@ -126,11 +126,11 @@ pub(crate) const PENDING_START_COLUMNS: &str = "id::text AS id, org_id, factory_
 const CLAIMABLE: &str = "((status IN ('pending', 'retry') AND available_at <= to_timestamp($1::float8 / 1000::float8)) \
     OR (status = 'leased' AND lease_expires_at <= to_timestamp($1::float8 / 1000::float8)))";
 
-fn decision_claim_sql(lane: &str) -> String {
+fn decision_claim_sql(filter: &str) -> String {
     format!(
         "WITH picked AS (
             SELECT id FROM factory_deferred_decisions
-            WHERE {CLAIMABLE} AND {lane}
+            WHERE {CLAIMABLE} AND {filter}
             ORDER BY created_at ASC
             LIMIT $2
             FOR UPDATE SKIP LOCKED
@@ -146,6 +146,26 @@ fn decision_claim_sql(lane: &str) -> String {
         )
         SELECT {DECISION_COLUMNS} FROM updated ORDER BY created_at ASC"
     )
+}
+
+async fn claim_decisions(
+    pool: &PgPool,
+    lease: LeaseClaim<'_>,
+    filter: &str,
+    org_id: Option<&str>,
+) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
+    let sql = decision_claim_sql(filter);
+    let query = sqlx::query(&sql)
+        .bind(lease.now_ms as f64)
+        .bind(lease.limit)
+        .bind(lease.owner_id)
+        .bind(lease.lease_expires_at_ms as f64);
+    let rows = if let Some(org_id) = org_id {
+        query.bind(org_id).fetch_all(pool).await?
+    } else {
+        query.fetch_all(pool).await?
+    };
+    rows.iter().map(decision_from_row).collect()
 }
 
 fn pending_start_claim_sql(org_scoped: bool) -> String {
@@ -178,15 +198,7 @@ pub async fn claim_deferred_decisions(
     pool: &PgPool,
     claim: DecisionClaim<'_>,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    let sql = decision_claim_sql(&lane_predicate(claim.lane));
-    let rows = sqlx::query(&sql)
-        .bind(claim.lease.now_ms as f64)
-        .bind(claim.lease.limit)
-        .bind(claim.lease.owner_id)
-        .bind(claim.lease.lease_expires_at_ms as f64)
-        .fetch_all(pool)
-        .await?;
-    rows.iter().map(decision_from_row).collect()
+    claim_decisions(pool, claim.lease, &lane_predicate(claim.lane), None).await
 }
 
 pub async fn claim_supported_decisions(
@@ -194,7 +206,7 @@ pub async fn claim_supported_decisions(
     claim: DecisionClaim<'_>,
     org_id: &str,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
-    let sql = decision_claim_sql(&format!(
+    let filter = format!(
         "{} AND org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
          OR (decision->>'type' = 'sendMessage' AND work_item_id IS NOT NULL \
          AND idempotency_key NOT LIKE 'factory-stage:%' \
@@ -202,16 +214,25 @@ pub async fn claim_supported_decisions(
          AND decision->>'idleBehavior' IS DISTINCT FROM 'persist' \
          AND COALESCE(decision->>'prepareBinding', 'false') <> 'true'))",
         lane_predicate(claim.lane)
-    ));
-    let rows = sqlx::query(&sql)
-        .bind(claim.lease.now_ms as f64)
-        .bind(claim.lease.limit)
-        .bind(claim.lease.owner_id)
-        .bind(claim.lease.lease_expires_at_ms as f64)
-        .bind(org_id)
-        .fetch_all(pool)
-        .await?;
-    rows.iter().map(decision_from_row).collect()
+    );
+    claim_decisions(pool, claim.lease, &filter, Some(org_id)).await
+}
+
+pub async fn claim_gitlab_authoring(
+    pool: &PgPool,
+    lease: LeaseClaim<'_>,
+    org_id: &str,
+) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
+    let filter = "org_id = $5 AND work_item_id IS NOT NULL \
+        AND decision->>'type' = 'sendMessage' \
+        AND actor->>'type' = 'gitlab' AND actor->'trusted' = 'true'::jsonb \
+        AND actor->'factoryAuthored' = 'false'::jsonb \
+        AND idempotency_key LIKE 'gitlab:%:address-merge-request-comment' \
+        AND decision->>'idempotencyKey' = idempotency_key \
+        AND decision->>'priority' = 'high' \
+        AND NOT (decision ? 'untrustedPullRequestEvent') \
+        AND NOT (decision ? 'prepareBinding')";
+    claim_decisions(pool, lease, filter, Some(org_id)).await
 }
 
 pub async fn claim_pending_starts(

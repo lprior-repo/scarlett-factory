@@ -7,10 +7,10 @@ use mastra_contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, POLL_MS, SlotsI
 use mastra_pg::factory_dispatch_cycle::{ClaimedDecision, CycleLease, claim_cycle, cycle_delay_ms};
 use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
-    PendingStartFailure, claim_deferred_decisions, claim_pending_starts, claim_supported_decisions,
-    complete_deferred_decision, complete_pending_start, fail_deferred_decision, fail_pending_start,
-    next_claimable_at_ms, postpone_deferred_decision, propose_deferred_decision,
-    renew_deferred_decision, supersede_leased_decision,
+    PendingStartFailure, claim_deferred_decisions, claim_gitlab_authoring, claim_pending_starts,
+    claim_supported_decisions, complete_deferred_decision, complete_pending_start,
+    fail_deferred_decision, fail_pending_start, next_claimable_at_ms, postpone_deferred_decision,
+    propose_deferred_decision, renew_deferred_decision, supersede_leased_decision,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -851,6 +851,97 @@ async fn supported_claims_are_scoped_and_exclude_other_workers() -> TestResult {
     )
     .await?;
     assert_eq!(ids(&rows), vec![uuid(1), uuid(6), uuid(7)]);
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("gitlab-authoring-claim").await? else {
+        return Ok(());
+    };
+    let trusted_gitlab = json!({"type":"gitlab","trusted":true,"factoryAuthored":false});
+    let authoring = |id: &str| {
+        json!({
+            "type":"sendMessage",
+            "idempotencyKey":id,
+            "priority":"high"
+        })
+    };
+    for n in 1..=8 {
+        let (decision, actor, status) = match n {
+            1 => (
+                authoring("gitlab:99:abc:address-merge-request-comment"),
+                Some(trusted_gitlab.clone()),
+                "retry",
+            ),
+            2 => (
+                authoring("gitlab:99:abc:address-merge-request-comment"),
+                Some(json!({"type":"github","trusted":true,"factoryAuthored":false})),
+                "pending",
+            ),
+            3 => (
+                authoring("gitlab:99:abc:address-merge-request-comment"),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            4 => (
+                json!({"type":"sendMessage","idempotencyKey":"gitlab:99:abc:address-merge-request-comment","priority":"high","untrustedPullRequestEvent":true}),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            5 => (
+                json!({"type":"sendMessage","idempotencyKey":"gitlab:99:abc:address-merge-request-comment","priority":"high","prepareBinding":true}),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            6 => (
+                json!({"type":"sendMessage","idempotencyKey":"gitlab:99:abc:address-merge-request-comment","priority":"low"}),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            7 => (
+                authoring("gitlab:99:different:address-merge-request-comment"),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            _ => (
+                authoring("gitlab:99:abc:address-merge-request-comment"),
+                Some(json!({"type":"gitlab","trusted":true,"factoryAuthored":true})),
+                "pending",
+            ),
+        };
+        seed_decision(
+            &pool,
+            Seed {
+                n,
+                decision,
+                causal_chain: json!([]),
+                actor,
+                status,
+                available_ms: T0,
+            },
+        )
+        .await?;
+        sqlx::query("UPDATE factory_deferred_decisions SET work_item_id=CASE WHEN $2=3 THEN NULL ELSE 'item' END, idempotency_key='gitlab:99:abc:address-merge-request-comment' WHERE id=$1::uuid")
+            .bind(uuid(n)).bind(n as i32).execute(&pool).await?;
+    }
+    sqlx::query("UPDATE factory_deferred_decisions SET attempts=2, last_error='temporary controller loss', failure_code='session_unavailable' WHERE id=$1::uuid")
+        .bind(uuid(1)).execute(&pool).await?;
+    let rows = claim_gitlab_authoring(&pool, claim("gitlab-owner", T0, 10), ORG).await?;
+    assert_eq!(ids(&rows), vec![uuid(1)]);
+    assert_eq!(rows[0].status, "leased");
+    assert_eq!(rows[0].attempts, 3);
+    assert_eq!(rows[0].lease_owner.as_deref(), Some("gitlab-owner"));
+    assert_eq!(rows[0].last_error, None);
+    assert_eq!(rows[0].failure_code, None);
+    let unclaimed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_deferred_decisions WHERE id <> $1::uuid AND status='pending'",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(unclaimed, 7);
     drop_schema(pool, &schema).await
 }
 
