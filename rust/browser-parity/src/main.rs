@@ -1406,6 +1406,70 @@ fn verify_work_repair(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     Ok(())
 }
 
+fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
+    let root = format!("{base}/factories/a1000000-0000-4000-8000-000000000012/user/threads");
+    let url = format!("{root}/parity-title-generated");
+    let input = "//label[normalize-space(.)='Session title']/input";
+    let heading = |title: &str| s.find(&format!("//main//h1[normalize-space(.)='{title}']"));
+    let network = |cmd, params| {
+        s.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({"cmd":cmd,"params":params})),
+        )
+    };
+    network("Network.enable", json!({}))?;
+    network(
+        "Network.setBlockedURLs",
+        json!({"urls":["*/web/user-sessions/parity-title-generated"]}),
+    )?;
+    s.navigate(&url)?;
+    s.find("//p[@role='alert' and contains(.,'Could not load the session title')]")?;
+    network("Network.setBlockedURLs", json!({"urls":[]}))?;
+    s.click(&button("Retry title"))?;
+    heading("Generated before")?;
+    s.click(&button("Rename session"))?;
+    s.fill(input, "   ")?;
+    until("blank title rejected", || {
+        Ok(
+            (s.count("//button[@disabled and normalize-space(.)='Save title']")? == 1)
+                .then_some(()),
+        )
+    })?;
+    s.click(&button("Cancel"))?;
+    heading("Generated before")?;
+    s.click(&button("Rename session"))?;
+    s.fill(input, "  Manual   rename  ")?;
+    s.check_narrow_layout()?;
+    s.click(&button("Save title"))?;
+    heading("Manual rename")?;
+    s.navigate(&url)?;
+    heading("Manual rename")?;
+    s.click(&button("Generate title"))?;
+    heading("Generated title from fixture")?;
+    s.navigate(&url)?;
+    heading("Generated title from fixture")?;
+    s.navigate(&format!("{root}/parity-title-main"))?;
+    heading("Fixture title")?;
+    s.click(&button("Generate title"))?;
+    s.find("//p[@role='alert' and contains(.,'no message to name it')]")?;
+    heading("Fixture title")?;
+    s.click(&button("Rename session"))?;
+    s.fill(input, "Manual recovery")?;
+    s.click(&button("Save title"))?;
+    heading("Manual recovery")?;
+    s.navigate(&format!("{root}/parity-title-other-user"))?;
+    heading("Fixture title")?;
+    if s.count(&button("Rename session"))? + s.count(&button("Generate title"))? != 0 {
+        return Err("another user's session exposed title controls".into());
+    }
+    if !s.browser_errors()?.is_empty() {
+        return Err("uncaught browser error during title changes".into());
+    }
+    println!("PASS: session title validation, cancel, manual save, generation, error recovery, reload and owner visibility");
+    Ok(())
+}
+
 fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
     load_fixture(TRANSCRIPTS)?;
     let wait_page = |first: u32| {
@@ -1479,6 +1543,7 @@ fn main() -> Res<()> {
 
     let result = match shot.as_deref() {
         Some("--run-decision-fixture") => verify_run_decision(&session, &base),
+        Some("--session-title-fixture") => verify_session_title(&session, &base),
         Some("--repositories-fixture") => verify_repository_inventory(&session, &base),
         Some("--tool-decision-fixture") => verify_tool_decision(
             &session,

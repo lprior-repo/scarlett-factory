@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 mod approvals;
+mod title;
 
 use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
@@ -803,7 +804,7 @@ pub(super) fn SessionPage(
                     ui::SessionSharingPopover { share_url: share_url.clone() }
                 }
             }
-            h1 { "Session transcript" }
+            title::SessionTitle { key: "{controller}", id: controller.clone() }
             approvals::ToolApprovals {
                 key: "{share_url}",
                 session_id: controller,

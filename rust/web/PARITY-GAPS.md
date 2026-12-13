@@ -37,7 +37,7 @@ Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA
 | `/factories/:id/work/new-skill` | Work new skill |
 | `/factories/:id/boards/:board/new-skill` | Board new skill |
 | `/factories/:id/workspaces/:ws/threads/:tid` | Workspace session |
-| `/factories/:id/user/threads/:tid` | User session |
+| `/factories/:id/user/threads/:tid` | User session. Chromium verified title lookup retries, editing, cancel, generation, failed generation recovery, reload and owner visibility against seeded local sessions. |
 | `/settings/connections` | First-factory connections |
 | `/factories/:id/settings/connections` | Covered by `settings/:section` (connections section) |
 | `/factories/:id/review` | Redirects to the `review` board if present, else Work (search fallback not carried) |
