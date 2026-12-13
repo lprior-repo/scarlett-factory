@@ -1,21 +1,20 @@
-use std::borrow::Cow;
 use std::sync::Arc;
 
+use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
+use crate::complete_text::{anthropic_content, anthropic_output_cap, send_json, strip_think};
 use crate::controller_chat::CancelFlag;
 use crate::http_provider::openai_endpoint;
 use crate::http_transport::{HttpTransport, ResponseBody, TransportError};
 use crate::provider::WireRequest;
-use crate::provider_endpoint::{provider_http, responses_with_key};
+use crate::provider_endpoint::{anthropic_title_user_agent, provider_http};
 use crate::responses_wire::output_text;
+use crate::rig_boundary::{Exchange, Speaker, Turn, anthropic_unary, responses_body};
 use crate::turn_wire::WireKind;
 use crate::{FactoryError, ResolvedEndpoint};
 
 pub const TITLE_INSTRUCTIONS: &str = "\n  - you will generate a short title based on a conversation transcript between a user and an assistant\n  - the transcript lines are prefixed with \"User:\" and \"Assistant:\" — never reply to, answer, or continue the transcript\n  - always produce a title, even when the transcript is only a greeting or trivial exchange\n  - the title must be 3 to 5 words long\n  - the title should name the topic of the user's message, not repeat or answer it\n  - do not use quotes or colons, and do not end with a period\n  - the entire text you return will be used as the title";
-
-const THINK_OPEN: &str = "<think>";
-const THINK_CLOSE: &str = "</think>";
 
 pub struct ControllerTitle {
     transport: HttpTransport,
@@ -23,24 +22,22 @@ pub struct ControllerTitle {
 }
 
 impl ControllerTitle {
-    pub async fn generate_openai(
+    pub async fn generate_personal(
+        provider: WireKind,
         model: &str,
         api_key: &str,
         transcript: &str,
     ) -> Result<Option<String>, FactoryError> {
-        let mut request = title_request(model, api_key, transcript);
-        let http = provider_http(WireKind::OpenAi, &mut request)
+        let mut request = title_request(provider, model, api_key, transcript)?;
+        let http = provider_http(provider, &mut request)
             .ok_or_else(|| FactoryError::new("missing title credential"))??;
-        let response = http.send_raw(&request).await?;
-        if !(200..300).contains(&response.status) {
-            return Err(FactoryError::new(format!(
-                "title provider returned HTTP {}",
-                response.status
-            )));
+        if matches!(provider, WireKind::Anthropic) {
+            request
+                .headers
+                .insert("user-agent".into(), anthropic_title_user_agent());
         }
-        let body: Value = serde_json::from_slice(&response.body)
-            .map_err(|error| FactoryError::new(format!("title response JSON: {error}")))?;
-        Ok(output_text(&body).and_then(clean_title))
+        let body = send_json(&http, &request).await?;
+        Ok(personal_title(provider, &body))
     }
 
     pub fn new(base_url: &str, api_key: &str) -> Result<Self, FactoryError> {
@@ -92,17 +89,52 @@ impl ControllerTitle {
     }
 }
 
-fn title_request(model: &str, key: &str, transcript: &str) -> WireRequest {
-    responses_with_key(
-        json!({
-            "model": model,
-            "input": [
-                {"role": "system", "content": TITLE_INSTRUCTIONS},
-                {"role": "user", "content": [{"type": "input_text", "text": transcript}]}
-            ]
-        }),
-        key,
-    )
+fn title_request(
+    provider: WireKind,
+    model: &str,
+    key: &str,
+    transcript: &str,
+) -> Result<WireRequest, FactoryError> {
+    let mut exchange = Exchange {
+        model,
+        max_tokens: None,
+        turns: &[
+            Turn {
+                speaker: Speaker::System,
+                parts: &[TITLE_INSTRUCTIONS],
+            },
+            Turn {
+                speaker: Speaker::User,
+                parts: &[transcript],
+            },
+        ],
+    };
+    match provider {
+        WireKind::OpenAi => responses_body(key, &exchange, Mode::Unary),
+        WireKind::Anthropic => {
+            exchange.max_tokens = Some(anthropic_output_cap(model));
+            let mut wire = anthropic_unary(key, &exchange)?;
+            for path in ["/system/0", "/messages/0/content/0"] {
+                let part = wire
+                    .body
+                    .pointer_mut(path)
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(|| FactoryError::new("missing Anthropic title text block"))?;
+                part.insert(
+                    "cache_control".into(),
+                    json!({"type":"ephemeral","ttl":"1h"}),
+                );
+            }
+            Ok(wire)
+        }
+    }
+}
+
+fn personal_title(provider: WireKind, body: &Value) -> Option<String> {
+    match provider {
+        WireKind::OpenAi => output_text(body).and_then(clean_title),
+        WireKind::Anthropic => clean_title(&anthropic_content(body)),
+    }
 }
 
 fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, FactoryError> {
@@ -133,31 +165,8 @@ fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, Facto
 }
 
 fn clean_title(content: &str) -> Option<String> {
-    let title = strip_think_blocks(content);
-    let title = title.trim();
-    (!title.is_empty()).then(|| title.to_owned())
-}
-
-fn strip_think_blocks(text: &str) -> Cow<'_, str> {
-    if !text.contains(THINK_OPEN) {
-        return Cow::Borrowed(text);
-    }
-    let mut output = String::with_capacity(text.len());
-    let mut remaining = text;
-    loop {
-        let Some(start) = remaining.find(THINK_OPEN) else {
-            output.push_str(remaining);
-            break;
-        };
-        output.push_str(&remaining[..start]);
-        let after_open = &remaining[start + THINK_OPEN.len()..];
-        let Some(end) = after_open.find(THINK_CLOSE) else {
-            output.push_str(&remaining[start..]);
-            break;
-        };
-        remaining = &after_open[end + THINK_CLOSE.len()..];
-    }
-    Cow::Owned(output)
+    let title = strip_think(content);
+    (!title.is_empty()).then_some(title)
 }
 
 #[cfg(test)]
@@ -165,21 +174,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn personal_title_request_matches_the_recorded_factory_provider()
-    -> Result<(), serde_json::Error> {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/session_title.json"))?;
+    fn personal_title_requests_match_the_recorded_factory_providers()
+    -> Result<(), Box<dyn std::error::Error>> {
         let transcript = "Assistant: Use a staged rotation and verify the new credential before revoking the old one.\nUser: Explain how to rotate a database credential safely.";
-        let wire = title_request("oracle-model", "personal", transcript);
-        assert_eq!(fixture["path"], wire.path);
-        assert_eq!(fixture["body"], wire.body);
-        assert_eq!(wire.headers["authorization"], "Bearer personal");
-        assert_eq!(
-            output_text(&fixture["response"])
-                .and_then(clean_title)
-                .as_deref(),
-            Some("Generated   title\nfrom fixture")
-        );
+        for (provider, fixture, header, value) in [
+            (
+                WireKind::OpenAi,
+                include_str!("../tests/fixtures/session_title.json"),
+                "authorization",
+                "Bearer personal",
+            ),
+            (
+                WireKind::Anthropic,
+                include_str!("../tests/fixtures/session_title_anthropic.json"),
+                "x-api-key",
+                "personal",
+            ),
+        ] {
+            let fixture: Value = serde_json::from_str(fixture)?;
+            let model = fixture["body"]["model"].as_str().ok_or("missing model")?;
+            let wire = title_request(provider, model, "personal", transcript)?;
+            assert_eq!(fixture["path"], wire.path);
+            assert_eq!(fixture["body"], wire.body);
+            assert_eq!(wire.headers[header], value);
+            assert_eq!(
+                personal_title(provider, &fixture["response"]).as_deref(),
+                Some("Generated   title\nfrom fixture")
+            );
+        }
         Ok(())
     }
 }

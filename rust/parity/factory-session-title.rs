@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use super::factory_mastra_api_agent_controller::TurnRuntime;
 use factory_turn::controller_title::ControllerTitle;
+use factory_turn::turn_wire::WireKind;
 use tokio::sync::Mutex as AsyncMutex;
 
 #[path = "factory-session-title-transcript.rs"]
@@ -152,10 +153,17 @@ async fn generate(
             "Title generation failed.",
         )
     };
-    let title = if let Some(model) = observer
-        .and_then(|s| s.strip_prefix("openai/"))
-        .filter(|s| !s.is_empty())
-    {
+    let personal = observer
+        .and_then(|s| s.split_once('/'))
+        .and_then(|(provider, model)| {
+            let kind = match provider {
+                "openai" => WireKind::OpenAi,
+                "anthropic" => WireKind::Anthropic,
+                _ => return None,
+            };
+            (!model.is_empty()).then_some((provider, model, kind))
+        });
+    let title = if let Some((provider, model, kind)) = personal {
         let credentials = super::factory_model_credential_reads::read_credential_snapshot(
             &storage.pool,
             LOCAL,
@@ -165,15 +173,14 @@ async fn generate(
         )
         .await
         .map_err(|_| unavailable())?;
-        let key = credentials.get("openai")
+        let key = credentials.get(provider)
             .filter(|secret| secret["type"] == "api_key")
             .and_then(|secret| secret["key"].as_str())
             .filter(|key| !key.trim().is_empty())
-            .ok_or_else(||error(StatusCode::INTERNAL_SERVER_ERROR, &format!("No usable openai credential is available for openai/{model}. This Factory uses personal credentials only, so organization credentials don't apply. Connect the provider, then try again.")))?
-            .to_owned();
+            .ok_or_else(||error(StatusCode::INTERNAL_SERVER_ERROR, &format!("No usable {provider} credential is available for {provider}/{model}. This Factory uses personal credentials only, so organization credentials don't apply. Connect the provider, then try again.")))?;
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            ControllerTitle::generate_openai(model, &key, &text),
+            ControllerTitle::generate_personal(kind, model, key, &text),
         )
         .await
         .map_err(|_| failed())?

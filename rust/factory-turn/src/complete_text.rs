@@ -83,17 +83,20 @@ async fn anthropic_text(
     };
     let wire = anthropic_unary(api_key, &exchange)?;
     let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
-    let text: String = body["content"]
+    Ok(anthropic_content(&body))
+}
+
+pub(crate) fn anthropic_content(body: &Value) -> String {
+    body["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str())
-        .collect();
-    Ok(text)
+        .collect()
 }
 
-fn anthropic_output_cap(model_id: &str) -> u64 {
+pub(crate) fn anthropic_output_cap(model_id: &str) -> u64 {
     anthropic_max_output_tokens(model_id).unwrap_or(UNLISTED_ANTHROPIC_OUTPUT_CAP)
 }
 
@@ -223,7 +226,7 @@ fn origin(base: &str) -> String {
     trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_owned()
 }
 
-async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, FactoryError> {
+pub(crate) async fn send_json(http: &RigHttp, wire: &WireRequest) -> Result<Value, FactoryError> {
     let reply = http.send_raw(wire).await?;
     if reply.status / 100 != 2 {
         return Err(FactoryError::new(format!(
@@ -358,7 +361,7 @@ fn is_gemma(model_id: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("gemma-"))
 }
 
-fn strip_think(text: &str) -> String {
+pub(crate) fn strip_think(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("<think>") {

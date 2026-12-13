@@ -712,7 +712,7 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
 
     let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
-    let response = respond(&state, &head.method, path, &body, &request_id).await;
+    let response = respond(&state, &head, path, &body, &request_id).await;
     log_exchange(&state, &head, path, &body, response).await
 }
 
@@ -783,12 +783,12 @@ async fn wait_for_release(step: &Value) -> Value {
 
 async fn respond(
     state: &ProviderState,
-    method: &axum::http::Method,
+    head: &axum::http::request::Parts,
     path: &str,
     body: &Value,
     request_id: &str,
 ) -> Response {
-    let scripted = match (&state.script, *method == axum::http::Method::POST) {
+    let scripted = match (&state.script, head.method == axum::http::Method::POST) {
         (Some(script), true) => match script.lock() {
             Ok(mut guard) => match guard.next() {
                 Some(step) => Some(step),
@@ -813,6 +813,20 @@ async fn respond(
         other => other,
     };
 
+    if let Some(expected) = scripted.as_ref().and_then(|step| step.get("expectHeaders"))
+        && !expected.as_object().is_some_and(|headers| {
+            headers.iter().all(|(name, value)| {
+                head.headers
+                    .get(name)
+                    .is_some_and(|actual| value.as_str().is_some_and(|expected| actual == expected))
+            })
+        })
+    {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "unexpected provider request headers"}),
+        );
+    }
     let (text, call) = match scripted {
         Some(step) => match scripted_reply(&step, request_id) {
             Ok(reply) => reply,

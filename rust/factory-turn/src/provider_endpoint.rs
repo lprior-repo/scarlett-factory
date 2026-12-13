@@ -18,6 +18,13 @@ static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
         .unwrap_or(24)
 });
 
+pub(crate) fn anthropic_title_user_agent() -> String {
+    format!(
+        "ai-sdk-anthropic/4.0.112 ai-sdk-provider-utils/5.0.86 node.js/{}",
+        *NODE_MAJOR
+    )
+}
+
 pub(crate) fn structured_user_agent(provider: &str) -> String {
     let node = *NODE_MAJOR;
     match provider {

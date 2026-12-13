@@ -766,7 +766,7 @@ FAKE_PROVIDER_SERVER="$(bash rust/parity/build-fake-provider.sh)" \
   bash rust/parity/replay-session-title.sh "$lab" /path/to/native-rust-anything "$candidate" --generated
 ```
 
-The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Local manual renames use the same ownership and integration checks in production and replay. The generated replay compares five POST cases twice, with and without the local user's personal OpenAI credential. It checks the provider request, the trimmed title and pin on the thread, and the normalized sidebar title. A missing personal credential must leave both titles unchanged and make no model calls. Run these commands in separate fresh disposable databases. Hosted authorization, Codex OAuth and non-OpenAI observer models remain outside this replay.
+The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Local manual renames use the same ownership and integration checks in production and replay. The generated replay runs five POSTs with and without personal credentials for each of OpenAI Responses and Anthropic Messages. It checks API key selection against synthetic credentials, the Anthropic version, user agents, request bodies and stored title changes. An environment key alone must leave both titles unchanged and make no model calls. Run manual and generated commands in separate fresh disposable databases. Hosted authorization, Codex OAuth and other observer providers remain outside this replay.
 
 ### Factory automation-run ingress
 

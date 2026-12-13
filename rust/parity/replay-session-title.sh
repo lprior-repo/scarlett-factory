@@ -84,28 +84,36 @@ make_inputs() {
 make_inputs "$root/inputs.jsonl"
 load_fixture() { psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-title-fixtures.sql"; }
 run_generated() {
-  local log="$root/provider.jsonl" script="$root/provider-script.json" provider
-  local wire="$source_dir/../factory-turn/tests/fixtures/session_title.json"
+  local kind=$1 wire="$source_dir/../factory-turn/tests/fixtures/$2"
+  local log="$root/$kind.jsonl" script="$root/$kind-script.json" provider model
+  model=$(jq -er .body.model "$wire")
   provider=$("$source_dir/build-fake-provider.sh")
-  jq '[range(3) as $i | {kind:"text",text:.response.output[0].content[0].text}]' "$wire" >"$script"
+  jq '(if .path == "/v1/messages" then {"x-api-key":"oracle","anthropic-version":"2023-06-01"}
+      else {"authorization":"Bearer oracle"} end) as $expected |
+      [range(3) as $i | {kind:"text",expectHeaders:$expected,text:(.response.output[0].content[0].text // .response.content[0].text)}]' "$wire" >"$script"
   setsid env -i PATH="$PATH" HOME="$root/home" FAKE_PROVIDER_PORT=4131 \
-    FAKE_PROVIDER_LOG="$log" FAKE_PROVIDER_SCRIPT="$script" "$provider" >"$root/provider.log" 2>&1 &
+    FAKE_PROVIDER_LOG="$log" FAKE_PROVIDER_SCRIPT="$script" "$provider" >"$root/$kind.log" 2>&1 &
   fake_server=$!
   curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 2 http://127.0.0.1:4131/health >/dev/null
   export OPENAI_API_KEY=environment-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1
+  export ANTHROPIC_API_KEY=environment-only ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1
   local profile stage recording http report
   for profile in personal missing; do
-    recording="$root/$profile"
+    recording="$root/$kind-$profile"
     mkdir -p "$recording"
     http="$recording/rust/app-cases/http"
-    report="$root/$profile.json"
+    report="$root/$kind-$profile.json"
     for stage in original native; do
       load_fixture
+      pg -v provider="$kind" -v observer="$kind/$model" <<'SQL'
+UPDATE memory_settings SET observer_model_id=:'observer' WHERE id='76700000-0000-4000-8000-000000000001';
+UPDATE model_provider_credentials SET provider=:'provider' WHERE id='76800000-0000-4000-8000-000000000001';
+SQL
       if [[ $profile == missing ]]; then
         pg -c "DELETE FROM model_provider_credentials WHERE id='76800000-0000-4000-8000-000000000001'"
       fi
       if [[ $stage == original ]]; then
-        PORT=4137 "$recorder" app record "$recording" --name "session-title-$profile" --http --no-traps \
+        PORT=4137 "$recorder" app record "$recording" --name "session-title-$kind-$profile" --http --no-traps \
           --inputs "$source_dir/session-title-generated-inputs.jsonl" --ready 'GET /health' --ready-timeout 60 -- \
           env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
       else
@@ -126,9 +134,12 @@ run_generated() {
         [[ $(pg -c "SELECT title FROM mastra_threads WHERE id='parity-title-generated'") == 'Generated thread before' ]]
       fi
     done
-    jq -es --slurpfile wire "$wire" 'length == 3 and all(.[]; {method,path,body} == ($wire[0] | {method,path,body}))' "$log" >/dev/null
+    jq -es --slurpfile wire "$wire" 'length == 3 and (map(.userAgent) | unique | length == 1) and all(.[]; {method,path,body} == ($wire[0] | {method,path,body}))' "$log" >/dev/null
   done
-  printf 'PASS generated titles, ownership, unavailable conversations, personal credentials and exact provider requests\n'
+  kill -TERM -- "-$fake_server"
+  wait "$fake_server" || true
+  fake_server=''
+  printf 'PASS %s generated titles, ownership, unavailable conversations, personal credentials and exact provider requests\n' "$kind"
 }
 snapshot() {
   pg -F $'\t' <<'SQL'
@@ -186,7 +197,8 @@ wrapper=$root/native-only
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 if [[ $mode == --generated ]]; then
-  run_generated
+  run_generated openai session_title.json
+  run_generated anthropic session_title_anthropic.json
   exit
 fi
 load_fixture
