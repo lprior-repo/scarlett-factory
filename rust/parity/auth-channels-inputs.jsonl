@@ -69,3 +69,5 @@
 {"name":"auth_api_foo_get","method":"GET","path":"/auth/api/foo","headers":{"Content-Type":"application/json","Origin":"http://127.0.0.1:4127"}}
 {"name":"auth_api_foo_post","method":"POST","path":"/auth/api/foo","headers":{"Content-Type":"application/json","Origin":"http://127.0.0.1:4127"}}
 {"name":"auth_api_sign_in_post","method":"POST","path":"/auth/api/sign-in","headers":{"Content-Type":"application/json","Origin":"http://127.0.0.1:4127"}}
+{"name":"auth-me-json-preflight","method":"OPTIONS","path":"/auth/me","headers":{"Origin":"http://localhost:5173","Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"content-type"}}
+{"name":"auth-me-foreign-preflight","method":"OPTIONS","path":"/auth/me","headers":{"Origin":"https://example.invalid","Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization,content-type"}}

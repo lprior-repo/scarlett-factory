@@ -137,17 +137,17 @@ fn make_success_provider(s: &Session<'_>, http: &Client, base: &str) -> Res<()> 
     assert_secret_provider(&required_provider(http, base, "org")?, SUCCESS_URL)
 }
 
-fn edit_preserves_secrets(s: &Session<'_>, http: &Client, base: &str) -> Res<()> {
+fn edit_endpoint(s: &Session<'_>, url: &str, has_header: bool) -> Res<()> {
     s.click(&format!("{}{}[not(@disabled)]", row(), button("Edit")))?;
     s.find(DIALOG)?;
     let blanks = s.exec("return [document.querySelector('#provider-key')?.value, document.querySelector('#header-0-value')?.value];")?;
-    if blanks != json!(["", ""]) {
+    if blanks != json!(["", has_header.then_some("")]) {
         return Err("edit form exposed saved secret values instead of blank secret fields".into());
     }
-    s.fill(&field("Base URL"), EDITED_URL)?;
+    s.fill(&field("Base URL"), url)?;
     s.click(&button("Test & save"))?;
-    s.find(&format!("{}//p[normalize-space(.)='{EDITED_URL}']", row()))?;
-    assert_secret_provider(&required_provider(http, base, "org")?, EDITED_URL)
+    s.find(&format!("{}//p[normalize-space(.)='{url}']", row()))?;
+    Ok(())
 }
 
 fn make_failure_provider(s: &Session<'_>, http: &Client, base: &str) -> Res<String> {
@@ -198,6 +198,47 @@ fn saved_failure_check(s: &Session<'_>, http: &Client, base: &str) -> Res<()> {
     Ok(())
 }
 
+fn recover_saved_failure(s: &Session<'_>, http: &Client, base: &str) -> Res<()> {
+    let target = row();
+    let before = required_provider(http, base, "user")?;
+    edit_endpoint(s, SUCCESS_URL, false)?;
+    let mut last = before["lastCheck"]["at"].clone();
+    for retry in [false, true] {
+        if retry {
+            s.click(&format!(
+                "{target}{}[not(@disabled)]",
+                button("Test connection")
+            ))?;
+        }
+        let item = until("new connection check", || {
+            let item = required_provider(http, base, "user")?;
+            Ok((item["lastCheck"]["at"] != last).then_some(item))
+        })?;
+        if item["id"] != before["id"]
+            || item["url"] != SUCCESS_URL
+            || item["models"] != json!(["failed-model"])
+            || item["hasApiKey"] != true
+            || item.get("apiKey").is_some()
+            || item["lastCheck"]["ok"] != true
+            || item["lastCheck"]["at"].as_str().is_none()
+            || item.to_string().contains(API_KEY)
+            || item.to_string().contains(HEADER_SECRET)
+        {
+            return Err(
+                "recovered endpoint changed identity, exposed secrets or failed a check".into(),
+            );
+        }
+        last = item["lastCheck"]["at"].clone();
+        s.find(&format!("{target}//p[normalize-space(.)='1 model']"))?;
+    }
+    let exposed =
+        format!("{target}//*[contains(., '{API_KEY}') or contains(., '{HEADER_SECRET}')]");
+    if s.count(&exposed)? != 0 {
+        return Err("successful recovery exposed a saved credential in the provider row".into());
+    }
+    Ok(())
+}
+
 fn remove_provider(
     s: &Session<'_>,
     http: &Client,
@@ -234,12 +275,19 @@ pub(super) fn verify_providers(
     s.find("//h1[@id='settings-models']")?;
     assert_disconnected_builtins(s)?;
     make_success_provider(s, http, base)?;
-    edit_preserves_secrets(s, http, base)?;
+    edit_endpoint(s, EDITED_URL, true)?;
+    assert_secret_provider(&required_provider(http, base, "org")?, EDITED_URL)?;
     assert_disconnected_builtins(s)?;
     open_scope(s, "Personal defaults")?;
     assert_disconnected_builtins(s)?;
     let model = make_failure_provider(s, http, base)?;
     saved_failure_check(s, http, base)?;
+    recover_saved_failure(s, http, base)?;
+    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
+    s.find("//h1[@id='settings-models']")?;
+    open_scope(s, "Personal defaults")?;
+    s.find(&format!("{}//p[normalize-space(.)='1 model']", row()))?;
+    s.find(&model)?;
     remove_provider(s, http, base, "user", "org")?;
     until(
         "removed endpoint no longer offered by the pack picker",
@@ -252,6 +300,6 @@ pub(super) fn verify_providers(
     if !errors.is_empty() {
         return Err(format!("page errors: {errors:?}").into());
     }
-    println!("PASS: native custom endpoint settings, draft listing and reply, checked save, secret preservation, failure diagnostics, scoped removal, and catalog refresh");
+    println!("PASS: native custom endpoint settings, draft listing and reply, checked save, secret preservation, failure recovery, scoped removal, and catalog refresh");
     Ok(())
 }
