@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use mastra_pg::thread_store::{Thread, ThreadStoreError, get_thread_by_id, patch_thread_at};
+use mastra_pg::thread_store::{Thread, ThreadStoreError, patch_thread_scoped_at};
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
@@ -90,36 +90,32 @@ pub async fn persist_thread(
     pool: &PgPool,
     now_ms: i64,
     thread_id: &str,
+    resource_id: &str,
     input: &PersistInput<'_>,
     abort: Option<&dyn AbortCheck>,
 ) -> Result<Option<PersistedThread>, PersistError> {
-    let Some(thread) = get_thread_by_id(pool, thread_id, None).await? else {
-        return Ok(None);
-    };
-    let old_title = thread
-        .title
-        .as_deref()
-        .map(|title| js_trim(title).to_owned());
-    let patch = plan_thread_patch(&thread, input)?;
-    if let Some(reason) = abort.and_then(|abort| abort.reason()) {
-        return Err(PersistError::Aborted(reason));
-    }
-    let Some(patched) = patch_thread_at(
-        pool,
-        now_ms,
-        thread_id,
-        patch.title.as_deref(),
-        Some(patch.metadata.clone()),
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(PersistedThread {
-        old_title,
-        patch,
-        thread: patched,
-    }))
+    let mut planned = None;
+    let updated = patch_thread_scoped_at(pool, now_ms, thread_id, resource_id, |thread| {
+        let patch = plan_thread_patch(thread, input)?;
+        if let Some(reason) = abort.and_then(AbortCheck::reason) {
+            return Err(PersistError::Aborted(reason));
+        }
+        let old_title = thread
+            .title
+            .as_deref()
+            .map(|title| js_trim(title).to_owned());
+        let fields = (patch.title.clone(), Some(patch.metadata.clone()));
+        planned = Some((old_title, patch));
+        Ok(fields)
+    })
+    .await?;
+    Ok(updated
+        .zip(planned)
+        .map(|(thread, (old_title, patch))| PersistedThread {
+            old_title,
+            patch,
+            thread,
+        }))
 }
 
 fn value_or(primary: Option<&Value>, fallback: Option<&str>) -> Option<Value> {

@@ -104,6 +104,12 @@ run_inner() {
       [[ -n $line ]] || continue
       local name method path body status
       name=$(jq -r '.name' <<<"$line")
+      if [[ $name == observer-restart && ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then
+        stop_app
+        pg_ctl -D "$LAB/pgdata" -w -t 30 -m fast restart -l "$LAB/pg.log" >/dev/null
+        start_app "$kind"
+        continue
+      fi
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
       body=$(jq -r '.body // empty' <<<"$line")
@@ -133,6 +139,10 @@ run_inner() {
         {name:$name,status:$status,body:(try ($body|fromjson|norm) catch ($body|normalize_string)),headers:($headers|split("\n")|map(sub("\r$";"")|select(test("^[^:]+:"))|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done < "${ORACLE_INPUTS:-$fixtures}"
   }
+  if [[ ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then
+    source "$ROOT/factory-observer-replay.sh"
+    observer_inputs
+  fi
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
   for kind in "${kinds[@]}"; do
@@ -193,6 +203,7 @@ SQL
       node "$ROOT/factory-oracle-stream-cancel.mjs" "$kind" "$database_url" | tee "$LAB/$kind.cancel.jsonl"
     else
       replay >"$LAB/$kind.jsonl"
+      if [[ ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then observer_check "$kind"; fi
     fi
     stop_app
     if [[ -n $tls ]]; then stop_tls; fi
@@ -213,9 +224,15 @@ SQL
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
+    for kind in original native; do
+      local requests="$LAB/$kind.provider.jsonl"
+      if [[ ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then
+        observer_compare "$kind"
+        requests="$LAB/$kind.compared.jsonl"
+      fi
+      jq -s -cS '[.[] | {method,path,body,userAgent}]' "$requests" >"$LAB/$kind.provider.json"
+    done
     diff -u "$LAB/original.normalized.jsonl" "$LAB/native.normalized.jsonl"
-    jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
-    jq -s -cS '[.[] | {method,path,body,userAgent}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
     provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
@@ -266,7 +283,7 @@ else
     command -v psql >/dev/null || { printf 'Missing required tool: psql\n' >&2; exit 2; }
   fi
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
-  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-generate.XXXXXX")
+  LAB=$(mktemp -d "${TMPDIR:?}/factory-agent-generate.XXXXXX")
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/app"
@@ -319,6 +336,7 @@ else
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
+    --setenv STREAM_OBSERVER_ORACLE "${STREAM_OBSERVER_ORACLE:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \
     --setenv PROVIDER_ENDPOINTS "$endpoint_mode" \
     --setenv ORACLE_INPUTS "${ORACLE_INPUTS:-}" \

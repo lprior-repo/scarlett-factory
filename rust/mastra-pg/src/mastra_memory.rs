@@ -202,7 +202,9 @@ async fn write_messages(
         let saved = sqlx::query(
             r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
                VALUES ($1,$2,$3,$4,
-                   CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2') ELSE 'v2' END,
+                   CASE WHEN $4 = 'signal' THEN COALESCE($3::text::json #>> '{metadata,signal,tagName}', 'v2')
+                        WHEN $4 = 'assistant' AND $3::text::json #>> '{parts,0,type}' = 'data-om-observation-start' THEN 'text'
+                        ELSE 'v2' END,
                    COALESCE($5::timestamptz,NOW()),COALESCE($5::timestamptz,NOW()),$6)
                ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type
                WHERE $7 AND mastra_messages.thread_id=EXCLUDED.thread_id AND mastra_messages."resourceId"=EXCLUDED."resourceId""#,

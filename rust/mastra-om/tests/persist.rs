@@ -197,7 +197,7 @@ async fn persist_thread_writes_the_planned_title_and_metadata() -> TestResult {
             messages: &messages,
         };
 
-        let persisted = persist_thread(&pool, 9_000, "thread-persist", &input, None)
+        let persisted = persist_thread(&pool, 9_000, "thread-persist", "resource-persist", &input, None)
             .await?
             .ok_or("thread missing")?;
         assert_eq!(persisted.old_title.as_deref(), Some("Old"));
@@ -237,9 +237,16 @@ async fn persist_thread_of_an_unknown_thread_writes_nothing() -> TestResult {
         }
         let aborted = Aborted;
         assert!(
-            persist_thread(&pool, 1, "missing", &input, Some(&aborted))
-                .await?
-                .is_none()
+            persist_thread(
+                &pool,
+                1,
+                "missing",
+                "resource-persist",
+                &input,
+                Some(&aborted)
+            )
+            .await?
+            .is_none()
         );
         Ok(())
     })

@@ -845,16 +845,12 @@ Run this separately in the same isolated lab. Supply `ORACLE_FASTEMBED_MODEL` as
 ```bash
 set -euo pipefail
 probe=$(mktemp -d "$TMPDIR/observer.XXXXXX")
-head -4 rust/parity/factory-mastra-api-agent-stream-memory-inputs.jsonl |
-  jq -c 'if .body then .body |= (fromjson | .model="anthropic/claude-sonnet-4-5" | tojson) else . end |
-    if .name=="stream-memory-openai-first" then .body |= (fromjson | .messages[0].content=("the " * 85000) | tojson) else . end' >"$probe/inputs.jsonl"
-jq -nc '[range(3) | {kind:"text",text:"<observations>\n- The project tracks a single test card.\n</observations>\n<current-task>Track the test card.</current-task>"}]' >"$probe/script.json"
-ORACLE_INPUTS="$probe/inputs.jsonl" FAKE_PROVIDER_SCRIPT="$probe/script.json" \
+STREAM_OBSERVER_ORACLE=yes \
   ORACLE_FASTEMBED_MODEL="${ORACLE_FASTEMBED_MODEL:?}" ORACLE_ARTIFACT_DIR="$probe" \
   bash rust/parity/run-factory-mastra-api-agent-stream-memory-http-oracle.sh "$APP" "$candidate"
 ```
 
-Inspect the provider requests as well as the thread and message reads. The reference emits observation start and end events before the first status, stores the current task and cursor, and excludes the observed text from the next turn. The original 59 cases do not cross this threshold.
+The replay submits 85,000 repetitions of a word to each provider, then restarts the app and PostgreSQL. It compares eight HTTP responses and six scripted provider calls across OpenAI and Anthropic. Each run must retain the source ID, cursor and timestamp, report the stored observation token count and reuse the saved OpenAI item on the follow-up. The replay compares generated group IDs against the database before normalizing them. It does not check vector search.
 
 ## Stateful Factory lifecycle
 

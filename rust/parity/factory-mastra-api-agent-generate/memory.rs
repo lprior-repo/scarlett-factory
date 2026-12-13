@@ -61,6 +61,7 @@ pub(super) struct Run {
     inputs: Vec<InputMessage>,
     history: Vec<Value>,
     active_observations: bool,
+    observation_parts: Vec<Value>,
     estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
@@ -213,6 +214,7 @@ pub(super) async fn prepare(
                 .collect(),
             history,
             active_observations: !context.is_empty(),
+            observation_parts: Vec::new(),
             estimated: call.agent_id == "code-agent",
             task_steps: Vec::new(),
             incoming,
@@ -666,7 +668,9 @@ impl Run {
         let mut rows = Vec::with_capacity(
             plain + usize::from(!self.task_steps.is_empty()) + self.task_steps.len() + 1,
         );
-        if let Some(marker) = self.reminder() {
+        if self.observation_parts.is_empty()
+            && let Some(marker) = self.reminder()
+        {
             rows.push(Row {
                 id: marker["id"].as_str().unwrap_or_default().to_owned(),
                 role: "signal".to_owned(),
@@ -674,7 +678,12 @@ impl Run {
                 created_at: marker["createdAt"].as_str().unwrap_or_default().to_owned(),
             });
         }
-        for (input, at, content) in self.input_rows(user_at).take(plain) {
+        let unsaved = if self.observation_parts.is_empty() {
+            plain
+        } else {
+            0
+        };
+        for (input, at, content) in self.input_rows(user_at).take(unsaved) {
             rows.push(Row {
                 id: input.id.clone(),
                 role: input.role.clone(),
@@ -856,6 +865,7 @@ impl Run {
             .and_then(|m| m["content"]["parts"].as_array())
             .cloned()
             .unwrap_or_default();
+        parts.extend_from_slice(&self.observation_parts);
         if error.is_none() || !text.is_empty() {
             parts.push(assistant_text_part(
                 text,
@@ -916,15 +926,35 @@ pub(super) struct StreamTurn {
 }
 
 impl StreamTurn {
-    pub(super) async fn start(pool: &PgPool, run: Run) -> Result<Self, observer::Error> {
+    pub(super) async fn start(
+        pool: &PgPool,
+        mut run: Run,
+        http: &super::RigHttp,
+        call: &Call<'_>,
+        turns: &[Turn<'_>],
+        wire: &mut WireRequest,
+    ) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
-        let observation = observer::prepare(pool, &run, started_at).await?;
+        let observation = observer::prepare(pool, &mut run, started_at, http, wire).await?;
+        if !run.observation_parts.is_empty() {
+            let stored = mastra_memory::get_thread(pool, &run.thread, &run.resource).await?;
+            let context =
+                observer::context(pool, &run.thread, &run.resource, stored.as_ref()).await?;
+            run.active_observations = !context.is_empty();
+            wire.body = memory_wire(call, &run.history, turns, &context)
+                .ok_or(observer::Error::History)?
+                .body;
+        }
         Ok(Self {
             pool: pool.clone(),
             run,
             started_at,
             observation,
         })
+    }
+
+    pub(super) fn observation_parts(&self) -> Vec<Value> {
+        self.run.observation_parts.clone()
     }
 
     pub(super) fn started_at(&self) -> DateTime<Utc> {
@@ -1071,6 +1101,11 @@ impl StreamFinish<'_> {
                     {
                         part["providerMetadata"]["mastra"]["createdAt"] = at;
                     }
+                } else if matches!(
+                    part["type"].as_str(),
+                    Some("data-om-observation-start" | "data-om-observation-end")
+                ) {
+                    part["createdAt"] = assistant.timestamp.into();
                 } else if let Some(call) = part.get("toolInvocation") {
                     *part = json!({"type":format!("tool-{}",call["toolName"].as_str().unwrap_or_default()),"toolCallId":call["toolCallId"],"state":"output-available","input":call["args"],"output":call["result"],"callProviderMetadata":part["providerMetadata"]});
                 }

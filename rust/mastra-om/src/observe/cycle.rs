@@ -62,7 +62,7 @@ pub async fn persist_observation_cycle<'a, I, E, R, B>(
 ) -> Result<CycleOutcome<'a>, CycleError<E>>
 where
     I: ObservationIndexer,
-    R: AsyncFnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
+    R: FnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
     B: AsyncFnMut(),
 {
     let Some(target) = lineage_head(pool, input.origin).await? else {
@@ -121,6 +121,7 @@ where
         pool,
         clock.now_ms(),
         input.thread_id,
+        input.resource_id,
         &PersistInput {
             thread_title: processed.thread_title.as_deref(),
             suggested_continuation: processed.suggested_continuation.as_deref(),

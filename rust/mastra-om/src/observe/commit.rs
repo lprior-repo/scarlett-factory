@@ -74,7 +74,7 @@ pub async fn commit_to_head<'a, E, R, B>(
     mut hooks: CommitHooks<R, B>,
 ) -> Result<HeadCommit<'a>, CommitError<E>>
 where
-    R: AsyncFnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
+    R: FnMut(&ObservationalMemoryRecord) -> Result<ProcessedObservations<'a>, E>,
     B: AsyncFnMut(),
 {
     for _attempt in 0..=MAX_HEAD_COMMIT_RETRIES {
@@ -93,9 +93,7 @@ where
             }
             composed_from = head.active_observations.clone();
             target = head;
-            processed = (hooks.recompose)(&target)
-                .await
-                .map_err(CommitError::Recompose)?;
+            processed = (hooks.recompose)(&target).map_err(CommitError::Recompose)?;
         }
         (hooks.before_cas)().await;
         let outcome = commit_active_observations(

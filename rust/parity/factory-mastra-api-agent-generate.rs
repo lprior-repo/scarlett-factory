@@ -31,6 +31,10 @@ mod completion;
 mod deprecated;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
+#[path = "factory-mastra-api-agent-generate/observer_commit.rs"]
+mod observer_commit;
+#[path = "factory-mastra-api-agent-generate/observer_provider.rs"]
+mod observer_provider;
 pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
 pub(super) use memory::notification;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
@@ -321,14 +325,14 @@ pub(super) async fn handle(
     {
         return unavailable(&headers);
     }
+    let call = memory::Call {
+        provider,
+        agent_id,
+        model_id,
+        instructions: &instructions,
+        stream: is_stream,
+    };
     let memory = if input.get("memory").is_some() {
-        let call = memory::Call {
-            provider,
-            agent_id,
-            model_id,
-            instructions: &instructions,
-            stream: is_stream,
-        };
         match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
             Ok(Some(memory)) => Some(memory),
             Ok(None) => return unavailable(&headers),
@@ -370,9 +374,6 @@ pub(super) async fn handle(
             );
         }
     };
-    if task_stream {
-        task_wire::attach(&mut wire, &tools, provider);
-    }
     let http = match provider_http(provider, &mut wire) {
         None => {
             return missing_key_response(
@@ -390,20 +391,27 @@ pub(super) async fn handle(
         Some(Err(error)) => return provider_transport_error(&error, &headers),
     };
     if is_stream {
+        let memory = match stored {
+            Some(run) => {
+                match memory::StreamTurn::start(&storage.pool, run, &http, &call, &turns, &mut wire)
+                    .await
+                {
+                    Ok(turn) => Some(turn),
+                    Err(error) => {
+                        tracing::warn!(%error, "native agent stream memory preparation failed");
+                        return memory::storage_failure(&headers);
+                    }
+                }
+            }
+            None => None,
+        };
+        if task_stream {
+            task_wire::attach(&mut wire, &tools, provider);
+        }
         let response = match http.send_stream(&wire).await {
             Ok(response) if (200..300).contains(&response.status) => response,
             Ok(response) => return provider_status_error(response.status, &headers),
             Err(error) => return provider_transport_error(&error, &headers),
-        };
-        let memory = match stored {
-            Some(run) => match memory::StreamTurn::start(&storage.pool, run).await {
-                Ok(turn) => Some(turn),
-                Err(error) => {
-                    tracing::warn!(%error, "native agent stream memory preparation failed");
-                    return memory::storage_failure(&headers);
-                }
-            },
-            None => None,
         };
         return stream::relay(stream::RelayInput {
             provider,

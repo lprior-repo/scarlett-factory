@@ -14,9 +14,9 @@ use super::thread_tag::{ObservationScope, create_observation_group, wrap_observa
 
 const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
 
-pub struct ComposeInput<'a> {
+pub struct ComposeInput<'a, 'e> {
     pub output: ParsedObserverOutput,
-    pub observer_extractors: Option<&'a [ExtractorSlot<'a>]>,
+    pub observer_extractors: Option<&'e [ExtractorSlot<'e>]>,
     pub existing_observations: Option<&'a str>,
     pub base_observed_message_ids: Option<Value>,
     pub thread_id: &'a str,
@@ -52,7 +52,7 @@ pub enum ComposeError {
     NonStringPartType,
 }
 
-pub fn compose<'a>(input: ComposeInput<'a>) -> Result<ProcessedObservations<'a>, ComposeError> {
+pub fn compose<'e>(input: ComposeInput<'_, 'e>) -> Result<ProcessedObservations<'e>, ComposeError> {
     let ComposeInput {
         output,
         observer_extractors,

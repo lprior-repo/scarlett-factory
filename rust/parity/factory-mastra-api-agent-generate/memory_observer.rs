@@ -20,13 +20,21 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::super::{RigHttp, observer_commit, observer_provider};
 use super::Run;
+use factory_turn::provider::WireRequest;
+use mastra_om::observe::request::text_request_for_messages;
+use serde_json::json;
 
 static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
     LazyLock::new(|| serde_json::from_str(include_str!("memory-observer-config.json")));
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum Error {
+    #[error(transparent)]
+    Provider(#[from] factory_turn::FactoryError),
+    #[error(transparent)]
+    Commit(#[from] observer_commit::CommitError),
     #[error("invalid Factory observational-memory configuration")]
     Config,
     #[error("observational memory record does not belong to the thread resource")]
@@ -119,12 +127,14 @@ pub(super) async fn context(
 
 pub(super) async fn prepare(
     pool: &PgPool,
-    run: &Run,
+    run: &mut Run,
     now: DateTime<Utc>,
+    http: &RigHttp,
+    wire: &WireRequest,
 ) -> Result<Prepared, Error> {
     let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
-    let record = get_or_create(pool, &run.thread, &run.resource, now, config).await?;
-    if record.resource_id != run.resource {
+    let mut record = get_or_create(pool, &run.thread, &run.resource, now, config).await?;
+    if record.resource_id != run.resource || record.thread_id.as_deref() != Some(&run.thread) {
         return Err(Error::Scope);
     }
     let mut messages = run
@@ -139,14 +149,76 @@ pub(super) async fn prepare(
         created_at_ms: Some(at.timestamp_millis()),
         content,
     }));
-    let pending_tokens = pending_tokens(&messages, &record)?;
-    let status = status_input(config, &record, pending_tokens)?;
+    let pending = get_unobserved_messages(&messages, &record, false);
+    let mut pending_tokens = count_messages(&pending)?;
+    let mut status = status_input(config, &record, pending_tokens)?;
+    let blocking = config["observation"]["blockAfter"]
+        .as_f64()
+        .ok_or(Error::Config)?;
+    if pending_tokens as f64 >= blocking.max(status.threshold) {
+        let batch: Vec<_> = pending
+            .into_iter()
+            .map(|entry| entry.into_owned())
+            .collect();
+        let request = text_request_for_messages(
+            &batch,
+            record.observed_timezone.as_deref(),
+            config["observation"]["instruction"].as_str(),
+            Some(&record.active_observations),
+        )
+        .ok_or(Error::History)?;
+        let started = Utc::now();
+        let output =
+            observer_provider::observe(http, wire, run.provider, &run.model_id, request).await?;
+        run.save(pool, now, None).await?;
+        let result = observer_commit::commit(
+            pool,
+            &record,
+            &batch,
+            &output,
+            Utc::now().timestamp_millis(),
+        )
+        .await?;
+        run.observation_parts = cycle_parts(&result, &run.thread, started, &status);
+        record = result.record;
+        pending_tokens = pending_tokens_for_record(&messages, &record)?;
+        status = status_input(config, &record, pending_tokens)?;
+    }
     let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
     Ok(Prepared {
         status: Some(part),
         record_id: record.id,
         pending_tokens,
     })
+}
+
+fn cycle_parts(
+    result: &observer_commit::CommitResult,
+    thread: &str,
+    started: DateTime<Utc>,
+    status: &StatusInput,
+) -> Vec<Value> {
+    let cycle = Uuid::new_v4().to_string();
+    let completed = Utc::now();
+    let start = json!({"type":"data-om-observation-start","data":{
+        "cycleId":cycle,"operationType":"observation","startedAt":super::stamp(started).1,
+        "tokensToObserve":status.pending_tokens,"recordId":result.record.id,"threadId":thread,
+        "threadIds":[thread],"config":{"messageTokens":status.threshold as i64,
+        "observationTokens":status.effective_observation_threshold as i64,"scope":"thread"}
+    }});
+    let mut end = json!({"type":"data-om-observation-end","data":{
+        "cycleId":cycle,"operationType":"observation","completedAt":super::stamp(completed).1,
+        "durationMs":(completed-started).num_milliseconds(),"tokensObserved":status.pending_tokens,
+        "observationTokens":result.observation_tokens,"observations":result.observations,
+        "recordId":result.record.id,"threadId":thread,"extractedValues":result.extracted_values
+    }});
+    if let Some(task) = &result.current_task {
+        end["data"]["currentTask"] = task.as_str().into();
+    }
+    if let Some(suggestion) = &result.suggested_continuation {
+        end["data"]["suggestedResponse"] = suggestion.as_str().into();
+    }
+    vec![start, end]
 }
 
 pub(in crate::units) async fn notification_pending_tokens(
@@ -173,7 +245,8 @@ pub(in crate::units) async fn notification_pending_tokens(
         .map(history_message)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
-    let pending_tokens = pending_tokens(&messages, &record).map_err(|error| error.to_string())?;
+    let pending_tokens =
+        pending_tokens_for_record(&messages, &record).map_err(|error| error.to_string())?;
     set_pending_message_tokens(pool, &SystemClock, &record.id, pending_tokens as f64)
         .await
         .map_err(|error| error.to_string())
@@ -205,7 +278,7 @@ async fn get_or_create(
     .await?)
 }
 
-fn pending_tokens(
+fn pending_tokens_for_record(
     messages: &[OmMessage],
     record: &ObservationalMemoryRecord,
 ) -> Result<i64, Error> {
@@ -283,28 +356,24 @@ mod tests {
     use super::super::sha256_hex;
     use super::*;
     use factory_turn::turn_wire::WireKind;
-    use mastra_om::observe::{
-        observer_format::ObserverLine, prompt::built_in_extractors,
-        request::build_observer_text_request,
-    };
 
     #[test]
     fn captured_anthropic_observer_request() -> Result<(), Box<dyn std::error::Error>> {
-        let history = "the ".repeat(85_000);
-        let lines = [ObserverLine {
-            date: Some("Dec 13 2026"),
-            time: Some("3:19 PM"),
-            title: "User",
-            body: &history,
-            always_show_time: true,
-        }];
+        let message = OmMessage {
+            id: "anthropic-source".into(),
+            role: "user".into(),
+            message_type: None,
+            created_at_ms: Some(1_797_196_740_000),
+            content: json!({"format":2,"parts":[{"type":"text","text":"the ".repeat(85_000)}]}),
+        };
         let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
-        let request = build_observer_text_request(
+        let request = text_request_for_messages(
+            &[message],
+            Some("America/Chicago"),
             config["observation"]["instruction"].as_str(),
-            &built_in_extractors(),
-            &[&lines],
             None,
-        );
+        )
+        .ok_or(Error::History)?;
         let user = Turn {
             role: "user",
             parts: request

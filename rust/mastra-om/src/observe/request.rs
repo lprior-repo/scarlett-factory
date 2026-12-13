@@ -1,8 +1,13 @@
+use super::js_text::{js_number_text, safe_slice_units, utf16_len};
+use super::observer_datetime::{format_observer_date, format_observer_time, observer_zone};
 use super::observer_format::{ObserverLine, ObserverLineContext, format_observer_lines};
-use super::prompt::{PromptExtractor, build_observer_system_prompt};
+use super::prompt::{build_observer_system_prompt, built_in_extractors};
+use mastra_memory::om::message::OmMessage;
+use serde_json::Value;
 
 const HISTORY_HEADER: &str = "## New Message History to Observe\n\n";
 const HISTORY_FOOTER: &str = "\n\n---\n\n## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Add your new observations in the format specified in your instructions.";
+const MAX_DATE_MS: u64 = 8_640_000_000_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserverTextRequest {
@@ -10,14 +15,23 @@ pub struct ObserverTextRequest {
     pub user_content: Vec<String>,
 }
 
-pub fn build_observer_text_request(
+struct MessageLine<'a> {
+    date: Option<String>,
+    time: Option<String>,
+    title: String,
+    body: &'a str,
+}
+
+pub fn text_request_for_messages(
+    messages: &[OmMessage],
+    timezone: Option<&str>,
     instruction: Option<&str>,
-    extractors: &[PromptExtractor<'_>],
-    messages: &[&[ObserverLine<'_>]],
     previous_observations: Option<&str>,
-) -> ObserverTextRequest {
+) -> Option<ObserverTextRequest> {
+    let zone = observer_zone(timezone);
     let mut context = ObserverLineContext::default();
-    let system = build_observer_system_prompt(false, instruction, true, Some(extractors));
+    let system =
+        build_observer_system_prompt(false, instruction, true, Some(&built_in_extractors()));
     let mut user_content = Vec::with_capacity(messages.len() + 3);
     if let Some(previous) = previous_observations.filter(|text| !text.is_empty()) {
         user_content.push(format!(
@@ -25,36 +39,302 @@ pub fn build_observer_text_request(
         ));
     }
     user_content.push(HISTORY_HEADER.to_owned());
-    for lines in messages {
-        let (text, next_context) = format_observer_lines(lines, &context);
+    for message in messages {
+        let group = message_lines(message, zone)?;
+        let lines: Vec<_> = group
+            .iter()
+            .map(|line| ObserverLine {
+                date: line.date.as_deref(),
+                time: line.time.as_deref(),
+                title: &line.title,
+                body: line.body,
+                always_show_time: false,
+            })
+            .collect();
+        let (text, next_context) = format_observer_lines(&lines, &context);
         if !text.is_empty() {
             user_content.push(text);
         }
         context = next_context;
     }
     user_content.push(HISTORY_FOOTER.to_owned());
-    ObserverTextRequest {
+    Some(ObserverTextRequest {
         system,
         user_content,
+    })
+}
+
+fn message_lines<'a>(
+    message: &'a OmMessage,
+    zone: super::observer_datetime::ObserverZone,
+) -> Option<Vec<MessageLine<'a>>> {
+    let title = message_title(message)?;
+    let mut lines = Vec::new();
+    let mut push = |body: &'a str, title: &str, timestamp: Option<i64>| {
+        if body.is_empty() {
+            return;
+        }
+        let timestamp = timestamp.filter(|ms| ms.unsigned_abs() <= MAX_DATE_MS);
+        lines.push(MessageLine {
+            date: timestamp.map(|ms| format_observer_date(ms, zone)),
+            time: timestamp.map(|ms| format_observer_time(ms, zone)),
+            title: title.to_owned(),
+            body,
+        });
+    };
+    let content = &message.content;
+    if message.id.starts_with("__temporal_")
+        && let Some(text) = temporal_gap_text(content)
+    {
+        push(text, "", message.created_at_ms);
+    } else if let Some(parts) = content["parts"]
+        .as_array()
+        .filter(|parts| !parts.is_empty())
+    {
+        for part in parts {
+            let (body, label) = match part["type"].as_str()? {
+                "text" => (part["text"].as_str()?, title.as_str()),
+                "reasoning" => (part["reasoning"].as_str()?, "Reasoning"),
+                "step-start" => continue,
+                kind if kind.starts_with("data-") => continue,
+                _ => return None,
+            };
+            push(
+                body,
+                label,
+                part_timestamp(part.get("createdAt"), message.created_at_ms),
+            );
+        }
+    } else if let Some(text) = content.as_str().or_else(|| content["content"].as_str()) {
+        push(text, &title, message.created_at_ms);
+    } else if !content.is_object()
+        || content.get("content").is_some()
+        || content.get("parts").is_some()
+    {
+        return None;
     }
+    Some(lines)
+}
+
+fn part_timestamp(part: Option<&Value>, fallback: Option<i64>) -> Option<i64> {
+    match part {
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
+            .or_else(|| {
+                number.as_f64().and_then(|value| {
+                    (value.is_finite()
+                        && value >= i64::MIN as f64
+                        && value < -(i64::MIN as f64)
+                        && value.abs() <= MAX_DATE_MS as f64)
+                        .then_some(value.trunc() as i64)
+                })
+            })
+            .filter(|value| value.unsigned_abs() <= MAX_DATE_MS)
+            .or(fallback),
+        Some(Value::String(value)) => chrono::DateTime::parse_from_rfc3339(value)
+            .ok()
+            .map(|date| date.timestamp_millis())
+            .or(fallback),
+        _ => fallback,
+    }
+}
+
+fn message_title(message: &OmMessage) -> Option<String> {
+    if message.role == "signal" {
+        let signal = message.content.pointer("/metadata/signal");
+        if signal
+            .and_then(|value| value.get("type"))
+            .and_then(Value::as_str)
+            == Some("user")
+        {
+            return Some(format!(
+                "User{}",
+                signal_attributes(signal.and_then(|value| value.get("attributes")))?
+            ));
+        }
+        return Some(
+            signal
+                .and_then(|value| value.get("tagName"))
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    signal
+                        .and_then(|value| value.get("type"))
+                        .and_then(Value::as_str)
+                })
+                .unwrap_or("Signal")
+                .to_owned(),
+        );
+    }
+    if system_reminder(message) {
+        return Some("system-reminder".to_owned());
+    }
+    let mut chars = message.role.chars();
+    Some(chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    }))
+}
+
+fn signal_attributes(attributes: Option<&Value>) -> Option<String> {
+    let Some(object) = attributes.and_then(Value::as_object) else {
+        return Some(String::new());
+    };
+    let mut entries: Vec<_> = object
+        .iter()
+        .filter(|(key, value)| {
+            let mut chars = key.chars();
+            chars
+                .next()
+                .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+                && chars.all(|ch| ch == '_' || ch == '.' || ch == '-' || ch.is_ascii_alphanumeric())
+                && (value.is_string() || value.is_number() || value.is_boolean())
+        })
+        .collect();
+    entries.sort_by_key(|(left, _)| *left);
+    let rendered = entries
+        .into_iter()
+        .take(8)
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Bool(value) => value.to_string(),
+                Value::Number(value) => value
+                    .as_f64()
+                    .map_or_else(|| value.to_string(), js_number_text),
+                _ => return None,
+            };
+            let text = if utf16_len(&text) > 80 {
+                format!("{}...", safe_slice_units(&text, 80))
+            } else {
+                text
+            };
+            Some(format!("{key}={}", serde_json::to_string(&text).ok()?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(if rendered.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", rendered.join(" "))
+    })
+}
+
+fn system_reminder(message: &OmMessage) -> bool {
+    let Some(content) = message.content.as_object() else {
+        return false;
+    };
+    let metadata = content.get("metadata");
+    if message.role != "user" {
+        return false;
+    }
+    if metadata.is_some_and(|value| {
+        value.get("systemReminder").is_some_and(Value::is_object)
+            || value.get("dynamicAgentsMdReminder").is_some()
+    }) {
+        return true;
+    }
+    content
+        .get("parts")
+        .and_then(Value::as_array)
+        .and_then(|parts| parts.iter().find(|part| part["type"] == "text"))
+        .and_then(|part| part.get("text"))
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.starts_with("<system-reminder"))
+}
+
+fn temporal_gap_text(content: &Value) -> Option<&str> {
+    content
+        .pointer("/metadata/reminderType")
+        .and_then(Value::as_str)
+        .filter(|kind| *kind == "temporal-gap")
+        .and_then(|_| content.pointer("/metadata/gapText"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            let reminder = content.pointer("/metadata/systemReminder")?;
+            (reminder.get("type")?.as_str()? == "temporal-gap")
+                .then(|| reminder.get("gapText")?.as_str())?
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
+    use serde_json::json;
+
+    fn at(hour: u32, minute: u32) -> Option<i64> {
+        chrono_tz::America::Chicago
+            .with_ymd_and_hms(2026, 12, 13, hour, minute, 0)
+            .single()
+            .map(|time| time.timestamp_millis())
+    }
 
     #[test]
-    fn prior_memory_precedes_history_and_each_message_keeps_its_own_block() {
-        let line = ObserverLine {
-            date: Some("Dec 13 2026"),
-            time: Some("3:19 PM"),
-            title: "User",
-            body: "hello",
-            always_show_time: false,
+    fn part_times_fall_back_to_message_time_and_render_roles_like_mastra() {
+        let timestamp = at(15, 19).unwrap_or_default();
+        let message = OmMessage {
+            id: "parts".to_owned(),
+            role: "assistant".to_owned(),
+            message_type: None,
+            created_at_ms: Some(timestamp),
+            content: json!({"parts":[
+                {"type":"text","text":"later","createdAt":at(15, 20)},
+                {"type":"text","text":"fallback","createdAt":"invalid"},
+                {"type":"reasoning","reasoning":"thought"}
+            ]}),
         };
-        let lines = std::slice::from_ref(&line);
-        let request =
-            build_observer_text_request(None, &[], &[lines, &[], lines], Some("Prior note"));
+        let request = text_request_for_messages(&[message], Some("America/Chicago"), None, None);
+        assert_eq!(
+            request.map(|request| request.user_content[1].clone()),
+            Some("Dec 13 2026:\nAssistant (3:20 PM): later\nAssistant (3:19 PM): fallback\nReasoning: thought".to_owned())
+        );
+        let plain = OmMessage {
+            id: "plain".to_owned(),
+            role: "user".to_owned(),
+            message_type: None,
+            created_at_ms: Some(timestamp),
+            content: Value::String("plain content".to_owned()),
+        };
+        assert_eq!(
+            text_request_for_messages(&[plain], Some("America/Chicago"), None, None)
+                .map(|request| request.user_content[1].clone()),
+            Some("Dec 13 2026:\nUser (3:19 PM): plain content".to_owned())
+        );
+    }
+
+    #[test]
+    fn unsupported_parts_are_rejected_instead_of_dropped() {
+        for part in [
+            json!({"type":"image","image":"data:image/png;base64,AA=="}),
+            json!({"type":"tool-invocation"}),
+        ] {
+            let message = OmMessage {
+                id: "attachment".to_owned(),
+                role: "user".to_owned(),
+                message_type: None,
+                created_at_ms: Some(0),
+                content: json!({"parts":[{"type":"text","text":"keep"},part]}),
+            };
+            assert!(text_request_for_messages(&[message], Some("UTC"), None, None).is_none());
+        }
+    }
+
+    #[test]
+    fn prior_memory_precedes_history_and_each_message_keeps_its_own_block()
+    -> Result<(), &'static str> {
+        let message = |text: &str| OmMessage {
+            id: "history".into(),
+            role: "user".into(),
+            message_type: None,
+            content: Value::String(text.into()),
+            created_at_ms: at(15, 19),
+        };
+        let request = text_request_for_messages(
+            &[message("hello"), message(""), message("hello")],
+            Some("America/Chicago"),
+            None,
+            Some("Prior note"),
+        )
+        .ok_or("plain text history")?;
         assert_eq!(
             request.user_content,
             [
@@ -65,5 +345,6 @@ mod tests {
                 HISTORY_FOOTER
             ]
         );
+        Ok(())
     }
 }

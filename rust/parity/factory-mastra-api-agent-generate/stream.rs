@@ -77,6 +77,7 @@ struct Projection {
     text_id: Option<String>,
     step_started: bool,
     status: Option<Value>,
+    observation_parts: Vec<Value>,
     reminder: Option<Value>,
     boundary: Vec<Value>,
     tasks: Option<Box<tasks::Turn>>,
@@ -117,6 +118,10 @@ impl Projection {
                 out,
                 json!({"type":"data-signal","data":signal,"transient":true}),
             );
+        }
+        for mut part in self.observation_parts.drain(..) {
+            part["transient"] = true.into();
+            event(out, part);
         }
         if let Some(status) = &self.status {
             event_ref(out, status);
@@ -679,6 +684,9 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             text_id: None,
             step_started: false,
             status,
+            observation_parts: memory
+                .as_ref()
+                .map_or_else(Vec::new, StreamTurn::observation_parts),
             reminder: memory.as_ref().and_then(StreamTurn::reminder),
             boundary: memory.as_ref().map_or_else(Vec::new, StreamTurn::boundary),
             tasks: retry

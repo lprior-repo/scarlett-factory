@@ -148,7 +148,7 @@ async fn applies_on_the_live_origin_without_recomposing() -> Result<(), Box<dyn 
     with_database(|pool| async move {
         let r1 = init_r1(&pool).await?;
         let calls = Cell::new(0_usize);
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             calls.set(calls.get() + 1);
             Ok::<ProcessedObservations<'static>, String>(processed("unused", &[]))
         };
@@ -195,7 +195,7 @@ async fn recomposes_against_the_newer_generation_when_the_origin_is_superseded()
         )
         .await?;
         let seen = RefCell::new(Vec::<String>::new());
-        let recompose = async |head: &ObservationalMemoryRecord| {
+        let recompose = |head: &ObservationalMemoryRecord| {
             seen.borrow_mut().push(head.id.clone());
             Ok::<ProcessedObservations<'static>, String>(processed(
                 &format!("recomposed over {}", head.active_observations),
@@ -260,7 +260,7 @@ async fn reports_already_covered_when_the_head_observed_every_message() -> Resul
         )
         .await?;
         let calls = Cell::new(0_usize);
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             calls.set(calls.get() + 1);
             Ok::<ProcessedObservations<'static>, String>(processed("unused", &[]))
         };
@@ -307,7 +307,7 @@ async fn recomposes_when_the_same_generation_changed_under_the_cycle() -> Result
             &FixedClock(1_500),
         )
         .await?;
-        let recompose = async |head: &ObservationalMemoryRecord| {
+        let recompose = |head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, String>(processed(
                 &format!("{} + m3", head.active_observations),
                 &["m3"],
@@ -343,7 +343,7 @@ async fn reports_no_live_head_when_the_lineage_was_cleared() -> Result<(), Box<d
     with_database(|pool| async move {
         let r1 = init_r1(&pool).await?;
         clear_observational_memory(&pool, Some(THREAD), RESOURCE).await?;
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, String>(processed("unused", &[]))
         };
         let outcome = commit_to_head(
@@ -420,7 +420,7 @@ async fn head_moved_retry_carries_the_recomposed_group_title_and_extracted()
             extracted_values: vec![("stale".to_owned(), "stale".to_owned())],
             ..processed("stale", &["m1", "m2"])
         };
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, String>(ProcessedObservations {
                 new_observation_group: Some(group(&group_id, "m1:m2", "* 🙂 observed\n* b")),
                 thread_title: Some("Queue triage".to_owned()),
@@ -502,7 +502,7 @@ async fn already_covered_retry_drops_the_group_and_keeps_head_observations()
             thread_title: Some("stale title".to_owned()),
             ..processed("stale", &["m1", "m2"])
         };
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Err::<ProcessedObservations<'static>, String>(
                 "recompose must not run when the head covers the cycle".to_owned(),
             )
@@ -668,7 +668,7 @@ async fn applied_cycle_commits_indexes_and_patches_the_thread_like_dist()
         seed_thread(&pool).await?;
         let indexer = RecordingIndexer::default();
         let messages = cycle_messages();
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed(
                 "recompose must not run",
                 &[],
@@ -758,7 +758,7 @@ async fn already_covered_cycle_skips_the_index_and_the_thread_patch() -> Result<
             config_extractors: &[],
             abort: None,
         };
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed(
                 "recompose must not run",
                 &[],
@@ -786,7 +786,7 @@ async fn already_covered_cycle_skips_the_index_and_the_thread_patch() -> Result<
         ));
         let mut again = cycle_processed("* other");
         again.thread_title = Some("Other title".to_owned());
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed(
                 "recompose must not run",
                 &[],
@@ -835,7 +835,7 @@ async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(),
         clear_observational_memory(&pool, Some(THREAD), RESOURCE).await?;
         let indexer = RecordingIndexer::default();
         let messages = cycle_messages();
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed(
                 "recompose must not run",
                 &[],
@@ -887,7 +887,7 @@ async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_li
         let aborted = AbortSignal::default();
         let indexer = AbortingIndexer { flag: &aborted };
         let messages = cycle_messages();
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed(
                 "recompose must not run",
                 &[],
@@ -959,7 +959,7 @@ async fn head_kept_changing_through_the_full_cycle_matches_the_dist_vector()
         let messages = cycle_messages();
         let races = Cell::new(0_usize);
         let race_error = RefCell::new(None::<String>);
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed("raced", &[]))
         };
         let race = async || {
@@ -1026,7 +1026,7 @@ async fn head_moved_once_mid_cycle_recomposes_and_applies_like_dist() -> Result<
         let messages = cycle_messages();
         let races = Cell::new(0_usize);
         let race_error = RefCell::new(None::<String>);
-        let recompose = async |_head: &ObservationalMemoryRecord| {
+        let recompose = |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(ProcessedObservations {
                 new_observation_group: Some(group(&group_id, "m1:m2", "* 🙂 observed\n* b")),
                 thread_title: Some("Queue triage".to_owned()),
