@@ -1,3 +1,4 @@
+use super::task_wire::TaskText;
 use super::{memory, openai::stream_payload, stream::StreamContext, usage};
 use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
@@ -14,7 +15,7 @@ impl Steps {
         provider: WireKind,
         ctx: &StreamContext,
         response: &Value,
-        lead: &str,
+        TaskText { lead, tail }: TaskText<'_>,
         calls: &[Value],
         injected: Option<&str>,
     ) -> Value {
@@ -23,23 +24,37 @@ impl Steps {
             WireKind::Anthropic => super::anthropic::anthropic_stream_payload(ctx, response, lead),
         };
         let mut step = payload["output"]["steps"][0].take();
-        let mut finalized = if lead.is_empty() {
-            Vec::new()
-        } else {
-            vec![step["content"][0].clone()]
-        };
+        let text_part = |text: &str| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":ctx.timestamp}}});
+        let mut finalized = Vec::new();
+        if !lead.is_empty() {
+            finalized.push(text_part(lead));
+        }
+        let last = (!tail.is_empty()).then(|| {
+            payload["output"]["text"] = format!("{lead}{tail}").into();
+            text_part(tail)
+        });
         let [mut assistant, mut tool] = pair(calls, finalized.clone());
-        let mut content = assistant["content"].clone();
-        for part in content.as_array_mut().into_iter().flatten() {
+        let mut content = assistant["content"].as_array().cloned().unwrap_or_default();
+        for part in &mut content {
             part["providerOptions"]["mastra"] = json!({"createdAt":ctx.timestamp});
         }
-        step["content"] = content.clone();
-        step["response"]["messages"] =
-            json!([{"role":"assistant","content":content},{"role":"tool","content":[]}]);
+        let mut response_messages = vec![
+            json!({"role":"assistant","content":content}),
+            json!({"role":"tool","content":[]}),
+        ];
+        let mut trailing = last
+            .as_ref()
+            .map(|part| json!({"role":"assistant","content":[part]}));
+        response_messages.extend(trailing.iter().cloned());
+        content.extend(last.iter().cloned());
+        step["content"] = content.into();
+        step["response"]["messages"] = response_messages.into();
         payload["output"]["toolCalls"] = Value::Array(calls.iter().map(output_call).collect());
         payload["stepResult"]["reason"] = json!("tool-calls");
         payload["stepResult"]["isContinued"] = json!(true);
-        self.project(ctx, &mut payload, &mut step, &[&assistant, &tool]);
+        let mut new = vec![&assistant, &tool];
+        new.extend(trailing.iter());
+        self.project(ctx, &mut payload, &mut step, &new);
 
         let offset = finalized.len();
         if !lead.is_empty() {
@@ -60,9 +75,15 @@ impl Steps {
             }
             finalized.push(result);
         }
+        finalized.extend(last);
+        if let Some(message) = &mut trailing {
+            message["content"][0]["providerOptions"]["mastra"]["tokenEstimate"] =
+                memory::token_estimate("text", tail);
+        }
         step["content"] = Value::Array(finalized);
         self.steps.push(step);
         self.timeline.extend([assistant, tool]);
+        self.timeline.extend(trailing);
         if let Some(text) = injected {
             self.timeline.push(json!({"role":"user","content":[{"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":ctx.timestamp}}}]}));
         }

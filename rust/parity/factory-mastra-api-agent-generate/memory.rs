@@ -14,6 +14,7 @@ use super::completion::{invalid_request, provider_headers};
 use super::provider::openai_responses_wire;
 use super::received_type;
 use super::request::{Turn, provider_request};
+use super::task_wire::TaskText;
 use super::usage::{anthropic_usage, usage};
 use super::{STABLE_UUID, output_text, tokenx};
 use factory_turn::turn_wire::WireKind;
@@ -58,6 +59,7 @@ pub(super) struct Run {
 struct TaskStep {
     id: String,
     lead: String,
+    tail: String,
     invocations: Vec<Value>,
     signal: Option<Value>,
     created_at: i64,
@@ -327,10 +329,13 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                     super::task_wire::continue_turn(
                         WireKind::Anthropic,
                         &mut messages,
-                        lead,
+                        TaskText { lead, tail: "" },
                         &calls,
                         None,
                     );
+                } else if !lead.is_empty() {
+                    messages
+                        .push(json!({"role":"assistant","content":[{"type":"text","text":lead}]}));
                 }
             }
         } else if matches!(role, "user" | "assistant") {
@@ -634,21 +639,26 @@ impl Run {
                     .iter()
                     .map(|call| tool_part(call, step.created_at)),
             );
+            let next_step = || json!({"type":"step-start","createdAt":step.created_at,"model":format!("{}/{}",self.provider_name(),self.model_id)});
+            if !step.tail.is_empty() {
+                parts.push(next_step());
+                parts.push(assistant_text_part(&step.tail, None, step.created_at, true));
+            }
             if step.signal.is_some() {
                 metadata["mastra"] = json!({"responseBoundary":true});
                 parts.push(json!({"type":"step-start","createdAt":step.created_at}));
             } else if index + 1 < self.task_steps.len() {
-                parts.push(json!({"type":"step-start","createdAt":step.created_at,"model":format!("{}/{}",self.provider_name(),self.model_id)}));
+                parts.push(next_step());
             }
         }
         let mut content = json!({"format":2,"metadata":metadata,"parts":parts});
-        let lead = self
+        let text = self
             .task_steps
             .iter()
-            .map(|s| s.lead.as_str())
+            .flat_map(|s| [s.lead.as_str(), s.tail.as_str()])
             .collect::<String>();
-        if !lead.is_empty() {
-            content["content"] = lead.into();
+        if !text.is_empty() {
+            content["content"] = text.into();
         }
         Some(StreamAssistant {
             id: first.id.clone(),
@@ -792,7 +802,7 @@ impl StreamTurn {
 
     pub(super) fn record_tools(
         &mut self,
-        lead: &str,
+        TaskText { lead, tail }: TaskText<'_>,
         invocations: &[Value],
         signal: Option<&Value>,
     ) {
@@ -802,6 +812,7 @@ impl StreamTurn {
             .max(Utc::now().timestamp_millis());
         self.run.task_steps.push(TaskStep {
             lead: lead.to_owned(),
+            tail: tail.to_owned(),
             id: Uuid::new_v4().to_string(),
             invocations: invocations.to_vec(),
             signal: signal.cloned(),
@@ -925,6 +936,11 @@ fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
             .collect::<Vec<_>>();
         if !calls.is_empty() {
             messages.extend(super::task_events::pair(&calls, text_parts(group)));
+        } else if !messages.is_empty() && !group.is_empty() {
+            let parts = text_parts(group);
+            if !parts.is_empty() {
+                messages.push(json!({"role":role,"content":parts}));
+            }
         }
     }
     if messages.is_empty() {

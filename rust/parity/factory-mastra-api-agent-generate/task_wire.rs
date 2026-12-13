@@ -84,10 +84,16 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
     input.push(json!({"type":"function_call_output","call_id":id,"output":sorted(result)}));
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TaskText<'a> {
+    pub lead: &'a str,
+    pub tail: &'a str,
+}
+
 pub(super) fn continue_turn(
     provider: WireKind,
     input: &mut Vec<Value>,
-    lead: &str,
+    TaskText { lead, tail }: TaskText<'_>,
     calls: &[Value],
     text: Option<&str>,
 ) {
@@ -110,11 +116,18 @@ pub(super) fn continue_turn(
                 tools.push(json!({"type":"tool_use","id":call["toolCallId"],"name":call["toolName"],"input":call["args"]}));
                 results.push(json!({"type":"tool_result","tool_use_id":call["toolCallId"],"content":sorted(&call["result"])}));
             }
+            input.push(json!({"role":"assistant","content":tools}));
+            if !tail.is_empty() {
+                input.push(json!({"role":"user","content":results}));
+                input.push(json!({"role":"assistant","content":[{"type":"text","text":tail}]}));
+                results.clear();
+            }
             if let Some(text) = text {
                 results.push(json!({"type":"text","text":text}));
             }
-            input.push(json!({"role":"assistant","content":tools}));
-            input.push(json!({"role":"user","content":results}));
+            if !results.is_empty() {
+                input.push(json!({"role":"user","content":results}));
+            }
         }
     }
 }

@@ -422,6 +422,11 @@ impl AnthropicState {
         projection: &mut Projection,
         out: &mut String,
     ) -> Progress {
+        if event["content_block"]["type"] == "tool_use"
+            && let Some(turn) = &mut projection.tasks
+        {
+            turn.first_tool.get_or_insert(self.text.len());
+        }
         if projection.tool_frame(&event, out).is_err() {
             return invalid();
         }

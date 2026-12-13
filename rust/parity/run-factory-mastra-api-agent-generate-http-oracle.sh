@@ -169,6 +169,17 @@ SQL
     if [[ -n $tls ]]; then stop_tls; fi
     stop_fake
   done
+  if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
+    jq -es '
+      def parts: .body.messages[1].content.parts | map(.type);
+      all(.[];
+        if .name == "stream-memory-task-anthropic-mixed-readback" then
+          parts == ["text","tool-invocation","step-start"]
+        elif .name == "stream-memory-task-anthropic-tool-first-readback" then
+          parts == ["tool-invocation","step-start","text","step-start"]
+        else true end)
+    ' "$LAB/original.jsonl" >/dev/null || { echo "Missing mixed Anthropic text or tool result in original readback" >&2; return 1; }
+  fi
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"

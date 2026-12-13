@@ -25,6 +25,7 @@ struct ToolInput {
 
 pub(super) struct Turn {
     block: Option<ToolInput>,
+    pub(super) first_tool: Option<usize>,
     active: Vec<TaskToolName>,
     frames: TaskFrames,
     pub(super) calls: Vec<ToolCall>,
@@ -53,6 +54,7 @@ impl Turn {
         Some(Box::new(Self {
             active,
             block: None,
+            first_tool: None,
             frames: TaskFrames::default(),
             calls: Vec::new(),
             snapshot: Snapshot::recall(memory.task_history()),
@@ -237,12 +239,17 @@ impl Relay {
         out: &mut String,
     ) -> Result<bool, StreamFailure> {
         let invalid = StreamFailure::Invalid;
-        let (response, lead) = match completion {
+        let (response, text) = match completion {
             Completion::Responses(response) => (response, String::new()),
             Completion::Messages { response, text } => (response, text),
             Completion::LegacyMessages => return Err(invalid),
         };
+        self.projection.end_text(out);
         let turn = self.projection.tasks.as_mut().ok_or(invalid)?;
+        let (lead, tail) = text
+            .split_at_checked(turn.first_tool.take().unwrap_or(text.len()))
+            .ok_or(invalid)?;
+        let parts = task_wire::TaskText { lead, tail };
         let provider = self.projection.provider;
         let valid = match provider {
             WireKind::OpenAi => matches_output(&turn.calls, &response),
@@ -283,13 +290,13 @@ impl Relay {
         }
         let message = turn.signal.as_ref().map(to_llm_message);
         let text = message.as_ref().and_then(|m| m["content"].as_str());
-        task_wire::continue_turn(provider, input, &lead, &results, text);
-        memory.record_tools(&lead, &results, turn.signal.as_ref());
+        task_wire::continue_turn(provider, input, parts, &results, text);
+        memory.record_tools(parts, &results, turn.signal.as_ref());
         let mut step = turn.steps.record(
             provider,
             &self.projection.ctx,
             &response,
-            &lead,
+            parts,
             &results,
             text,
         );
@@ -305,6 +312,9 @@ impl Relay {
                     invocation["state"] = json!("result");
                     turn.parts
                         .push(json!({"type":"tool-invocation","toolInvocation":invocation}));
+                }
+                if !tail.is_empty() {
+                    turn.parts.push(json!({"type":"text","text":tail}));
                 }
                 memory
                     .observation()

@@ -246,9 +246,18 @@ fn marked_tool_call(text: &str) -> Option<(&str, &str)> {
         .split_once(' ')
 }
 
-fn anthropic_mixed_text(text: &str) -> Option<String> {
-    text.contains("[anthropic-mixed-text]")
-        .then(|| "oracle:The task was identified and will be recorded.".to_owned())
+fn anthropic_mixed_text(text: &str) -> Option<&'static str> {
+    if text.contains("[anthropic-tool-first]") {
+        Some("oracle:Trailing text follows the task call.")
+    } else if text.contains("[anthropic-mixed-text]") {
+        Some("oracle:The task was identified and will be recorded.")
+    } else {
+        None
+    }
+}
+
+fn anthropic_tool_first(text: &str) -> bool {
+    text.contains("[anthropic-tool-first]")
 }
 
 fn function_name(tool: &Value) -> Option<&str> {
@@ -416,7 +425,12 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
     events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
 }
 
-fn messages_stream(mut message: Value, text: &str, call: Option<&Value>) -> String {
+fn messages_stream(
+    mut message: Value,
+    text: &str,
+    call: Option<&Value>,
+    tool_first: bool,
+) -> String {
     message["content"] = json!([]);
     message["stop_reason"] = Value::Null;
     message["usage"]["output_tokens"] = json!(0);
@@ -444,21 +458,32 @@ fn messages_stream(mut message: Value, text: &str, call: Option<&Value>) -> Stri
             sse_event(&mut events, name, &value);
         }
     };
+    let order = if tool_first {
+        [true, false]
+    } else {
+        [false, true]
+    };
     let mut index = 0;
-    if !text.is_empty() {
-        emit_block(
-            index,
-            json!({"type":"text","text":""}),
-            json!({"type":"text_delta","text":text}),
-        );
-        index += 1;
+    for is_call in order {
+        if is_call {
+            if let Some(call) = call {
+                emit_block(
+                    index,
+                    json!({"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}),
+                    json!({"type":"input_json_delta","partial_json":call["arguments"]}),
+                );
+                index += 1;
+            }
+        } else if !text.is_empty() {
+            emit_block(
+                index,
+                json!({"type":"text","text":""}),
+                json!({"type":"text_delta","text":text}),
+            );
+            index += 1;
+        }
     }
-    let stop = if let Some(call) = call {
-        emit_block(
-            index,
-            json!({"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}),
-            json!({"type":"input_json_delta","partial_json":call["arguments"]}),
-        );
+    let stop = if call.is_some() {
         "tool_use"
     } else {
         "end_turn"
@@ -820,14 +845,15 @@ async fn respond(
                 call["id"] = json!(format!("toolu_{request_id}"));
             }
             let answer = if call.is_some() {
-                latest.and_then(anthropic_mixed_text).unwrap_or_default()
+                latest.and_then(anthropic_mixed_text).unwrap_or("")
             } else {
-                "oracle:Task update recorded.".to_owned()
+                "oracle:Task update recorded."
             };
             sse_response(messages_stream(
-                message_object(body, request_id, &answer),
-                &answer,
+                message_object(body, request_id, answer),
+                answer,
                 call.as_ref(),
+                latest.is_some_and(anthropic_tool_first),
             ))
         } else if body["stream"] == true
             && let Some(prompt) = latest.filter(|text| text.contains("[anthropic-sse]"))
@@ -837,6 +863,7 @@ async fn respond(
                 message_object(body, request_id, &answer),
                 &answer,
                 None,
+                false,
             ))
         } else {
             json_response(StatusCode::OK, message_object(body, request_id, &text))
