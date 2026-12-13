@@ -142,12 +142,14 @@ chmod 600 ~/.config/scarlett/native.env
 
 Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](rust/parity/README.md#working-phases-and-repository-checkouts) for optional provider, sandbox and Git settings.
 
-Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq` and `curl`. Keep port 4112 reserved for the service. The unit waits for `/ready` before starting dependent workers. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
+Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq`, `flock` and `curl`. Keep port 4112 reserved for the service. The unit waits for `/ready` before starting dependent workers. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
 ```bash
 deploy/install-native-user-service.sh
 systemctl --user daemon-reload
 ```
+
+To build a release before configuring the service, run `deploy/install-native-user-service.sh --stage`. This prints the release path and leaves the active release and units alone. After preparing `native.env`, pass the printed path to `deploy/install-native-user-service.sh --activate /absolute/path/to/release.XXXXXXXX` and run `systemctl --user daemon-reload`. Activation updates three unit links and switches `current` without starting or restarting processes.
 
 Enable it only for the isolated evaluation database. Check the model catalog separately because it can fail even when readiness succeeds.
 
@@ -162,23 +164,14 @@ Stop and disable the candidate with `systemctl --user disable --now scarlett-nat
 
 ### Reverting a native evaluation release
 
-Before upgrading, record `readlink -f ~/.local/lib/scarlett-native/current` and back up the evaluation database. A readiness failure retries the selected release automatically. To revert, stop the native workers and server, then enter the recorded absolute release path when prompted.
+Back up the evaluation database before upgrading. A readiness failure retries the selected release automatically. To revert, stop the native workers and server and switch back to the last active release.
 
 ```bash
-(
-  set -eu
-  base="$HOME/.local/lib/scarlett-native"
-  printf 'Enter the previous release path\n'
-  IFS= read -r previous
-  test "$(dirname -- "$previous")" = "$base"
-  test -x "$previous/scarlett-native"
-  test -s "$previous/ui/index.html"
-  ln -sT "$previous" "$base/restore"
-  mv -Tf "$base/restore" "$base/current"
-  install -m 0644 "$previous/systemd/"*.service "$HOME/.config/systemd/user/"
-  systemctl --user daemon-reload
-)
+deploy/install-native-user-service.sh --rollback
+systemctl --user daemon-reload
 ```
+
+Rollback swaps `current` and `previous`. It requires two installed releases and an existing `native.env`.
 
 Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks before restarting any workers.
 
