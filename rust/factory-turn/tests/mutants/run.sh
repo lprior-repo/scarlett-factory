@@ -53,7 +53,7 @@ while IFS= read -r line; do
     echo "CAUGHT   $name"
     caught=$((caught + 1))
   fi
-done <"$here/list"
+done <"$here/list.txt"
 
 echo "mutants: $total  caught: $caught  survived: $survived  broken: $broken"
 [[ $survived -eq 0 && $broken -eq 0 && $total -gt 0 ]]
