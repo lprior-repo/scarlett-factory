@@ -37,9 +37,7 @@ snapshot() {
         FROM factory_projects ORDER BY id'
 }
 snapshot >"$recording/before.tsv"
-"$recorder" app record "$recording" --name local-builds --http --no-traps \
-    --inputs "$source_dir/build-history-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" local-builds "$source_dir/build-history-inputs.jsonl"
 snapshot >"$recording/original.tsv"
 diff -u "$recording/before.tsv" "$recording/original.tsv"
 

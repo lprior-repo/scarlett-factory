@@ -60,7 +60,7 @@ record_profile() {
     mkdir "$recording"
     printf 'Session repository replay (%s): %s\n' "$profile" "$recording"
     "$recorder" app record "$recording" --name "session-repository-$profile" --http --no-traps \
-        --inputs "$input" --ready 'GET /health' --ready-timeout 30 --port 4127 -- \
+        --inputs "$input" --ready 'GET /health' --ready-timeout "$original_ready_seconds" --port 4127 -- \
         "${original_env[@]}" npm --prefix "$lab" run dev
     local http=$recording/rust/app-cases/http
     while IFS=$'\t' read -r name status body; do

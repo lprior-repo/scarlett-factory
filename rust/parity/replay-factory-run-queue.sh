@@ -49,9 +49,7 @@ SQL
 trap cleanup EXIT
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/factory-run-queue-fixtures.sh"; factory_run_queue_fixtures_sql)
 
-"$recorder" app record "$recording" --name factory-run-queue --http --no-traps \
-    --inputs "$source_dir/factory-run-queue-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
+record_original_http "$recorder" "$app" "$recording" factory-run-queue "$source_dir/factory-run-queue-inputs.jsonl"
 cases=$recording/rust/app-cases/http
 if grep -Fq '[..]' "$cases"/*.body; then
     printf 'The original run queue responses changed between recordings.\n' >&2

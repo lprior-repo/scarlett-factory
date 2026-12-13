@@ -103,9 +103,7 @@ native="$recording/native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
 count=$(wc -l <"$source_dir/session-activity-inputs.jsonl")
-PORT=4127 "$recorder" app record "$recording" --name session-activity --http --no-traps \
-  --inputs "$source_dir/session-activity-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 \
-  -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+PORT=4127 record_original_http "$recorder" "$lab" "$recording" session-activity "$source_dir/session-activity-inputs.jsonl"
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || {
   cat -- "$recording/replay.json"
   exit 1

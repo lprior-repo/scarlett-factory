@@ -32,9 +32,7 @@ export TZ=UTC PGOPTIONS='-c timezone=UTC'
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/skill-overrides-read-fixtures.sh"; skill_overrides_read_fixtures_sql)
 mkdir "$root/recording"
-"$recorder" app record "$root/recording" --name factory-skill-catalog --http --no-traps \
-    --inputs "$source_dir/factory-skill-catalog-inputs.jsonl" \
-    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root/recording" factory-skill-catalog "$source_dir/factory-skill-catalog-inputs.jsonl"
 
 http="$root/recording/rust/app-cases/http"
 jq -e '(.canEdit | not) and any(.skills[]; .origin == "folder") and any(.skills[]; .origin == "bundled")' \

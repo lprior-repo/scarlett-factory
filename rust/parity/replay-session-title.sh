@@ -113,9 +113,7 @@ SQL
         pg -c "DELETE FROM model_provider_credentials WHERE id='76800000-0000-4000-8000-000000000001'"
       fi
       if [[ $stage == original ]]; then
-        PORT=4137 "$recorder" app record "$recording" --name "session-title-$kind-$profile" --http --no-traps \
-          --inputs "$source_dir/session-title-generated-inputs.jsonl" --ready 'GET /health' --ready-timeout 60 -- \
-          env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+        PORT=4137 record_original_http "$recorder" "$lab" "$recording" "session-title-$kind-$profile" "$source_dir/session-title-generated-inputs.jsonl"
       else
         "$recorder" app replay "$recording" --build "$wrapper" --json >"$report" || { cat "$report"; return 1; }
         jq -e '.passed == .total and .total == 5 and .fallback.names == []' "$report" >/dev/null
@@ -202,9 +200,7 @@ if [[ $mode == --generated ]]; then
   exit
 fi
 load_fixture
-PORT=4137 "$recorder" app record "$root" --name session-title --http --no-traps \
-  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
-  env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+PORT=4137 record_original_http "$recorder" "$lab" "$root" session-title "$root/inputs.jsonl"
 snapshot >"$root/original-state.tsv"
 assert_effects "$root/original-state.tsv"
 http="$root/rust/app-cases/http"

@@ -38,7 +38,7 @@ server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
 ready=no
-for ((attempt=0; attempt<100; attempt++)); do
+for ((attempt=0; attempt<original_ready_seconds*5; attempt++)); do
   if curl -fsS --max-time 2 "$url/health" >/dev/null 2>&1; then ready=yes; break; fi
   kill -0 "$server" || { cat "$root/original.log" >&2; exit 1; }
   sleep .2
@@ -66,7 +66,7 @@ native="$root/run-native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
 inputs="$source_dir/work-item-starters-replay-inputs.jsonl"
-env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$root" --name work-item-starters --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$root" --name work-item-starters --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout "$original_ready_seconds" -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$native" --json >"$root/replay.json" || { cat "$root/replay.json"; exit 1; }
 count=$(wc -l <"$inputs")
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$root/replay.json" >/dev/null

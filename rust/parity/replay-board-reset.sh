@@ -278,9 +278,7 @@ cold_reset native-cold "$native_command"
 for artifact in first.body repeat.body custom.body detail.body state.tsv; do
     cmp "$root/original-cold/$artifact" "$root/native-cold/$artifact"
 done
-"$recorder" app record "$root" --name board-reset --http --no-traps \
-    --inputs "$source_dir/board-reset-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root" board-reset "$source_dir/board-reset-inputs.jsonl"
 dump_state "$root/after-record.tsv"
 cmp "$root/native-cold/state.tsv" "$root/after-record.tsv"
 report=$root/native-replay.json

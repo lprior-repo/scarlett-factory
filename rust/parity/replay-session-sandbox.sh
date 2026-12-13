@@ -72,9 +72,7 @@ SQL
 make_inputs "$root/inputs.jsonl"
 load_fixtures
 mention_state >"$root/before.tsv"
-PORT=$original_port "$recorder" app record "$root" --name session-sandbox --http --no-traps \
-  --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
-  env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+PORT=$original_port record_original_http "$recorder" "$lab" "$root" session-sandbox "$root/inputs.jsonl"
 mention_state >"$root/original-after.tsv"
 cmp -- "$root/before.tsv" "$root/original-after.tsv"
 http="$root/rust/app-cases/http"
