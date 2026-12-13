@@ -239,10 +239,7 @@ fn malformed_records_skip_while_the_rest_of_the_stream_survives() -> TestResult 
         data: {\"type\":\"tool_end\",\"toolCallId\":\"a\",\"isError\":false}\n\n";
     let mut decoder = SseDecoder::new();
     let payloads = decoder.push(body.as_bytes());
-    let events = payloads
-        .iter()
-        .map(|payload| decode(payload))
-        .collect::<Result<Vec<_>, _>>()?;
+    let events = payloads.iter().map(decode).collect::<Result<Vec<_>, _>>()?;
     ensure_eq(
         "events after a non-JSON frame",
         &events,
