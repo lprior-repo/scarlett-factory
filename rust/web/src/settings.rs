@@ -247,6 +247,30 @@ fn environment_path(project_id: &str) -> String {
     format!("/web/factory/projects/{}/environment", encode(project_id))
 }
 
+fn environment_whitespace(character: char) -> bool {
+    (character.is_whitespace() && character != '\u{0085}') || character == '\u{feff}'
+}
+
+fn normalized(value: &str) -> &str {
+    value.trim_matches(environment_whitespace)
+}
+
+fn working_directory_error(value: &str) -> Option<&'static str> {
+    let path = normalized(value);
+    if path.encode_utf16().count() > 1_000 {
+        Some("Working directories can be at most 1000 characters.")
+    } else if !path.is_empty() && !path.starts_with('/') {
+        Some("Use an absolute path, such as /workspace.")
+    } else {
+        None
+    }
+}
+
+fn command_error(value: &str) -> Option<&'static str> {
+    (normalized(value).encode_utf16().count() > 2_000)
+        .then_some("Workspace setup commands can be at most 2000 characters.")
+}
+
 async fn load_environment(project_id: &str) -> Result<Environment, ApiError> {
     Ok(
         api::get::<EnvironmentResponse>(&environment_path(project_id))
@@ -423,34 +447,21 @@ fn RepositorySettings(project_id: String) -> Element {
     }));
     let refresh = move |()| environment.restart();
     match &*environment.read() {
-        Some(Ok(loaded)) => {
-            let fingerprint = format!(
-                "{}\u{0}{}",
-                loaded
-                    .sandbox_working_directory
-                    .as_deref()
-                    .unwrap_or_default(),
-                loaded
-                    .workspace_setup_command
-                    .as_deref()
-                    .unwrap_or_default(),
-            );
-            rsx! {
-                EnvironmentForm {
-                    key: "{fingerprint}",
-                    project_id: project_id.clone(),
-                    environment: loaded.clone(),
-                    on_saved: refresh,
-                }
-                SandboxEnvsBlock { project_id: project_id.clone() }
-                RepositoryInventory {
-                    project_id: project_id.clone(),
-                    repositories: loaded.repositories.clone(),
-                    on_saved: refresh,
-                }
-                EnvironmentBuildHistory { project_id: project_id.clone() }
+        Some(Ok(loaded)) => rsx! {
+            EnvironmentForm {
+                key: "{project_id}",
+                project_id: project_id.clone(),
+                environment: loaded.clone(),
+                on_saved: refresh,
             }
-        }
+            SandboxEnvsBlock { project_id: project_id.clone() }
+            RepositoryInventory {
+                project_id: project_id.clone(),
+                repositories: loaded.repositories.clone(),
+                on_saved: refresh,
+            }
+            EnvironmentBuildHistory { project_id: project_id.clone() }
+        },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading repository settings…" } },
     }
@@ -464,59 +475,32 @@ fn EnvironmentForm(
 ) -> Element {
     let saved_workdir = environment
         .sandbox_working_directory
-        .clone()
+        .as_deref()
         .unwrap_or_default();
     let saved_command = environment
         .workspace_setup_command
-        .clone()
+        .as_deref()
         .unwrap_or_default();
-    let saved_command_check = saved_command.clone();
-    let mut workdir = use_signal(|| saved_workdir.clone());
-    let mut command = use_signal(|| saved_command.clone());
+    let mut workdir = use_signal(|| saved_workdir.to_owned());
+    let mut command = use_signal(|| saved_command.to_owned());
     let pending = use_signal(|| false);
-    let failure = use_signal(|| None::<String>);
+    let mut failure = use_signal(|| None::<String>);
     let mut confirm_clear = use_signal(|| false);
-
-    let save_workdir = {
-        let project_id = project_id.clone();
-        move |_| {
-            let project_id = project_id.clone();
-            let value = workdir();
-            spawn(async move {
-                commit(
-                    project_id,
-                    EnvironmentPatch::SandboxWorkingDirectory(value),
-                    pending,
-                    failure,
-                    on_saved,
-                )
-                .await;
-            });
+    let workdir_error = working_directory_error(&workdir.read());
+    let command_error = command_error(&command.read());
+    let clearing = normalized(&command.read()).is_empty() && !saved_command.is_empty();
+    let save = use_callback(move |patch: EnvironmentPatch| {
+        if !*pending.peek() {
+            confirm_clear.set(false);
+            spawn(commit(
+                project_id.clone(),
+                patch,
+                pending,
+                failure,
+                on_saved,
+            ));
         }
-    };
-
-    let save_command = {
-        let project_id = project_id.clone();
-        move |_| {
-            let value = command();
-            if value.trim().is_empty() && !saved_command_check.is_empty() && !confirm_clear() {
-                confirm_clear.set(true);
-                return;
-            }
-            let project_id = project_id.clone();
-            spawn(async move {
-                confirm_clear.set(false);
-                commit(
-                    project_id,
-                    EnvironmentPatch::WorkspaceSetupCommand(value),
-                    pending,
-                    failure,
-                    on_saved,
-                )
-                .await;
-            });
-        }
-    };
+    });
 
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-repositories",
@@ -527,32 +511,52 @@ fn EnvironmentForm(
                 dd { "{environment.sandbox.provider}" }
             }
             label { r#for: "settings-workdir", "Working directory" }
+            p { class: "muted", "Use an absolute path. Leave empty to use the default." }
             input {
                 id: "settings-workdir",
                 value: "{workdir}",
                 disabled: pending(),
-                oninput: move |event| workdir.set(event.value()),
+                "aria-invalid": if workdir_error.is_some() { "true" } else { "false" },
+                oninput: move |event| {
+                    workdir.set(event.value());
+                    failure.set(None);
+                },
+            }
+            if let Some(message) = workdir_error {
+                p { class: "error", role: "alert", "{message}" }
             }
             button {
                 r#type: "button",
-                disabled: pending() || workdir() == saved_workdir,
-                onclick: save_workdir,
+                disabled: pending() || workdir_error.is_some() || normalized(&workdir.read()) == saved_workdir,
+                onclick: move |_| save.call(EnvironmentPatch::SandboxWorkingDirectory(normalized(&workdir.peek()).to_owned())),
                 "Save working directory"
             }
             label { r#for: "settings-setup-command", "Workspace setup command" }
+            p { class: "muted", "Commands can be at most 2000 characters." }
             input {
                 id: "settings-setup-command",
                 value: "{command}",
                 disabled: pending(),
+                "aria-invalid": if command_error.is_some() { "true" } else { "false" },
                 oninput: move |event| {
                     command.set(event.value());
                     confirm_clear.set(false);
+                    failure.set(None);
                 },
+            }
+            if let Some(message) = command_error {
+                p { class: "error", role: "alert", "{message}" }
             }
             button {
                 r#type: "button",
-                disabled: pending() || command() == saved_command,
-                onclick: save_command,
+                disabled: pending() || command_error.is_some() || normalized(&command.read()) == saved_command,
+                onclick: move |_| {
+                    if clearing && !confirm_clear() {
+                        confirm_clear.set(true);
+                    } else {
+                        save.call(EnvironmentPatch::WorkspaceSetupCommand(normalized(&command.peek()).to_owned()));
+                    }
+                },
                 if confirm_clear() { "Confirm clearing setup command" } else { "Save setup command" }
             }
             if confirm_clear() {
@@ -584,4 +588,31 @@ async fn commit(
         Err(error) => failure.set(Some(error.to_string())),
     }
     pending.set(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{command_error, normalized, working_directory_error};
+
+    #[test]
+    fn repository_settings_normalize_and_validate_before_saving() {
+        assert_eq!(normalized("\u{feff} /workspace \u{feff}"), "/workspace");
+        assert_eq!(normalized("\u{0085}"), "\u{0085}");
+        assert_eq!(working_directory_error(""), None);
+        assert_eq!(working_directory_error("/workspace"), None);
+        assert_eq!(
+            working_directory_error("workspace"),
+            Some("Use an absolute path, such as /workspace.")
+        );
+        assert_eq!(working_directory_error(&"/".repeat(1_000)), None);
+        assert_eq!(
+            working_directory_error(&"/".repeat(1_001)),
+            Some("Working directories can be at most 1000 characters.")
+        );
+        assert_eq!(command_error(&"x".repeat(2_000)), None);
+        assert_eq!(
+            command_error(&"x".repeat(2_001)),
+            Some("Workspace setup commands can be at most 2000 characters.")
+        );
+    }
 }

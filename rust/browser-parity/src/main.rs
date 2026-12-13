@@ -813,10 +813,62 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         "//nav[@aria-label='Settings sections']",
         "Repositories",
     ))?;
-    s.find("//input[@id='settings-workdir']")?;
-    s.find("//input[@id='settings-setup-command']")?;
+    verify_environment_drafts(http, s, base, project)?;
     s.wait_text("No repositories are linked to this factory.")?;
     verify_factory_details(http, s, base, project)?;
+    Ok(())
+}
+
+fn verify_environment_drafts(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let directory = "//input[@id='settings-workdir']";
+    let command = "//input[@id='settings-setup-command']";
+    let save_path = button("Save working directory");
+    let save_command = button("Save setup command");
+    let check = |selector: &str, expected: &str| -> Res<()> {
+        let id = s.find(selector)?;
+        let value = s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
+        if value != expected {
+            return Err(format!("lost repository edit in {selector}, found {value}").into());
+        }
+        Ok(())
+    };
+    let persisted = |key: &str, expected: &str| {
+        until("saved repository setting", || {
+            let state: Value = http
+                .get(format!("{base}/web/factory/projects/{project}/environment"))
+                .send()?
+                .error_for_status()?
+                .json()?;
+            Ok((state["environment"][key] == expected).then_some(()))
+        })
+    };
+    s.fill(directory, "relative")?;
+    s.find(&format!("{save_path}[@disabled]"))?;
+    s.fill(directory, "/workspace/first")?;
+    s.fill(command, "pwd")?;
+    s.click(&format!("{save_path}[not(@disabled)]"))?;
+    persisted("sandboxWorkingDirectory", "/workspace/first")?;
+    s.find(&format!(
+        "{save_command}[not(@disabled) and {save_path}[@disabled]]"
+    ))?;
+    check(command, "pwd")?;
+    s.fill(directory, "/workspace/second")?;
+    s.click(&save_command)?;
+    persisted("workspaceSetupCommand", "pwd")?;
+    s.find(&format!(
+        "{save_path}[not(@disabled) and {save_command}[@disabled]]"
+    ))?;
+    check(directory, "/workspace/second")?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    check(directory, "/workspace/first")?;
+    check(command, "pwd")?;
+    s.fill(command, "")?;
+    s.click(&save_command)?;
+    s.click(&button("Confirm clearing setup command"))?;
+    s.find(&format!("{save_command}[@disabled]"))?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    check(command, "")?;
+    println!("PASS: repository path validation, independent drafts, reload and confirmed setup command clearing");
     Ok(())
 }
 
