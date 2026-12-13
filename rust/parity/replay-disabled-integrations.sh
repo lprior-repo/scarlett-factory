@@ -46,7 +46,7 @@ cmp "$cases/jira-status-absent-loopback.body" "$cases/jira-status-foreign-org-he
 cmp "$cases/channel-accounts-absent-loopback.body" "$cases/channel-accounts-query-string-ignored.body"
 "$recorder" app replay "$recording/native"
 native=$recording/run-without-node
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes\nexec %q "$@"\n' "$candidate" > "$native"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
 "$recorder" app replay "$recording/native" --build "$native" --json > "$recording/native.json" || {
     cat "$recording/native.json"
@@ -57,8 +57,7 @@ jq -e --argjson count "$count" '.total == $count and .passed == .total and .fall
 
 comparison_inputs=$inputs
 record "$recording/comparison" "$comparison_inputs"
-SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes "$recorder" app replay "$recording/comparison" \
-    --build "$candidate" --json > "$recording/comparison.json" || {
+"$recorder" app replay "$recording/comparison" --build "$candidate" --json > "$recording/comparison.json" || {
     cat "$recording/comparison.json"
     exit 1
 }

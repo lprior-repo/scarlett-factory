@@ -28,7 +28,7 @@ pub(super) async fn handle(
         return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
     }
     if method == Method::GET && path == "/web/github/status" {
-        if !storage.integrations.contains(&"github") {
+        if !storage.github_configured {
             return native_json(StatusCode::OK, github_missing_config(), request.headers());
         }
         if !local_request(&request) {

@@ -895,11 +895,11 @@ async fn features_or_original(
 
 async fn integration_status_or_original(
     State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if storage.absent_integration_status
-        && request.method() == Method::GET
+    if request.method() == Method::GET
+        && !factory_platform_connect::is_set("MASTRA_PLATFORM_ACCESS_TOKEN")
+        && !factory_platform_connect::is_set("MASTRA_PLATFORM_SECRET_KEY")
         && let Some(body) = factory_disabled_integrations::body(request.uri().path())
     {
         return native_raw_json(StatusCode::OK, body, request.headers());
@@ -907,11 +907,7 @@ async fn integration_status_or_original(
     original::proxy(State(original), request).await
 }
 
-async fn jira_status_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    request: Request,
-) -> Response {
+async fn jira_status_or_original(State(original): State<Original>, request: Request) -> Response {
     use factory_platform_jira_status::Plan;
     match factory_platform_jira_status::plan(&request) {
         Plan::Respond(response) => return response,
@@ -922,7 +918,7 @@ async fn jira_status_or_original(
         }
         Plan::Delegate => {}
     }
-    integration_status_or_original(State(original), Extension(storage), request).await
+    integration_status_or_original(State(original), request).await
 }
 
 pub fn router(

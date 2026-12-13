@@ -79,6 +79,9 @@ pub(super) async fn github(
     Extension(projects): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    if !projects.github_configured {
+        return super::factory_request_gate::not_found(&request);
+    }
     let (parts, body) = request.into_parts();
     let body = match to_bytes(body, WEBHOOK_BODY_LIMIT).await {
         Ok(body) => body,

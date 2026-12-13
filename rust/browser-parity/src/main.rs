@@ -809,6 +809,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     })?;
     s.click(&link("//nav[@aria-label='Settings sections']", "Models"))?;
     model_settings::verify_model_packs(http, s, base, project)?;
+    verify_connections(http, s, base)?;
     s.click(&link(
         "//nav[@aria-label='Settings sections']",
         "Repositories",
@@ -832,14 +833,14 @@ fn verify_environment_drafts(http: &Client, s: &Session<'_>, base: &str, project
         }
         Ok(())
     };
-    let persisted = |key: &str, expected: &str| {
+    let persisted = |key: &str, expected: Option<&str>| {
         until("saved repository setting", || {
             let state: Value = http
                 .get(format!("{base}/web/factory/projects/{project}/environment"))
                 .send()?
                 .error_for_status()?
                 .json()?;
-            Ok((state["environment"][key] == expected).then_some(()))
+            Ok((state["environment"].get(key) == Some(&json!(expected))).then_some(()))
         })
     };
     s.fill(directory, "relative")?;
@@ -847,14 +848,14 @@ fn verify_environment_drafts(http: &Client, s: &Session<'_>, base: &str, project
     s.fill(directory, "/workspace/first")?;
     s.fill(command, "pwd")?;
     s.click(&format!("{save_path}[not(@disabled)]"))?;
-    persisted("sandboxWorkingDirectory", "/workspace/first")?;
+    persisted("sandboxWorkingDirectory", Some("/workspace/first"))?;
     s.find(&format!(
         "{save_command}[not(@disabled) and {save_path}[@disabled]]"
     ))?;
     check(command, "pwd")?;
     s.fill(directory, "/workspace/second")?;
     s.click(&save_command)?;
-    persisted("workspaceSetupCommand", "pwd")?;
+    persisted("workspaceSetupCommand", Some("pwd"))?;
     s.find(&format!(
         "{save_path}[not(@disabled) and {save_command}[@disabled]]"
     ))?;
@@ -865,10 +866,83 @@ fn verify_environment_drafts(http: &Client, s: &Session<'_>, base: &str, project
     s.fill(command, "")?;
     s.click(&save_command)?;
     s.click(&button("Confirm clearing setup command"))?;
+    persisted("workspaceSetupCommand", None)?;
     s.find(&format!("{save_command}[@disabled]"))?;
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
     check(command, "")?;
     println!("PASS: repository path validation, independent drafts, reload and confirmed setup command clearing");
+    Ok(())
+}
+
+fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
+    s.click(&link(
+        "//nav[@aria-label='Settings sections']",
+        "Connections",
+    ))?;
+    let input = "//input[@id='github-pat-token' and @type='password']";
+    let check = |default: bool, reviewer: bool| -> Res<()> {
+        for (kind, configured) in [("default", default), ("reviewer", reviewer)] {
+            if configured {
+                s.find(&format!("//button[@data-pat-remove='{kind}']"))?;
+            } else {
+                s.wait_text(&format!("No {kind} GitHub token is stored."))?;
+            }
+        }
+        let flags: Value = http
+            .get(format!("{base}/web/github/pat"))
+            .send()?
+            .error_for_status()?
+            .json()?;
+        if flags != json!({"configured": default, "reviewerConfigured": reviewer}) {
+            return Err("unexpected token status response".into());
+        }
+        let id = s.find(input)?;
+        if s.cmd(Method::GET, &format!("/element/{id}/property/value"), None)? != ""
+            || s.cmd(Method::GET, "/source", None)?
+                .as_str()
+                .ok_or("page source missing")?
+                .contains("synthetic-browser-pat-")
+        {
+            return Err("token still present in page".into());
+        }
+        Ok(())
+    };
+    check(false, false)?;
+    for service in ["GitHub", "GitLab", "Jira", "Slack", "Linear"] {
+        s.find(&format!(
+            "//section[@data-connection='{service}']//*[@data-connection-guidance]"
+        ))?;
+    }
+    s.fill(input, "   ")?;
+    s.find("//button[@data-pat-save and @disabled]")?;
+    for value in ["embedded space", &"a".repeat(501)] {
+        s.fill(input, value)?;
+        s.find("//input[@id='github-pat-token' and @aria-invalid='true']")?;
+        s.find("//button[@data-pat-save and @disabled]")?;
+    }
+    for kind in ["default", "reviewer"] {
+        s.click(&format!(
+            "//select[@id='github-pat-kind']/option[@value='{kind}']"
+        ))?;
+        s.fill(input, &format!("synthetic-browser-pat-{kind}"))?;
+        s.click("//button[@data-pat-save and not(@disabled)]")?;
+        check(true, kind == "reviewer")?;
+    }
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    check(true, true)?;
+    s.click("//button[@data-pat-remove='default']")?;
+    s.click("//*[@data-pat-confirm='default']/button[.='Cancel']")?;
+    check(true, true)?;
+    for kind in ["default", "reviewer"] {
+        s.click(&format!(
+            "//button[@data-pat-remove='{kind}' and not(@disabled)]"
+        ))?;
+        s.click(&button("Confirm removal"))?;
+        check(false, kind == "default")?;
+    }
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    check(false, false)?;
+    println!("PASS: connection setup, independent GitHub tokens, masked entry, reload, canceled and confirmed removal");
     Ok(())
 }
 

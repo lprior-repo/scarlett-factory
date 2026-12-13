@@ -638,7 +638,7 @@ Inside the disposable lab without Linear, Jira, or Slack registered, run:
 bash rust/parity/replay-disabled-integrations.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The runner compares six loopback GETs in native-only mode, checks that five excluded requests reach the original in comparison mode, and uses direct HTTP for the two non-loopback `Host` cases. The candidate enables these native routes only with `SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes`; a configured integration is not covered by this profile.
+The runner compares six loopback GETs in native-only and comparison modes. When no Mastra Platform credentials are configured, the Rust service reports the missing Linear and Jira configuration and the unregistered channel accounts directly. The Jira Platform replay covers the configured service.
 
 ### Sandbox environment variables
 

@@ -1,75 +1,10 @@
 use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
-use web_sys::window;
 
 use crate::api;
 
 const SLACK_SETUP_URL: &str = "https://factory.mastra.ai/configure/slack#create-your-own-slack-app";
-
-fn linear_connect() {
-    let url = "/auth/linear/connect";
-    if let Some(w) = window() {
-        w.location().set_href(url).ok();
-    }
-}
-
-async fn jira_connect(mut state: Signal<ConnectionState>) {
-    state.set(ConnectionState::Connecting);
-    let body = Value::Object(Default::default());
-    match api::post::<Value>("/web/integrations/platform/jira/connect-session", &body).await {
-        Ok(response) => {
-            if let Some(url) = response["url"].as_str()
-                && let Some(w) = window()
-            {
-                w.location().set_href(url).ok();
-            } else {
-                state.set(ConnectionState::Error(
-                    "Connect session did not return a URL".to_string(),
-                ));
-            }
-        }
-        Err(error) => state.set(ConnectionState::Error(error.to_string())),
-    }
-}
-
-fn slack_connect() {
-    if let Some(w) = window() {
-        w.location().set_href("/connect/slack/oidc/start").ok();
-    }
-}
-
-fn github_connect() {
-    let url = "/auth/github/connect";
-    if let Some(w) = window() {
-        w.location().set_href(url).ok();
-    }
-}
-
-fn github_pat_connect() {
-    if let Some(w) = window() {
-        w.location().set_href("/web/github/pat").ok();
-    }
-}
-
-async fn gitlab_connect(mut state: Signal<ConnectionState>) {
-    state.set(ConnectionState::Connecting);
-    let body = Value::Object(Default::default());
-    match api::post::<Value>("/web/integrations/platform/gitlab/connect-session", &body).await {
-        Ok(response) => {
-            if let Some(url) = response["url"].as_str()
-                && let Some(w) = window()
-            {
-                w.location().set_href(url).ok();
-            } else {
-                state.set(ConnectionState::Error(
-                    "Connect session did not return a URL".to_string(),
-                ));
-            }
-        }
-        Err(error) => state.set(ConnectionState::Error(error.to_string())),
-    }
-}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -113,6 +48,8 @@ struct Card {
     name: &'static str,
     description: String,
     connected: Vec<String>,
+    guidance: String,
+    setup_link: bool,
 }
 
 fn workspace_name(workspace: &Value) -> Option<String> {
@@ -134,7 +71,7 @@ fn linear_card(status: &LinearStatus) -> Card {
     } else if !connected && status.reason.as_deref() == Some("migration_required") {
         "Linear workspaces are moving to Mastra Connect."
     } else if !connected {
-        "Connect a Linear workspace to sync its issues."
+        "No Linear workspace is connected."
     } else {
         "Linear issues sync into this factory."
     };
@@ -146,15 +83,19 @@ fn linear_card(status: &LinearStatus) -> Card {
         } else {
             Vec::new()
         },
+        guidance: "Linear workspace authorization is unavailable here.".into(),
+        setup_link: false,
     }
 }
 
 fn jira_card(status: &JiraStatus) -> Card {
     let configured = status.enabled && status.configured;
-    let description = if !status.enabled || !status.configured {
-        "Jira is not configured on this server. Set JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN to enable it."
+    let description = if status.reason.as_deref() == Some("unavailable") {
+        "Couldn't load Jira status."
+    } else if !configured {
+        "Jira is not configured on this server."
     } else {
-        "Jira issues sync into this factory."
+        "Jira is configured on this server."
     };
     let sites = if status.sites.is_empty() {
         status.site.iter().cloned().collect()
@@ -165,15 +106,22 @@ fn jira_card(status: &JiraStatus) -> Card {
         name: "Jira",
         description: description.into(),
         connected: if configured { sites } else { Vec::new() },
+        guidance: if configured {
+            "Manage Jira connections in Mastra Connect."
+        } else {
+            "For Jira via Mastra Connect, set MASTRA_PROJECT_ID and MASTRA_PLATFORM_ACCESS_TOKEN in the service environment, then restart it."
+        }
+        .into(),
+        setup_link: false,
     }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct GithubStatus {
+    enabled: bool,
     connected: bool,
     installations: Vec<Installation>,
-    reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -192,21 +140,14 @@ fn installation_name(installation: &Installation) -> Option<String> {
     installation.account.as_ref()?.login.as_ref().cloned()
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct GitlabStatus {
-    connected: bool,
-    reason: Option<String>,
-}
-
 fn github_card(status: &GithubStatus) -> Card {
     let connected = status.connected;
     let description = if connected {
-        "GitHub repositories are linked to this factory."
-    } else if !status.installations.is_empty() {
-        "GitHub is connected but has no repository installations."
+        "GitHub App installations are linked to this factory."
+    } else if status.enabled {
+        "GitHub credentials are configured for this server."
     } else {
-        "Link GitHub repositories to sync issues and pull requests."
+        "GitHub credentials are not configured for this server."
     };
     Card {
         name: "GitHub",
@@ -216,23 +157,51 @@ fn github_card(status: &GithubStatus) -> Card {
             .iter()
             .filter_map(installation_name)
             .collect(),
+        guidance: "Set GITHUB_ACCESS_TOKEN or run gh auth login for the service account, then restart the service. GitHub App installation is unavailable here.".into(),
+        setup_link: false,
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct GitlabStatus {
+    enabled: bool,
+    configured: bool,
+    accounts: Vec<String>,
+}
+
 fn gitlab_card(status: &GitlabStatus) -> Card {
-    let description = if status.connected {
-        "GitLab projects are linked to this factory."
+    let configured = status.enabled && status.configured;
+    let description = if configured {
+        "GitLab is configured for this server."
     } else {
-        "Link GitLab projects to sync issues and merge requests."
+        "GitLab is not configured for this server."
     };
     Card {
         name: "GitLab",
         description: description.into(),
-        connected: if status.connected {
-            vec!["GitLab projects".to_string()]
+        connected: if configured {
+            status.accounts.clone()
         } else {
             Vec::new()
         },
+        guidance: if configured {
+            "GitLab access uses the native service environment. Update GITLAB_ACCESS_TOKEN or GITLAB_BASE_URL there and restart to change it."
+        } else {
+            "Set GITLAB_ACCESS_TOKEN in the native service environment. Set GITLAB_ACCESS_TOKEN_TYPE=group for a group token and GITLAB_BASE_URL for a self-managed instance, then restart. This page cannot start GitLab OAuth."
+        }
+        .into(),
+        setup_link: false,
+    }
+}
+
+fn gitlab_unavailable_card() -> Card {
+    Card {
+        name: "GitLab",
+        description: "Couldn't verify GitLab status.".into(),
+        connected: Vec::new(),
+        guidance: "Check the native service environment. GitLab uses GITLAB_ACCESS_TOKEN, optional GITLAB_ACCESS_TOKEN_TYPE=group, and optional GITLAB_BASE_URL. Restart the service after changes.".into(),
+        setup_link: false,
     }
 }
 
@@ -255,7 +224,7 @@ fn slack_card(accounts: &Accounts) -> Card {
     } else if !connected.is_empty() {
         "Slack accounts connected to this factory."
     } else if accounts.can_connect {
-        "Connect a Slack account to talk to this factory from Slack."
+        "No Slack accounts are connected."
     } else {
         "Slack accounts can't be connected from here."
     };
@@ -263,15 +232,18 @@ fn slack_card(accounts: &Accounts) -> Card {
         name: "Slack",
         description: description.into(),
         connected,
+        guidance: "Slack account authorization is unavailable here.".into(),
+        setup_link: accounts.reason.as_deref() == Some("not_registered"),
     }
 }
 
 #[component]
-fn CardView(card: Card, setup_link: bool, connect_button: Option<Element>) -> Element {
+fn CardView(card: Card) -> Element {
     rsx! {
-        section { class: "settings-group", "aria-label": "{card.name}",
+        section { class: "settings-group", aria_label: "{card.name}", "data-connection": "{card.name}",
             h2 { "{card.name}" }
             p { class: "muted", "{card.description}" }
+            p { class: "muted", "data-connection-guidance": "true", "{card.guidance}" }
             if !card.connected.is_empty() {
                 ul {
                     for account in card.connected.iter() {
@@ -279,9 +251,7 @@ fn CardView(card: Card, setup_link: bool, connect_button: Option<Element>) -> El
                     }
                 }
             }
-            if let Some(button) = connect_button {
-                {button}
-            } else if setup_link {
+            if card.setup_link {
                 a { href: SLACK_SETUP_URL, target: "_blank", rel: "noopener noreferrer", "Set up Slack" }
             }
         }
@@ -289,16 +259,11 @@ fn CardView(card: Card, setup_link: bool, connect_button: Option<Element>) -> El
 }
 
 #[component]
-fn Status(
-    name: &'static str,
-    card: Option<Result<Card, String>>,
-    setup_link: bool,
-    connect_button: Option<Element>,
-) -> Element {
+fn Status(name: &'static str, card: Option<Result<Card, String>>) -> Element {
     match card {
-        Some(Ok(card)) => rsx! { CardView { card, setup_link, connect_button } },
+        Some(Ok(card)) => rsx! { CardView { card } },
         Some(Err(_)) => rsx! {
-            section { class: "settings-group", "aria-label": "{name}",
+            section { class: "settings-group", aria_label: "{name}", "data-connection": "{name}",
                 h2 { "{name}" }
                 p { class: "muted", role: "alert", "Couldn't load {name} status." }
             }
@@ -307,17 +272,177 @@ fn Status(
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum ConnectionState {
-    Idle,
-    Connecting,
-    Error(String),
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct GithubPatStatus {
+    configured: bool,
+    reviewer_configured: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PatKind {
+    Default,
+    Reviewer,
+}
+
+impl PatKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Reviewer => "reviewer",
+        }
+    }
+
+    fn configured(self, status: &GithubPatStatus) -> bool {
+        match self {
+            Self::Default => status.configured,
+            Self::Reviewer => status.reviewer_configured,
+        }
+    }
+}
+
+fn pat_kind(value: &str) -> PatKind {
+    if value == "reviewer" {
+        PatKind::Reviewer
+    } else {
+        PatKind::Default
+    }
+}
+
+fn token_error(token: &str) -> Option<&'static str> {
+    let value = super::normalized(token);
+    if value.encode_utf16().count() > 500 {
+        Some("GitHub tokens can be at most 500 characters.")
+    } else if value.contains(super::environment_whitespace) {
+        Some("Remove spaces and other whitespace inside the token.")
+    } else {
+        None
+    }
+}
+
+#[component]
+fn GithubPatSettings() -> Element {
+    let mut status =
+        use_resource(|| async { api::get::<GithubPatStatus>("/web/github/pat").await });
+    let mut confirming = use_signal(|| None::<PatKind>);
+    let mut busy = use_signal(|| false);
+    let mut kind = use_signal(|| PatKind::Default);
+    let mut token = use_signal(String::new);
+    let mut error = use_signal(|| None::<String>);
+    let save = use_callback(move |()| {
+        if *busy.peek()
+            || confirming.peek().is_some()
+            || super::normalized(&token.peek()).is_empty()
+            || token_error(&token.peek()).is_some()
+        {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let selected_kind = *kind.peek();
+        let submitted_token = std::mem::take(&mut *token.write());
+        spawn(async move {
+            let body = serde_json::json!({"kind": selected_kind.label(), "token": submitted_token});
+            match api::post::<GithubPatStatus>("/web/github/pat", &body).await {
+                Ok(_) => status.restart(),
+                Err(_) => error.set(Some("Couldn't save the GitHub token. Try again.".into())),
+            }
+            busy.set(false);
+        });
+    });
+    let remove = use_callback(move |kind: PatKind| {
+        if *busy.peek() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        let path = format!("/web/github/pat?kind={}", kind.label());
+        spawn(async move {
+            match api::delete::<GithubPatStatus>(&path).await {
+                Ok(_) => {
+                    confirming.set(None);
+                    status.restart();
+                }
+                Err(_) => error.set(Some("Couldn’t remove the GitHub token. Try again.".into())),
+            }
+            busy.set(false);
+        });
+    });
+    let result = status.read();
+    let validation = token_error(&token.read());
+    rsx! {
+        section { class: "settings-group", aria_label: "GitHub PAT", "data-connection": "GitHub PAT",
+            h2 { "GitHub personal access tokens" }
+            p { class: "muted", "Token values are never shown here. Saving replaces the selected token. Removal requires confirmation." }
+            form {
+                "data-pat-form": "true",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    save.call(());
+                },
+                label { r#for: "github-pat-kind", "Token type" }
+                select {
+                    id: "github-pat-kind",
+                    value: "{kind().label()}",
+                    onchange: move |event| kind.set(pat_kind(&event.value())),
+                    option { value: "default", "Default token" }
+                    option { value: "reviewer", "Reviewer token" }
+                }
+                label { r#for: "github-pat-token", "GitHub personal access token" }
+                input {
+                    id: "github-pat-token",
+                    name: "token",
+                    r#type: "password",
+                    autocomplete: "new-password",
+                    value: "{token}",
+                    disabled: busy(),
+                    "aria-invalid": if validation.is_some() { "true" } else { "false" },
+                    oninput: move |event| {
+                        error.set(None);
+                        token.set(event.value());
+                    },
+                }
+                if let Some(message) = validation {
+                    p { class: "error", role: "alert", "{message}" }
+                }
+                button { r#type: "submit", disabled: busy() || confirming().is_some() || validation.is_some() || super::normalized(&token.read()).is_empty(), "data-pat-save": "true", if busy() && confirming().is_none() { "Saving…" } else { "Save token" } }
+            }
+            match &*result {
+                Some(Ok(tokens)) => rsx! {
+                    for kind in [PatKind::Default, PatKind::Reviewer] {
+                        if kind.configured(tokens) {
+                            p { "data-pat-state": "configured", "A {kind.label()} GitHub token is stored." }
+                            button {
+                                r#type: "button",
+                                disabled: busy() || confirming().is_some(),
+                                "data-pat-remove": "{kind.label()}",
+                                onclick: move |_| confirming.set(Some(kind)),
+                                "Remove {kind.label()} token"
+                            }
+                        } else {
+                            p { "data-pat-state": "missing", "No {kind.label()} GitHub token is stored." }
+                        }
+                    }
+                },
+                Some(Err(_)) => rsx! { p { class: "error", role: "alert", "Couldn't load GitHub token status." } },
+                None => rsx! { p { role: "status", "Loading GitHub token status…" } },
+            }
+            if let Some(kind) = confirming() {
+                div { role: "alertdialog", "aria-label": "Confirm token removal", "data-pat-confirm": "{kind.label()}",
+                    p { "Remove the stored {kind.label()} GitHub token?" }
+                    button { r#type: "button", disabled: busy(), onclick: move |_| remove.call(kind), "Confirm removal" }
+                    button { r#type: "button", disabled: busy(), onclick: move |_| confirming.set(None), "Cancel" }
+                }
+            }
+            if let Some(message) = error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
+        }
+    }
 }
 
 #[component]
 pub(super) fn Connections() -> Element {
-    let jira_state = use_signal(|| ConnectionState::Idle);
-    let gitlab_state = use_signal(|| ConnectionState::Idle);
     let linear = use_resource(|| async {
         api::get::<LinearStatus>("/web/linear/status")
             .await
@@ -337,129 +462,25 @@ pub(super) fn Connections() -> Element {
             .map_err(|error| error.to_string())
     });
     let gitlab = use_resource(|| async {
-        api::get::<GitlabStatus>("/web/gitlab/status")
-            .await
-            .map(|status| gitlab_card(&status))
-            .map_err(|error| error.to_string())
+        match api::get::<GitlabStatus>("/web/gitlab/status").await {
+            Ok(status) => Ok(gitlab_card(&status)),
+            Err(api::ApiError::Http { status: 404, .. }) => {
+                Ok(gitlab_card(&GitlabStatus::default()))
+            }
+            Err(_) => Ok(gitlab_unavailable_card()),
+        }
     });
     let slack = slack_resource();
-    let linear_loading = linear.pending();
-    let jira_loading = jira.pending();
-    let github_loading = github.pending();
-    let gitlab_loading = gitlab.pending();
-    let slack_loading = slack.pending();
 
     rsx! {
         h1 { "Connections" }
         p { class: "muted", "Accounts this factory syncs work from." }
-        if linear_loading {
-            p { role: "status", "Loading Linear…" }
-        } else {
-            Status {
-                name: "Linear",
-                card: linear.read().clone(),
-                setup_link: false,
-                connect_button: Some(rsx! {
-                    button {
-                        onclick: move |_| {
-                            linear_connect();
-                        },
-                        "Connect Linear"
-                    }
-                })
-            }
-        }
-        if jira_loading {
-            p { role: "status", "Loading Jira…" }
-        } else {
-            Status {
-                name: "Jira",
-                card: jira.read().clone(),
-                setup_link: false,
-                connect_button: Some(rsx! {
-                    button {
-                        onclick: move |_| {
-                            spawn(jira_connect(jira_state));
-                        },
-                        if jira_state() == ConnectionState::Connecting { "Connecting…" } else { "Connect Jira" }
-                    }
-                })
-            }
-            if let ConnectionState::Error(message) = jira_state() {
-                p { class: "error", role: "alert", "{message}" }
-            }
-        }
-        if slack_loading {
-            p { role: "status", "Loading Slack…" }
-        } else {
-            Status {
-                name: "Slack",
-                card: slack
-                    .read()
-                    .clone()
-                    .map(|result| {
-                        result
-                            .map(|accounts: Accounts| slack_card(&accounts))
-                            .map_err(|e| e.to_string())
-                    }),
-                setup_link: false,
-                connect_button: Some(rsx! {
-                    button {
-                        onclick: move |_| {
-                            slack_connect();
-                        },
-                        "Connect Slack"
-                    }
-                })
-            }
-        }
-        if github_loading {
-            p { role: "status", "Loading GitHub…" }
-        } else {
-            Status {
-                name: "GitHub",
-                card: github.read().clone(),
-                setup_link: false,
-                connect_button: Some(rsx! {
-                    button {
-                        onclick: move |_| {
-                            github_connect();
-                        },
-                        "Connect GitHub"
-                    }
-                })
-            }
-        }
-        section { class: "settings-group", "aria-label": "GitHub PAT",
-            h2 { "GitHub PAT" }
-            p { class: "muted", "Connect using a GitHub personal access token instead of OAuth." }
-            button {
-                onclick: move |_| {
-                    github_pat_connect();
-                },
-                "Connect with PAT"
-            }
-        }
-        if gitlab_loading {
-            p { role: "status", "Loading GitLab…" }
-        } else {
-            Status {
-                name: "GitLab",
-                card: gitlab.read().clone(),
-                setup_link: false,
-                connect_button: Some(rsx! {
-                    button {
-                        onclick: move |_| {
-                            spawn(gitlab_connect(gitlab_state));
-                        },
-                        if gitlab_state() == ConnectionState::Connecting { "Connecting…" } else { "Connect GitLab" }
-                    }
-                })
-            }
-            if let ConnectionState::Error(message) = gitlab_state() {
-                p { class: "error", role: "alert", "{message}" }
-            }
-        }
+        Status { name: "Linear", card: linear.read().clone() }
+        Status { name: "Jira", card: jira.read().clone() }
+        Status { name: "Slack", card: slack.read().clone().map(|result| result.map(|accounts| slack_card(&accounts)).map_err(|error| error.to_string())) }
+        Status { name: "GitHub", card: github.read().clone() }
+        GithubPatSettings {}
+        Status { name: "GitLab", card: gitlab.read().clone() }
     }
 }
 
@@ -474,33 +495,9 @@ fn slack_resource() -> Resource<Result<Accounts, String>> {
 #[component]
 pub(super) fn SlackConnection() -> Element {
     let slack = slack_resource();
-    let slack_loading = slack.pending();
     rsx! {
         h1 { "Slack" }
-        if slack_loading {
-            p { role: "status", "Loading Slack…" }
-        } else {
-            Status {
-                name: "Slack",
-                card: slack
-                    .read()
-                    .clone()
-                    .map(|result| {
-                        result
-                            .map(|accounts: Accounts| slack_card(&accounts))
-                            .map_err(|e| e.to_string())
-                    }),
-                setup_link: false,
-                connect_button: Some(rsx! {
-                    button {
-                        onclick: move |_| {
-                            slack_connect();
-                        },
-                        "Connect Slack"
-                    }
-                })
-            }
-        }
+        Status { name: "Slack", card: slack.read().clone().map(|result| result.map(|accounts| slack_card(&accounts)).map_err(|error| error.to_string())) }
     }
 }
 
@@ -515,59 +512,52 @@ mod tests {
     }
 
     #[test]
-    fn unregistered_integrations_read_as_not_configured() {
-        let linear: LinearStatus = parse(
-            r#"{"enabled":false,"connected":false,"workspace":null,"reason":"missing_config","diagnostics":{"linearAppConfigured":false}}"#,
-        );
+    fn connection_cards_describe_only_supported_local_setup_paths() {
         let jira: JiraStatus = parse(
             r#"{"enabled":false,"configured":false,"site":null,"reason":"missing_config","diagnostics":{}}"#,
         );
-        let slack: Accounts =
-            parse(r#"{"accounts":[],"canConnect":false,"reason":"not_registered"}"#);
-        assert_eq!(
-            linear_card(&linear).description,
-            "Linear is not configured on this server."
+        let card = jira_card(&jira);
+        assert!(card.guidance.contains("MASTRA_PROJECT_ID"));
+        assert!(!card.setup_link);
+
+        let gitlab: GitlabStatus = parse(
+            r#"{"enabled":true,"configured":true,"mode":"direct","accounts":["gitlab.example"],"reason":"ready","reauthRequired":false}"#,
         );
-        assert!(
-            jira_card(&jira)
-                .description
-                .starts_with("Jira is not configured on this server.")
+        let card = gitlab_card(&gitlab);
+        assert_eq!(card.connected, ["gitlab.example"]);
+        assert!(card.guidance.contains("GITLAB_ACCESS_TOKEN"));
+        assert!(!card.guidance.contains("OAuth"));
+        assert!(!card.setup_link);
+        let unavailable = gitlab_unavailable_card();
+        assert!(unavailable.guidance.contains("GITLAB_ACCESS_TOKEN"));
+        assert!(!unavailable.setup_link);
+
+        let github: GithubStatus = parse(
+            r#"{"enabled":false,"connected":false,"installations":[],"reason":"missing_config"}"#,
         );
-        let slack = slack_card(&slack);
-        assert_eq!(slack.description, "Slack is not set up for this factory.");
-        assert!(slack.connected.is_empty());
+        let card = github_card(&github);
+        assert!(card.guidance.contains("GITHUB_ACCESS_TOKEN"));
+        assert!(!card.guidance.contains("Connect GitHub"));
+        assert!(!card.setup_link);
     }
 
     #[test]
-    fn a_connected_linear_workspace_is_named_and_a_disconnected_one_is_not() {
-        let connected = LinearStatus {
+    fn github_pat_status_reads_independent_flags() {
+        let tokens: GithubPatStatus =
+            parse(r#"{"configured":true,"reviewerConfigured":false,"pat":"synthetic-secret"}"#);
+        assert!(PatKind::Default.configured(&tokens));
+        assert!(!PatKind::Reviewer.configured(&tokens));
+    }
+
+    #[test]
+    fn connected_linear_workspace_and_slack_accounts_are_named() {
+        let linear = LinearStatus {
             enabled: true,
             connected: true,
             workspace: json!({"id": "w1", "name": "Acme"}),
-            reason: None,
+            ..LinearStatus::default()
         };
-        assert_eq!(linear_card(&connected).connected, ["Acme"]);
-        let lapsed = LinearStatus {
-            connected: false,
-            ..connected
-        };
-        let card = linear_card(&lapsed);
-        assert!(card.connected.is_empty());
-        assert_eq!(
-            card.description,
-            "Connect a Linear workspace to sync its issues."
-        );
-    }
-
-    #[test]
-    fn jira_lists_its_sites_and_slack_only_its_own_platform() {
-        let jira = JiraStatus {
-            enabled: true,
-            configured: true,
-            site: Some("one.atlassian.net".into()),
-            ..JiraStatus::default()
-        };
-        assert_eq!(jira_card(&jira).connected, ["one.atlassian.net"]);
+        assert_eq!(linear_card(&linear).connected, ["Acme"]);
         let accounts: Accounts = parse(
             r#"{"accounts":[{"platform":"slack","displayName":"Acme HQ"},{"platform":"discord","displayName":"Other"}],"canConnect":true}"#,
         );

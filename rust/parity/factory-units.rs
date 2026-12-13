@@ -606,7 +606,7 @@ pub struct ProjectReads {
     pub version_control_configured: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
-    pub absent_integration_status: bool,
+    pub github_configured: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_run_queue: bool,
     pub sandbox_env_key: SandboxEnvKey,

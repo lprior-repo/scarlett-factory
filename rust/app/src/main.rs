@@ -424,9 +424,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         version_control_configured,
         native_features,
         mcp_configuration: mcp_configuration.clone(),
-        absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
-            .as_deref()
-            == Ok("yes"),
+        github_configured: source_control_config.github.is_some()
+            || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some()
+                && integrations.contains(&"github"),
         cold_session_integrations,
         cold_run_queue: native_only
             && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),

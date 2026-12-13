@@ -26,7 +26,7 @@ run_inner() {
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL="$database_url" \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
-        SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes SCARLETT_PARITY_SOURCE_CONTROL=github \
+        SCARLETT_PARITY_SOURCE_CONTROL=github \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
         PORT=4127 "$CANDIDATE" >"$log" 2>&1 &
     fi
@@ -56,7 +56,13 @@ run_inner() {
       name=$(jq -r '.name' <<<"$line")
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
-      args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      args=(-sS --max-time 60 -D "$LAB/headers" -w '%{http_code}')
+      if [[ $method == HEAD ]]; then
+        : >"$LAB/body"
+        args+=(--head -o /dev/null)
+      else
+        args+=(-X "$method" -o "$LAB/body")
+      fi
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       if jq -e 'has("body")' <<<"$line" >/dev/null; then
