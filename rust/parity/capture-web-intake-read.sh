@@ -12,11 +12,14 @@ if [[ ${1:-} == --inner ]]; then
   }
   trap cleanup EXIT
   createdb -h "$LAB/pgsock" -U factory scarlett_rust_parity
-  python3 "$root/intake-read-provider-standin.py" "$LAB/leaf.pem" "$LAB/leaf-key.pem" "$LAB/standin.log" 2>"$LAB/standin.err" &
-  standin=$!
+  export HANDLER="$root/intake-read-provider-standin.sh"
+  socat TCP-LISTEN:4128,bind=127.0.0.1,reuseaddr,fork SYSTEM:'bash "$HANDLER" gitlab "$LAB/standin.log"' 2>"$LAB/standin.err" &
+  gitlab=$!
+  socat "OPENSSL-LISTEN:443,bind=127.0.0.1,reuseaddr,fork,cert=$LAB/leaf.pem,key=$LAB/leaf-key.pem,verify=0" SYSTEM:'bash "$HANDLER" github "$LAB/standin.log"' 2>>"$LAB/standin.err" &
+  github=$!
   for _ in $(seq 200); do
-    curl -s --max-time 1 -o /dev/null --cacert "$LAB/ca.pem" https://api.github.com/probe && break
-    kill -0 "$standin" 2>/dev/null || { cat "$LAB/standin.err" >&2; exit 1; }
+    curl -s --max-time 1 -o /dev/null --cacert "$LAB/ca.pem" https://api.github.com/probe -o /dev/null http://127.0.0.1:4128/probe && break
+    kill -0 "$github" "$gitlab" 2>/dev/null || { cat "$LAB/standin.err" >&2; exit 1; }
     sleep .2
   done
   start() {
@@ -69,6 +72,21 @@ SQL
   set_config() {
     psql -Xq -v ON_ERROR_STOP=1 "$db" -c "UPDATE intake_org_settings SET config = '$1'::jsonb WHERE org_id = 'local'"
   }
+  requests() {
+    local stage=$1 group name path origin base=http://127.0.0.1:4127
+    while IFS=$'\t' read -r group name path origin; do
+      [[ $stage == "$group" ]] || continue
+      curl -sS --max-time 25 -H "Origin: ${origin:-$base}" -o "$LAB/response" \
+        -w '{"status":%{http_code},"headers":%{header_json}}' "$base$path" >"$LAB/metadata"
+      jq -c --arg name "$name" --rawfile body "$LAB/response" '
+        {name:$name, status, headers:{
+          "content-type":.headers["content-type"][0],
+          "vary":.headers.vary[0],
+          "access-control-allow-origin":.headers["access-control-allow-origin"][0]
+        }, body: (if (.headers["content-type"][0] // "" | startswith("application/json"))
+                    then $body | fromjson else $body end)}' "$LAB/metadata"
+    done <"$root/web-intake-read-cases.tsv" | jq -s .
+  }
   run() {
     local kind=$1 stage
     for stage in github both off failing failing2; do
@@ -81,7 +99,7 @@ SQL
       start "$kind"
       dump_rows >"$LAB/$kind-before.json"
       : >"$LAB/standin.log"
-      STAGE="$stage" node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-$stage.json"
+      requests "$stage" >"$LAB/$kind-$stage.json"
       sort "$LAB/standin.log" >"$LAB/$kind-$stage.reads"
       stop
       dump_rows >"$LAB/$kind-after.json"

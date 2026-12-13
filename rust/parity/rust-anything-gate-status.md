@@ -839,8 +839,18 @@ With cached Cargo dependencies and Dioxus tools, the installer built offline wit
 
 All three unit definitions passed systemd verification. The temporary install passed the restored-data restart checks and bounded comparisons for both workers. Chromium passed onboarding, live board changes, credentials, settings and repository linking with zero recorded fallback calls in the broad UI run. Separate live Qwen runs exercised approval and denial of publication to disposable authenticated HTTPS Git, including a restart after each decision. No host units were activated.
 
+### GitLab and installed release through `655f94a1f` on 2026-12-13
+
+The isolated lift passed 148 of 148 with zero skips, blockers or calls to the original. The app passed 507 tests with 38 ignored, factory-gitlab passed 38 and web passed 21. Formatting, locked all-target Clippy with warnings denied, WebAssembly checks and WebAssembly Clippy passed. Obligations passed with the six existing attestations. The lift covers only its recorded cases.
+
+Nine GitLab repository link attempts matched the original HTTP responses, provider request paths and stored repository rows. Repeating a successful link returned the same link and repository IDs. A separate foreign-host intake case reproduced an unwanted request on the old Rust implementation. The corrected release returned the captured error with zero upstream requests. The 61 project source-control cases and eight GitHub discovery and linking requests also matched during the linking change.
+
+The 43 intake-read comparisons passed before and after replacing the Python stand-in and JavaScript driver. The regenerated original fixture retained SHA-256 `ff74cf14850eb665fd82afd95d179223ac9595e2fe990eb5920b61a7566885f6`. The comparison also checked the exact provider reads and unchanged database snapshots.
+
+The offline install booted with an isolated copy of existing Factory data. Switching to the previous Rust release and back preserved project IDs and the three row counts on the same restored database. All three shutdowns exited successfully. The installed binary fetched GitHub revision `655f94a1f`, completed the live Qwen planning and Cargo check workflow and retained the terminal move after restart and duplicate delivery. Chromium passed the broad UI scenario with zero fallback calls and separately verified both publication decisions with Qwen on disposable authenticated HTTPS Git.
+
 ### Remaining failures
 
-- The source-language check exited 1 with 596 flagged files among 4,512 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
+- The source-language check exited 1 with 594 flagged files among 4,513 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
 - In a disposable copy, deleting both root capture scripts and their eight bindings invalidated all six existing attestations. The scripts and bindings remain in place.
 - Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer parity, GitHub App OAuth setup, automatic backlog ingestion and full production cutover remain open. The host deployment is unchanged.

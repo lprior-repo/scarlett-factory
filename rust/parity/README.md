@@ -247,6 +247,10 @@ Temporary checkouts are removed when the run releases its workspace. After a cra
 
 ### Direct GitLab reads and registration
 
+For a linked direct installation, the repository POST accepts a `repository` object with string fields `externalId` and `slug`. Both must match a project visible to the connected account. The lookup uses the same paginated membership list as intake. A missing or mismatched project returns 404. The stored repository retains the source metadata, including the raw default branch. Checkout defaults to `main` if the branch is missing or invalid.
+
+Run `bash rust/parity/capture-web-intake-read.sh ORIGINAL_CHECKOUT RUST_BINARY` in a disposable copy to regenerate `web-intake-read-original.json` and compare responses, provider requests and database snapshots. The isolated lab uses PostgreSQL, Bubblewrap, OpenSSL, socat, curl and jq. Only the original Factory needs Node and npm. Each row in `web-intake-read-cases.tsv` specifies the fixture stage, case name, request path and optional origin, separated by tabs.
+
 Set `GITLAB_ACCESS_TOKEN` in the local server environment to enable direct GitLab status, project discovery and registration, issue and merge-request detail, and merge-request subscriptions. For a group token set `GITLAB_ACCESS_TOKEN_TYPE=group`. The default is personal. The server uses `https://gitlab.com` unless you set `GITLAB_BASE_URL` to a trusted HTTPS instance or a loopback HTTP fixture. Omit credentials, query parameters and fragments from the URL. Restart after changing these settings. Hosted deployments with `MASTRA_DEPLOYMENT_ID` do not use this direct client.
 
 The client does not follow redirects. Each successful response is limited to 8 MiB and error details to 64 KiB. This integration does not start polling or provide full webhook ingestion. The lab uses synthetic tokens and a loopback fixture. Pass the native Rust Anything executable as the recorder and put its directory first on PATH. Several replays also run the recorder with Node unavailable, so an npm launcher will fail.
