@@ -8,7 +8,7 @@ use rig_core::providers::anthropic::wire::Quirks;
 use rig_core::providers::openai::OpenAIConfig;
 use rig_core::providers::openai::responses_api::streaming::{ResponsesDecoder, ResponsesEvent};
 use rig_core::providers::openai::responses_api::wire::Responses;
-use rig_core::providers::openai::wire::MISTRAL;
+use rig_core::providers::openai::wire::{self as chat, Dialect};
 use rig_core::wire::{Decoder, Framing, Mode, WireEvent};
 use serde_json::{Value, json};
 
@@ -119,16 +119,68 @@ pub fn responses_body(
     })
 }
 
-pub fn mistral_body(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatProvider {
+    Mistral,
+    DeepSeek,
+    Groq,
+    Cerebras,
+    DeepInfra,
+    Together,
+    OpenRouter,
+}
+
+impl ChatProvider {
+    pub fn from_id(id: &str) -> Option<Self> {
+        [
+            Self::Mistral,
+            Self::DeepSeek,
+            Self::Groq,
+            Self::Cerebras,
+            Self::DeepInfra,
+            Self::Together,
+            Self::OpenRouter,
+        ]
+        .into_iter()
+        .find(|p| p.name() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mistral => "mistral",
+            Self::DeepSeek => "deepseek",
+            Self::Groq => "groq",
+            Self::Cerebras => "cerebras",
+            Self::DeepInfra => "deepinfra",
+            Self::Together => "togetherai",
+            Self::OpenRouter => "openrouter",
+        }
+    }
+
+    fn dialect(self) -> &'static Dialect {
+        match self {
+            Self::Mistral => &chat::MISTRAL,
+            Self::DeepSeek => &chat::DEEPSEEK,
+            Self::Groq => &chat::GROQ,
+            Self::Together => &chat::TOGETHER,
+            Self::OpenRouter => &chat::OPENROUTER,
+            Self::Cerebras | Self::DeepInfra => &chat::OPENAI,
+        }
+    }
+}
+
+pub fn chat_body(
+    provider: ChatProvider,
     api_key: &str,
     exchange: &Exchange<'_>,
     mode: Mode,
 ) -> Result<WireRequest, FactoryError> {
-    let wire = OpenAIConfig::with_key(&MISTRAL, api_key).chat(exchange.model);
+    let wire = OpenAIConfig::with_key(provider.dialect(), api_key).chat(exchange.model);
     let mut messages = merged_messages(exchange.turns, to_rig, UserTurns::Keep);
     messages.dedup_by(|next, previous| {
-        if let (RigMessage::System { content: prior }, RigMessage::System { content }) =
-            (previous, next)
+        if provider != ChatProvider::OpenRouter
+            && let (RigMessage::System { content: prior }, RigMessage::System { content }) =
+                (previous, next)
         {
             prior.push_str("\n\n");
             prior.push_str(content);
@@ -138,25 +190,61 @@ pub fn mistral_body(
         }
     });
     let request = completion_request(messages, exchange.max_tokens)?;
-    encode_request(&wire, request, mode, |body| {
+    let mut request = encode_request(&wire, request, mode, |body| {
+        if provider != ChatProvider::Mistral {
+            if mode == Mode::Streaming
+                && matches!(provider, ChatProvider::DeepSeek | ChatProvider::Together)
+            {
+                body["stream_options"] = json!({"include_usage":true});
+            } else if let Some(fields) = body.as_object_mut() {
+                fields.shift_remove("stream_options");
+            }
+        }
         let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
             return;
         };
         for message in &mut *messages {
-            if message["role"] == "system" && message["content"].is_array() {
-                message["content"] = message["content"][0]["text"].take();
-            } else if message["role"] == "user" && message["content"].is_string() {
-                let text = message["content"].take();
-                message["content"] = json!([{"type":"text","text":text}]);
+            match (provider, message["role"].as_str()) {
+                (ChatProvider::DeepSeek, Some("assistant"))
+                    if message["reasoning_content"] == "" =>
+                {
+                    if let Some(fields) = message.as_object_mut() {
+                        fields.shift_remove("reasoning_content");
+                    }
+                }
+                (ChatProvider::OpenRouter, Some("system"))
+                | (ChatProvider::Mistral, Some("user")) => {
+                    if message["content"].is_string() {
+                        let text = message["content"].take();
+                        message["content"] = json!([{"type":"text","text":text}]);
+                    }
+                }
+                (ChatProvider::DeepSeek, Some("user")) | (_, Some("system")) => {
+                    if let Some(parts) = message["content"].as_array() {
+                        message["content"] = parts
+                            .iter()
+                            .filter_map(|part| part["text"].as_str())
+                            .collect::<String>()
+                            .into();
+                    }
+                }
+                _ => {}
             }
         }
-        if let Some(last) = messages
-            .last_mut()
-            .filter(|message| message["role"] == "assistant")
+        if provider == ChatProvider::Mistral
+            && let Some(last) = messages
+                .last_mut()
+                .filter(|message| message["role"] == "assistant")
         {
             last["prefix"] = true.into();
         }
-    })
+    })?;
+    request.path = match provider {
+        ChatProvider::DeepInfra => "/v1/openai/chat/completions",
+        _ => "/v1/chat/completions",
+    }
+    .to_owned();
+    Ok(request)
 }
 
 pub fn decode_anthropic_sse(bytes: &[u8]) -> Vec<WireEvent<MessagesEvent>> {
@@ -425,14 +513,12 @@ pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod mistral_tests {
+mod chat_tests {
     use super::*;
 
     #[test]
-    fn captured_generate_and_stream_requests_match_mistral_wire() -> Result<(), FactoryError> {
-        let fixture: Vec<Value> =
-            serde_json::from_str(include_str!("../tests/fixtures/mistral_chat.json"))
-                .map_err(|error| FactoryError::new(error.to_string()))?;
+    fn captured_generate_and_stream_requests_match_chat_wire() -> Result<(), FactoryError> {
+        let fixture = include_str!("../tests/fixtures/agent_chat.jsonl");
         let turns = [
             Turn {
                 speaker: Speaker::System,
@@ -443,7 +529,13 @@ mod mistral_tests {
                 parts: &["MARK-mistral"],
             },
         ];
-        for captured in fixture {
+        for line in fixture.lines() {
+            let captured: Value =
+                serde_json::from_str(line).map_err(|error| FactoryError::new(error.to_string()))?;
+            let provider = captured["provider"]
+                .as_str()
+                .and_then(ChatProvider::from_id)
+                .ok_or_else(|| FactoryError::new("unknown captured chat provider"))?;
             let body = &captured["body"];
             let exchange = Exchange {
                 model: body["model"]
@@ -457,7 +549,7 @@ mod mistral_tests {
             } else {
                 Mode::Unary
             };
-            let request = mistral_body("test-key", &exchange, mode)?;
+            let request = chat_body(provider, "test-key", &exchange, mode)?;
             assert_eq!(request.path, captured["path"]);
             assert_eq!(request.body, *body);
             assert_eq!(request.headers["authorization"], "Bearer test-key");

@@ -839,12 +839,19 @@ done
 
 The local generic agent route uses the environment key for provider calls. With that key absent, it reports missing credentials and makes no provider calls. Code-agent memory records the personal credential label and owner. This check exercises the local API and a loopback HTTPS relay. Live Codex subscription transport remains unverified.
 
-## Mistral agent text
+## Chat provider agent text
 
 Run the keyed Mistral comparison in the isolated loopback lab. The driver sets a synthetic key and routes both apps to the same local provider. It compares outbound requests, generation responses, SSE and record-separated streams. The ordinary generation suite keeps its missing-key cases.
 
 ```sh
 MISTRAL_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/mistral" \
+  bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate"
+```
+
+Run the same 11 cases for each of DeepSeek, Groq, OpenRouter, Cerebras, Together AI and DeepInfra. The default script requires the synthetic bearer token on every request. The lab compares both HTTP results and provider requests, including paths, message bodies and user agents.
+
+```sh
+CHAT_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/chat" \
   bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate"
 ```
 

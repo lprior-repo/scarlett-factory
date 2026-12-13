@@ -1,9 +1,9 @@
-use super::AgentProvider;
 use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
 use super::usage::{anthropic_usage, js_count, js_number};
+use super::{AgentProvider, ChatProvider};
 use axum::http::HeaderMap;
 use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ pub(super) fn generate_body(
     cache_warnings: Vec<Value>,
 ) -> Option<Value> {
     let (text, finish_reason) = match provider {
-        AgentProvider::Mistral => {
+        AgentProvider::Chat(_) => {
             let choice = &provider_response["choices"][0];
             let message = &choice["message"];
             if provider_response["object"] != "chat.completion"
@@ -45,7 +45,7 @@ pub(super) fn generate_body(
             }
             (
                 message["content"].as_str()?.to_owned(),
-                mistral_finish_reason(choice["finish_reason"].as_str()),
+                chat_finish_reason(choice["finish_reason"].as_str()),
             )
         }
         _ => (anthropic_text(provider_response), "stop"),
@@ -61,12 +61,21 @@ pub(super) fn generate_body(
     let provider_name = provider.name();
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":provider_name});
     let provider_meta = match provider {
+        AgentProvider::Chat(chat) => chat_metadata(chat, provider_response, false),
         AgentProvider::Native(WireKind::Anthropic) => {
             Some(anthropic_provider_metadata(provider_response))
         }
         _ => None,
     };
-    let request_data = json!({"body":request});
+    let request_data = match provider {
+        AgentProvider::Chat(
+            ChatProvider::Groq
+            | ChatProvider::Together
+            | ChatProvider::Cerebras
+            | ChatProvider::DeepInfra,
+        ) => json!({"body":request.to_string()}),
+        _ => json!({"body":request}),
+    };
     let prior = turns
         .iter()
         .rev()
@@ -166,7 +175,7 @@ pub(super) fn stream_payload(
 ) -> Value {
     let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
     let terminal = match provider {
-        AgentProvider::Mistral => provider_response["choices"][0]["finish_reason"].as_str(),
+        AgentProvider::Chat(_) => provider_response["choices"][0]["finish_reason"].as_str(),
         _ => provider_response["stop_reason"].as_str(),
     };
     let usage = result_usage(provider, provider_response);
@@ -192,7 +201,7 @@ pub(super) fn stream_payload(
         "headers":ctx.provider_headers,
         "messages":assistant_messages
     });
-    let legacy = terminal.is_none() && provider != AgentProvider::Mistral;
+    let legacy = terminal.is_none() && !matches!(provider, AgentProvider::Chat(_));
     if legacy {
         response_data["modelVersion"] = json!("v2");
         response_data["modelProvider"] = json!(model_provider);
@@ -205,6 +214,7 @@ pub(super) fn stream_payload(
     });
     let mut step_result = json!({});
     let provider_metadata = match (provider, terminal) {
+        (AgentProvider::Chat(chat), _) => chat_metadata(chat, provider_response, true),
         (AgentProvider::Native(WireKind::Anthropic), Some(_)) => {
             Some(anthropic_provider_metadata(provider_response))
         }
@@ -215,6 +225,9 @@ pub(super) fn stream_payload(
         step_result["rawReason"] = json!(reason);
     } else if !legacy {
         step_result["reason"] = json!("other");
+    }
+    if provider == AgentProvider::Chat(ChatProvider::OpenRouter) {
+        step_result["warnings"] = json!([]);
     }
     step_result["isContinued"] = false.into();
     if let Some(metadata) = &provider_metadata {
@@ -235,7 +248,13 @@ pub(super) fn stream_payload(
         "modelMetadata":model_metadata
     });
     if let Some(value) = provider_metadata {
-        metadata["providerMetadata"] = value;
+        if matches!(provider, AgentProvider::Chat(_))
+            && let Some(fields) = metadata.as_object_mut()
+        {
+            fields.shift_insert(0, "providerMetadata".to_owned(), value);
+        } else {
+            metadata["providerMetadata"] = value;
+        }
     } else if legacy {
         metadata["modelVersion"] = json!("v2");
         metadata["modelProvider"] = json!(model_provider);
@@ -252,20 +271,49 @@ pub(super) fn stream_payload(
 
 fn result_usage(provider: AgentProvider, response: &Value) -> Value {
     match provider {
-        AgentProvider::Mistral if response["usage"].is_null() => {
+        AgentProvider::Chat(_) if response["usage"].is_null() => {
             json!({"raw":{"inputTokens":{},"outputTokens":{}}})
         }
-        AgentProvider::Mistral => mistral_usage(response),
+        AgentProvider::Chat(chat) => chat_usage(chat, response),
         _ => anthropic_usage(response),
     }
 }
 
-fn mistral_usage(response: &Value) -> Value {
+fn chat_metadata(chat: ChatProvider, response: &Value, stream: bool) -> Option<Value> {
+    let usage = &response["usage"];
+    let metadata = match chat {
+        ChatProvider::Mistral | ChatProvider::Groq => return None,
+        ChatProvider::DeepSeek => json!({
+            "responseObject": if stream { "chat.completion.chunk" } else { "chat.completion" },
+            "choiceIndex":0,"messageRole":"assistant"
+        }),
+        ChatProvider::OpenRouter => {
+            let mut result = json!({"usage":{},"reasoning_details":[]});
+            if !stream {
+                result["provider"] = json!(response["provider"].as_str().unwrap_or_default());
+            }
+            for (field, key) in [
+                ("prompt_tokens", "promptTokens"),
+                ("completion_tokens", "completionTokens"),
+                ("total_tokens", "totalTokens"),
+            ] {
+                if let Some(value) = usage.get(field) {
+                    result["usage"][key] = value.clone();
+                }
+            }
+            result
+        }
+        _ => json!({}),
+    };
+    Some(json!({(chat.name()):metadata}))
+}
+
+fn chat_usage(chat: ChatProvider, response: &Value) -> Value {
     let raw = &response["usage"];
     let input = js_count(&raw["prompt_tokens"]);
     let output = js_count(&raw["completion_tokens"]);
     let total = raw["total_tokens"].as_f64().unwrap_or(input + output);
-    json!({
+    let mut result = json!({
         "inputTokens":js_number(input),
         "outputTokens":js_number(output),
         "totalTokens":js_number(total),
@@ -274,12 +322,23 @@ fn mistral_usage(response: &Value) -> Value {
             "outputTokens":{"total":js_number(output),"text":js_number(output)},
             "raw":raw
         }
-    })
+    });
+    if !matches!(chat, ChatProvider::Groq | ChatProvider::Mistral) {
+        let cached = js_count(&raw["prompt_tokens_details"]["cached_tokens"]);
+        let reasoning = js_count(&raw["completion_tokens_details"]["reasoning_tokens"]);
+        result["cachedInputTokens"] = js_number(cached);
+        result["reasoningTokens"] = js_number(reasoning);
+        result["raw"]["inputTokens"]["cacheRead"] = js_number(cached);
+        result["raw"]["inputTokens"]["noCache"] = js_number(input - cached);
+        result["raw"]["outputTokens"]["reasoning"] = js_number(reasoning);
+        result["raw"]["outputTokens"]["text"] = js_number(output - reasoning);
+    }
+    result
 }
 
 fn stream_finish_reason(provider: AgentProvider, reason: &str) -> &'static str {
     match provider {
-        AgentProvider::Mistral => mistral_finish_reason(Some(reason)),
+        AgentProvider::Chat(_) => chat_finish_reason(Some(reason)),
         _ => match reason {
             "end_turn" | "stop_sequence" => "stop",
             "max_tokens" | "model_context_window_exceeded" => "length",
@@ -290,7 +349,7 @@ fn stream_finish_reason(provider: AgentProvider, reason: &str) -> &'static str {
     }
 }
 
-fn mistral_finish_reason(reason: Option<&str>) -> &'static str {
+fn chat_finish_reason(reason: Option<&str>) -> &'static str {
     match reason {
         Some("stop") => "stop",
         Some("length" | "model_length") => "length",

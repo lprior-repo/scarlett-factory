@@ -56,6 +56,7 @@ use completion::invalid_request;
 use factory_turn::provider::WireRequest;
 use factory_turn::responses_tool_loop;
 use factory_turn::responses_tool_projection::{Context, project};
+use factory_turn::rig_boundary::ChatProvider;
 use factory_turn::rig_http::RigHttp;
 use factory_turn::turn_wire::WireKind;
 use memory::Memory;
@@ -68,7 +69,7 @@ use usage::js_numbers;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentProvider {
     Native(WireKind),
-    Mistral,
+    Chat(ChatProvider),
 }
 
 impl From<WireKind> for AgentProvider {
@@ -82,7 +83,7 @@ impl AgentProvider {
         match self {
             Self::Native(WireKind::OpenAi) => "openai",
             Self::Native(WireKind::Anthropic) => "anthropic",
-            Self::Mistral => "mistral",
+            Self::Chat(chat) => chat.name(),
         }
     }
 }
@@ -246,7 +247,9 @@ pub(super) async fn handle(
             ) {
                 return response;
             }
-            if provider == "mistral" && factory_turn::models_dev::api_key(provider).is_some() {
+            if let Some(chat) = ChatProvider::from_id(provider)
+                && factory_turn::models_dev::api_key(provider).is_some()
+            {
                 if turns
                     .iter()
                     .flat_map(|turn| &turn.parts)
@@ -254,7 +257,7 @@ pub(super) async fn handle(
                 {
                     return native_unavailable(&headers);
                 }
-                AgentProvider::Mistral
+                AgentProvider::Chat(chat)
             } else if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::unknown_provider_error(provider, model)
             {
@@ -355,7 +358,7 @@ pub(super) async fn handle(
     }
     let endpoint = match provider {
         AgentProvider::Native(kind) => provider_http(kind, &mut wire),
-        AgentProvider::Mistral => Some(provider::mistral_http(&mut wire)),
+        AgentProvider::Chat(chat) => Some(provider::chat_http(chat, &mut wire)),
     };
     let http = match endpoint {
         None => {
@@ -415,7 +418,7 @@ pub(super) async fn handle(
     }
     let warnings = match provider {
         AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
-        AgentProvider::Mistral => Vec::new(),
+        AgentProvider::Chat(_) => Vec::new(),
     };
     let stored = stored.map(|(run, _)| run);
     let response = match http.send_raw(&wire).await {
@@ -478,7 +481,7 @@ pub(super) async fn handle(
             &provider_headers,
             &headers,
         ),
-        AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Mistral => {
+        AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
             let Some(mut body) = text_completion::generate_body(
                 provider,
                 model_id,

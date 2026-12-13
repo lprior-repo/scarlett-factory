@@ -3,7 +3,7 @@ use super::{AgentProvider, STABLE_UUID};
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
-    Exchange, Speaker, Turn as RigTurn, anthropic_body, mistral_body, responses_body,
+    Exchange, Speaker, Turn as RigTurn, anthropic_body, chat_body, responses_body,
 };
 use factory_turn::turn_wire::WireKind;
 use mastra_contracts::provider_registry::js::{js_string, truthy};
@@ -343,7 +343,9 @@ pub(super) fn provider_request(
     let provider = provider.into();
     let api_key = match provider {
         AgentProvider::Native(kind) => kind.api_key(),
-        AgentProvider::Mistral => factory_turn::models_dev::api_key("mistral").unwrap_or_default(),
+        AgentProvider::Chat(chat) => {
+            factory_turn::models_dev::api_key(chat.name()).unwrap_or_default()
+        }
     };
     provider_request_with_key(
         provider,
@@ -407,7 +409,7 @@ pub(super) fn provider_request_with_key(
         turns: &rig_turns,
     };
     match provider.into() {
-        AgentProvider::Mistral => mistral_body(api_key, &exchange, mode),
+        AgentProvider::Chat(chat) => chat_body(chat, api_key, &exchange, mode),
         AgentProvider::Native(WireKind::OpenAi) => {
             let mut wire = responses_body(api_key, &exchange, mode)?;
             if !tools.is_empty() {

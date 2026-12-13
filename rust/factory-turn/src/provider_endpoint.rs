@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::FactoryError;
 use crate::models_dev;
 use crate::provider::WireRequest;
+use crate::rig_boundary::ChatProvider;
 use crate::rig_http::{RawReply, RigHttp};
 use crate::turn_wire::WireKind;
 
@@ -183,14 +184,36 @@ pub fn provider_http(
     Some(configure_http(wire, base, provider.user_agent()))
 }
 
-pub fn mistral_http(wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
-    let base = models_dev::base_url("mistral")
+pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
+    let name = provider.name();
+    let base = models_dev::base_url(name)
+        .or_else(|| match provider {
+            ChatProvider::Cerebras => Some("https://api.cerebras.ai/v1".into()),
+            ChatProvider::DeepInfra => Some("https://api.deepinfra.com/v1".into()),
+            ChatProvider::Together => Some("https://api.together.xyz/v1".into()),
+            _ => None,
+        })
         .filter(|url| is_safe_root(url))
-        .ok_or_else(|| FactoryError::new("Invalid or unsafe MISTRAL_BASE_URL"))?;
+        .ok_or_else(|| {
+            FactoryError::new(format!(
+                "Invalid or unsafe {}_BASE_URL",
+                name.to_ascii_uppercase()
+            ))
+        })?;
+    let base = base.trim_end_matches('/').to_owned();
+    let version = match provider {
+        ChatProvider::Groq => "4.0.74",
+        ChatProvider::Cerebras | ChatProvider::DeepInfra => "3.0.82",
+        ChatProvider::Together => "3.0.83",
+        _ => return configure_http(wire, base, structured_user_agent(name)),
+    };
     configure_http(
         wire,
-        base.trim_end_matches('/').to_owned(),
-        structured_user_agent("mistral"),
+        base,
+        format!(
+            "{MASTRA_USER_AGENT} ai-sdk-{name}/{version} ai-sdk-provider-utils/5.0.81 node.js/{}",
+            *NODE_MAJOR
+        ),
     )
 }
 

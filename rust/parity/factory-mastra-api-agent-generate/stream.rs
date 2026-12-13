@@ -177,7 +177,7 @@ impl Projection {
                 }
                 stream_payload(&self.ctx, &response)
             }
-            AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Mistral => {
+            AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Chat(_) => {
                 if self.text_id.is_none() && !reply_text.is_empty() {
                     self.text(out, STABLE_UUID, reply_text);
                 }
@@ -279,11 +279,11 @@ struct ResponsesState {
 enum ProviderDecoder {
     Responses(ResponsesState),
     Messages(AnthropicState),
-    Chat(MistralState),
+    Chat(ChatState),
 }
 
 #[derive(Default)]
-struct MistralState {
+struct ChatState {
     id: Value,
     text: String,
     usage: Value,
@@ -335,7 +335,7 @@ impl ProviderDecoder {
         match provider {
             AgentProvider::Native(WireKind::OpenAi) => Self::Responses(ResponsesState::default()),
             AgentProvider::Native(WireKind::Anthropic) => Self::Messages(AnthropicState::default()),
-            AgentProvider::Mistral => Self::Chat(MistralState::default()),
+            AgentProvider::Chat(_) => Self::Chat(ChatState::default()),
         }
     }
 
@@ -373,7 +373,7 @@ impl ProviderDecoder {
     }
 }
 
-impl MistralState {
+impl ChatState {
     fn finish(&mut self) -> Progress {
         if self.finish_reason.is_none() && self.text.is_empty() {
             return invalid();
@@ -432,7 +432,14 @@ impl MistralState {
             _ => return invalid(),
         }
         if self.text.len() > offset {
-            projection.text(out, STABLE_UUID, &self.text[offset..]);
+            let id = match projection.provider {
+                AgentProvider::Chat(super::ChatProvider::OpenRouter) => {
+                    self.id.as_str().unwrap_or(STABLE_UUID)
+                }
+                AgentProvider::Chat(super::ChatProvider::Mistral) => STABLE_UUID,
+                _ => "txt-0",
+            };
+            projection.text(out, id, &self.text[offset..]);
         }
         if !choice["finish_reason"].is_null() {
             let Some(reason) = choice["finish_reason"].as_str() else {

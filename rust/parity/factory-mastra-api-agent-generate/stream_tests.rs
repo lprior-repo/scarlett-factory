@@ -168,7 +168,7 @@ async fn check_stream(
     assert_eq!(terminal[0]["payload"], json!({"id":id,"text":"llo"}));
     assert_eq!(terminal[3]["payload"]["output"]["text"], "héllo");
     assert_eq!(terminal[3]["payload"]["stopCause"], "model_finished");
-    if provider == AgentProvider::Mistral {
+    if provider == AgentProvider::Chat(factory_turn::rig_boundary::ChatProvider::Mistral) {
         assert_eq!(terminal[2]["payload"]["output"]["usage"]["totalTokens"], 6);
     }
     assert!(tail.ends_with(DONE.as_bytes()));
@@ -200,7 +200,7 @@ async fn anthropic_releases_text_before_eof() -> TestResult {
 #[tokio::test]
 async fn mistral_releases_chat_text_before_finish() -> TestResult {
     check_stream(
-        AgentProvider::Mistral,
+        AgentProvider::Chat(factory_turn::rig_boundary::ChatProvider::Mistral),
         MISTRAL_DELTA,
         MISTRAL_END,
         STABLE_UUID,
@@ -225,7 +225,11 @@ async fn mistral_replays_text_arrays_usage_and_clean_eof() -> TestResult {
     ] {
         let (upstream, release, _server) = gated_provider(prefix, suffix, false).await?;
         release.notify_one();
-        let response = test_relay(AgentProvider::Mistral, upstream).await?;
+        let response = test_relay(
+            AgentProvider::Chat(factory_turn::rig_boundary::ChatProvider::Mistral),
+            upstream,
+        )
+        .await?;
         let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
         let events = events(&bytes)?;
         let finish = events.last().ok_or("missing finish")?;
@@ -264,7 +268,11 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
 
 #[tokio::test]
 async fn mistral_done_without_any_content_or_finish_reason_is_rejected() -> TestResult {
-    check_invalid(AgentProvider::Mistral, "data: [DONE]\n\n").await
+    check_invalid(
+        AgentProvider::Chat(factory_turn::rig_boundary::ChatProvider::Mistral),
+        "data: [DONE]\n\n",
+    )
+    .await
 }
 
 async fn check_invalid(provider: AgentProvider, prefix: &'static str) -> TestResult {

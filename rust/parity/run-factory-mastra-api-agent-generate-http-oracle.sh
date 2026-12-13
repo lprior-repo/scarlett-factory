@@ -17,6 +17,12 @@ run_inner() {
   if [[ ${MISTRAL_ORACLE:-no} == yes ]]; then
     provider_env+=(MISTRAL_API_KEY=oracle MISTRAL_BASE_URL=http://127.0.0.1:4131/v1)
   fi
+  if [[ $CHAT_ORACLE == yes ]]; then
+    local name
+    for name in DEEPSEEK GROQ OPENROUTER CEREBRAS TOGETHERAI DEEPINFRA; do
+      provider_env+=("${name%AI}_API_KEY=oracle" "${name}_BASE_URL=http://127.0.0.1:4131/v1")
+    done
+  fi
   if [[ $STORED_SIGN_IN != no-key ]]; then provider_env+=(OPENAI_API_KEY=oracle); fi
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
@@ -251,6 +257,12 @@ SQL
     diff -u "$LAB/original.normalized.jsonl" "$LAB/native.normalized.jsonl"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
     provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
+    if [[ $CHAT_ORACLE == yes ]]; then
+      for kind in original native; do
+        jq -es 'length == 66 and all(.[]; .response.status == 200)' "$LAB/$kind.provider.jsonl" >/dev/null
+      done
+      jq -es 'length == 66 and all(.[]; .status == 200)' "$LAB/native.jsonl" >/dev/null
+    fi
     if [[ $STORED_SIGN_IN == no-key ]]; then
       (( provider_calls == 0 ))
     elif [[ $STORED_SIGN_IN == with-key ]]; then
@@ -328,6 +340,24 @@ else
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   endpoint_mode=${PROVIDER_ENDPOINTS:-loopback}
+  if [[ ${CHAT_ORACLE:-no} == yes ]]; then
+    [[ $endpoint_mode == loopback && ${MISTRAL_ORACLE:-no} == no && ${STREAM_MEMORY_ORACLE:-no} == no &&
+       ${STREAM_CANCEL_ORACLE:-no} == no && ${STREAM_OBSERVER_ORACLE:-no} == no && -z ${ORACLE_INPUTS:-} ]] || exit 2
+    ORACLE_INPUTS="$LAB/chat.jsonl"
+    jq -c '
+      ({deepseek:["deepseek-chat","deepseek-v4-flash"],groq:["llama-3.3-70b-versatile","llama-3.1-8b-instant"],
+       openrouter:["openai/gpt-4o-mini","mistralai/mistral-small"],cerebras:["llama3.1-8b","gpt-oss-120b"],
+       togetherai:["meta-llama/Llama-3.3-70B-Instruct-Turbo","Qwen/Qwen3-32B"],
+       deepinfra:["meta-llama/Llama-3.3-70B-Instruct","Qwen/Qwen3-32B"]}
+      | to_entries[]) as $p | .name |= gsub("mistral";$p.key) |
+      .body |= (fromjson | .model = ($p.key + "/" + $p.value[if .model|contains("large") then 1 else 0 end]) | tojson)
+    ' "$ROOT/factory-mastra-api-agent-mistral-inputs.jsonl" >"$ORACLE_INPUTS"
+    if [[ -z ${FAKE_PROVIDER_SCRIPT:-} ]]; then
+      FAKE_PROVIDER_SCRIPT="$LAB/chat-responses.json"
+      jq -s 'to_entries | map({kind:"text",text:"authenticated-\(.key)",expectHeaders:{authorization:"Bearer oracle"}})' \
+        "$ORACLE_INPUTS" >"$FAKE_PROVIDER_SCRIPT"
+    fi
+  fi
   if [[ ${STORED_SIGN_IN:-no} != no ]]; then
     [[ $STORED_SIGN_IN == with-key || $STORED_SIGN_IN == no-key ]] || exit 2
     [[ ${STREAM_MEMORY_ORACLE:-no} == no && ${STREAM_CANCEL_ORACLE:-no} == no && ${MISTRAL_ORACLE:-no} == no && -z ${ORACLE_INPUTS:-} ]] || exit 2
@@ -379,6 +409,7 @@ else
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv MISTRAL_ORACLE "${MISTRAL_ORACLE:-no}" \
+    --setenv CHAT_ORACLE "${CHAT_ORACLE:-no}" \
     --setenv STORED_SIGN_IN "${STORED_SIGN_IN:-no}" \
     --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
     --setenv STREAM_OBSERVER_ORACLE "${STREAM_OBSERVER_ORACLE:-no}" \
