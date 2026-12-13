@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Manual run with a dangling board link | Return the captured missing-work-item error using the identifier from the scoped board read. Cross-project and unresolved links still delegate. | All three recorded requests passed with zero fallback. |
 | Mastra request and score routes | Share the empty HEAD body with the router, decode route components and return the shipped 404 for missing workflows. The observability runner issues real HEAD requests. | Paired comparisons matched 14 API access cases, 51 score cases and 84 observability cases. The release app passed 516 tests, 38 ignored. |
 | Custom provider catalog | Serialize scoped credentials in the original field order and share defaults for missing keys. | Empty and populated catalogs each matched all 22 responses. Seven auth profiles, three launch settings, three dotenv variants and live session and credential changes passed. |
 | Settings and external-source capture | Reused the shared readiness probe. Replaced the stale native-only rejection for a custom integration ID with an original and native response and persisted-state comparison. | All six isolated replays passed, covering both custom provider paths, attention, audit, skill writes and work-item sources. |

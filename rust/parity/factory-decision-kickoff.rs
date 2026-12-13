@@ -485,7 +485,7 @@ fn ready_card(
         RunTarget::Legacy => Err(AttemptError::plain(
             "Factory work item migration is incomplete",
         )),
-        RunTarget::Orphan => Err(AttemptError::plain("Factory work item not found")),
+        RunTarget::Orphan(_) => Err(AttemptError::plain("Factory work item not found")),
     }
 }
 

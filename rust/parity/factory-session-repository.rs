@@ -19,7 +19,7 @@ const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 
 const CARD: &str = "\
-    SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
+    SELECT w.id IS NOT NULL AS joined, b.work_item_id, b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url,
            jsonb_build_object('integrationId', s.integration_id, 'type', s.source_type) AS branch_source,
@@ -104,6 +104,7 @@ const LEGACY_CARD: &str = "\
 #[derive(Default, sqlx::FromRow)]
 struct Card {
     joined: bool,
+    work_item_id: Option<String>,
     repository: Option<Value>,
     repository_choice: Option<Value>,
     source_metadata: Option<Value>,
@@ -285,6 +286,7 @@ impl Card {
         });
         Self {
             joined: true,
+            work_item_id: None,
             repository,
             repository_choice,
             source_metadata: legacy.metadata.clone(),
@@ -313,7 +315,7 @@ pub(super) enum RunTarget {
     Conflict(RunRejection),
     BoundRepositoryMissing,
     Legacy,
-    Orphan,
+    Orphan(Option<String>),
 }
 
 pub(super) struct RunCard {
@@ -398,7 +400,7 @@ pub(super) async fn local_run_target(
     let Some(card) =
         card.filter(|card| card.joined && card.stored_project.as_deref() == Some(project))
     else {
-        return Ok(RunTarget::Orphan);
+        return Ok(RunTarget::Orphan(None));
     };
     if card
         .repository
@@ -452,7 +454,12 @@ pub(super) async fn run_target(
     let card = load_run_card(conn, window, seed.id).await?;
     let card = match card {
         Some(card) if card.joined => card,
-        Some(_) => return Ok(RunTarget::Orphan),
+        Some(card) => {
+            let missing = card
+                .work_item_id
+                .filter(|_| card.stored_project.as_deref() == Some(project));
+            return Ok(RunTarget::Orphan(missing));
+        }
         None if !seed.copy_attempted && needs_legacy_card(conn, LOCAL, seed.id).await? => {
             return Ok(RunTarget::Legacy);
         }

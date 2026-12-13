@@ -336,7 +336,13 @@ async fn check_run(
             )
             .into());
         }
-        RunTarget::Orphan => return Ok(Verdict::Proxy),
+        RunTarget::Orphan(Some(work_item)) => {
+            return Ok(Verdict::Refused(Box::new(internal_refusal(format!(
+                "Board item {} has no work item {work_item}.",
+                start.card
+            )))));
+        }
+        RunTarget::Orphan(None) => return Ok(Verdict::Proxy),
     };
 
     let mut untrusted_checkout =
