@@ -1066,3 +1066,7 @@ The editor sends an optional `x-factory-revision` header containing the visible 
 The [create comparison](parity/replay-factory-work-item-create.sh) checks manual filing on Work and a new board whose first phase is resting. The board key and initial phase now travel through insertion, stage history and rule ingress. External issues on custom boards, working starts and explicit noninitial routing targets still delegate. The [transition replay](parity/replay-resting-transitions.sh) matched the original on terminal entry and duplicate delivery for a custom board. It also checks stored revisions, rollback, audit and restart.
 
 Manual filing now allocates the next display number under the project lock in the insert transaction. A PostgreSQL test checks three concurrent inserts. An additional HTTP test reproduced duplicate numbers before the fix and returned ten distinct consecutive numbers afterward. Request ordering is nondeterministic, so a single sequential original recording cannot demonstrate this invariant.
+
+## MCP fixture cleanup on 2026-12-13
+
+The [caller replay](factory-mcp/tests/caller_replay.rs) and [tool metadata replay](factory-mcp/tests/tool_metadata_replay.rs) still consume the captured original responses. Both one-off capture programs were removed. To regenerate those fixtures, recover `capture_caller.mjs` and `capture_tool_metadata.mjs` from `b3e1b7c51:rust/factory-mcp/tests/` into a scratch directory and set `FACTORY_DIST` to the shipped package's dist directory. All 29 factory-mcp tests passed.
