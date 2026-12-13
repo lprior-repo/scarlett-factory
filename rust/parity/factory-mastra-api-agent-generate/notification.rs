@@ -1,4 +1,5 @@
 use super::super::request::{Turn, provider_request_with_key};
+pub(in crate::units) use super::super::usage::sum_usage;
 use super::{Reply, assistant_content, assistant_error_part, assistant_text_part, observer};
 use crate::units::{
     ProjectReads,
@@ -61,7 +62,7 @@ pub(in crate::units) async fn respond(
     storage: &ProjectReads,
     scope: &SubscriptionFields,
     message: &Value,
-) -> Value {
+) -> (Value, Option<Value>) {
     let mut signal = message["metadata"]["signal"].clone();
     signal["contents"] = message["parts"][0]["text"].clone();
     let input = to_llm_message(&signal);
@@ -71,12 +72,15 @@ pub(in crate::units) async fn respond(
         input["content"].as_str().unwrap_or_default(),
     );
     match tokio::time::timeout(std::time::Duration::from_secs(60), request).await {
-        Ok(Ok(content)) => content,
+        Ok(Ok((content, usage))) => (content, Some(usage)),
         result => {
             let error = result.ok().and_then(Result::err).unwrap_or_else(
                 || json!({"name":"TimeoutError","message":"Notification generation timed out."}),
             );
-            json!({"format":2,"parts":[assistant_error_part(&error,Utc::now().timestamp_millis())]})
+            (
+                json!({"format":2,"parts":[assistant_error_part(&error,Utc::now().timestamp_millis())]}),
+                None,
+            )
         }
     }
 }
@@ -85,7 +89,7 @@ async fn generate(
     storage: &ProjectReads,
     scope: &SubscriptionFields,
     input: &str,
-) -> Result<Value, Value> {
+) -> Result<(Value, Value), Value> {
     let failed = || json!({"name":"Error","message":"Notification generation failed."});
     let pool = &storage.pool;
     let owner = &scope.data.owner_id;
@@ -155,12 +159,28 @@ async fn generate(
     if reply.text.is_empty() {
         return Err(failed());
     }
-    Ok(start.content(
+    let content = start.content(
         &reply,
         model,
         credential_owner,
         Utc::now().timestamp_millis(),
-    ))
+    );
+    Ok((content, thread_usage(reply.usage)))
+}
+
+fn thread_usage(mut usage: Value) -> Value {
+    if let Some(fields) = usage.as_object_mut() {
+        for (from, to) in [
+            ("inputTokens", "promptTokens"),
+            ("outputTokens", "completionTokens"),
+        ] {
+            if let Some(value) = fields.remove(from) {
+                fields.insert(to.into(), value);
+            }
+        }
+        fields.entry("cacheCreationInputTokens").or_insert(json!(0));
+    }
+    usage
 }
 
 #[derive(Default)]
@@ -247,6 +267,14 @@ fn notification_replays_stored_assistants() -> Result<(), Box<dyn std::error::Er
         assert_eq!(
             start.content(&reply, model, owner, created),
             fixture["assistant"]
+        );
+        let step = thread_usage(reply.usage);
+        assert_eq!(step, fixture["tokenUsage"]);
+        let prior = json!({"promptTokens":9,"completionTokens":3,"totalTokens":12,"reasoningTokens":1,"cachedInputTokens":2,"cacheCreationInputTokens":1,"raw":{"older":true}});
+        let total = sum_usage(&prior, &step);
+        assert_eq!(
+            total,
+            json!({"promptTokens":13,"completionTokens":5,"totalTokens":18,"reasoningTokens":1,"cachedInputTokens":2,"cacheCreationInputTokens":1,"raw":step["raw"]})
         );
     }
     Ok(())

@@ -44,6 +44,21 @@ pub(super) fn usage(response: &Value) -> Value {
     })
 }
 
+pub(in crate::units) fn sum_usage(previous: &Value, current: &Value) -> Value {
+    let mut total = current.clone();
+    if previous.is_object() && total.is_object() {
+        for name in factory_stream::run_audit::USAGE_FIELDS
+            .into_iter()
+            .chain(["inputTokens", "outputTokens"])
+        {
+            if let Some(prior) = previous[name].as_f64() {
+                total[name] = js_number(prior + js_count(&current[name]));
+            }
+        }
+    }
+    total
+}
+
 pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub(super) fn js_count(value: &Value) -> f64 {

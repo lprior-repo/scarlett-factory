@@ -49,5 +49,27 @@
       "credentialLabel": "Anthropic API key",
       "credentialOwnerId": "user_oracle"
     }
+  },
+  "tokenUsage": {
+    "raw": {
+      "raw": {
+        "input_tokens": 4,
+        "output_tokens": 2
+      },
+      "inputTokens": {
+        "total": 4,
+        "noCache": 4,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "outputTokens": {
+        "total": 2
+      }
+    },
+    "totalTokens": 6,
+    "promptTokens": 4,
+    "completionTokens": 2,
+    "cachedInputTokens": 0,
+    "cacheCreationInputTokens": 0
   }
 }

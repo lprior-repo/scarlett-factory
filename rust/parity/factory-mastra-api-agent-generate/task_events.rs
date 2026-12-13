@@ -1,5 +1,5 @@
 use super::task_wire::TaskText;
-use super::{memory, openai::stream_payload, stream::StreamContext, usage};
+use super::{memory, openai::stream_payload, stream::StreamContext, usage::sum_usage};
 use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
@@ -200,28 +200,6 @@ pub(super) fn call_token_estimates(call: &Value) -> Value {
         }
     }
     json!({"tokenEstimate":estimates})
-}
-
-fn sum_usage(previous: &Value, current: &Value) -> Value {
-    if previous.is_null() {
-        return current.clone();
-    }
-    let mut total = current.clone();
-    for key in [
-        "inputTokens",
-        "outputTokens",
-        "totalTokens",
-        "reasoningTokens",
-        "cachedInputTokens",
-    ] {
-        if previous.get(key).is_none() && current.get(key).is_none() {
-            continue;
-        }
-        let left = previous.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        let right = current.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        total[key] = usage::js_number(left + right);
-    }
-    total
 }
 
 #[cfg(test)]

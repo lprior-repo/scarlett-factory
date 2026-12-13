@@ -195,7 +195,7 @@ async fn respond(
     scope: &SubscriptionFields,
     content: &Value,
 ) -> sqlx::Result<()> {
-    let answer = notification::respond(storage, scope, content).await;
+    let (answer, usage) = notification::respond(storage, scope, content).await;
     let mut tx = storage.pool.begin().await?;
     if owner(&mut tx, scope).await? {
         append(
@@ -206,6 +206,19 @@ async fn respond(
             &answer,
         )
         .await?;
+        if let Some(usage) = usage.filter(|usage| usage["totalTokens"].is_number()) {
+            let prior: Option<Value> = sqlx::query_scalar(
+                r#"SELECT metadata->'tokenUsage' FROM mastra_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
+            )
+            .bind(&scope.thread_id)
+            .bind(&scope.resource_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let usage = notification::sum_usage(&prior.unwrap_or_default(), &usage);
+            sqlx::query(r#"UPDATE mastra_threads SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('tokenUsage',$3::jsonb)
+                WHERE id=$1 AND "resourceId"=$2"#)
+                .bind(&scope.thread_id).bind(&scope.resource_id).bind(Json(usage)).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
     }
 
