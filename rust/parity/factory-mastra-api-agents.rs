@@ -13,7 +13,6 @@ use super::{Original, native_json, original};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
-const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| serde_json::from_str(REGISTRY).unwrap_or(Value::Null));
 const LISTING: &str = include_str!("factory-mastra-listing.json");
@@ -771,19 +770,10 @@ pub(super) async fn list_agent_providers(request: Request) -> Response {
     native_json(StatusCode::OK, providers_response, request.headers())
 }
 
-static PROVIDERS: std::sync::LazyLock<Option<Value>> =
-    std::sync::LazyLock::new(|| serde_json::from_str::<Value>(PROVIDER_REGISTRY).ok());
-
-pub(super) fn models_dev_provider(provider: &str) -> Option<&'static Value> {
-    PROVIDERS
-        .as_ref()?
-        .get("providers")?
-        .get(provider)
-        .filter(|config| config.get("gateway").and_then(Value::as_str) == Some("models.dev"))
-}
+pub(super) use factory_catalog::provider as models_dev_provider;
 
 fn provider_listing() -> Option<Value> {
-    let providers = PROVIDERS.as_ref()?.get("providers")?.as_object()?;
+    let providers = factory_catalog::providers()?;
     if matches!(
         std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),
         Ok("true" | "1")

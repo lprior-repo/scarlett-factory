@@ -537,6 +537,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "factory-sandbox"
 version = "0.1.0"
 dependencies = [
@@ -551,6 +558,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chrono",
+ "factory-catalog",
  "factory-sandbox",
  "futures-executor",
  "futures-util",

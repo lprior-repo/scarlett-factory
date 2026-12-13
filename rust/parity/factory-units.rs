@@ -436,6 +436,8 @@ mod factory_tenant_credentials;
 mod factory_tenant_model_fallback;
 #[path = "factory-turn-checkout.rs"]
 mod factory_turn_checkout;
+#[path = "factory-turn-repository.rs"]
+mod factory_turn_repository;
 #[path = "factory-web-mastra-gateway.rs"]
 mod factory_web_mastra_gateway;
 #[path = "factory-web-provider-key.rs"]

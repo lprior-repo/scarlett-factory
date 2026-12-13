@@ -6,6 +6,7 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+factory-catalog = { path = "../parity" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 factory-sandbox = { path = "../factory-sandbox" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

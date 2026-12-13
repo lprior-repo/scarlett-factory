@@ -189,7 +189,31 @@ For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain
 }]
 ```
 
-Omit `project_repository_id` only for an unlinked project. Git defaults to `/usr/bin/git`, configurable via `SCARLETT_GIT`. Each mapped run checks out one local bare mirror into a private temporary directory. Missing or ambiguous entries fail closed. Direct turns have no repository access when a map is configured. Without a map, unlinked trusted sessions can use the configured worktree. The server does not fetch remote repositories or publish changes.
+Omit `project_repository_id` only for an unlinked project. Git defaults to `/usr/bin/git`, configurable via `SCARLETT_GIT`. Each mapped run fetches one pinned commit into a private temporary directory. Missing or ambiguous entries fail closed. Direct turns have no repository access when a map is configured. Without a map, unlinked trusted sessions can use the configured worktree.
+
+### Approved remote publishing
+
+For a remote repository replace `mirror_path` with `remote_url`. The operator controls the source, revision, credential name and optional new branch. Keep the JSON file outside the checkout and restrict writes to the operator.
+
+```json
+[{
+  "org_id": "local",
+  "factory_project_id": "<project-id>",
+  "project_repository_id": "<link-id>",
+  "remote_url": "https://github.com/example/project.git",
+  "revision": "<full-commit-hash>",
+  "token_env": "SCARLETT_GIT_PROJECT_TOKEN",
+  "publish_branch": "scarlett/work-123"
+}]
+```
+
+Use a canonical HTTPS URL with no credentials, query or fragment. The lab also accepts HTTP on an explicit 127.0.0.1 port. For private access, set the named `SCARLETT_GIT_*` variable in the service environment to a repository-scoped token. Git uses HTTP Basic with username `x-access-token` and follows no redirects. Omit `token_env` for anonymous fetch. The server requires `/usr/bin/timeout` and limits each Git operation to 120 seconds.
+
+Omit `publish_branch` for read-only access. Local Work runs with a destination can request one unified patch to existing regular files. Approve each tool call separately. Review the full diff, run a locked Cargo check or test in the read-only checkout, then compare the tree hash from `factory_apply_patch` with the `factory_publish` request. Publication creates a new branch with the pinned parent. Existing and default branches are protected. Use a fresh branch name for each publication. This workflow does not open or merge a pull request.
+
+Run `bash rust/parity/run-dispatch-turn.sh --publish` and `--deny-publish` with Git, socat and the same lab dependencies as the queued turn. Both use an authenticated disposable Git HTTP backend and a synthetic token. The positive case verifies the exact commit parent, tree, single push and persisted transcript after restart. The denial case requires zero receive-pack requests. Use the loopback provider variables above to exercise a live model.
+
+The scripted cases `--unverified-publish` and `--conflict-publish` deliberately approve a publication without a successful build or after another writer creates the branch. Both require a failed run, unchanged refs and zero push requests.
 
 ### Direct GitLab reads and registration
 

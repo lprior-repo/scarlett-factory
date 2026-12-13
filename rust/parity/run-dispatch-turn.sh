@@ -42,12 +42,27 @@ instructions="Call $tool exactly once with package approved_tool_fixture. Then r
 fixtures=slice-03-fixtures
 outcome=done
 mode=${1:-}
+publish=no
 case $mode in
   --handoff) outcome=advance ;;
+  --publish|--deny-publish|--unverified-publish|--conflict-publish)
+    [[ $mode == --publish || $mode == --deny-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
+    source "$repo/rust/parity/git-remote-lab.sh"
+    start_remote
+    publish=yes
+    ;;
   ''|--progression|--failed-outcome) ;;
   *) exit 2 ;;
 esac
-if [[ -n $mode ]]; then
+if [[ $publish == yes ]]; then
+  instructions="This task is pre-planned. Be concise. Use these four tools in sequence, once each, waiting for each result. First call factory_read_file on $file. Then call factory_apply_patch with these exact arguments: $patch_args. Then run_cargo_test with package approved_tool_fixture. Only if the test succeeds and the returned tree matches, call factory_publish with exactly $publish_args. Finally report whether the commit was published."
+  if [[ -z ${SCARLETT_TURN_PROVIDER_URL:-} ]]; then
+    fixtures="$lab/model"
+    original="$repo/rust/parity/slice-03-fixtures"
+    mkdir "$fixtures"
+    publish_fixtures
+  fi
+elif [[ -n $mode ]]; then
   [[ $mode == --progression || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
   tool=run_cargo_check
   heading='# Factory Plan'
@@ -76,6 +91,9 @@ else
   slice_lab_native_env
 fi
 native_env+=("SCARLETT_LOCAL_REPOSITORY_MAP=$lab/repositories.json" "SCARLETT_GIT=$(type -P git)")
+if [[ $publish == yes ]]; then
+  native_env+=("SCARLETT_GIT_FIXTURE=fixture-only")
+fi
 if [[ -n $mode ]]; then
   native_env+=("SCARLETT_PARITY_NATIVE_ONLY=no" "SCARLETT_PARITY_DISPOSABLE_DB=no")
 fi
@@ -120,10 +138,16 @@ jq -n --arg org_id local --arg factory_project_id "$project" \
   --arg revision "$mirror_revision" \
   '[{org_id:$org_id,factory_project_id:$factory_project_id,project_repository_id:$project_repository_id,mirror_path:$mirror_path,revision:$revision}]' \
   >"$lab/repositories.json"
+if [[ $publish == yes ]]; then
+  jq --arg url "$remote_url" --arg branch "$branch" \
+    '.[0] |= (del(.mirror_path) + {remote_url:$url,publish_branch:$branch,token_env:"SCARLETT_GIT_FIXTURE"})' \
+    "$lab/repositories.json" >"$lab/mapped.json"
+  mv "$lab/mapped.json" "$lab/repositories.json"
+fi
 path="/web/factory/projects/$project"
 card=$(post "$path/work-items" '{"title":"Test the fixture","board":"work","stages":["intake"]}' | jq -er '.workItem')
 item=$(jq -er '.id' <<<"$card")
-request=$(jq -c '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:"Call run_cargo_test once with package approved_tool_fixture. Report the result."}' <<<"$card")
+request=$(jq -c --arg instructions "$instructions" '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:$instructions}' <<<"$card")
 automation="$path/work-items/$item/automation-runs"
 if [[ $tool == run_cargo_check ]]; then
   automation="$path/work-items/$item/transition"
@@ -143,8 +167,10 @@ session=$(sql "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$
 controller="/api/agent-controller/code/sessions/$session"
 await_tool() {
   for ((i=0; i<$1; i++)); do
-    call=$(sed -n 's/^data: *//p' "$lab/events" | jq -Rr --arg name "$2" --arg outcome "$outcome" 'fromjson? | select(.type=="tool_approval_required" and .toolName==$name and
-      (if $name=="factory_report_outcome" then .args.outcome==$outcome and (.args.reason|length)>0 else .args=={package:"approved_tool_fixture"} end)) | .toolCallId')
+    call=$(sed -n 's/^data: *//p' "$lab/events" | jq -Rr --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-null}" 'fromjson? | select(.type=="tool_approval_required" and .toolName==$name and
+      (if $name=="factory_report_outcome" then .args.outcome==$outcome and (.args.reason|length)>0
+       elif $name=="factory_apply_patch" then (.args | .patch |= rtrimstr("\n"))==$expected
+       else .args==($expected // {package:"approved_tool_fixture"}) end)) | .toolCallId')
     if [[ -n $call ]]; then return; fi
     kill -0 "$stream" 2>/dev/null || break
     sleep .2
@@ -154,9 +180,16 @@ await_tool() {
 }
 listen() {
   : >"$lab/events"
-  curl -fsSN --max-time 240 "$base$controller/stream" >"$lab/events" &
+  curl -fsSN --max-time 600 "$base$controller/stream" >"$lab/events" &
   stream=$!
-  await_tool "$1" "$tool"
+  if [[ $publish == yes ]]; then
+    await_tool "$1" factory_read_file "$(jq -cn --arg path "$file" '{path:$path}')"
+  else
+    await_tool "$1" "$tool"
+  fi
+}
+answer() {
+  post "$controller/tool-approval" "$(jq -cn --arg id "$call" --argjson approved "${1:-true}" '{toolCallId:$id,approved:$approved}')" >"$lab/tool.json"
 }
 disconnect() {
   kill "$stream" 2>/dev/null || true
@@ -173,11 +206,36 @@ listen 25
 [[ $call == "$first_call" ]]
 [[ $(sql "SELECT count(*) FROM factory_open_runs WHERE ended_at IS NULL AND session_id='$session'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM factory_deferred_decisions WHERE status='succeeded'") == 0 ]]
-post "$controller/tool-approval" "$(jq -cn --arg id "$call" '{toolCallId:$id,approved:true}')" >"$lab/tool.json"
+answer
+if [[ $publish == yes ]]; then
+  await_tool 1200 factory_apply_patch "$patch_args"
+  answer
+  if [[ $mode != --unverified-publish ]]; then
+    await_tool 1200 run_cargo_test
+    first_call=$call
+    answer
+  fi
+  await_tool 1200 factory_publish "$publish_args"
+  [[ $(git -C "$lab/trusted-fixture.git" for-each-ref --count=1 "refs/heads/$branch") == "" ]]
+  if [[ $mode == --conflict-publish || $mode == --unverified-publish ]]; then
+    expected=
+    if [[ $mode == --conflict-publish ]]; then
+      git -C "$lab/trusted-fixture.git" update-ref "refs/heads/$branch" "$mirror_revision"
+      expected=$mirror_revision
+    fi
+    answer
+    await_sql "SELECT count(*) FROM factory_open_runs WHERE end_reason='error' AND session_id='$session'" 1
+    [[ $(git -C "$lab/trusted-fixture.git" for-each-ref --format='%(objectname)' "refs/heads/$branch") == "$expected" ]]
+    [[ $(grep -c git-receive-pack "$lab/requests" || true) == 0 ]]
+    echo "Passed $mode without any push attempts."
+    exit 0
+  fi
+  if [[ $mode == --deny-publish ]]; then answer false; else answer; fi
+fi
 if [[ $tool == run_cargo_check ]]; then
   await_tool 600 factory_report_outcome
   [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item'") == planning ]]
-  post "$controller/tool-approval" "$(jq -cn --arg id "$call" '{toolCallId:$id,approved:true}')" >"$lab/report.json"
+  answer
 fi
 await_sql "SELECT status FROM factory_pending_starts" sent 600
 await_sql "SELECT status FROM factory_deferred_decisions WHERE id='$decision'" succeeded
@@ -219,6 +277,11 @@ diff -u <(jq -S . "$lab/before.json") <(jq -S . "$lab/after.json")
 post "$automation" "$request" >"$lab/repeated.json"
 [[ $(sql 'SELECT count(*) FROM factory_pending_starts') == 1 ]]
 [[ $(sql 'SELECT count(*) FROM factory_deferred_decisions') == 1 ]]
+if [[ $publish == yes ]]; then
+  verify_publish
+  printf 'Passed authenticated Git fetch, patch, locked test, %s and restart. lab=%s\n' "$mode" "$lab"
+  exit 0
+fi
 if [[ $tool == run_cargo_check ]]; then
   diff -u <(jq -S . "$lab/accepted.json") <(jq -S . "$lab/repeated.json")
   printf 'Passed intake, planning, pinned checkout, Cargo check, outcome, terminal move, restart and duplicate transition. lab=%s\n' "$lab"

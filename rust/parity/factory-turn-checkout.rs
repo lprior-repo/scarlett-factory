@@ -1,7 +1,10 @@
 use std::fs;
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use factory_run_start::session::RunBinding;
 use factory_sandbox::AllowedRoots;
 use serde::Deserialize;
@@ -14,7 +17,10 @@ const GIT_ENV: &str = "SCARLETT_GIT";
 
 pub struct Checkout {
     pub roots: AllowedRoots,
-    _workspace: TempDir,
+    workspace: TempDir,
+    mapping: Mapping,
+    applied_tree: Option<String>,
+    published: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -24,8 +30,129 @@ struct Mapping {
     factory_project_id: String,
     #[serde(default)]
     project_repository_id: Option<String>,
-    mirror_path: PathBuf,
+    mirror_path: Option<PathBuf>,
+    remote_url: Option<String>,
+    publish_branch: Option<String>,
+    token_env: Option<String>,
     revision: String,
+}
+
+struct GitAuth {
+    key: String,
+    header: String,
+}
+
+impl Checkout {
+    pub fn remote_url(&self) -> Option<&str> {
+        self.mapping.remote_url.as_deref()
+    }
+
+    pub fn publish_branch(&self) -> Option<&str> {
+        self.mapping.publish_branch.as_deref()
+    }
+
+    pub fn repository_id(&self) -> Option<&str> {
+        self.mapping.project_repository_id.as_deref()
+    }
+
+    pub fn applied_tree(&self) -> Option<&str> {
+        self.applied_tree.as_deref()
+    }
+
+    pub fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
+        if self.applied_tree.is_some() {
+            return Err("a patch has already been applied to this checkout".to_owned());
+        }
+        if patch.is_empty() || patch.len() > 2 * 1024 * 1024 || patch.contains('\0') {
+            return Err(
+                "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
+            );
+        }
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+        if !git
+            .local(&["status", "--porcelain", "--untracked-files=all"])?
+            .is_empty()
+        {
+            return Err("checkout changed before patch application".into());
+        }
+        let mut input = tempfile::tempfile_in(self.workspace.path()).map_err(|e| e.to_string())?;
+        writeln!(input, "{}", patch.strip_suffix('\n').unwrap_or(patch))
+            .and_then(|_| input.rewind())
+            .map_err(|e| e.to_string())?;
+        git.run(
+            &["apply", "--index", "--whitespace=error", "-"],
+            None,
+            Some(input),
+        )?;
+        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z"])?)?;
+        let tree = git.local(&["write-tree"])?;
+        self.applied_tree = Some(tree.clone());
+        Ok(tree)
+    }
+
+    pub fn publish(&mut self, tree: &str, branch: &str, message: &str) -> Result<String, String> {
+        let expected_tree = self
+            .applied_tree
+            .as_deref()
+            .ok_or_else(|| "publish requires an applied and verified patch".to_owned())?;
+        if tree != expected_tree {
+            return Err("publish tree does not match the applied patch".to_owned());
+        }
+        if self.published {
+            return Err("this checkout has already published its approved branch".to_owned());
+        }
+        if message.is_empty() || message.len() > 500 || message.contains('\0') {
+            return Err(
+                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes"
+                    .to_owned(),
+            );
+        }
+        if self.mapping.publish_branch.as_deref() != Some(branch) {
+            return Err("publish branch does not match the operator-approved branch".to_owned());
+        }
+        let remote_url = self
+            .mapping
+            .remote_url
+            .as_deref()
+            .ok_or_else(|| "publishing requires a configured HTTPS remote".to_owned())?;
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+        if git.local(&["write-tree"])? != tree {
+            return Err("staged tree changed after verification".into());
+        }
+        let target = format!("refs/heads/{branch}");
+        let remote = |args: &[&str]| git.run(args, Some((&self.mapping, remote_url)), None);
+        let refs = remote(&["ls-remote", "--symref", remote_url, "HEAD", &target])?;
+        if !refs
+            .lines()
+            .any(|line| line.starts_with("ref: refs/heads/") && line.ends_with("\tHEAD"))
+            || refs.lines().any(|line| {
+                line.ends_with(&format!("\t{target}")) || line == format!("ref: {target}\tHEAD")
+            })
+        {
+            return Err("publishing requires a new non-default branch".into());
+        }
+        let commit = git.local(&[
+            "-c",
+            "user.name=Scarlett",
+            "-c",
+            "user.email=scarlett@localhost",
+            "commit-tree",
+            tree,
+            "-p",
+            &self.mapping.revision,
+            "-m",
+            message,
+        ])?;
+        remote(&[
+            "push",
+            "--porcelain",
+            &format!("--force-with-lease={target}:"),
+            remote_url,
+            &format!("{commit}:{target}"),
+        ])?;
+        self.published = true;
+        Ok(commit)
+    }
 }
 
 pub async fn provision(
@@ -144,16 +271,7 @@ fn load_mapping(
 
 fn provision_workspace(mapping: Mapping, temp_root: PathBuf) -> Result<Checkout, String> {
     validate_revision(&mapping.revision)?;
-    if !mapping.mirror_path.is_absolute() {
-        return Err("trusted repository mirror must be an absolute local directory".to_owned());
-    }
-    let mirror = mapping
-        .mirror_path
-        .canonicalize()
-        .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
-    if !mirror.is_dir() {
-        return Err("trusted repository mirror must be an absolute local directory".to_owned());
-    }
+    validate_mapping_source(&mapping)?;
     let parent = temp_root
         .canonicalize()
         .map_err(|error| format!("configured private temp root is unavailable: {error}"))?;
@@ -167,79 +285,64 @@ fn provision_workspace(mapping: Mapping, temp_root: PathBuf) -> Result<Checkout,
         .map_err(|error| format!("private repository workspace creation failed: {error}"))?;
     set_private_permissions(workspace.path())?;
     let checkout_path = workspace.path().join("repository");
-    let git = git_executable()?;
-    let home = workspace.path().join("home");
-    fs::create_dir(&home).map_err(|error| format!("private git home creation failed: {error}"))?;
-    set_private_permissions(&home)?;
-    let bare = run_git(
-        &git,
-        &home,
-        &[
-            "--git-dir",
-            &mirror.to_string_lossy(),
-            "rev-parse",
-            "--is-bare-repository",
-        ],
-    )?;
-    if bare.trim() != "true" {
-        return Err("trusted repository source must be a bare local mirror".to_owned());
+    fs::create_dir(&checkout_path).map_err(|error| error.to_string())?;
+    let git = Git::new(workspace.path(), &checkout_path)?;
+    let format = if mapping.revision.len() == 64 {
+        "sha256"
+    } else {
+        "sha1"
+    };
+    git.local(&[
+        "init",
+        "--quiet",
+        "--template=",
+        &format!("--object-format={format}"),
+    ])?;
+    if let Some(branch) = &mapping.publish_branch
+        && git.local(&["check-ref-format", "--branch", branch])? != *branch
+    {
+        return Err("invalid publish branch".into());
     }
-    let object_format = run_git(
-        &git,
-        &home,
+    let mirror;
+    let (source, remote) = if let Some(url) = mapping.remote_url.as_deref() {
+        (url, Some((&mapping, url)))
+    } else {
+        mirror = mapping
+            .mirror_path
+            .as_ref()
+            .ok_or("missing mirror")?
+            .canonicalize()
+            .map_err(|error| format!("trusted repository mirror is unavailable: {error}"))?;
+        let path = mirror.to_str().ok_or("mirror path is not UTF-8")?;
+        if git.local(&["--git-dir", path, "rev-parse", "--is-bare-repository"])? != "true" {
+            return Err("trusted repository source must be a bare local mirror".into());
+        }
+        (path, None)
+    };
+    git.run(
         &[
-            "--git-dir",
-            &mirror.to_string_lossy(),
-            "rev-parse",
-            "--show-object-format",
-        ],
-    )?;
-    let object_format = object_format.trim();
-    if !matches!(object_format, "sha1" | "sha256") {
-        return Err("trusted repository mirror uses an unsupported object format".to_owned());
-    }
-    run_git(
-        &git,
-        &home,
-        &[
-            "clone",
-            "--no-local",
-            "--no-checkout",
-            "--no-hardlinks",
+            "fetch",
+            "--no-tags",
             "--no-recurse-submodules",
             "--",
-            &mirror.to_string_lossy(),
-            &checkout_path.to_string_lossy(),
-        ],
-    )?;
-    sanitize_clone_config(&checkout_path, object_format)?;
-    let object_type = run_git(
-        &git,
-        &home,
-        &[
-            "-C",
-            &checkout_path.to_string_lossy(),
-            "cat-file",
-            "-t",
+            source,
             &mapping.revision,
         ],
+        remote,
+        None,
     )?;
-    if object_type.trim() != "commit" {
-        return Err("repository revision must identify a commit object".to_owned());
+    if git.local(&["cat-file", "-t", &mapping.revision])? != "commit" {
+        return Err("repository revision must identify a commit object".into());
     }
-    run_git(
-        &git,
-        &home,
-        &[
-            "-C",
-            &checkout_path.to_string_lossy(),
-            "checkout",
-            "--detach",
-            "--force",
-            "--no-recurse-submodules",
-            &mapping.revision,
-        ],
-    )?;
+    git.local(&[
+        "checkout",
+        "--detach",
+        "--no-recurse-submodules",
+        &mapping.revision,
+    ])?;
+    if git.local(&["rev-parse", "HEAD"])? != mapping.revision {
+        return Err("checkout does not match the pinned revision".into());
+    }
     let temp_path = workspace.path().join("temp");
     fs::create_dir(&temp_path)
         .map_err(|error| format!("private sandbox temp creation failed: {error}"))?;
@@ -249,32 +352,119 @@ fn provision_workspace(mapping: Mapping, temp_root: PathBuf) -> Result<Checkout,
             worktree: checkout_path,
             temp: temp_path,
         },
-        _workspace: workspace,
+        workspace,
+        mapping,
+        applied_tree: None,
+        published: false,
     })
 }
 
-fn sanitize_clone_config(checkout_path: &Path, object_format: &str) -> Result<(), String> {
-    let config = checkout_path.join(".git").join("config");
-    let metadata = fs::symlink_metadata(&config)
-        .map_err(|error| format!("cloned repository config is unavailable: {error}"))?;
-    if !metadata.file_type().is_file() {
-        return Err("cloned repository config is not a regular file".to_owned());
+fn validate_mapping_source(mapping: &Mapping) -> Result<(), String> {
+    match (&mapping.mirror_path, &mapping.remote_url) {
+        (Some(path), None) if path.is_absolute() => {}
+        (None, Some(url)) => validate_remote_url(url)?,
+        (Some(_), None) => {
+            return Err("trusted repository mirror must be an absolute path".to_owned());
+        }
+        (None, None) => {
+            return Err("repository mapping needs a local mirror or remote URL".to_owned());
+        }
+        (Some(_), Some(_)) => {
+            return Err("repository mapping must select only one source".to_owned());
+        }
     }
-    let repository_format = if object_format == "sha256" { "1" } else { "0" };
-    let object_format_config = if object_format == "sha256" {
-        "[extensions]\n\tobjectFormat = sha256\n"
+    if (mapping.publish_branch.is_some() || mapping.token_env.is_some())
+        && mapping.remote_url.is_none()
+    {
+        return Err("publishing and remote credentials require a configured remote URL".to_owned());
+    }
+    if matches!(
+        mapping.publish_branch.as_deref(),
+        Some("" | "main" | "master" | "develop" | "trunk")
+    ) {
+        return Err("publish branch must be a named non-default feature branch".into());
+    }
+    if let Some(name) = &mapping.token_env
+        && !name.strip_prefix("SCARLETT_GIT_").is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+    {
+        return Err("token_env must use the SCARLETT_GIT_ prefix".into());
+    }
+    Ok(())
+}
+
+fn validate_remote_url(value: &str) -> Result<(), String> {
+    let url = url::Url::parse(value).map_err(|_| "remote URL is invalid".to_owned())?;
+    let host = url.host_str().unwrap_or_default();
+    let safe = url.as_str() == value
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && (url.scheme() == "https"
+            || (url.scheme() == "http" && host == "127.0.0.1" && url.port().is_some()));
+    if safe {
+        Ok(())
     } else {
-        ""
+        Err("remote URL must be HTTPS, or explicit-port loopback HTTP for tests, without credentials or query".to_owned())
+    }
+}
+
+fn git_auth(mapping: &Mapping, remote_url: &str) -> Result<Option<GitAuth>, String> {
+    let Some(name) = mapping.token_env.as_deref() else {
+        return Ok(None);
     };
-    fs::write(
-        config,
-        format!("[core]\n\trepositoryformatversion = {repository_format}\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n{object_format_config}"),
-    )
-    .map_err(|error| format!("cloned repository config could not be sanitized: {error}"))
+    let secret = std::env::var(name)
+        .map_err(|_| format!("configured Git credential variable {name} is unavailable"))?;
+    if secret.is_empty() || secret.contains(['\r', '\n', '\0']) {
+        return Err("configured Git credential is empty or contains control characters".to_owned());
+    }
+    Ok(Some(make_git_auth(remote_url, secret)))
+}
+
+fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
+    let encoded = BASE64.encode(format!("x-access-token:{secret}"));
+    GitAuth {
+        key: format!("http.{remote_url}.extraHeader"),
+        header: format!("Authorization: Basic {encoded}"),
+    }
+}
+
+fn validate_staged_edits(raw: &str) -> Result<(), String> {
+    let mut fields = raw.split('\0');
+    let mut changes = 0;
+    while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
+        let columns: Vec<_> = record.split_whitespace().collect();
+        if columns.len() != 5 || !columns[0].starts_with(':') {
+            return Err("patch staged an unsupported Git change".to_owned());
+        }
+        let old_mode = columns[0].trim_start_matches(':');
+        let new_mode = columns[1];
+        if columns[4] != "M"
+            || old_mode != new_mode
+            || !matches!(old_mode, "100644" | "100755")
+            || fields.next().is_none_or(str::is_empty)
+        {
+            return Err("patch may modify tracked regular files only".to_owned());
+        }
+        changes += 1;
+    }
+    if changes == 0 {
+        return Err("patch did not modify tracked files".to_owned());
+    }
+    Ok(())
 }
 
 fn validate_revision(revision: &str) -> Result<(), String> {
-    if matches!(revision.len(), 40 | 64) && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if matches!(revision.len(), 40 | 64)
+        && revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
         Ok(())
     } else {
         Err("repository revision must be a full 40 or 64 character commit hash".to_owned())
@@ -291,33 +481,83 @@ fn git_executable() -> Result<PathBuf, String> {
         .map_err(|error| format!("git executable is unavailable: {error}"))
 }
 
-fn run_git(git: &Path, home: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new(git);
-    command
-        .args(args)
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ALLOW_PROTOCOL", "file")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_CONFIG_COUNT", "2")
-        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
-        .env("GIT_CONFIG_VALUE_0", "/dev/null")
-        .env("GIT_CONFIG_KEY_1", "submodule.recurse")
-        .env("GIT_CONFIG_VALUE_1", "false");
-    let output = command
-        .output()
-        .map_err(|error| format!("local git operation failed to start: {error}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        Err(format!("local git operation failed: {message}"))
+struct Git<'a> {
+    executable: PathBuf,
+    home: &'a Path,
+    cwd: &'a Path,
+}
+
+impl<'a> Git<'a> {
+    fn new(home: &'a Path, cwd: &'a Path) -> Result<Self, String> {
+        Ok(Self {
+            executable: git_executable()?,
+            home,
+            cwd,
+        })
+    }
+    fn local(&self, args: &[&str]) -> Result<String, String> {
+        self.run(args, None, None)
+    }
+    fn run(
+        &self,
+        args: &[&str],
+        remote: Option<(&Mapping, &str)>,
+        input: Option<fs::File>,
+    ) -> Result<String, String> {
+        let mut command = Command::new("/usr/bin/timeout");
+        command
+            .current_dir(self.cwd)
+            .env_clear()
+            .env("HOME", self.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env(
+                "GIT_ALLOW_PROTOCOL",
+                if remote.is_some() {
+                    "https:http"
+                } else {
+                    "file"
+                },
+            )
+            .args(["--kill-after=5s", "120s"])
+            .arg(&self.executable)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "http.lowSpeedLimit=1024",
+                "-c",
+                "http.lowSpeedTime=30",
+            ]);
+        if let Some((mapping, url)) = remote
+            && let Some(auth) = git_auth(mapping, url)?
+        {
+            command
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", auth.key)
+                .env("GIT_CONFIG_VALUE_0", auth.header);
+        }
+        if let Some(file) = input {
+            command.stdin(file);
+        }
+        let output = command
+            .args(args)
+            .output()
+            .map_err(|e| format!("Git failed to start: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("Git {} failed ({})", args[0], output.status));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches('\n')
+            .to_owned())
     }
 }
 
@@ -339,6 +579,36 @@ mod tests {
         assert!(validate_revision(&"b".repeat(64)).is_ok());
         assert!(validate_revision("main").is_err());
         assert!(validate_revision(&"a".repeat(39)).is_err());
+    }
+
+    #[test]
+    fn remote_urls_and_git_credentials_are_scoped() {
+        assert!(validate_remote_url("https://github.com/org/repo.git").is_ok());
+        assert!(validate_remote_url("http://127.0.0.1:43123/org/repo.git").is_ok());
+        assert!(validate_remote_url("http://example.com/org/repo.git").is_err());
+        assert!(validate_remote_url("https://user:secret@example.com/org/repo.git").is_err());
+        assert!(validate_remote_url("https://example.com/org/repo.git?token=x").is_err());
+        let auth = make_git_auth(
+            "https://github.com/org/repo.git",
+            "fixture-secret".to_owned(),
+        );
+        assert_eq!(auth.key, "http.https://github.com/org/repo.git.extraHeader");
+        assert_eq!(
+            auth.header,
+            format!(
+                "Authorization: Basic {}",
+                BASE64.encode("x-access-token:fixture-secret")
+            )
+        );
+    }
+
+    #[test]
+    fn patch_can_only_stage_tracked_regular_file_edits() {
+        assert!(validate_staged_edits(":100644 100644 aaaaaaa bbbbbbb M\0src/lib.rs\0").is_ok());
+        assert!(validate_staged_edits(":000000 100644 0000000 bbbbbbb A\0new.rs\0").is_err());
+        assert!(validate_staged_edits(":100644 000000 aaaaaaa 0000000 D\0gone.rs\0").is_err());
+        assert!(validate_staged_edits(":100644 120000 aaaaaaa bbbbbbb M\0link\0").is_err());
+        assert!(validate_staged_edits(":100644 100755 aaaaaaa bbbbbbb M\0mode.rs\0").is_err());
     }
 
     #[test]
@@ -370,8 +640,8 @@ mod tests {
         let mirror = temp.path().join("trusted.git");
         let workspaces = temp.path().join("private-temp");
         fs::create_dir(&workspaces)?;
-        let git = git_executable()?;
-        let run = |args: &[&str]| run_git(&git, temp.path(), args);
+        let git = Git::new(temp.path(), temp.path())?;
+        let run = |args: &[&str]| git.local(args);
         let path = seed.to_str().ok_or("utf8 path")?;
         run(&["init", "-q", path])?;
         run(&["-C", path, "config", "user.name", "Fixture"])?;
@@ -382,7 +652,7 @@ mod tests {
             "user.email",
             "fixture@example.invalid",
         ])?;
-        fs::write(seed.join("value.txt"), "pinned")?;
+        fs::write(seed.join("value.txt"), "pinned\n")?;
         run(&["-C", path, "add", "value.txt"])?;
         run(&["-C", path, "commit", "-qm", "fixture"])?;
         let revision = run(&["-C", path, "rev-parse", "HEAD"])?;
@@ -401,14 +671,25 @@ mod tests {
             org_id: "org".into(),
             factory_project_id: "project".into(),
             project_repository_id: Some("link".into()),
-            mirror_path: mirror,
+            mirror_path: Some(mirror),
+            remote_url: None,
+            token_env: None,
+            publish_branch: None,
             revision: revision.trim().to_owned(),
         };
-        let checkout = provision_workspace(mapping.clone(), workspaces.clone())?;
+        let mut checkout = provision_workspace(mapping.clone(), workspaces.clone())?;
         assert_eq!(
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
-            "pinned"
+            "pinned\n"
         );
+        let patch = "diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+patched\n";
+        let tree = checkout.apply_patch(patch.trim_end())?;
+        assert_eq!(checkout.applied_tree(), Some(tree.as_str()));
+        assert_eq!(
+            fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
+            "patched\n"
+        );
+        assert!(checkout.apply_patch(patch).is_err());
         drop(checkout);
         assert_eq!(fs::read_dir(&workspaces)?.count(), 0);
         for invalid in [tag.trim().to_owned(), "0".repeat(40)] {

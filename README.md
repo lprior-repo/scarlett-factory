@@ -120,7 +120,9 @@ cp deploy/native.env.example ~/.config/scarlett/native.env
 chmod 600 ~/.config/scarlett/native.env
 ```
 
-Edit `native.env` with the credentials for a separate native evaluation database and a stable encryption key. Generate the key with `openssl rand -base64 32`, preserve it across restarts, and keep a protected backup. Then build and install the binary and unit. The installer copies the binary and unit without starting the service.
+Edit `native.env` with the credentials for a separate evaluation database and a stable encryption key. Generate the key with `openssl rand -base64 32`, preserve it across restarts, and keep a protected backup. See [working phases and repository checkouts](rust/parity/README.md#working-phases-and-repository-checkouts) for the optional provider, sandbox and Git settings.
+
+Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12 and `jq`. The installer builds the server and Dioxus UI with their lockfiles, stages them together under `~/.local/lib/scarlett-native`, and switches the `current` link. It leaves previous releases in place and does not start the service.
 
 ```bash
 deploy/install-native-user-service.sh

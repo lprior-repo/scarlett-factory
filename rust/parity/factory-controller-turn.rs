@@ -27,6 +27,7 @@ use tokio::time::{Duration, timeout};
 use super::lifecycle::Registry;
 use super::stream;
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
+use crate::units::factory_turn_repository::{self as repository, Repository};
 use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
 
 const LOCAL: &str = "local";
@@ -190,11 +191,19 @@ impl TurnRuntime {
         if let Some((tool, _, _)) = &outcome {
             schemas.push(tool.schema());
         }
+        let repository =
+            checkout.map(|checkout| Repository::new(checkout, self.pool.clone(), run_id));
+        if let Some(repository) = &repository {
+            repository
+                .schemas(&mut schemas)
+                .await
+                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+        }
         let sandbox_cancel = sandbox.as_ref().map(SandboxToolRunner::cancel_handle);
         let tools = TurnTools {
             sandbox,
             outcome,
-            _checkout: checkout,
+            repository,
         };
         let config = TurnConfig {
             model: self.model.clone(),
@@ -518,7 +527,7 @@ impl Clock for WallClock {
 struct TurnTools {
     sandbox: Option<SandboxToolRunner>,
     outcome: Option<(factory_run_outcome::OutcomeTool, ProjectReads, Arc<Feed>)>,
-    _checkout: Option<factory_turn_checkout::Checkout>,
+    repository: Option<Repository>,
 }
 
 impl ToolRunner for TurnTools {
@@ -530,9 +539,21 @@ impl ToolRunner for TurnTools {
                 .block_on(tool.execute(storage, feed, args))
                 .map_err(FactoryError::new);
         }
-        self.sandbox
+        if matches!(
+            name,
+            repository::READ | repository::APPLY | repository::PUBLISH
+        ) && let Some(repository) = &mut self.repository
+        {
+            return repository.run(name, args);
+        }
+        let result = self
+            .sandbox
             .as_mut()
             .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
-            .run(name, args)
+            .run(name, args);
+        if let Some(repository) = &mut self.repository {
+            repository.record_build(&result);
+        }
+        result
     }
 }

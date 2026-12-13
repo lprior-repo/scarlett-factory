@@ -1,0 +1,199 @@
+use std::io::Read;
+use std::path::{Component, Path};
+
+use factory_turn::FactoryError;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::runtime::Handle;
+
+use super::factory_turn_checkout::Checkout;
+
+pub(super) const READ: &str = "factory_read_file";
+pub(super) const APPLY: &str = "factory_apply_patch";
+pub(super) const PUBLISH: &str = "factory_publish";
+
+pub(super) struct Repository {
+    checkout: Checkout,
+    pool: PgPool,
+    run: String,
+    verified: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Publish<'a> {
+    repository: &'a str,
+    branch: &'a str,
+    tree: &'a str,
+    message: &'a str,
+}
+
+impl Repository {
+    pub(super) fn new(checkout: Checkout, pool: PgPool, run: &str) -> Self {
+        Self {
+            checkout,
+            pool,
+            run: run.into(),
+            verified: false,
+        }
+    }
+
+    async fn writable(&self) -> Result<bool, FactoryError> {
+        if self.checkout.publish_branch().is_none() {
+            return Ok(false);
+        }
+        sqlx::query_scalar(
+            "SELECT EXISTS (
+             SELECT 1 FROM factory_open_runs r
+             JOIN factory_run_bindings b ON b.id::text=r.binding_id AND b.org_id=r.org_id
+                AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id
+                AND b.thread_id=r.thread_id AND b.session_id=r.session_id
+             JOIN mastra_threads t ON t.id=b.thread_id AND t.\"resourceId\"=b.resource_id
+             WHERE r.kickoff_id=$1 AND r.org_id='local' AND r.started_by='local'
+               AND r.ended_at IS NULL AND r.closed_at IS NULL AND r.role='work' AND b.role='work'
+               AND b.status='active' AND b.stop_requested_at IS NULL AND b.resource_id=b.factory_project_id
+               AND t.metadata->>'factoryProjectRepositoryId' IS NOT DISTINCT FROM $2::text
+               AND ($2 IS NULL OR EXISTS (
+                 SELECT 1 FROM factory_project_repositories p
+                 JOIN factory_project_source_control_connections c ON c.id::text=p.connection_id
+                 WHERE p.id::text=$2 AND c.factory_project_id=b.factory_project_id)))"
+        )
+        .bind(&self.run)
+        .bind(self.checkout.repository_id())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
+    }
+
+    pub(super) async fn schemas(&self, tools: &mut Vec<Value>) -> Result<(), FactoryError> {
+        let tool = |name, description, properties: Value| {
+            let required = properties
+                .as_object()
+                .into_iter()
+                .flat_map(|p| p.keys())
+                .collect::<Vec<_>>();
+            json!({"type":"function","function":{"name":name,"description":description,
+                "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
+        };
+        tools.push(tool(
+            READ,
+            "Read a UTF-8 file up to 64 KiB from the checked out repository.",
+            json!({"path":{"type":"string"}}),
+        ));
+        if self.writable().await? {
+            tools.push(tool(APPLY,"Apply one unified diff to tracked files. Run a Cargo check or test on the returned tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(PUBLISH,"Publish the exact approved and verified tree as a new branch.",json!({
+                "repository":{"type":"string","enum":[self.checkout.remote_url()]},
+                "branch":{"type":"string","enum":[self.checkout.publish_branch()]},
+                "tree":{"type":"string","description":"Tree hash returned by factory_apply_patch"},
+                "message":{"type":"string","description":"Commit message"}
+            })));
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_build(&mut self, result: &Result<Value, FactoryError>) {
+        self.verified = self.checkout.applied_tree().is_some()
+            && result
+                .as_ref()
+                .is_ok_and(|value| value["status"] == "succeeded" && value["exit_code"] == 0);
+    }
+
+    pub(super) fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+        let argument = |key: &str| {
+            args[key]
+                .as_str()
+                .filter(|_| args.as_object().is_some_and(|object| object.len() == 1))
+                .ok_or_else(|| FactoryError::new(format!("Expected only {key}")))
+        };
+        if name == READ {
+            return read_file(&self.checkout.roots.worktree, argument("path")?);
+        }
+        if !Handle::current().block_on(self.writable())? {
+            return Err(FactoryError::new("No active writable repository binding"));
+        }
+        if name == APPLY {
+            let tree = self
+                .checkout
+                .apply_patch(argument("patch")?)
+                .map_err(FactoryError::new)?;
+            self.verified = false;
+            return Ok(
+                json!({"status":"applied","tree":tree,"repository":self.checkout.remote_url(),"branch":self.checkout.publish_branch()}),
+            );
+        }
+        let input =
+            Publish::deserialize(args).map_err(|error| FactoryError::new(error.to_string()))?;
+        if name != PUBLISH || !self.verified || self.checkout.remote_url() != Some(input.repository)
+        {
+            return Err(FactoryError::new(
+                "Only the verified tree and configured destination may be published",
+            ));
+        }
+        let commit = self
+            .checkout
+            .publish(input.tree, input.branch, input.message)
+            .map_err(FactoryError::new)?;
+        self.verified = false;
+        Ok(json!({"status":"published","branch":input.branch,"commit":commit,"tree":input.tree}))
+    }
+}
+
+fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
+    let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
+    let mut file = root.to_owned();
+    for part in Path::new(path).components() {
+        let Component::Normal(segment) = part else {
+            return Err(invalid());
+        };
+        if segment.eq_ignore_ascii_case(".git") {
+            return Err(invalid());
+        }
+        file.push(segment);
+        if file.is_symlink() {
+            return Err(invalid());
+        }
+    }
+    if !file.is_file() {
+        return Err(invalid());
+    }
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .map_err(|_| invalid())?
+        .take(65537)
+        .read_to_string(&mut text)
+        .map_err(|_| invalid())?;
+    if text.len() > 65536 || text.contains('\0') {
+        return Err(invalid());
+    }
+    Ok(json!({"path":path,"content":text}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_is_limited_to_small_checkout_files() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        std::fs::create_dir(dir.join(".git"))?;
+        std::fs::write(dir.join(".git/config"), "private")?;
+        std::fs::write(dir.join("large"), vec![b'x'; 65537])?;
+        std::fs::write(dir.join("file"), "visible")?;
+        std::os::unix::fs::symlink(".git", dir.join("alias"))?;
+        assert_eq!(read_file(dir, "file")?["content"], "visible");
+        for path in [
+            ".git/config",
+            "../file",
+            "/etc/passwd",
+            "alias/config",
+            "large",
+            "",
+        ] {
+            assert!(read_file(dir, path).is_err(), "{path}");
+        }
+        Ok(())
+    }
+}

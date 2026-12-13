@@ -1,22 +1,5 @@
-use std::sync::LazyLock;
-
+pub use factory_catalog::{provider, registry_entry};
 use serde_json::Value;
-
-const REGISTRY: &str = include_str!("../../parity/factory-mastra-provider-registry.json");
-
-fn registry() -> Option<&'static Value> {
-    static PARSED: LazyLock<Option<Value>> = LazyLock::new(|| serde_json::from_str(REGISTRY).ok());
-    PARSED.as_ref()
-}
-
-pub fn registry_entry(provider_id: &str) -> Option<&'static Value> {
-    registry()?.get("providers")?.get(provider_id)
-}
-
-pub fn provider(provider_id: &str) -> Option<&'static Value> {
-    let entry = registry_entry(provider_id)?;
-    (entry.get("gateway")?.as_str()? == "models.dev").then_some(entry)
-}
 
 pub fn model_base_url(provider_id: &str, model_id: &str) -> Option<String> {
     env_base_url(provider_id)

@@ -16,10 +16,7 @@ fn root_for(override_root: Option<OsString>, parity_only: bool) -> PathBuf {
     if let Some(root) = override_root.filter(|_| parity_only) {
         return PathBuf::from(root);
     }
-    PathBuf::from(match option_env!("RUST_ANYTHING_REPO") {
-        Some(root) => root,
-        None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
-    })
+    PathBuf::from(".")
 }
 
 pub(crate) const FALLBACK_LOG: &str = "RUST_ANYTHING_FALLBACK_LOG";

@@ -15,6 +15,7 @@ name = "dev"
 path = "src/main.rs"
 
 [dependencies]
+factory-catalog = { path = "../parity" }
 factory-turn = { path = "../factory-turn" }
 aes-gcm = "0.10.3"
 axum = "0.8"
