@@ -12,22 +12,6 @@ if [[ ${1:-} == --inner ]]; then
     }
     trap cleanup EXIT
     createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-    setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
-      SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=ui-native-only-local PORT=4127 HOST=127.0.0.1 \
-      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$LAB/schema.log" 2>&1 &
-    server=$!
-    for _ in $(seq 1 300); do
-      curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && break
-      kill -0 "$server" || { cat "$LAB/schema.log" >&2; return 1; }
-      sleep .2
-    done
-    curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null || { cat "$LAB/schema.log" >&2; return 1; }
-    kill -TERM -- -"$server" 2>/dev/null || true
-    wait "$server" 2>/dev/null || true
-    server=''
     setsid env -i PATH=/nonexistent HOME="$LAB/home" \
       DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
@@ -43,7 +27,7 @@ if [[ ${1:-} == --inner ]]; then
     done
     curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null || { cat "$LAB/native.log" >&2; return 1; }
     SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST="$LAB/pgsock" PGPORT=54339 PGUSER=factory \
-      PGDATABASE=scarlett_rust_parity "$BP_BIN_DIR/ui-native-only-driver" 4127 "$LAB/requests.jsonl"
+      PGDATABASE="${SCARLETT_PARITY_DB:-scarlett_rust_parity}" "$BP_BIN_DIR/ui-native-only-driver" 4127 "$LAB/requests.jsonl"
     [[ -f $LAB/fallback.log && ! -s $LAB/fallback.log ]] || {
       printf 'Expected an empty Rust Anything fallback log: %s\n' "$LAB/fallback.log" >&2
       return 1
@@ -64,7 +48,6 @@ fi
 BINARY=$(realpath -e -- "$binary")
 DIST=$(realpath -e -- "$dist")
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-APP=$(cd -- "$ROOT/../.." && pwd -P)
 [[ -x $BINARY ]] || { echo "Rust binary is not executable: $BINARY" >&2; exit 2; }
 BP_MANIFEST="$ROOT/../browser-parity/Cargo.toml"
 cargo build --locked --release --manifest-path "$BP_MANIFEST" --bin ui-native-only-driver --bin ui-native-only-report >&2
@@ -77,15 +60,13 @@ done
 [[ -x /usr/bin/chromium && -x /usr/bin/chromedriver ]] || { echo 'Missing /usr/bin/chromium or /usr/bin/chromedriver' >&2; exit 2; }
 LAB=$(mktemp -d "$TMPDIR/ui-native-only.XXXXXX")
 chmod 700 "$LAB"
-mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/tmp" "$LAB/mastra"
+mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/tmp"
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 status=0
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
-  --bind "$LAB/mastra" "$APP/.mastra" \
   --bind "$LAB/tmp" /tmp --proc /proc --dev /dev \
   --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv TMPDIR /tmp \
   --setenv BINARY "$BINARY" --setenv DIST "$DIST" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
-  --setenv APP "$APP" \
   --setenv BP_BIN_DIR "$BP_BIN_DIR" \
   /bin/bash "$ROOT/run-ui-native-only-smoke.sh" --inner || status=$?
 out=${UI_GAPS_OUT:-"${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/ui-native-only-gaps.md"}

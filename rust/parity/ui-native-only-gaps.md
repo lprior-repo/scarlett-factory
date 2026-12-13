@@ -1,6 +1,8 @@
 # Native-only Scarlett UI smoke
 
-On 2026-12-12 the installed Rust server and Dioxus UI passed the Chromium smoke with **68 requests, zero failed requests and zero fallback calls**. The report excludes a missing favicon from the failure count. The runner starts the shipped server for disposable PostgreSQL migrations and stops it before launching the native server with no usable PATH.
+On 2026-12-13 the installed Rust server and Dioxus UI passed the Chromium smoke with **71 requests, zero failed requests and zero fallback calls**. The driver excludes a missing favicon from the failure count. The native server now initializes the empty PostgreSQL database with no usable PATH. This removes the npm startup and the writable Mastra build directory from this smoke test.
+
+I compared the run against one initialized by the shipped Node server. All three screenshots were byte-identical. The method, route, page, status and failure counts matched after removing query strings and normalizing UUIDs. Separate Chromium checks verified environment membership across reloads, narrow repository layout, factory switching, custom-provider recovery and session title errors. The custom-provider scenario used ten local fixture requests and the title scenario used one. Both recorded zero fallbacks.
 
 The smoke covers onboarding, the two-factory settings picker, factory-scoped Models, the Work sidebar and the empty board index. It waits for the model controls and Available models before navigating away. Earlier runs left the page while requests were still in flight.
 
