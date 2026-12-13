@@ -911,6 +911,87 @@ async fn branch_owners(
     Ok(owners)
 }
 
+struct GitlabMessage<'a> {
+    org: &'a str,
+    project: &'a str,
+    identity: &'a str,
+    username: &'a str,
+    branch: &'a str,
+    item: &'a str,
+    revision: i32,
+    role: &'a str,
+    decision: Value,
+}
+
+impl GitlabMessage<'_> {
+    async fn send(
+        self,
+        mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+        storage: &ProjectReads,
+        board: factory_boards::Board,
+        changed: Option<&Feed>,
+    ) -> Result<bool, OrderError> {
+        let Self {
+            org,
+            project,
+            identity,
+            username,
+            branch,
+            item,
+            revision,
+            role,
+            decision,
+        } = self;
+        let actor =
+            json!({"type":"gitlab","username":username,"trusted":true,"factoryAuthored":false});
+        let Some(source_id) = record_evaluation(
+            &mut tx,
+            org,
+            project,
+            identity,
+            Some((&actor, &decision)),
+            Some((item, revision)),
+            Utc::now().trunc_subsecs(3),
+        )
+        .await?
+        else {
+            return Ok(false);
+        };
+        let response = match authoring::target(item, &mut tx, storage, org, project, branch, role)
+            .await?
+        {
+            Some(authoring::Target::Active(active)) => {
+                let Some(content) = active
+                    .deliver(&mut tx, board, role, &decision, source_id)
+                    .await?
+                else {
+                    return Ok(true);
+                };
+                Some((active, content))
+            }
+            Some(authoring::Target::Offline) => {
+                if changed.is_none() && decision["priority"] != "high" {
+                    return Ok(true);
+                }
+                sqlx::query("UPDATE factory_deferred_decisions SET status='pending',attempts=0,completed_at=NULL
+                    WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
+                    .bind(source_id).bind(org).bind(project).execute(&mut *tx).await?;
+                None
+            }
+            Some(authoring::Target::Inactive) if decision["priority"] == "high" => None,
+            _ => return Ok(true),
+        };
+        tx.commit().await?;
+        if let Some(feed) = changed {
+            feed.touch(project);
+        }
+        if let Some((active, content)) = response {
+            active.respond(storage, &content).await?;
+        }
+        Ok(false)
+    }
+}
+
 async fn gitlab_comment_requires_original(
     storage: &ProjectReads,
     event: &ParsedGitLabWebhook,
@@ -953,44 +1034,19 @@ async fn gitlab_comment_requires_original(
             let Some(decision) = gitlab_note_decision(&event.payload, &role, identity, host) else {
                 return Ok(true);
             };
-            let actor = json!({"type":"gitlab","username":username,"trusted":trusted,"factoryAuthored":factory_authored});
-            let now = Utc::now().trunc_subsecs(3);
-            let Some(source_id) = record_evaluation(
-                &mut tx,
+            return GitlabMessage {
                 org,
                 project,
                 identity,
-                Some((&actor, &decision)),
-                Some((&owner.id, owner.revision)),
-                now,
-            )
-            .await?
-            else {
-                return Ok(false);
-            };
-            let Some(target) =
-                authoring::target(&owner.id, &mut tx, storage, org, project, branch, &role).await?
-            else {
-                return Ok(true);
-            };
-            if matches!(target, authoring::Target::Offline) {
-                sqlx::query("UPDATE factory_deferred_decisions SET status='pending',attempts=0,completed_at=NULL
-                    WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
-                    .bind(&source_id).bind(org).bind(project).execute(&mut *tx).await?;
+                username,
+                branch,
+                item: &owner.id,
+                revision: owner.revision,
+                role: &role,
+                decision,
             }
-            if let authoring::Target::Active(active) = target {
-                let Some(content) = active
-                    .deliver(&mut tx, board, &role, &decision, source_id)
-                    .await?
-                else {
-                    return Ok(true);
-                };
-                tx.commit().await?;
-                active.respond(storage, &content).await?;
-            } else {
-                tx.commit().await?;
-            }
-            return Ok(false);
+            .send(tx, storage, board, None)
+            .await;
         }
     }
     let card = if let [(org, project)] = targets

@@ -242,9 +242,10 @@ impl Active {
 pub(in crate::units) fn is_follow_up(row: &DeferredDecisionRow) -> bool {
     row.decision["type"] == "sendMessage"
         && row.idempotency_key.starts_with("gitlab:")
-        && row
+        && (row
             .idempotency_key
             .ends_with(":address-merge-request-comment")
+            || row.idempotency_key.ends_with(":assess-work-completion"))
         && row
             .actor
             .as_ref()
@@ -259,9 +260,17 @@ pub(in crate::units) async fn retry(
     let role = row.decision["role"]
         .as_str()
         .ok_or(AttemptError::Superseded)?;
+    let assessment = row.idempotency_key.ends_with(":assess-work-completion");
+    let priority_matches = if assessment {
+        row.decision
+            .get("priority")
+            .is_none_or(serde_json::Value::is_null)
+    } else {
+        row.decision["priority"] == "high"
+    };
     if actor["trusted"] != true
         || actor["factoryAuthored"] != false
-        || row.decision["priority"] != "high"
+        || !priority_matches
         || row.decision["idempotencyKey"] != row.idempotency_key
         || row.decision.get("prepareBinding").is_some()
     {
@@ -279,7 +288,11 @@ pub(in crate::units) async fn retry(
          JOIN factory_board_items b ON b.id::text=d.work_item_id AND b.org_id=d.org_id AND b.factory_project_id=d.factory_project_id
          WHERE d.id=$1::uuid AND d.org_id=$2 AND d.factory_project_id=$3 AND d.status='leased'
            AND d.lease_owner=$5 AND d.attempts=$6 AND b.board='work'
-           AND i.result->>'itemId'=d.work_item_id AND i.result->>'revision'=b.revision::text
+           AND i.result->>'itemId'=d.work_item_id
+           AND ((d.idempotency_key LIKE 'gitlab:%:assess-work-completion'
+                 AND i.result->'revision'=to_jsonb(b.revision-1))
+             OR (d.idempotency_key NOT LIKE 'gitlab:%:assess-work-completion'
+                 AND i.result->'revision'=to_jsonb(b.revision)))
            AND i.result->'decisions'->0=d.decision AND b.sessions->$4::text->>'branch' IS NOT NULL
          FOR UPDATE OF b,d"
     ).bind(&row.id).bind(org).bind(project).bind(role).bind(&row.lease_owner).bind(row.attempts)

@@ -868,7 +868,8 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
             "priority":"high"
         })
     };
-    for n in 1..=8 {
+    let assessment = |id: &str| json!({"type":"sendMessage","idempotencyKey":id});
+    for n in 1..=13 {
         let (decision, actor, status) = match n {
             1 => (
                 authoring("gitlab:99:abc:address-merge-request-comment"),
@@ -905,9 +906,34 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
                 Some(trusted_gitlab.clone()),
                 "pending",
             ),
-            _ => (
+            8 => (
                 authoring("gitlab:99:abc:address-merge-request-comment"),
                 Some(json!({"type":"gitlab","trusted":true,"factoryAuthored":true})),
+                "pending",
+            ),
+            9 => (
+                assessment("gitlab:99:abc:assess-work-completion"),
+                Some(trusted_gitlab.clone()),
+                "retry",
+            ),
+            10 => (
+                json!({"type":"sendMessage","idempotencyKey":"gitlab:99:abc:assess-work-completion","priority":"low"}),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            11 => (
+                assessment("gitlab:99:abc:assess-work-completion"),
+                Some(json!({"type":"gitlab","trusted":false,"factoryAuthored":false})),
+                "pending",
+            ),
+            12 => (
+                json!({"type":"sendMessage","idempotencyKey":"gitlab:99:abc:assess-work-completion","prepareBinding":true}),
+                Some(trusted_gitlab.clone()),
+                "pending",
+            ),
+            _ => (
+                assessment("gitlab:99:abc:assess-work-completion"),
+                Some(trusted_gitlab.clone()),
                 "pending",
             ),
         };
@@ -923,13 +949,13 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
             },
         )
         .await?;
-        sqlx::query("UPDATE factory_deferred_decisions SET work_item_id=CASE WHEN $2=3 THEN NULL ELSE 'item' END, idempotency_key='gitlab:99:abc:address-merge-request-comment' WHERE id=$1::uuid")
+        sqlx::query("UPDATE factory_deferred_decisions SET work_item_id=CASE WHEN $2 IN (3,13) THEN NULL ELSE 'item' END, idempotency_key=CASE WHEN $2 >= 9 THEN 'gitlab:99:abc:assess-work-completion' ELSE 'gitlab:99:abc:address-merge-request-comment' END WHERE id=$1::uuid")
             .bind(uuid(n)).bind(n as i32).execute(&pool).await?;
     }
     sqlx::query("UPDATE factory_deferred_decisions SET attempts=2, last_error='temporary controller loss', failure_code='session_unavailable' WHERE id=$1::uuid")
         .bind(uuid(1)).execute(&pool).await?;
     let rows = claim_gitlab_authoring(&pool, claim("gitlab-owner", T0, 10), ORG).await?;
-    assert_eq!(ids(&rows), vec![uuid(1)]);
+    assert_eq!(ids(&rows), vec![uuid(1), uuid(9)]);
     assert_eq!(rows[0].status, "leased");
     assert_eq!(rows[0].attempts, 3);
     assert_eq!(rows[0].lease_owner.as_deref(), Some("gitlab-owner"));
@@ -941,7 +967,7 @@ async fn gitlab_authoring_claim_is_isolated_and_reclaims_retry() -> TestResult {
     .bind(uuid(1))
     .fetch_one(&pool)
     .await?;
-    assert_eq!(unclaimed, 7);
+    assert_eq!(unclaimed, 11);
     drop_schema(pool, &schema).await
 }
 

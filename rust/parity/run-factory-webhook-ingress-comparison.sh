@@ -265,6 +265,7 @@ INSERT INTO intake_source_subscriptions (id,org_id,integration_id,source_id,fact
 VALUES (gen_random_uuid(),'local','gitlab','$source_id','$project',now(),now());
 SQL
     active_authoring_card 1 parity-authoring-branch
+    active_authoring_card 4 parity-offline-branch
     active_authoring_card 2 parity-attached-branch
     local item expected status body
     for item in octo/repo/-/issues/42 octo/repo/-/work_items/42 octo/repo/-/merge_requests/43 octo/repo/-/issues/404 other/repo/-/issues/42; do
@@ -291,6 +292,40 @@ SQL
         end
       ' "$LAB/$kind.intake.body" >>"$LAB/$kind.out"
     done
+  }
+  offline_merge() {
+    local merge_uuid=offline-authoring-merge merge_key="gitlab:99:offline-authoring-merge:assess-work-completion"
+    local merge_body merge_status sample="" expected
+    expected=$(jq -cS --arg id "$board_item" '.ingress.itemId=$id' "$(dirname "$SCRIPT")/../app/tests/fixtures/gitlab-offline-merge.json")
+    merge_body=$(gitlab_body mr-merge alice '' merge | jq -c --arg branch "$branch" \
+      '.object_attributes += {updated_at:"2026-01-07T00:00:00Z",source_branch:$branch,source_project_id:99,last_commit:{id:"1234567890123456789012345678901234567890",timestamp:"2026-01-07T00:00:00Z"}}')
+    merge_body=${merge_body//gitlab.example/$host}
+    for _ in 1 2; do
+      merge_status=$(curl -sS --max-time 60 -o "$LAB/offline-merge.body" -w '%{http_code}' -X POST \
+        -H 'content-type: application/json' -H 'x-gitlab-event: Merge Request Hook' -H "x-gitlab-token: $GITLAB_SECRET" \
+        -H "x-gitlab-webhook-uuid: $merge_uuid" --data-binary "$merge_body" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+      [[ $merge_status == 202 ]]
+      jq -e '.=={"ok":true}' "$LAB/offline-merge.body" >/dev/null
+      printf '== offline-merge status=%s\n' "$merge_status" >>"$LAB/$kind.out"
+    done
+    local deadline=$((SECONDS+45))
+    until [[ $sample == "$expected" ]]; do
+      sample=$(psql_q "SELECT jsonb_build_object(
+        'status',d.status,'attempts',d.attempts,'failureCode',d.failure_code,
+        'lastError',d.last_error,'deliveryGeneration',d.delivery_generation,'failureOccurrence',d.failure_occurrence,
+        'decision',d.decision,'ingress',i.result,'boardRevision',b.revision,'boardMetadata',b.metadata,
+        'messages',(SELECT count(*) FROM mastra_messages WHERE thread_id='$session'),
+        'notifications',(SELECT count(*) FROM mastra_notifications WHERE \"threadId\"='$session'))::text
+        FROM factory_deferred_decisions d JOIN factory_rule_ingress i
+          ON i.org_id=d.org_id AND i.factory_project_id=d.factory_project_id AND i.identity='gitlab:99:offline-authoring-merge'
+        JOIN factory_board_items b ON b.id='$board_item' AND b.stages='[\"execute\"]'
+        WHERE d.org_id='local' AND d.factory_project_id='$project' AND d.work_item_id='$board_item'
+          AND d.idempotency_key='$merge_key'")
+      sample=$(jq -cS . <<<"$sample")
+      ((SECONDS < deadline)) || { diff -u <(echo "$expected") <(echo "$sample"); return 1; }
+      [[ $sample == "$expected" ]] || sleep .2
+    done
+    printf '%s\n' "$sample" >>"$LAB/$kind.out"
   }
   active_authoring_card() {
     local branch=$2 bootstrap_status body status state unavailable_uuid unavailable_key before_messages before_notifications observed deadline
@@ -325,6 +360,7 @@ SQL
           'https://$host/octo/repo/-/merge_requests/7','[]','attached',now(),now())"
     fi
     refresh_board_fixture
+    if [[ $1 == 4 ]]; then offline_merge; return; fi
     unavailable_uuid=parity-active-authoring-controller-unavailable-$1
     unavailable_key="gitlab:99:$unavailable_uuid:address-merge-request-comment"
     before_messages=$(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'")

@@ -255,50 +255,42 @@ pub(super) async fn apply(
         bump_board_version(&mut *tx, org, project).await?;
     }
     let receipt = if closing { row.revision } else { revision };
-    let effect=merged.then(|| (
-        json!({"type":"gitlab","username":username,"trusted":true,"factoryAuthored":false}),
-        json!({"type":"sendMessage","role":role,
+    if merged {
+        let Some(branch) = branch else {
+            return Ok(true);
+        };
+        let decision = json!({
+            "type":"sendMessage","role":role,
             "idempotencyKey":format!("{identity}:assess-work-completion"),
-            "message":format!("GitLab merge request !{iid} merged. Assess whether the linked work item is complete. Do not move it to a finished phase solely because this merge request merged.")})
-    ));
-    let recorded = record_evaluation(
+            "message":format!("GitLab merge request !{iid} merged. Assess whether the linked work item is complete. Do not move it to a finished phase solely because this merge request merged.")
+        });
+        return super::GitlabMessage {
+            org,
+            project,
+            identity,
+            username,
+            branch,
+            item: &row.id,
+            revision: receipt,
+            role: &role,
+            decision,
+        }
+        .send(tx, storage, board, changed.then_some(feed))
+        .await;
+    }
+    record_evaluation(
         &mut tx,
         org,
         project,
         identity,
-        effect.as_ref().map(|(actor, decision)| (actor, decision)),
+        None,
         Some((&row.id, receipt)),
         Utc::now().trunc_subsecs(3),
     )
     .await?;
-    let response = if let Some((_, decision)) = effect {
-        let Some(source_id) = recorded else {
-            return Ok(false);
-        };
-        let Some(branch) = branch else {
-            return Ok(true);
-        };
-        let Some(authoring::Target::Active(active)) =
-            authoring::target(&row.id, &mut tx, storage, org, project, branch, &role).await?
-        else {
-            return Ok(true);
-        };
-        let Some(content) = active
-            .deliver(&mut tx, board, &role, &decision, source_id)
-            .await?
-        else {
-            return Ok(true);
-        };
-        Some((active, content))
-    } else {
-        None
-    };
     tx.commit().await?;
     if changed {
         feed.touch(project);
-    }
-    if let Some((active, content)) = response {
-        active.respond(storage, &content).await?;
     }
     Ok(false)
 }

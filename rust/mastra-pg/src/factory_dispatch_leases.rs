@@ -227,9 +227,11 @@ pub async fn claim_gitlab_authoring(
         AND decision->>'type' = 'sendMessage' \
         AND actor->>'type' = 'gitlab' AND actor->'trusted' = 'true'::jsonb \
         AND actor->'factoryAuthored' = 'false'::jsonb \
-        AND idempotency_key LIKE 'gitlab:%:address-merge-request-comment' \
+        AND ((idempotency_key LIKE 'gitlab:%:address-merge-request-comment' \
+              AND decision->>'priority' = 'high') \
+          OR (idempotency_key LIKE 'gitlab:%:assess-work-completion' \
+              AND decision->>'priority' IS NULL)) \
         AND decision->>'idempotencyKey' = idempotency_key \
-        AND decision->>'priority' = 'high' \
         AND NOT (decision ? 'untrustedPullRequestEvent') \
         AND NOT (decision ? 'prepareBinding')";
     claim_decisions(pool, lease, filter, Some(org_id)).await
