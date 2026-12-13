@@ -197,11 +197,11 @@ SQL
     jq -S 'map(.targets[0].id = .targets[0].name) | sort_by(.targets[0].name)' "$dir/audit.raw" > "$dir/audit.json"
 }
 prepare
-start_intake_server "$proof/original.log" "$base"
+start_replay_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 prepare
-start_intake_server "$proof/native.log" "$base" "$native"
+start_replay_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for case in cold-refusal dense dense-positions sparse append moves cold state locks audit; do

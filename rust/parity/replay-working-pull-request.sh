@@ -113,11 +113,12 @@ stop() {
 }
 trap stop EXIT
 start() {
-    local mode=$1
+    local mode=$1 seconds=30
+    if [[ $mode == *original ]]; then seconds=$original_ready_seconds; fi
     shift
     setsid env PORT=$port "$@" >"$root/$mode.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<150; attempt++)); do
+    for ((attempt=0; attempt<seconds*5; attempt++)); do
         if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2

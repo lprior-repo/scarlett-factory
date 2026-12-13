@@ -171,7 +171,7 @@ run_scenario() {
     dump_state "$case_root/before.tsv"
     "$recorder" app record "$case_root/recording" --name "$scenario" --http --no-traps \
         --inputs "$input" --db-reset "bash $source_dir/project-delete-reset.sh $assertion" \
-        --ready 'GET /health' --ready-timeout 30 -- \
+        --ready 'GET /health' --ready-timeout "$original_ready_seconds" -- \
         env -u GITLAB_ACCESS_TOKEN GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token \
         HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     for name in "$@"; do

@@ -197,11 +197,11 @@ exercise() {
     [[ $(psql_local -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project' AND action='factory.intake_route.deleted'") == 1 ]]
 }
 prepare
-FACTORY_INTAKE_EVALUATOR=intake-order start_intake_server "$proof/original.log" "$base"
+FACTORY_INTAKE_EVALUATOR=intake-order start_replay_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 prepare
-FACTORY_INTAKE_EVALUATOR=intake-order start_intake_server "$proof/native.log" "$base" "$native"
+FACTORY_INTAKE_EVALUATOR=intake-order start_replay_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for artifact in deleted.json cold.body stale.body missing.body repeat.body conflict.body late-conflict.body; do

@@ -21,7 +21,7 @@ record_original_http() {
         MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
-start_intake_server() {
+start_replay_server() {
     local log=$1 base=$2 attempts=200 i
     shift 2
     if (( $# == 0 )); then

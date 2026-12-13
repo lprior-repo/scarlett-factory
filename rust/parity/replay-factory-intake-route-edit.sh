@@ -207,18 +207,18 @@ exercise() {
     for case in updated-db final; do jq -S 'map(if .revision > 1 then .updated_at = "changed" else . end)' "$dir/$case.raw" > "$dir/$case.json"; done
 }
 prepare
-start_intake_server "$proof/original.log" "$base"
+start_replay_server "$proof/original.log" "$base"
 curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/original-reroute.json"
 exercise "$proof/original"
 stop_server
 prepare
-start_intake_server "$proof/preview.log" "$base" "$native"
+start_replay_server "$proof/preview.log" "$base" "$native"
 curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/native-reroute.json"
 stop_server
 diff -u -- "$proof/original-reroute.json" "$proof/native-reroute.json"
 printf 'PASS reroute preview matched in native-only mode\n'
 prepare
-start_intake_server "$proof/native.log" "$base" "$native"
+start_replay_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for case in cold stale updated retargeted repeated updated-db final locks audit merged-refusal cleared move-only; do

@@ -167,11 +167,11 @@ exercise() {
     for case in swap project; do normalize_snapshot "$dir/$case-db.raw" > "$dir/$case-db.json"; done
 }
 reset
-start_intake_server "$proof/original.log" "$base"
+start_replay_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 reset
-start_intake_server "$proof/native.log" "$base" "$native"
+start_replay_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for name in stale swap no-op project swap-db project-db lock-swap lock-project audit; do

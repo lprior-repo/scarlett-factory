@@ -69,19 +69,6 @@ record_original_http "$recorder" "$lab" "$proof" project-create-refusals "$proof
 jq -e '.passed == 13 and .total == 13 and .fallback.names == []' "$proof/refusal-replay.json"
 [[ $(pg -c "SELECT count(*) FROM factory_projects WHERE org_id='local'") == "$baseline" ]]
 
-serve() {
-    local log=$1
-    shift
-    PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
-    server=$!
-    for ((i=0; i<200; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
-    cat "$log" >&2
-    return 1
-}
 request() {
     local method=$1 path=$2 out=$3
     shift 3
@@ -177,13 +164,13 @@ exercise_failures() {
 configured='{"name":"  Parity-created project  ","description":" Local project create replay ","defaultModelId":" anthropic/claude-opus-5.5 ","modelScope":"factory"}'
 with_defaults=$(jq -cn '{name:("😀" * 200),description:" \u00a0 ",unknownField:42}')
 model_boundary=$(jq -cn '{name:"Model boundary project",defaultModelId:("provider/" + ("😀" * 247))}')
-serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
+start_replay_server "$proof/original.log" "$base"
 exercise "$proof/original" configured "$configured"
 exercise "$proof/original" defaults "$with_defaults"
 exercise "$proof/original" model-boundary "$model_boundary"
 exercise_failures "$proof/original"
 stop_server
-serve "$proof/native.log" "$wrapper"
+start_replay_server "$proof/native.log" "$base" "$wrapper"
 exercise "$proof/native" configured "$configured"
 exercise "$proof/native" defaults "$with_defaults"
 exercise "$proof/native" model-boundary "$model_boundary"
