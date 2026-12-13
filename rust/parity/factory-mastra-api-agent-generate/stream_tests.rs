@@ -29,6 +29,16 @@ const ANTHROPIC_END: &str = concat!(
     "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7},\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
     "data: {\"type\":\"message_stop\"}\n\n",
 );
+const MISTRAL_DELTA: &str = concat!(
+    "data: {\"object\":\"chat.completion.chunk\",\"id\":\"cmpl_1\",\"model\":\"mistral-small-latest\",\"created\":1700000000,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"object\":\"chat.completion.chunk\",\"id\":\"cmpl_1\",\"model\":\"mistral-small-latest\",\"created\":1700000000,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hé\"},\"finish_reason\":null}]}\n\n",
+);
+const MISTRAL_END: &str = concat!(
+    "data: {\"object\":\"chat.completion.chunk\",\"id\":\"cmpl_1\",\"model\":\"mistral-small-latest\",\"created\":1700000000,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"object\":\"chat.completion.chunk\",\"id\":\"cmpl_1\",\"model\":\"mistral-small-latest\",\"created\":1700000000,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: {\"object\":\"chat.completion.chunk\",\"id\":\"cmpl_1\",\"model\":\"mistral-small-latest\",\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n",
+    "data: [DONE]\n\n",
+);
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -97,14 +107,11 @@ fn events(bytes: &[u8]) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     Ok(events)
 }
 
-async fn check_stream(
-    provider: WireKind,
-    prefix: &'static str,
-    suffix: &'static str,
-    id: &str,
-) -> TestResult {
-    let (upstream, release, _server) = gated_provider(prefix, suffix, true).await?;
-    let response = timeout(
+async fn test_relay(
+    provider: AgentProvider,
+    upstream: StreamReply,
+) -> Result<axum::response::Response, tokio::time::error::Elapsed> {
+    timeout(
         WAIT,
         relay(RelayInput {
             provider,
@@ -118,7 +125,17 @@ async fn check_stream(
             framing: Framing::Sse,
         }),
     )
-    .await?;
+    .await
+}
+
+async fn check_stream(
+    provider: AgentProvider,
+    prefix: &'static str,
+    suffix: &'static str,
+    id: &str,
+) -> TestResult {
+    let (upstream, release, _server) = gated_provider(prefix, suffix, true).await?;
+    let response = test_relay(provider, upstream).await?;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()[header::CONTENT_TYPE],
@@ -151,19 +168,28 @@ async fn check_stream(
     assert_eq!(terminal[0]["payload"], json!({"id":id,"text":"llo"}));
     assert_eq!(terminal[3]["payload"]["output"]["text"], "héllo");
     assert_eq!(terminal[3]["payload"]["stopCause"], "model_finished");
+    if provider == AgentProvider::Mistral {
+        assert_eq!(terminal[2]["payload"]["output"]["usage"]["totalTokens"], 6);
+    }
     assert!(tail.ends_with(DONE.as_bytes()));
     Ok(())
 }
 
 #[tokio::test]
 async fn openai_releases_text_before_eof() -> TestResult {
-    check_stream(WireKind::OpenAi, OPENAI_DELTA, OPENAI_END, "msg_1").await
+    check_stream(
+        AgentProvider::Native(WireKind::OpenAi),
+        OPENAI_DELTA,
+        OPENAI_END,
+        "msg_1",
+    )
+    .await
 }
 
 #[tokio::test]
 async fn anthropic_releases_text_before_eof() -> TestResult {
     check_stream(
-        WireKind::Anthropic,
+        AgentProvider::Native(WireKind::Anthropic),
         ANTHROPIC_DELTA,
         ANTHROPIC_END,
         STABLE_UUID,
@@ -172,23 +198,29 @@ async fn anthropic_releases_text_before_eof() -> TestResult {
 }
 
 #[tokio::test]
-async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
-    let (upstream, release, _server) = gated_provider(OPENAI_DELTA, "", false).await?;
-    let response = timeout(
-        WAIT,
-        relay(RelayInput {
-            provider: WireKind::OpenAi,
-            upstream,
-            agent_id: "agent",
-            model_id: "model",
-            turns: &[],
-            headers: &HeaderMap::new(),
-            retry: None,
-            memory: None,
-            framing: Framing::Sse,
-        }),
+async fn mistral_releases_chat_text_before_finish() -> TestResult {
+    check_stream(
+        AgentProvider::Mistral,
+        MISTRAL_DELTA,
+        MISTRAL_END,
+        STABLE_UUID,
     )
-    .await?;
+    .await
+}
+
+#[tokio::test]
+async fn mistral_eof_after_text_emits_error_not_finish() -> TestResult {
+    check_truncated(AgentProvider::Mistral, MISTRAL_DELTA).await
+}
+
+#[tokio::test]
+async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
+    check_truncated(WireKind::OpenAi.into(), OPENAI_DELTA).await
+}
+
+async fn check_truncated(provider: AgentProvider, prefix: &'static str) -> TestResult {
+    let (upstream, release, _server) = gated_provider(prefix, "", false).await?;
+    let response = test_relay(provider, upstream).await?;
     assert_eq!(response.status(), StatusCode::OK);
     release.notify_one();
     let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
@@ -204,23 +236,18 @@ async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
 
 #[tokio::test]
 async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
-    let (upstream, release, _server) = gated_provider(": heartbeat\n\n", "", false).await?;
+    check_invalid(WireKind::OpenAi.into(), ": heartbeat\n\n").await
+}
+
+#[tokio::test]
+async fn mistral_done_without_finish_reason_is_rejected() -> TestResult {
+    check_invalid(AgentProvider::Mistral, "data: [DONE]\n\n").await
+}
+
+async fn check_invalid(provider: AgentProvider, prefix: &'static str) -> TestResult {
+    let (upstream, release, _server) = gated_provider(prefix, "", false).await?;
     release.notify_one();
-    let response = timeout(
-        WAIT,
-        relay(RelayInput {
-            provider: WireKind::OpenAi,
-            upstream,
-            agent_id: "agent",
-            model_id: "model",
-            turns: &[],
-            headers: &HeaderMap::new(),
-            retry: None,
-            memory: None,
-            framing: Framing::Sse,
-        }),
-    )
-    .await?;
+    let response = test_relay(provider, upstream).await?;
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     let bytes = to_bytes(response.into_body(), 1024).await?;
     assert_eq!(

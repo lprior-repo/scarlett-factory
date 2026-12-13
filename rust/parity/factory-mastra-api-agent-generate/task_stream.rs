@@ -4,6 +4,7 @@ use super::super::super::{
     factory_mastra_task_tools::TaskTool,
 };
 use super::super::{task_events::Steps, task_wire};
+use super::AgentProvider;
 use super::{
     Completion, Projection, Relay, STABLE_UUID, StreamFailure, StreamOutcome, StreamTurn,
     WireRequest, event,
@@ -182,7 +183,10 @@ impl Projection {
         let Some(turn) = &mut self.tasks else {
             return Ok(());
         };
-        let input = match self.provider {
+        let AgentProvider::Native(provider) = self.provider else {
+            return Err(StreamFailure::Invalid);
+        };
+        let input = match provider {
             WireKind::OpenAi => turn
                 .frames
                 .observe(frame, &turn.active)
@@ -213,14 +217,14 @@ impl Projection {
                 if turn.calls.iter().any(|c| c.call_id() == call.call_id()) {
                     return Err(StreamFailure::Invalid);
                 }
-                if matches!(self.provider, WireKind::Anthropic) {
+                if matches!(provider, WireKind::Anthropic) {
                     emit(
                         out,
                         "tool-call-input-streaming-end",
                         &json!({"toolCallId":call.call_id()}),
                     );
                 }
-                let data = payload(&call, self.provider);
+                let data = payload(&call, provider);
                 turn.calls.push(call);
                 ("tool-call", data)
             }
@@ -250,7 +254,9 @@ impl Relay {
             .split_at_checked(turn.first_tool.take().unwrap_or(text.len()))
             .ok_or(invalid)?;
         let parts = task_wire::TaskText { lead, tail };
-        let provider = self.projection.provider;
+        let AgentProvider::Native(provider) = self.projection.provider else {
+            return Err(invalid);
+        };
         let valid = match provider {
             WireKind::OpenAi => matches_output(&turn.calls, &response),
             WireKind::Anthropic => response["stop_reason"] == "tool_use" && turn.block.is_none(),

@@ -826,6 +826,15 @@ rust-anything app replay "$lab/project-patch-replay" --build "$candidate" --json
 
 All 22 cases matched with zero fallback. They cover validation and persistence of model scope, pack contents and defaults, legacy fields, and name and description. A separate authorization replay verifies that a requested foreign organization cannot read or modify local project settings.
 
+## Mistral agent text
+
+Run the keyed Mistral comparison in the isolated loopback lab. The driver sets a synthetic key and routes both apps to the same local provider. It compares outbound requests, generation responses, SSE and record-separated streams. The ordinary generation suite keeps its missing-key cases.
+
+```sh
+MISTRAL_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/mistral" \
+  bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate"
+```
+
 ## Interrupted provider streams
 
 Run these checks separately in the loopback-only lab with the shipped reference app and the Rust release binary. Use a fresh artifact directory for each run.

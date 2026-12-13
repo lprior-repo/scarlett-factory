@@ -1,0 +1,23 @@
+[
+  {
+    "path": "/v1/chat/completions",
+    "body": {
+      "messages": [
+        {"content": "Be helpful", "role": "system"},
+        {"content": [{"text": "MARK-mistral", "type": "text"}], "role": "user"}
+      ],
+      "model": "mistral-small-latest"
+    }
+  },
+  {
+    "path": "/v1/chat/completions",
+    "body": {
+      "messages": [
+        {"content": "Be helpful", "role": "system"},
+        {"content": [{"text": "MARK-mistral", "type": "text"}], "role": "user"}
+      ],
+      "model": "mistral-small-latest",
+      "stream": true
+    }
+  }
+]

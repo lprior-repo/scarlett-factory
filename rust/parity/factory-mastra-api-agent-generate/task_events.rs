@@ -21,7 +21,9 @@ impl Steps {
     ) -> Value {
         let mut payload = match provider {
             WireKind::OpenAi => stream_payload(ctx, response),
-            WireKind::Anthropic => super::anthropic::anthropic_stream_payload(ctx, response, lead),
+            WireKind::Anthropic => {
+                super::text_completion::stream_payload(provider.into(), ctx, response, lead)
+            }
         };
         let mut step = payload["output"]["steps"][0].take();
         let text_part = |text: &str| json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":ctx.timestamp}}});

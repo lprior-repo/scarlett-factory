@@ -16,7 +16,7 @@ use crate::provider::WireRequest;
 use crate::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use crate::turn_tools::ToolSet;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WireKind {
     OpenAi,
     Anthropic,

@@ -14,6 +14,9 @@ run_inner() {
   if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
     provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4132/v1)
   fi
+  if [[ ${MISTRAL_ORACLE:-no} == yes ]]; then
+    provider_env+=(MISTRAL_API_KEY=oracle MISTRAL_BASE_URL=http://127.0.0.1:4131/v1)
+  fi
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
@@ -99,6 +102,8 @@ run_inner() {
     local fixtures="$ROOT/factory-mastra-api-agent-generate-inputs.jsonl"
     if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
       fixtures="$ROOT/factory-mastra-api-agent-stream-memory-inputs.jsonl"
+    elif [[ ${MISTRAL_ORACLE:-no} == yes ]]; then
+      fixtures="$ROOT/factory-mastra-api-agent-mistral-inputs.jsonl"
     fi
     while IFS= read -r line; do
       [[ -n $line ]] || continue
@@ -276,6 +281,10 @@ else
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
+  if [[ ${MISTRAL_ORACLE:-no} == yes && ( ${PROVIDER_ENDPOINTS:-loopback} != loopback || ${STREAM_MEMORY_ORACLE:-no} == yes || ${STREAM_CANCEL_ORACLE:-no} == yes ) ]]; then
+    printf 'The Mistral replay requires the dedicated loopback provider.\n' >&2
+    exit 2
+  fi
   if [[ ${STREAM_CANCEL_ORACLE:-no} == yes && ( ${PROVIDER_ENDPOINTS:-loopback} != loopback || ${STREAM_MEMORY_ORACLE:-no} == yes || -n ${ORACLE_INPUTS:-} ) ]]; then
     printf 'The cancellation replay needs its own loopback provider and inputs.\n' >&2
     exit 2
@@ -336,6 +345,7 @@ else
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" --setenv FAKE_PROVIDER_SCRIPT "${FAKE_PROVIDER_SCRIPT:-}" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
+    --setenv MISTRAL_ORACLE "${MISTRAL_ORACLE:-no}" \
     --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
     --setenv STREAM_OBSERVER_ORACLE "${STREAM_OBSERVER_ORACLE:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \

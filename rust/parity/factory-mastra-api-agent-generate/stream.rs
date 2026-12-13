@@ -17,11 +17,12 @@ use rig_core::providers::openai::responses_api::streaming::{
 use rig_core::wire::WireEvent;
 use serde_json::{Value, json};
 
-use super::anthropic::anthropic_stream_payload;
+use super::AgentProvider;
 use super::completion::provider_headers;
 use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
 use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
 use super::request::{Turn, turn_messages};
+use super::text_completion;
 use super::usage::js_numbers;
 use super::{STABLE_UUID, native_json, native_raw_json};
 use factory_turn::turn_wire::WireKind;
@@ -72,7 +73,7 @@ impl StreamFailure {
 struct Projection {
     ctx: StreamContext,
     agent_id: String,
-    provider: WireKind,
+    provider: AgentProvider,
     started: bool,
     text_id: Option<String>,
     step_started: bool,
@@ -133,10 +134,7 @@ impl Projection {
             );
         }
         self.step_started = true;
-        let provider = match self.provider {
-            WireKind::OpenAi => "openai",
-            WireKind::Anthropic => "anthropic",
-        };
+        let provider = self.provider.name();
         event(
             out,
             json!({"runId":STABLE_UUID,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":STABLE_UUID,"startedAt":self.ctx.timestamp,"modelId":self.ctx.model_id,"provider":provider,"request":{}}}),
@@ -163,13 +161,13 @@ impl Projection {
         &mut self,
         out: &mut String,
         mut response: Value,
-        anthropic_text: &str,
+        reply_text: &str,
         memory: Option<StreamFinish<'_>>,
     ) {
         self.start(out);
         js_numbers(&mut response);
         let step = match self.provider {
-            WireKind::OpenAi => {
+            AgentProvider::Native(WireKind::OpenAi) => {
                 if self.text_id.is_none() {
                     let id = response
                         .pointer("/output/0/id")
@@ -179,11 +177,11 @@ impl Projection {
                 }
                 stream_payload(&self.ctx, &response)
             }
-            WireKind::Anthropic => {
-                if self.text_id.is_none() && !anthropic_text.is_empty() {
-                    self.text(out, STABLE_UUID, anthropic_text);
+            AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Mistral => {
+                if self.text_id.is_none() && !reply_text.is_empty() {
+                    self.text(out, STABLE_UUID, reply_text);
                 }
-                anthropic_stream_payload(&self.ctx, &response, anthropic_text)
+                text_completion::stream_payload(self.provider, &self.ctx, &response, reply_text)
             }
         };
         self.end_text(out);
@@ -262,8 +260,8 @@ fn event_ref(out: &mut String, data: &Value) {
     out.push_str("\n\n");
 }
 
-fn with_item(out: &mut String, provider: WireKind, kind: &str, mut payload: Value, id: &str) {
-    if matches!(provider, WireKind::OpenAi) {
+fn with_item(out: &mut String, provider: AgentProvider, kind: &str, mut payload: Value, id: &str) {
+    if matches!(provider, AgentProvider::Native(WireKind::OpenAi)) {
         payload["providerMetadata"] = json!({"openai":{"itemId":id}});
     }
     event(
@@ -281,6 +279,15 @@ struct ResponsesState {
 enum ProviderDecoder {
     Responses(ResponsesState),
     Messages(AnthropicState),
+    Chat(MistralState),
+}
+
+#[derive(Default)]
+struct MistralState {
+    id: Value,
+    text: String,
+    usage: Value,
+    finish_reason: Option<String>,
 }
 
 enum End {
@@ -324,10 +331,11 @@ impl Completion {
 type Progress = ControlFlow<End>;
 
 impl ProviderDecoder {
-    fn new(provider: WireKind) -> Self {
+    fn new(provider: AgentProvider) -> Self {
         match provider {
-            WireKind::OpenAi => Self::Responses(ResponsesState::default()),
-            WireKind::Anthropic => Self::Messages(AnthropicState::default()),
+            AgentProvider::Native(WireKind::OpenAi) => Self::Responses(ResponsesState::default()),
+            AgentProvider::Native(WireKind::Anthropic) => Self::Messages(AnthropicState::default()),
+            AgentProvider::Mistral => Self::Chat(MistralState::default()),
         }
     }
 
@@ -360,7 +368,62 @@ impl ProviderDecoder {
                 }
                 _ => ControlFlow::Continue(()),
             },
+            Self::Chat(state) => state.event(data, projection, out),
         }
+    }
+}
+
+impl MistralState {
+    fn event(&mut self, data: String, projection: &mut Projection, out: &mut String) -> Progress {
+        if data.trim() == "[DONE]" {
+            let Some(reason) = &self.finish_reason else {
+                return invalid();
+            };
+            return ControlFlow::Break(End::Complete(Completion::Messages {
+                response: json!({"id":self.id,"usage":self.usage,"choices":[{"finish_reason":reason}]}),
+                text: std::mem::take(&mut self.text),
+            }));
+        }
+        let Ok(mut frame) = serde_json::from_str::<Value>(&data) else {
+            return invalid();
+        };
+        if frame["object"] != "chat.completion.chunk" {
+            return invalid();
+        }
+        if frame["id"].is_string() {
+            self.id = frame["id"].take();
+        }
+        let usage = frame["usage"].is_object();
+        if usage {
+            self.usage = frame["usage"].take();
+        }
+        let Some(choices) = frame["choices"].as_array() else {
+            return invalid();
+        };
+        if choices.is_empty() && usage {
+            return ControlFlow::Continue(());
+        }
+        let Some(choice) = choices.first() else {
+            return invalid();
+        };
+        let delta = &choice["delta"];
+        if self.finish_reason.is_some() || !delta.is_object() || !delta["tool_calls"].is_null() {
+            return invalid();
+        }
+        if !delta["content"].is_null() {
+            let Some(text) = delta["content"].as_str() else {
+                return invalid();
+            };
+            self.text.push_str(text);
+            projection.text(out, STABLE_UUID, text);
+        }
+        if !choice["finish_reason"].is_null() {
+            let Some(reason) = choice["finish_reason"].as_str() else {
+                return invalid();
+            };
+            self.finish_reason = Some(reason.to_owned());
+        }
+        ControlFlow::Continue(())
     }
 }
 
@@ -525,8 +588,10 @@ impl Relay {
         self.projection.ctx.provider_headers = provider_headers(&reply.headers);
         self.framer = SseFramer::new();
         self.decoder = ProviderDecoder::new(self.projection.provider);
-        self.legacy_anthropic_json =
-            matches!(self.projection.provider, WireKind::Anthropic) && is_json(&reply.headers);
+        self.legacy_anthropic_json = matches!(
+            self.projection.provider,
+            AgentProvider::Native(WireKind::Anthropic)
+        ) && is_json(&reply.headers);
         self.projection.step_started = false;
         Ok(())
     }
@@ -629,7 +694,7 @@ impl Framing {
 }
 
 pub(super) struct RelayInput<'a> {
-    pub(super) provider: WireKind,
+    pub(super) provider: AgentProvider,
     pub(super) upstream: StreamReply,
     pub(super) agent_id: &'a str,
     pub(super) model_id: &'a str,
@@ -663,7 +728,8 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
         ),
     };
     let provider_headers = provider_headers(&headers);
-    let legacy_anthropic_json = matches!(provider, WireKind::Anthropic) && is_json(&headers);
+    let legacy_anthropic_json =
+        matches!(provider, AgentProvider::Native(WireKind::Anthropic)) && is_json(&headers);
     let decoder = ProviderDecoder::new(provider);
     Relay {
         upstream: body,

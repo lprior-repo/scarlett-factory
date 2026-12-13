@@ -29,6 +29,9 @@ pub(crate) fn structured_user_agent(provider: &str) -> String {
     let node = *NODE_MAJOR;
     match provider {
         "anthropic" => WireKind::Anthropic.user_agent(),
+        "mistral" => format!(
+            "{MASTRA_USER_AGENT} ai-sdk/mistral/3.0.78 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
+        ),
         "google" => format!(
             "{MASTRA_USER_AGENT} ai-sdk/google/3.0.140 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
         ),
@@ -177,12 +180,30 @@ pub fn provider_http(
     if !has_key {
         return None;
     }
-    wire.headers
-        .insert("user-agent".to_owned(), provider.user_agent());
+    Some(configure_http(wire, base, provider.user_agent()))
+}
+
+pub fn mistral_http(wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
+    let base = models_dev::base_url("mistral")
+        .filter(|url| is_safe_root(url))
+        .ok_or_else(|| FactoryError::new("Invalid or unsafe MISTRAL_BASE_URL"))?;
+    configure_http(
+        wire,
+        base.trim_end_matches('/').to_owned(),
+        structured_user_agent("mistral"),
+    )
+}
+
+fn configure_http(
+    wire: &mut WireRequest,
+    base: String,
+    user_agent: String,
+) -> Result<RigHttp, FactoryError> {
+    wire.headers.insert("user-agent".to_owned(), user_agent);
     if wire.path.starts_with("/v1/") {
         wire.path.drain(..3);
     }
-    Some(RigHttp::new(base))
+    RigHttp::new(base)
 }
 
 #[cfg(test)]

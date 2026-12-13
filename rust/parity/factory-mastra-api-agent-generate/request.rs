@@ -1,9 +1,9 @@
-use super::STABLE_UUID;
 use super::provider::WireEndpoint;
+use super::{AgentProvider, STABLE_UUID};
 use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_boundary::{
-    Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
+    Exchange, Speaker, Turn as RigTurn, anthropic_body, mistral_body, responses_body,
 };
 use factory_turn::turn_wire::WireKind;
 use mastra_contracts::provider_registry::js::{js_string, truthy};
@@ -333,13 +333,18 @@ fn instruction_text(message: &Value) -> Result<Cow<'_, str>, String> {
 }
 
 pub(super) fn provider_request(
-    provider: WireKind,
+    provider: impl Into<AgentProvider>,
     model_id: &str,
     instructions: &[&str],
     turns: &[Turn<'_>],
     streaming: bool,
     tools: &[Value],
 ) -> Result<WireRequest, FactoryError> {
+    let provider = provider.into();
+    let api_key = match provider {
+        AgentProvider::Native(kind) => kind.api_key(),
+        AgentProvider::Mistral => factory_turn::models_dev::api_key("mistral").unwrap_or_default(),
+    };
     provider_request_with_key(
         provider,
         model_id,
@@ -347,12 +352,12 @@ pub(super) fn provider_request(
         turns,
         streaming,
         tools,
-        &provider.api_key(),
+        &api_key,
     )
 }
 
 pub(super) fn provider_request_with_key(
-    provider: WireKind,
+    provider: impl Into<AgentProvider>,
     model_id: &str,
     instructions: &[&str],
     turns: &[Turn<'_>],
@@ -396,34 +401,24 @@ pub(super) fn provider_request_with_key(
     } else {
         Mode::Unary
     };
-    match provider {
-        WireKind::OpenAi => {
-            let mut wire = responses_body(
-                api_key,
-                &Exchange {
-                    model: model_id,
-                    max_tokens: None,
-                    turns: &rig_turns,
-                },
-                mode,
-            )?;
+    let mut exchange = Exchange {
+        model: model_id,
+        max_tokens: None,
+        turns: &rig_turns,
+    };
+    match provider.into() {
+        AgentProvider::Mistral => mistral_body(api_key, &exchange, mode),
+        AgentProvider::Native(WireKind::OpenAi) => {
+            let mut wire = responses_body(api_key, &exchange, mode)?;
             if !tools.is_empty() {
                 wire.body["tools"] = Value::Array(tools.to_vec());
                 wire.body["tool_choice"] = json!("auto");
             }
             Ok(wire)
         }
-        WireKind::Anthropic => {
-            let max_tokens = factory_turn::complete_text::anthropic_output_cap(model_id);
-            anthropic_body(
-                api_key,
-                &Exchange {
-                    model: model_id,
-                    max_tokens: Some(max_tokens),
-                    turns: &rig_turns,
-                },
-                mode,
-            )
+        AgentProvider::Native(WireKind::Anthropic) => {
+            exchange.max_tokens = Some(factory_turn::complete_text::anthropic_output_cap(model_id));
+            anthropic_body(api_key, &exchange, mode)
         }
     }
 }

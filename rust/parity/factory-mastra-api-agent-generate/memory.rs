@@ -9,12 +9,12 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::super::native_json;
-use super::anthropic::{anthropic_provider_metadata, anthropic_text, anthropic_warnings};
 use super::completion::{invalid_request, provider_headers};
 use super::provider::openai_responses_wire;
 use super::received_type;
 use super::request::{Turn, provider_request};
 use super::task_wire::TaskText;
+use super::text_completion::{anthropic_provider_metadata, anthropic_text, anthropic_warnings};
 use super::usage::{anthropic_usage, usage};
 use super::{STABLE_UUID, output_text, tokenx};
 use factory_turn::turn_wire::WireKind;

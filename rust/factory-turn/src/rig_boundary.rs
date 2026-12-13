@@ -8,6 +8,7 @@ use rig_core::providers::anthropic::wire::Quirks;
 use rig_core::providers::openai::OpenAIConfig;
 use rig_core::providers::openai::responses_api::streaming::{ResponsesDecoder, ResponsesEvent};
 use rig_core::providers::openai::responses_api::wire::Responses;
+use rig_core::providers::openai::wire::MISTRAL;
 use rig_core::wire::{Decoder, Framing, Mode, WireEvent};
 use serde_json::{Value, json};
 
@@ -115,6 +116,46 @@ pub fn responses_body(
     encode_request(&wire, request, mode, |body| {
         restore_responses_items(body);
         marks.split_user_items(body);
+    })
+}
+
+pub fn mistral_body(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+    mode: Mode,
+) -> Result<WireRequest, FactoryError> {
+    let wire = OpenAIConfig::with_key(&MISTRAL, api_key).chat(exchange.model);
+    let mut messages = merged_messages(exchange.turns, to_rig, UserTurns::Keep);
+    messages.dedup_by(|next, previous| {
+        if let (RigMessage::System { content: prior }, RigMessage::System { content }) =
+            (previous, next)
+        {
+            prior.push_str("\n\n");
+            prior.push_str(content);
+            true
+        } else {
+            false
+        }
+    });
+    let request = completion_request(messages, exchange.max_tokens)?;
+    encode_request(&wire, request, mode, |body| {
+        let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for message in &mut *messages {
+            if message["role"] == "system" && message["content"].is_array() {
+                message["content"] = message["content"][0]["text"].take();
+            } else if message["role"] == "user" && message["content"].is_string() {
+                let text = message["content"].take();
+                message["content"] = json!([{"type":"text","text":text}]);
+            }
+        }
+        if let Some(last) = messages
+            .last_mut()
+            .filter(|message| message["role"] == "assistant")
+        {
+            last["prefix"] = true.into();
+        }
     })
 }
 
@@ -381,4 +422,46 @@ pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
         .iter()
         .find(|(needles, _)| needles.iter().any(|needle| model_id.contains(needle)))
         .map(|(_, limit)| *limit)
+}
+
+#[cfg(test)]
+mod mistral_tests {
+    use super::*;
+
+    #[test]
+    fn captured_generate_and_stream_requests_match_mistral_wire() -> Result<(), FactoryError> {
+        let fixture: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/mistral_chat.json"))
+                .map_err(|error| FactoryError::new(error.to_string()))?;
+        let turns = [
+            Turn {
+                speaker: Speaker::System,
+                parts: &["Be helpful"],
+            },
+            Turn {
+                speaker: Speaker::User,
+                parts: &["MARK-mistral"],
+            },
+        ];
+        for captured in fixture {
+            let body = &captured["body"];
+            let exchange = Exchange {
+                model: body["model"]
+                    .as_str()
+                    .ok_or_else(|| FactoryError::new("captured request has no model"))?,
+                max_tokens: None,
+                turns: &turns,
+            };
+            let mode = if body["stream"] == Value::Bool(true) {
+                Mode::Streaming
+            } else {
+                Mode::Unary
+            };
+            let request = mistral_body("test-key", &exchange, mode)?;
+            assert_eq!(request.path, captured["path"]);
+            assert_eq!(request.body, *body);
+            assert_eq!(request.headers["authorization"], "Bearer test-key");
+        }
+        Ok(())
+    }
 }

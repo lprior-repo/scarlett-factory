@@ -21,8 +21,6 @@ use super::{
     Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
 };
 
-#[path = "factory-mastra-api-agent-generate/anthropic.rs"]
-mod anthropic;
 #[path = "factory-mastra-api-agent-generate/code_agent.rs"]
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]
@@ -35,6 +33,8 @@ mod memory;
 mod observer_commit;
 #[path = "factory-mastra-api-agent-generate/observer_provider.rs"]
 mod observer_provider;
+#[path = "factory-mastra-api-agent-generate/text_completion.rs"]
+mod text_completion;
 pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
 pub(super) use memory::notification;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
@@ -57,7 +57,6 @@ mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
-use anthropic::anthropic_generate_body;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
 use factory_turn::provider::WireRequest;
@@ -71,6 +70,28 @@ use openai::output_text;
 use provider::provider_http;
 use request::{Turns, active_tool_definitions, parse_turns, provider_request};
 use usage::js_numbers;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentProvider {
+    Native(WireKind),
+    Mistral,
+}
+
+impl From<WireKind> for AgentProvider {
+    fn from(kind: WireKind) -> Self {
+        Self::Native(kind)
+    }
+}
+
+impl AgentProvider {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Native(WireKind::OpenAi) => "openai",
+            Self::Native(WireKind::Anthropic) => "anthropic",
+            Self::Mistral => "mistral",
+        }
+    }
+}
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -240,8 +261,8 @@ pub(super) async fn handle(
         }
     }
     let provider = match provider {
-        "openai" => WireKind::OpenAi,
-        "anthropic" => WireKind::Anthropic,
+        "openai" => AgentProvider::Native(WireKind::OpenAi),
+        "anthropic" => AgentProvider::Native(WireKind::Anthropic),
         _ => {
             if let Some(error) = provider::unsafe_gateway_override() {
                 return provider_transport_error(error, &headers);
@@ -257,12 +278,22 @@ pub(super) async fn handle(
             ) {
                 return response;
             }
-            if let Some((status, error)) =
+            if provider == "mistral" && factory_turn::models_dev::api_key(provider).is_some() {
+                if turns
+                    .iter()
+                    .flat_map(|turn| &turn.parts)
+                    .any(|part| part.text().is_none())
+                {
+                    return native_unavailable(&headers);
+                }
+                AgentProvider::Mistral
+            } else if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::unknown_provider_error(provider, model)
             {
                 return native_json(status, json!({"error":error}), &headers);
+            } else {
+                return native_unavailable(&headers);
             }
-            return native_unavailable(&headers);
         }
     };
     let system = match request::instructions(&input, &agent) {
@@ -289,20 +320,25 @@ pub(super) async fn handle(
         });
     if !task_stream
         && !tools.is_empty()
-        && (is_stream || input.get("memory").is_some() || !matches!(provider, WireKind::OpenAi))
+        && (is_stream
+            || input.get("memory").is_some()
+            || !matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
     {
         return unavailable(&headers);
     }
-    let call = memory::Call {
-        provider,
-        agent_id,
-        model_id,
-        instructions: &instructions,
-        stream: is_stream,
-    };
     let memory = if input.get("memory").is_some() {
+        let AgentProvider::Native(provider) = provider else {
+            return unavailable(&headers);
+        };
+        let call = memory::Call {
+            provider,
+            agent_id,
+            model_id,
+            instructions: &instructions,
+            stream: is_stream,
+        };
         match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
-            Ok(Some(memory)) => Some(memory),
+            Ok(Some(memory)) => Some((memory, call)),
             Ok(None) => return unavailable(&headers),
             Err(response) => return response,
         }
@@ -322,8 +358,8 @@ pub(super) async fn handle(
     let request_wire =
         || provider_request(provider, model_id, &instructions, &turns, is_stream, &tools);
     let (wire, stored, ephemeral) = match memory {
-        Some(Memory::Stored { run, wire }) => (Ok(wire), Some(*run), None),
-        Some(Memory::Ephemeral { thread, resource }) => {
+        Some((Memory::Stored { run, wire }, call)) => (Ok(wire), Some((*run, call)), None),
+        Some((Memory::Ephemeral { thread, resource }, _)) => {
             (request_wire(), None, Some((thread, resource)))
         }
         None => (request_wire(), None, None),
@@ -339,7 +375,11 @@ pub(super) async fn handle(
             );
         }
     };
-    let http = match provider_http(provider, &mut wire) {
+    let endpoint = match provider {
+        AgentProvider::Native(kind) => provider_http(kind, &mut wire),
+        AgentProvider::Mistral => Some(provider::mistral_http(&mut wire)),
+    };
+    let http = match endpoint {
         None => {
             return missing_key_response(
                 provider_name,
@@ -357,7 +397,7 @@ pub(super) async fn handle(
     };
     if is_stream {
         let memory = match stored {
-            Some(run) => {
+            Some((run, call)) => {
                 match memory::StreamTurn::start(&storage.pool, run, &http, &call, &turns, &mut wire)
                     .await
                 {
@@ -370,9 +410,11 @@ pub(super) async fn handle(
             }
             None => None,
         };
-        request::apply_cache(provider, &system, &mut wire.body);
-        if task_stream {
-            task_wire::attach(&mut wire, &tools, provider);
+        if let AgentProvider::Native(kind) = provider {
+            request::apply_cache(kind, &system, &mut wire.body);
+            if task_stream {
+                task_wire::attach(&mut wire, &tools, kind);
+            }
         }
         let response = match http.send_stream(&wire).await {
             Ok(response) if (200..300).contains(&response.status) => response,
@@ -386,28 +428,36 @@ pub(super) async fn handle(
             model_id,
             turns: &turns,
             headers: &headers,
-            retry: (task_stream || matches!(provider, WireKind::OpenAi)).then_some((http, wire)),
+            retry: (task_stream || matches!(provider, AgentProvider::Native(WireKind::OpenAi)))
+                .then_some((http, wire)),
             memory,
             framing,
         })
         .await;
     }
-    let warnings = request::apply_cache(provider, &system, &mut wire.body);
+    let warnings = match provider {
+        AgentProvider::Native(kind) => request::apply_cache(kind, &system, &mut wire.body),
+        AgentProvider::Mistral => Vec::new(),
+    };
+    let stored = stored.map(|(run, _)| run);
     let response = match http.send_raw(&wire).await {
         Ok(response) if (200..300).contains(&response.status) => response,
         Ok(response) => return provider_status_error(response.status, &headers),
         Err(error) => return provider_transport_error(&error, &headers),
     };
     let provider_headers = response.headers;
-    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&response.body) else {
-        return native_json(
+    let invalid_response = || {
+        native_json(
             StatusCode::BAD_GATEWAY,
             json!({"error":"Invalid response from model provider"}),
             &headers,
-        );
+        )
+    };
+    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&response.body) else {
+        return invalid_response();
     };
     js_numbers(&mut provider_response);
-    if matches!(provider, WireKind::OpenAi)
+    if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
         let active = active_tool_names(&input);
@@ -442,7 +492,7 @@ pub(super) async fn handle(
         .await;
     }
     match provider {
-        WireKind::OpenAi => generate_result(
+        AgentProvider::Native(WireKind::OpenAi) => generate_result(
             model_id,
             &wire.body,
             &turns,
@@ -450,15 +500,18 @@ pub(super) async fn handle(
             &provider_headers,
             &headers,
         ),
-        WireKind::Anthropic => {
-            let mut body = anthropic_generate_body(
+        AgentProvider::Native(WireKind::Anthropic) | AgentProvider::Mistral => {
+            let Some(mut body) = text_completion::generate_body(
+                provider,
                 model_id,
                 &wire.body,
                 &turns,
                 &provider_response,
                 &provider_headers,
                 warnings,
-            );
+            ) else {
+                return invalid_response();
+            };
             if let Some((thread, resource)) = ephemeral {
                 body = memory::attach_ids(body, &thread, &resource);
             }

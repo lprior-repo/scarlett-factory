@@ -1,9 +1,11 @@
+use super::AgentProvider;
 use super::STABLE_UUID;
 use super::completion::provider_headers;
 use super::request::{Turn, stored_message};
 use super::stream::StreamContext;
-use super::usage::anthropic_usage;
+use super::usage::{anthropic_usage, js_count, js_number};
 use axum::http::HeaderMap;
+use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
 pub(super) use factory_turn::complete_text::anthropic_content as anthropic_text;
@@ -19,22 +21,51 @@ pub(super) fn anthropic_provider_metadata(response: &Value) -> Value {
     }})
 }
 
-pub(super) fn anthropic_generate_body(
+pub(super) fn generate_body(
+    provider: AgentProvider,
     model_id: &str,
     request: &Value,
     turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
     cache_warnings: Vec<Value>,
-) -> Value {
-    let text = anthropic_text(provider_response);
+) -> Option<Value> {
+    let (text, finish_reason) = match provider {
+        AgentProvider::Mistral => {
+            let choice = &provider_response["choices"][0];
+            let message = &choice["message"];
+            if provider_response["object"] != "chat.completion"
+                || message["role"] != "assistant"
+                || !message["tool_calls"].is_null()
+                || !["prompt_tokens", "completion_tokens", "total_tokens"]
+                    .iter()
+                    .all(|key| provider_response["usage"][*key].is_number())
+            {
+                return None;
+            }
+            (
+                message["content"].as_str()?.to_owned(),
+                mistral_finish_reason(choice["finish_reason"].as_str()),
+            )
+        }
+        _ => (anthropic_text(provider_response), "stop"),
+    };
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let usage = anthropic_usage(provider_response);
-    let warnings = anthropic_warnings(model_id, cache_warnings);
-    let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
-    let provider_meta = anthropic_provider_metadata(provider_response);
+    let usage = result_usage(provider, provider_response);
+    let warnings = match provider {
+        AgentProvider::Native(WireKind::Anthropic) => anthropic_warnings(model_id, cache_warnings),
+        _ => cache_warnings,
+    };
+    let provider_name = provider.name();
+    let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":provider_name});
+    let provider_meta = match provider {
+        AgentProvider::Native(WireKind::Anthropic) => {
+            Some(anthropic_provider_metadata(provider_response))
+        }
+        _ => None,
+    };
     let request_data = json!({"body":request});
     let prior = turns
         .iter()
@@ -71,17 +102,20 @@ pub(super) fn anthropic_generate_body(
         "headers":provider_headers(response_headers),
         "body":provider_response,
         "messages":[{"role":"assistant","content":ai_parts}],
-        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":"anthropic","createdAt":timestamp},"parts":ui_parts}],
-        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"anthropic"}},"createdAt":created_at}]
+        "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":provider_name,"createdAt":timestamp},"parts":ui_parts}],
+        "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":provider_name}},"createdAt":created_at}]
     });
-    let step = json!({
+    let mut step = json!({
         "stepType":"initial",
         "content":ai_parts,
-        "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
-        "providerMetadata":provider_meta,"reasoning":[],"reasoningText":"","sources":[],
+        "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":finish_reason,
+        "reasoning":[],"reasoningText":"","sources":[],
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
         "usage":usage,"warnings":warnings,"request":request_data,"response":response_data
     });
+    if let Some(metadata) = &provider_meta {
+        step["providerMetadata"] = metadata.clone();
+    }
     let mut messages: Vec<Value> = turns
         .iter()
         .filter(|turn| turn.role != "system")
@@ -94,15 +128,19 @@ pub(super) fn anthropic_generate_body(
         "id":STABLE_UUID,
         "role":"assistant",
         "createdAt":timestamp,
-        "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":"anthropic"}}
+        "content":{"format":2,"parts":db_parts,"content":text,"metadata":{"modelId":model_id,"provider":provider_name}}
     }));
-    json!({
-        "files":[],"finishReason":"stop","messages":messages,
-        "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
-        "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
-        "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
+    let mut body = json!({
+        "files":[],"finishReason":finish_reason,"messages":messages,
+        "reasoning":[],"rememberedMessages":[],"request":request_data,
+        "response":response_data,"runId":STABLE_UUID,"sources":[],"steps":[step],
+        "text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
         "usedFallbackValue":false,"usage":usage,"warnings":warnings
-    })
+    });
+    if let Some(metadata) = provider_meta {
+        body["providerMetadata"] = metadata;
+    }
+    Some(body)
 }
 
 pub(super) fn anthropic_warnings(model_id: &str, mut warnings: Vec<Value>) -> Vec<Value> {
@@ -120,16 +158,21 @@ pub(super) fn anthropic_warnings(model_id: &str, mut warnings: Vec<Value>) -> Ve
     warnings
 }
 
-pub(super) fn anthropic_stream_payload(
+pub(super) fn stream_payload(
+    provider: AgentProvider,
     ctx: &StreamContext,
     provider_response: &Value,
     text: &str,
 ) -> Value {
     let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
-    let terminal = provider_response["stop_reason"].as_str();
-    let usage = anthropic_usage(provider_response);
+    let terminal = match provider {
+        AgentProvider::Mistral => provider_response["choices"][0]["finish_reason"].as_str(),
+        _ => provider_response["stop_reason"].as_str(),
+    };
+    let usage = result_usage(provider, provider_response);
+    let model_provider = provider.name();
     let model_metadata =
-        json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+        json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":model_provider});
     let content: Vec<Value> = if text.is_empty() {
         Vec::new()
     } else {
@@ -151,7 +194,7 @@ pub(super) fn anthropic_stream_payload(
     });
     if terminal.is_none() {
         response_data["modelVersion"] = json!("v2");
-        response_data["modelProvider"] = json!("anthropic");
+        response_data["modelProvider"] = json!(model_provider);
     }
     let mut output_step = json!({
         "content":content,
@@ -159,18 +202,18 @@ pub(super) fn anthropic_stream_payload(
         "warnings":[],
         "response":response_data
     });
-    let mut step_result = json!({"isContinued":false});
-    let provider_metadata = terminal.map(|_| anthropic_provider_metadata(provider_response));
+    let mut step_result = json!({});
+    let provider_metadata = match (provider, terminal) {
+        (AgentProvider::Native(WireKind::Anthropic), Some(_)) => {
+            Some(anthropic_provider_metadata(provider_response))
+        }
+        _ => None,
+    };
     if let Some(reason) = terminal {
-        step_result["reason"] = json!(match reason {
-            "end_turn" | "stop_sequence" => "stop",
-            "max_tokens" | "model_context_window_exceeded" => "length",
-            "tool_use" => "tool-calls",
-            "refusal" => "content-filter",
-            _ => "other",
-        });
+        step_result["reason"] = json!(stream_finish_reason(provider, reason));
         step_result["rawReason"] = json!(reason);
     }
+    step_result["isContinued"] = false.into();
     if let Some(metadata) = &provider_metadata {
         output_step["providerMetadata"] = metadata.clone();
     }
@@ -190,9 +233,9 @@ pub(super) fn anthropic_stream_payload(
     });
     if let Some(value) = provider_metadata {
         metadata["providerMetadata"] = value;
-    } else {
+    } else if terminal.is_none() {
         metadata["modelVersion"] = json!("v2");
-        metadata["modelProvider"] = json!("anthropic");
+        metadata["modelProvider"] = json!(model_provider);
     }
     json!({
         "messageId":STABLE_UUID,
@@ -202,4 +245,53 @@ pub(super) fn anthropic_stream_payload(
         "messages":messages,
         "processorRetryCount":0
     })
+}
+
+fn result_usage(provider: AgentProvider, response: &Value) -> Value {
+    match provider {
+        AgentProvider::Mistral if response["usage"].is_null() => {
+            json!({"raw":{"inputTokens":{},"outputTokens":{}}})
+        }
+        AgentProvider::Mistral => mistral_usage(response),
+        _ => anthropic_usage(response),
+    }
+}
+
+fn mistral_usage(response: &Value) -> Value {
+    let raw = &response["usage"];
+    let input = js_count(&raw["prompt_tokens"]);
+    let output = js_count(&raw["completion_tokens"]);
+    let total = raw["total_tokens"].as_f64().unwrap_or(input + output);
+    json!({
+        "inputTokens":js_number(input),
+        "outputTokens":js_number(output),
+        "totalTokens":js_number(total),
+        "raw":{
+            "inputTokens":{"total":js_number(input),"noCache":js_number(input)},
+            "outputTokens":{"total":js_number(output),"text":js_number(output)},
+            "raw":raw
+        }
+    })
+}
+
+fn stream_finish_reason(provider: AgentProvider, reason: &str) -> &'static str {
+    match provider {
+        AgentProvider::Mistral => mistral_finish_reason(Some(reason)),
+        _ => match reason {
+            "end_turn" | "stop_sequence" => "stop",
+            "max_tokens" | "model_context_window_exceeded" => "length",
+            "tool_use" => "tool-calls",
+            "refusal" => "content-filter",
+            _ => "other",
+        },
+    }
+}
+
+fn mistral_finish_reason(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("stop") => "stop",
+        Some("length" | "model_length") => "length",
+        Some("tool_calls") => "tool-calls",
+        _ => "unknown",
+    }
 }
