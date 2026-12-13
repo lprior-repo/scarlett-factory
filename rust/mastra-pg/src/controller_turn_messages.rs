@@ -31,6 +31,8 @@ pub enum TurnStoreError {
     },
     #[error("Scoped turn message id {message_id} is owned by another thread/resource scope")]
     IdOwnedElsewhere { message_id: String },
+    #[error("Scoped turn batch contains duplicate message id {message_id}")]
+    DuplicateMessageId { message_id: String },
 }
 
 impl From<sqlx::Error> for TurnStoreError {
@@ -51,6 +53,11 @@ pub async fn save_turn_messages(
     check_scopes(scope, messages)?;
     let mut ordered: Vec<_> = messages.iter().collect();
     ordered.sort_by(|left, right| left.id.cmp(right.id));
+    if let Some(duplicate) = ordered.windows(2).find(|pair| pair[0].id == pair[1].id) {
+        return Err(TurnStoreError::DuplicateMessageId {
+            message_id: duplicate[0].id.to_owned(),
+        });
+    }
     let mut tx = pool.begin().await?;
     if let Some(fence) = fence {
         assert_claim_fence(&mut tx, FENCES, fence, "saveTurnMessages")

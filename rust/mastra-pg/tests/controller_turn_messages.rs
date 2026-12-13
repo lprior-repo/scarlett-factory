@@ -674,6 +674,33 @@ async fn scoped_turn_concurrent_overlapping_batches_commit_without_deadlock()
             js_stringify(&row.content)
         );
     }
+    let before_bump = thread_updated_at(&pool, THREAD_ID).await?;
+    assert_eq!(
+        rows[0].content, rows[1].content,
+        "the winning batch must be atomic"
+    );
+    let duplicate = [
+        first[0],
+        NewMessage {
+            id: first[0].id,
+            ..second[0]
+        },
+    ];
+    let rejected = save_turn_messages(&pool, SCOPE, &duplicate, None).await;
+    assert!(matches!(
+        rejected,
+        Err(TurnStoreError::DuplicateMessageId { message_id }) if message_id == "conc-a"
+    ));
+    assert_eq!(
+        load_turn_messages(&pool, SCOPE).await?,
+        rows,
+        "a duplicate ID in one batch must not overwrite a prior row"
+    );
+    assert_eq!(
+        thread_updated_at(&pool, THREAD_ID).await?,
+        before_bump,
+        "a rejected duplicate-ID batch must not bump the parent thread"
+    );
     Ok(())
 }
 
