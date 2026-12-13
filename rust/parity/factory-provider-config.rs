@@ -71,7 +71,7 @@ pub(crate) struct OAuthInfo {
     pub modes: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProviderInfo {
     pub provider: String,
@@ -96,6 +96,8 @@ pub(crate) struct ProviderInfo {
     pub server_key: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<bool>,
+    #[serde(flatten)]
+    custom_credentials: serde_json::Map<String, serde_json::Value>,
 }
 
 pub(crate) fn project(
@@ -150,17 +152,8 @@ fn is_deployment_provider(provider: &str) -> bool {
 fn deployment_info(provider: &str) -> ProviderInfo {
     ProviderInfo {
         provider: provider.to_owned(),
-        env_var: None,
         source: "deployment".to_owned(),
-        org_key: None,
-        user_credential: None,
-        user_credential_expired: None,
-        org_credential: None,
-        org_credential_expired: None,
-        oauth: None,
-        connect_with_mastra_account: None,
-        server_key: None,
-        custom: None,
+        ..Default::default()
     }
 }
 
@@ -211,7 +204,7 @@ fn provider_info(input: &ProviderProjectionInput, model: &CatalogCandidate) -> P
             .then_some(true),
         server_key: (tenant.is_some() && input.server_gateway_key && model.provider == "mastra")
             .then_some(true),
-        custom: None,
+        ..Default::default()
     }
 }
 
@@ -277,17 +270,9 @@ fn oauth_flow(provider: &str) -> Option<&'static str> {
 fn custom_info(provider: &str) -> ProviderInfo {
     ProviderInfo {
         provider: provider.to_owned(),
-        env_var: None,
         source: "none".to_owned(),
-        org_key: None,
-        user_credential: None,
-        user_credential_expired: None,
-        org_credential: None,
-        org_credential_expired: None,
-        oauth: None,
-        connect_with_mastra_account: None,
-        server_key: None,
         custom: Some(true),
+        ..Default::default()
     }
 }
 
@@ -295,11 +280,13 @@ fn apply_custom_scope(tenant: bool, custom: &CustomProviderDescriptor, info: &mu
     if !tenant {
         info.source = "stored".to_owned();
     } else if custom.scope == CredentialScope::User {
-        info.user_credential = Some("api_key".to_owned());
+        info.custom_credentials
+            .insert("userCredential".into(), "api_key".into());
         info.source = "stored-user".to_owned();
     } else {
-        info.org_credential = Some("api_key".to_owned());
-        info.org_key = Some(true);
+        info.custom_credentials
+            .insert("orgCredential".into(), "api_key".into());
+        info.custom_credentials.insert("orgKey".into(), true.into());
         if info.source == "none" {
             info.source = "stored-org".to_owned();
         }
@@ -323,8 +310,8 @@ mod tests {
             let expected: Value = serde_json::from_str(receipt).expect("valid installed receipt");
             let actual = project(&input).expect("catalog collation is available");
             assert_eq!(
-                serde_json::to_value(actual).expect("provider descriptors serialize"),
-                expected["providers"],
+                serde_json::to_string(&actual).expect("provider descriptors serialize"),
+                expected["providers"].to_string(),
                 "{}",
                 expected["name"]
             );
