@@ -1,0 +1,30 @@
+{
+  "max_tokens": 64000,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "## New Message History to Observe\n\n",
+          "type": "text"
+        },
+        {
+          "text": "8ffbdc072dcf7d20545a58bea97bf64cf75ea61a4ba251dab8516eadf6e578c6",
+          "type": "text"
+        },
+        {
+          "text": "\n\n---\n\n## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Add your new observations in the format specified in your instructions.",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "claude-sonnet-4-5",
+  "stream": true,
+  "system": [
+    {
+      "text": "b9132c5582583c0f791459170f3c5e254753b7903ee5af6c2ce648a141204740",
+      "type": "text"
+    }
+  ]
+}

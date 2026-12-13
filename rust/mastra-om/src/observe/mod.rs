@@ -15,6 +15,7 @@ pub mod observer_truncate;
 pub mod persist;
 pub mod prompt;
 pub mod prompt_consts;
+pub mod request;
 pub mod section;
 pub mod temporal;
 pub mod thread_metadata;

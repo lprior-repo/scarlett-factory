@@ -279,3 +279,61 @@ fn status_input(
         message_tokens_max,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::request::{Part, Turn, provider_request_with_key};
+    use super::super::sha256_hex;
+    use super::*;
+    use factory_turn::turn_wire::WireKind;
+    use mastra_om::observe::{
+        observer_format::ObserverLine, prompt::built_in_extractors,
+        request::build_observer_text_request,
+    };
+
+    #[test]
+    fn captured_anthropic_observer_request() -> Result<(), Box<dyn std::error::Error>> {
+        let history = "the ".repeat(85_000);
+        let lines = [ObserverLine {
+            date: Some("Dec 13 2026"),
+            time: Some("3:19 PM"),
+            title: "User",
+            body: &history,
+            always_show_time: true,
+        }];
+        let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
+        let request = build_observer_text_request(
+            config["observation"]["instruction"].as_str(),
+            &built_in_extractors(),
+            &[&lines],
+            None,
+        );
+        let user = Turn {
+            role: "user",
+            parts: request
+                .user_content
+                .into_iter()
+                .map(|text| Part::Text(text.into()))
+                .collect(),
+        };
+        let mut body = provider_request_with_key(
+            WireKind::Anthropic,
+            "claude-sonnet-4-5",
+            &[&request.system],
+            &[user],
+            true,
+            &[],
+            "oracle",
+        )?
+        .body;
+        for path in ["/system/0/text", "/messages/0/content/1/text"] {
+            let text = body.pointer_mut(path).ok_or("missing text block")?;
+            *text = sha256_hex(text.as_str().ok_or("invalid text block")?).into();
+        }
+        let captured: Value = serde_json::from_str(include_str!(
+            "../../app/tests/fixtures/observer-threshold-request.json"
+        ))?;
+        assert_eq!(body, captured);
+        Ok(())
+    }
+}
