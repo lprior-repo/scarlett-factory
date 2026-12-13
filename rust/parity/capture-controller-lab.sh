@@ -2,7 +2,7 @@
 set -euo pipefail
 suite=$1
 shift
-case "$suite" in abort|goal-view|resource-view) ;; *) exit 2 ;; esac
+case "$suite" in abort|goal-view|resource-view|om-read|thread-owner|thread-switch) ;; *) exit 2 ;; esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ ${1:-} == --inner ]]; then
   db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
@@ -47,17 +47,24 @@ if [[ ${1:-} == --inner ]]; then
     server=
   }
   capture() {
-    local kind=$1
+    local kind=$1 driver="$root/capture-controller-$suite-glm"
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start "$kind"
     stop
     "$root/sql/factory-controller-$suite-glm-fixtures.sh" "$db"
     start "$kind"
-    bash "$root/capture-controller-http.sh" "$root/capture-controller-$suite-glm.jsonl" >"$LAB/http.json"
+    printf '{}\n' >"$LAB/initial.json"
+    if [[ -f "$driver-setup.jsonl" ]]; then
+      bash "$root/capture-controller-http.sh" "$driver-setup.jsonl" >"$LAB/setup.json"
+      bash "$driver.sh" --rows "$db" >"$LAB/before.json"
+      jq -n --slurpfile setup "$LAB/setup.json" --slurpfile before "$LAB/before.json" \
+        '{setup:$setup[0], before:$before[0]}' >"$LAB/initial.json"
+    fi
+    bash "$root/capture-controller-http.sh" "$driver.jsonl" >"$LAB/http.json"
     stop
-    bash "$root/capture-controller-$suite-glm.sh" --rows "$db" >"$LAB/rows.json"
-    jq -n --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" \
-      '{requests:$http[0], after:$rows[0]}' >"$LAB/$kind.json"
+    bash "$driver.sh" --rows "$db" >"$LAB/rows.json"
+    jq --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" \
+      '. + {requests:$http[0], after:$rows[0]}' "$LAB/initial.json" >"$LAB/$kind.json"
   }
   capture original
   if [[ -n $BINARY ]]; then
