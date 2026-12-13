@@ -284,10 +284,19 @@ pub(super) async fn ensure(pool: &PgPool, org: &str, project: &str) -> Result<()
     }
 
     let mut tx = pool.begin().await?;
+    seed_locked(&mut tx, org, project).await?;
+    tx.commit().await
+}
+
+pub(super) async fn seed_locked(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &str,
+    project: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO factory_intake_route_locks (id, org_id, factory_project_id, locked_at, seeded_defaults) VALUES (gen_random_uuid(), $1, $2, date_trunc('milliseconds', statement_timestamp()), '[]'::jsonb) ON CONFLICT (org_id, factory_project_id) DO UPDATE SET locked_at = date_trunc('milliseconds', statement_timestamp())")
-        .bind(org).bind(project).execute(&mut *tx).await?;
+        .bind(org).bind(project).execute(&mut **tx).await?;
     let lock = sqlx::query("SELECT seeded_defaults, intake_evaluator FROM factory_intake_route_locks WHERE org_id = $1 AND factory_project_id = $2 FOR UPDATE")
-        .bind(org).bind(project).fetch_one(&mut *tx).await?;
+        .bind(org).bind(project).fetch_one(&mut **tx).await?;
     let seeded = manifest(lock.try_get("seeded_defaults")?)?;
     let evaluator: Option<String> = lock.try_get("intake_evaluator")?;
     let default_routes = defaults();
@@ -296,17 +305,16 @@ pub(super) async fn ensure(pool: &PgPool, org: &str, project: &str) -> Result<()
         .filter(|route| !seeded.iter().any(|key| key == route.key))
         .collect();
     if pending.is_empty() {
-        tx.commit().await?;
         return Ok(());
     }
 
     let rows = sqlx::query("SELECT id::text AS id, name, enabled, position, when_condition, board_key, phase_key, join_closed_issue, revision FROM factory_intake_routes WHERE org_id = $1 AND factory_project_id = $2 ORDER BY position")
-        .bind(org).bind(project).fetch_all(&mut *tx).await?;
+        .bind(org).bind(project).fetch_all(&mut **tx).await?;
     let retires_link = pending
         .iter()
         .any(|route| route.key == "linked-pull-request");
     let retired = if retires_link {
-        retire_join_routes(&mut tx, org, project, evaluator, &rows).await?
+        retire_join_routes(tx, org, project, evaluator, &rows).await?
     } else {
         Vec::new()
     };
@@ -347,7 +355,7 @@ pub(super) async fn ensure(pool: &PgPool, org: &str, project: &str) -> Result<()
         if count >= 100 {
             continue;
         }
-        insert_default(&mut tx, org, project, route, position).await?;
+        insert_default(tx, org, project, route, position).await?;
         position = position
             .checked_add(1)
             .ok_or_else(|| sqlx::Error::Protocol("intake route position overflow".into()))?;
@@ -357,7 +365,6 @@ pub(super) async fn ensure(pool: &PgPool, org: &str, project: &str) -> Result<()
     complete.extend(pending.iter().map(|route| route.key.to_owned()));
     sqlx::query("UPDATE factory_intake_route_locks SET seeded_defaults = $3::jsonb WHERE org_id = $1 AND factory_project_id = $2")
         .bind(org).bind(project).bind(Value::Array(complete.into_iter().map(Value::String).collect()).to_string())
-        .execute(&mut *tx).await?;
-    tx.commit().await?;
+        .execute(&mut **tx).await?;
     Ok(())
 }

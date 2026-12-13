@@ -477,20 +477,14 @@ async fn record_linked(
     Ok(true)
 }
 
-async fn record_evaluation(
+async fn record_result(
     conn: &mut PgConnection,
     org: &str,
     project: &str,
     identity: &str,
-    effect: Option<(&Value, &Value)>,
-    item: Option<(&str, i32)>,
+    result: &Value,
     now: chrono::DateTime<Utc>,
 ) -> sqlx::Result<Option<String>> {
-    let (item_id, revision) = item.unzip();
-    let result = json!({
-        "status":"accepted","itemId":item_id,"revision":revision,"code":null,"reason":null,
-        "decisions":effect.map(|(_, decision)| decision).as_slice()
-    });
     let Some(ingress) = sqlx::query_scalar::<_, String>(RULE_INGRESS_SQL)
         .bind(org)
         .bind(project)
@@ -507,14 +501,38 @@ async fn record_evaluation(
         .bind(now)
         .fetch_one(&mut *conn)
         .await?;
-    if let Some((actor, decision)) = effect {
+    Ok(Some(evaluation))
+}
+
+async fn record_evaluation(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+    identity: &str,
+    effect: Option<(
+        &Value,
+        &Value,
+        &[factory_board_engine::decision_route::ChainLink],
+    )>,
+    item: Option<(&str, i32)>,
+    now: chrono::DateTime<Utc>,
+) -> sqlx::Result<Option<String>> {
+    let (item_id, revision) = item.unzip();
+    let result = json!({
+        "status":"accepted","itemId":item_id,"revision":revision,"code":null,"reason":null,
+        "decisions":effect.map(|(_, decision, _)| decision).as_slice()
+    });
+    let Some(evaluation) = record_result(conn, org, project, identity, &result, now).await? else {
+        return Ok(None);
+    };
+    if let Some((actor, decision, chain)) = effect {
         let id = sqlx::query_scalar(
             "INSERT INTO factory_deferred_decisions
              (id,org_id,factory_project_id,evaluation_id,work_item_id,source_key,idempotency_key,
               causal_chain,actor,decision,status,attempts,delivery_generation,failure_occurrence,
               available_at,completed_at,created_at,updated_at)
              VALUES(gen_random_uuid(),$1,$2,$3,$4,$6::jsonb->>'sourceKey',$6::jsonb->>'idempotencyKey',
-                '[]'::jsonb,$5,$6,'succeeded',1,0,0,$7,$7,$7,$7) RETURNING id::text",
+                $8,$5,$6,'succeeded',1,0,0,$7,$7,$7,$7) RETURNING id::text",
         )
         .bind(org)
         .bind(project)
@@ -523,6 +541,7 @@ async fn record_evaluation(
         .bind(actor)
         .bind(decision)
         .bind(now)
+        .bind(Json(chain))
         .fetch_one(conn)
         .await?;
         return Ok(Some(id));
@@ -949,7 +968,7 @@ impl GitlabMessage<'_> {
             org,
             project,
             identity,
-            Some((&actor, &decision)),
+            Some((&actor, &decision, &[])),
             Some((item, revision)),
             Utc::now().trunc_subsecs(3),
         )
@@ -1200,7 +1219,7 @@ async fn gitlab_intake_requires_original(
             org,
             project,
             &identity,
-            Some((&actor, arrival)),
+            Some((&actor, arrival, &[])),
             None,
             now,
         )

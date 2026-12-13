@@ -498,7 +498,7 @@ SQL
     if [[ $1 == 2 ]]; then
       psql_q "UPDATE factory_work_item_sources SET external_id='pull-request:$mr',state='open',metadata=jsonb_build_object('preserve',true,'headBranch','$branch') WHERE id='$attached'"
       refresh_board_fixture
-      mr_events attached "$branch" update:04 update:03 update:04 close:06 close:06 close:05
+      mr_events attached "$branch" update:04 update:03 update:04 close:06 close:06 close:05 merge:07 merge:07
     else
       refresh_board_fixture
       mr_events unowned unowned-mr-branch update:04 close:06 merge:07
@@ -558,7 +558,24 @@ SQL
         sleep .1
       done
       diff -u <(echo "$expected") <(echo "$actual")
-      if [[ $scenario == branch && $action == merge ]]; then
+      if [[ $scenario == attached && $action == merge ]]; then
+        local effects
+        effects=$(psql_q "SELECT jsonb_build_object(
+ 'history',(SELECT jsonb_agg(entry - 'enteredAt') FROM jsonb_array_elements(b.stage_history) AS entry),
+ 'stages',b.stages,'binding',r.status,'revoked',r.revoked_at IS NOT NULL,
+ 'messages',(SELECT count(*) FROM mastra_messages WHERE thread_id=r.thread_id),
+ 'notifications',(SELECT count(*) FROM mastra_notifications WHERE \"threadId\"=r.thread_id),
+ 'transition',(SELECT (i.result-'transitionId')||jsonb_build_object('hasId',length(i.result->>'transitionId')=36)
+   FROM factory_rule_ingress i WHERE i.identity='decision:gitlab:99:probe-attached-merge-07:work-merged' AND i.org_id=b.org_id AND i.factory_project_id=b.factory_project_id),
+ 'effects',(SELECT jsonb_agg(jsonb_build_object('actor',d.actor,'status',d.status,'attempts',d.attempts,'chain',d.causal_chain,
+    'key',d.idempotency_key,'decision',d.decision,'identity',i.identity,'receipt',i.result) ORDER BY d.idempotency_key)
+   FROM factory_deferred_decisions d JOIN factory_rule_evaluations e ON e.id::text=d.evaluation_id
+   JOIN factory_rule_ingress i ON i.id::text=e.ingress_id
+   WHERE d.org_id=b.org_id AND d.factory_project_id=b.factory_project_id AND d.work_item_id=b.id::text AND d.idempotency_key LIKE 'gitlab:99:probe-attached-merge-07:%'))
+ FROM factory_board_items b JOIN factory_run_bindings r ON r.work_item_id=b.id::text AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
+ WHERE b.id='$board_item';" | jq -cS .)
+        diff -u "$(dirname "$SCRIPT")/../app/tests/fixtures/gitlab-attached-merge.json" <(echo "$effects")
+      elif [[ $scenario == branch && $action == merge ]]; then
         until [[ $(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'") == 8 ]]; do
           ((SECONDS < deadline)) || return 1
           sleep .1

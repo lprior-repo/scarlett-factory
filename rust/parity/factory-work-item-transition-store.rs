@@ -274,7 +274,7 @@ async fn commit_once(
         .await?;
     }
     let result = accepted(&transition, &id, next_revision, from, request, &title);
-    if !revoke_binding(&mut tx, request, binding_id).await? {
+    if !request.revoke_binding(&mut tx, binding_id).await? {
         return Ok(Outcome::OutsideContract);
     }
     settle(tx, request, from, title, result, now, changed).await
@@ -391,7 +391,7 @@ async fn commit_legacy(
         request,
         &title,
     );
-    if !revoke_binding(&mut tx, request, binding_id).await? {
+    if !request.revoke_binding(&mut tx, binding_id).await? {
         return Ok(Some(Outcome::OutsideContract));
     }
     settle(tx, request, from, title, result, now, changed)
@@ -399,9 +399,21 @@ async fn commit_legacy(
         .map(Some)
 }
 
-async fn revoke_binding(
+impl Move<'_> {
+    async fn revoke_binding(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Option<&str>,
+    ) -> sqlx::Result<bool> {
+        revoke_binding(tx, self.org, self.project, self.card, id).await
+    }
+}
+
+pub(super) async fn revoke_binding(
     tx: &mut Transaction<'_, Postgres>,
-    request: &Move<'_>,
+    org: &str,
+    project: &str,
+    card: &str,
     binding_id: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     if let Some(binding_id) = binding_id {
@@ -411,9 +423,9 @@ async fn revoke_binding(
                AND work_item_id = $4 AND status = 'active'",
         )
         .bind(binding_id)
-        .bind(request.org)
-        .bind(request.project)
-        .bind(request.card)
+        .bind(org)
+        .bind(project)
+        .bind(card)
         .execute(&mut **tx)
         .await?;
         return Ok(updated.rows_affected() == 1);

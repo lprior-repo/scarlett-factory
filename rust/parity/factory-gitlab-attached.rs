@@ -178,8 +178,7 @@ pub(super) async fn apply(
     let [row] = rows.as_mut_slice() else {
         return Ok(true);
     };
-    if (merged && attached)
-        || row.board["board"] != "work"
+    if row.board["board"] != "work"
         || (attached
             && (row.source["role"] != "attached"
                 || row.source["provider"] != "gitlab"
@@ -187,13 +186,29 @@ pub(super) async fn apply(
     {
         return Ok(true);
     }
+    if merged && attached {
+        let ready = sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS (SELECT FROM factory_work_item_subscriptions WHERE org_id=$1 AND work_item_id=$3)
+             FROM factory_boards WHERE org_id=$1 AND factory_project_id=$2 AND board_key='work' FOR SHARE"
+        ).bind(org).bind(project).bind(&row.id).fetch_optional(&mut *tx).await?;
+        if ready != Some(true) {
+            return Ok(true);
+        }
+    }
     let Some((board, role)) = authoring::work_board(&mut tx, org, project).await? else {
         return Ok(true);
     };
-    let Some(build) = board_flow(&board).build else {
+    let flow = board_flow(&board);
+    let Some(build) = flow.build else {
         return Ok(true);
     };
-    if row.board["stages"] != json!([build])
+    let terminal = merged
+        && attached
+        && flow
+            .completed
+            .as_ref()
+            .is_some_and(|done| row.board["stages"] == json!([done.phase]));
+    if (!terminal && row.board["stages"] != json!([build]))
         || board
             .events()
             .iter()
@@ -222,9 +237,34 @@ pub(super) async fn apply(
     let Ok(mut card) = card_wire(&row.board, &row.work, &sources) else {
         return Ok(true);
     };
+    if merged && attached {
+        let Some(branch) = branch.filter(|_| trusted_merge) else {
+            return Ok(true);
+        };
+        let owners = super::branch_owners(&mut tx, scope, (host, repository), branch, &key).await?;
+        if !matches!(owners.as_slice(), [owner] if owner.compatible && owner.id == row.id)
+            || sources.len() != 2
+            || row.source["metadata"]["headBranch"] != branch
+            || (!row.board["metadata"]["openPullRequestNumber"].is_null()
+                && row.board["metadata"]["openPullRequestNumber"] != iid)
+            || !row.board["metadata"]["phaseGoal"].is_null()
+            || (!row.board["metadata"]["untrustedPullRequests"].is_null()
+                && row.board["metadata"]["untrustedPullRequests"] != json!([]))
+            || !row.board["autonomy_armed_at"].is_null()
+            || !row.board["parent_board_item_id"].is_null()
+            || (!terminal
+                && !matches!(
+                    authoring::target(&row.id, &mut tx, storage, org, project, branch, &role)
+                        .await?,
+                    Some(authoring::Target::Active(_))
+                ))
+        {
+            return Ok(true);
+        }
+    }
     let patch = if closing {
         if attached {
-            MetadataPatch::settle_pull_request(false)
+            MetadataPatch::settle_pull_request(merged)
                 .update_source(&mut tx, &mut row.source)
                 .await?;
         }
@@ -259,6 +299,30 @@ pub(super) async fn apply(
         let Some(branch) = branch else {
             return Ok(true);
         };
+        if attached {
+            let Some(done) = flow.completed.filter(|done| {
+                board.is_terminal(&done.phase) && board.allows_transition(&build, &done.phase)
+            }) else {
+                return Ok(true);
+            };
+            let completion = Completion {
+                org,
+                project,
+                identity,
+                username,
+                iid,
+                done: &done,
+            };
+            if !completion
+                .apply(&mut tx, row, revision, &role, branch)
+                .await?
+            {
+                return Ok(true);
+            }
+            tx.commit().await?;
+            feed.touch(project);
+            return Ok(false);
+        }
         let decision = json!({
             "type":"sendMessage","role":role,
             "idempotencyKey":format!("{identity}:assess-work-completion"),
@@ -293,4 +357,173 @@ pub(super) async fn apply(
         feed.touch(project);
     }
     Ok(false)
+}
+
+struct Completion<'a> {
+    org: &'a str,
+    project: &'a str,
+    identity: &'a str,
+    username: &'a str,
+    iid: i64,
+    done: &'a factory_boards::PhaseRef,
+}
+
+impl Completion<'_> {
+    async fn apply(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        row: &mut Card,
+        revision: i32,
+        role: &str,
+        branch: &str,
+    ) -> Result<bool, OrderError> {
+        use super::super::{
+            factory_intake_bootstrap::seed_locked, factory_legacy_commit::apply_stage_transition,
+            factory_work_item_transition_store::revoke_binding,
+        };
+        use factory_board_engine::{
+            decision_route::ChainLink,
+            transition_apply::{Actor, DISPATCHER_ACTOR_ID},
+            transition_message::{MessageScope, TransitionText, message_commit},
+        };
+
+        let (org, project) = (self.org, self.project);
+        let stage = self.done.phase.as_str();
+        let key = format!("{}:work-merged", self.identity);
+        let actor = Actor::Gitlab {
+            username: self.username.to_owned(),
+            trusted: true,
+            factory_authored: false,
+        };
+        let text = format!(
+            "GitLab merge request !{} merged; this card was moved to {}.",
+            self.iid, self.done.title
+        );
+        let decision = factory_gitlab::event_rules::with_pull_request_trust(
+            factory_gitlab::event_rules::pull_request_move_by_routes(
+                "pull_request.merged",
+                &json!({"idempotencyKey":key,"board":"work","stage":stage,"message":{"text":text}}),
+            ),
+            true,
+            true,
+        );
+        let now = Utc::now().trunc_subsecs(3);
+        let actor_json = json!(actor);
+        if record_evaluation(
+            tx,
+            org,
+            project,
+            self.identity,
+            Some((&actor_json, &decision, &[])),
+            Some((&row.id, row.revision)),
+            now,
+        )
+        .await?
+        .is_none()
+        {
+            let known: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM factory_rule_ingress WHERE org_id=$1 AND factory_project_id=$2
+                 AND identity=$3 AND result->>'itemId'=$4 AND result->>'status'='accepted' AND result->>'stage'=$5)"
+            ).bind(org).bind(project).bind(format!("decision:{key}")).bind(&row.id).bind(stage).fetch_one(&mut **tx).await?;
+            return Ok(known && row.board["stages"] == json!([stage]));
+        }
+        if row.board["stages"] == json!([stage]) || row.board["sessions"][role]["branch"] != branch
+        {
+            return Ok(false);
+        }
+        seed_locked(tx, org, project).await?;
+        let routes: Vec<Option<bool>> = sqlx::query_scalar(
+            "SELECT board_key='work' AND phase_key IS NOT DISTINCT FROM $3 AND move_to_board_key IS NULL
+                AND when_condition IS NULL AND NOT outsider_pull_requests_gated
+             FROM factory_intake_routes WHERE org_id=$1 AND factory_project_id=$2
+                AND enabled AND on_events ? 'pull_request.merged' FOR SHARE"
+        ).bind(org).bind(project).bind(stage).fetch_all(&mut **tx).await?;
+        if routes != [Some(true)] {
+            return Ok(false);
+        }
+        let bindings: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT id::text,coalesce(role=$4 AND branch=$5 AND session_id=$6 AND thread_id=$7
+                AND revoked_at IS NULL AND stop_requested_at IS NULL,false)
+             FROM factory_run_bindings WHERE org_id=$1 AND factory_project_id=$2
+                AND work_item_id=$3 AND status='active' FOR UPDATE",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(&row.id)
+        .bind(role)
+        .bind(branch)
+        .bind(row.board["sessions"][role]["sessionId"].as_str())
+        .bind(row.board["sessions"][role]["threadId"].as_str())
+        .fetch_all(&mut **tx)
+        .await?;
+        let [(binding, true)] = bindings.as_slice() else {
+            return Ok(false);
+        };
+        let old = row.board["stages"].take();
+        let Some(old) = old.as_array() else {
+            return Ok(false);
+        };
+        let Some(history) = row.board["stage_history"].as_array_mut() else {
+            return Ok(false);
+        };
+        apply_stage_transition(history, old, &[json!(stage)], DISPATCHER_ACTOR_ID, now);
+        let moved: i32 = sqlx::query_scalar(
+            "UPDATE factory_board_items SET stages=jsonb_build_array($5::text),stage_history=$6,
+                revision=revision+1, updated_at=$7,changed_at=GREATEST($7,changed_at+interval '1 millisecond')
+             WHERE org_id=$1 AND factory_project_id=$2 AND id=$3::uuid AND revision=$4 RETURNING revision"
+        ).bind(org).bind(project).bind(&row.id).bind(revision).bind(stage).bind(Json(history)).bind(now)
+            .fetch_one(&mut **tx).await?;
+        if !revoke_binding(tx, org, project, &row.id, Some(binding)).await? {
+            return Ok(false);
+        }
+        let receipt = json!({
+            "status":"accepted","stage":stage,"itemId":row.id,"revision":moved,
+            "decisions":[],"transitionId":uuid::Uuid::new_v4().to_string()
+        });
+        if super::record_result(tx, org, project, &format!("decision:{key}"), &receipt, now)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let Ok(moved_revision) = u64::try_from(moved) else {
+            return Ok(false);
+        };
+        let message = message_commit(
+            &MessageScope {
+                org_id: org,
+                factory_project_id: project,
+                work_item_id: &row.id,
+                idempotency_key: &key,
+                moved_revision,
+                record_actor: Some(&actor),
+                event: None,
+            },
+            Some(TransitionText {
+                text: &text,
+                role: None,
+            }),
+            &[ChainLink {
+                ingress_id: key.clone(),
+                decision_type: "transition".into(),
+            }],
+        );
+        let Some(message) = message else {
+            return Ok(false);
+        };
+        let [delivery] = message.decisions.as_slice() else {
+            return Ok(false);
+        };
+        Ok(record_evaluation(
+            tx,
+            org,
+            project,
+            &message.ingress.identity,
+            Some((&actor_json, &json!(delivery), &message.causal_chain)),
+            Some((&row.id, moved)),
+            now,
+        )
+        .await?
+        .is_some())
+    }
 }
