@@ -1,5 +1,6 @@
 use mastra_contracts::provider_registry::{refresh, render, types};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::path::Path;
 
@@ -41,9 +42,10 @@ fn types_file_matches_original_bytes() -> TestResult {
         &parse("models-dev-api.json")?,
         &parse("netlify-providers.json")?,
     )?;
+    let digest = Sha256::digest(types::types_content(&registry.models));
     assert_eq!(
-        types::types_content(&registry.models),
-        read_fixture("expected/provider-types.generated.d.ts")?
+        format!("{digest:x}"),
+        read_fixture("expected/provider-types.sha256")?.trim_end()
     );
     Ok(())
 }

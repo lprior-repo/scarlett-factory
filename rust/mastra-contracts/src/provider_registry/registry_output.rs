@@ -57,6 +57,7 @@ pub fn capability_files(
 mod tests {
     use super::super::generate_types_content;
     use super::*;
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn capability_file_name_percent_encodes_like_encode_uri_component() {
@@ -82,9 +83,10 @@ mod tests {
                 (0..12).map(|i| format!("model-number-{i}")).collect(),
             ),
         ];
+        let digest = Sha256::digest(generate_types_content(&models));
         assert_eq!(
-            generate_types_content(&models),
-            include_str!("../provider_registry_golden/provider-types.generated.d.ts")
+            format!("{digest:x}"),
+            include_str!("../provider_registry_golden/provider-types.sha256").trim_end()
         );
     }
 

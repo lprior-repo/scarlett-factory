@@ -1,4 +1,5 @@
 use rig_reqwest::reqwest;
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -122,12 +123,29 @@ fn targets(root: &Path) -> Targets {
     }
 }
 
-fn expected(name: &str) -> Result<Vec<u8>, std::io::Error> {
-    expected_in("expected", name)
-}
-
 fn expected_in(set: &str, name: &str) -> Result<Vec<u8>, std::io::Error> {
     std::fs::read(fixtures().join(set).join(name))
+}
+
+fn assert_registry_files(targets: &Targets, set: &str) -> TestResult {
+    let digest = std::fs::read_to_string(fixtures().join(set).join("provider-types.sha256"))?;
+    for (scope, json, types) in [
+        ("global", &targets.global_json, &targets.global_types),
+        ("dist", &targets.dist_json, &targets.dist_types),
+    ] {
+        assert_eq!(
+            std::fs::read(json)?,
+            expected_in(set, &format!("{scope}-provider-registry.json"))?,
+            "{set}/{scope} registry"
+        );
+        assert_eq!(
+            format!("{:x}", Sha256::digest(std::fs::read(types)?)),
+            digest.trim_end(),
+            "{set}/{scope} declarations"
+        );
+        assert_capabilities_match(&json.with_file_name("capabilities"), set)?;
+    }
+    Ok(())
 }
 
 fn assert_capabilities_match(dir: &Path, set: &str) -> TestResult {
@@ -166,22 +184,7 @@ async fn sync_writes_the_recorded_original_files_byte_for_byte() -> TestResult {
             refresh_time_saved: true
         }
     );
-    let global = expected("global-provider-registry.json")?;
-    let dist = expected("dist-provider-registry.json")?;
-    let types = expected("provider-types.generated.d.ts")?;
-    assert_eq!(std::fs::read(&targets.global_json)?, global);
-    assert_eq!(std::fs::read(&targets.global_types)?, types);
-    assert_eq!(std::fs::read(&targets.dist_json)?, dist);
-    assert_eq!(std::fs::read(&targets.dist_types)?, types);
-    assert_capabilities_match(
-        &targets.global_json.with_file_name("capabilities"),
-        "expected",
-    )?;
-    assert_capabilities_match(
-        &targets.dist_json.with_file_name("capabilities"),
-        "expected",
-    )?;
-    Ok(())
+    assert_registry_files(&targets, "expected")
 }
 
 #[tokio::test]
@@ -237,7 +240,7 @@ async fn failed_gateway_retries_three_times_and_writes_nothing() -> TestResult {
 async fn failing_gateway_is_retried_then_the_next_gateway_is_requested() -> TestResult {
     const TOLERANCE_MS: i64 = 250;
     let recorded: serde_json::Value =
-        serde_json::from_slice(&expected("gateway-request-timing.json")?)?;
+        serde_json::from_slice(&expected_in("expected", "gateway-request-timing.json")?)?;
     let recorded = recorded["requests"].as_array().ok_or("requests array")?;
     let (_, netlify_body) = fixture_upstreams_body()?;
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -493,26 +496,7 @@ async fn sync_writes_the_recorded_mastra_v2_files_byte_for_byte() -> TestResult 
         }
     );
     assert_eq!(mastra.hits(), 1);
-    let types = expected_in("expected-mastra-v2", "provider-types.generated.d.ts")?;
-    assert_eq!(
-        std::fs::read(&targets.global_json)?,
-        expected_in("expected-mastra-v2", "global-provider-registry.json")?
-    );
-    assert_eq!(std::fs::read(&targets.global_types)?, types);
-    assert_eq!(
-        std::fs::read(&targets.dist_json)?,
-        expected_in("expected-mastra-v2", "dist-provider-registry.json")?
-    );
-    assert_eq!(std::fs::read(&targets.dist_types)?, types);
-    assert_capabilities_match(
-        &targets.global_json.with_file_name("capabilities"),
-        "expected-mastra-v2",
-    )?;
-    assert_capabilities_match(
-        &targets.dist_json.with_file_name("capabilities"),
-        "expected-mastra-v2",
-    )?;
-    Ok(())
+    assert_registry_files(&targets, "expected-mastra-v2")
 }
 
 #[tokio::test]
@@ -540,26 +524,7 @@ async fn sync_writes_the_recorded_mastra_v1_files_byte_for_byte_without_a_gatewa
         }
     );
     assert_eq!(mastra.hits(), 0);
-    let types = expected_in("expected-mastra-v1", "provider-types.generated.d.ts")?;
-    assert_eq!(
-        std::fs::read(&targets.global_json)?,
-        expected_in("expected-mastra-v1", "global-provider-registry.json")?
-    );
-    assert_eq!(std::fs::read(&targets.global_types)?, types);
-    assert_eq!(
-        std::fs::read(&targets.dist_json)?,
-        expected_in("expected-mastra-v1", "dist-provider-registry.json")?
-    );
-    assert_eq!(std::fs::read(&targets.dist_types)?, types);
-    assert_capabilities_match(
-        &targets.global_json.with_file_name("capabilities"),
-        "expected-mastra-v1",
-    )?;
-    assert_capabilities_match(
-        &targets.dist_json.with_file_name("capabilities"),
-        "expected-mastra-v1",
-    )?;
-    Ok(())
+    assert_registry_files(&targets, "expected-mastra-v1")
 }
 
 #[tokio::test]
