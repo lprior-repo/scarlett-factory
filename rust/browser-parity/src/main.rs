@@ -766,6 +766,19 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     );
     let (from, to) = (from.min(to), from.max(to));
     let first = format!("{rules}[strong={}]", lit(&expected[from]));
+    let second = format!("{rules}[strong={}]", lit(&expected[to]));
+    let editor = "//*[@data-testid='intake-route-editor']";
+    s.click(&format!("{second}/button[normalize-space(.)='Edit']"))?;
+    s.fill(
+        &format!("{editor}//input[@name='name']"),
+        "Draft during reorder",
+    )?;
+    s.find(&format!(
+        "{second}//input[@data-testid='intake-route-enabled' and @disabled]"
+    ))?;
+    s.find(&format!(
+        "{second}/button[normalize-space(.)='Check earlier' and @disabled]"
+    ))?;
     expected.swap(from, to);
     let wait_order = || {
         until("intake rule order", || {
@@ -781,11 +794,24 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         "{first}//button[normalize-space(.)='Check later']"
     ))?;
     wait_order()?;
+    let draft = s.find(&format!("{second}{editor}//input[@name='name']"))?;
+    if s.cmd(
+        Method::GET,
+        &format!("/element/{draft}/property/value"),
+        None,
+    )? != "Draft during reorder"
+    {
+        return Err("reordering another rule lost the open draft".into());
+    }
+    s.click(&button("Discard changes"))?;
+    s.click(&button("Close editor"))?;
+    s.find(&format!(
+        "{second}//input[@data-testid='intake-route-enabled' and not(@disabled)]"
+    ))?;
     refresh()?;
     wait_order()?;
     let old_rule = format!("{rules}[strong='Browser parity intake']");
     s.click(&format!("{old_rule}/button[normalize-space(.)='Edit']"))?;
-    let editor = "//*[@data-testid='intake-route-editor']";
     s.fill(
         &format!("{editor}//input[@name='name']"),
         "Renamed browser intake",

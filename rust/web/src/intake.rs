@@ -493,7 +493,7 @@ fn IntakeRules(
             ol { class: "intake-routes", "data-testid": "intake-routes",
                 for (route, places) in rules.into_iter().zip(placed) {
                     RouteRow {
-                        key: "{route.id}-{route.revision}-{rule:?}",
+                        key: "{route.id}-{rule:?}",
                         project_id: project_id.clone(),
                         route: route.clone(),
                         can_edit: list.can_edit,
@@ -709,16 +709,18 @@ fn RouteRow(
             if can_edit {
                 label {
                     input { r#type: "checkbox", "data-testid": "intake-route-enabled",
-                        checked: route.enabled, disabled: busy(), onchange: toggle }
+                        checked: route.enabled, disabled: busy() || editing(), onchange: toggle }
                     " Enabled"
                 }
-                button { r#type: "button", disabled: busy(), onclick: move |_| editing.toggle(), "Edit" }
+                if !editing() {
+                    button { r#type: "button", disabled: busy() || moving, onclick: move |_| editing.set(true), "Edit" }
+                }
                 for (placement, label) in placements.into_iter().zip(labels) {
                     span { class: "intake-placement", "data-testid": "intake-route-placement", "{label}" }
-                    button { r#type: "button", disabled: moving || placement.place == 0,
+                    button { r#type: "button", disabled: busy() || editing() || moving || placement.place == 0,
                         onclick: move |_| on_move.call((placement.event, placement.place, placement.place - 1)),
                         "Check earlier" }
-                    button { r#type: "button", disabled: moving || placement.place + 1 == placement.count,
+                    button { r#type: "button", disabled: busy() || editing() || moving || placement.place + 1 == placement.count,
                         onclick: move |_| on_move.call((placement.event, placement.place, placement.place + 1)),
                         "Check later" }
                 }
@@ -888,6 +890,8 @@ fn RouteEditor(
             button { r#type: "submit", disabled: busy() || conflict(), "Save rule" }
             if changed {
                 button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
+            } else if !conflict() {
+                button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
             }
             button { r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             if conflict() {
