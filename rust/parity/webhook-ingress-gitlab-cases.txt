@@ -29,6 +29,8 @@ gl-active-open|issue-open|Issue Hook|valid|2|alice|open|
 gl-active-duplicate|issue-open|Issue Hook|valid|2|alice|open|
 gl-active-mr|mr-reopen|Merge Request Hook|valid|2|alice|reopen|
 gl-active-mr-duplicate|mr-reopen|Merge Request Hook|valid|2|alice|reopen|
+gl-member-note|note|Note Hook|valid|3|alice||looks good to me
+gl-member-note-duplicate|note|Note Hook|valid|3|alice||looks good to me
 gl-member-open|issue-open|Issue Hook|valid|3|alice|open|
 gl-member-duplicate|issue-open|Issue Hook|valid|3|alice|open|
 gl-member-mr|mr-reopen|Merge Request Hook|valid|3|alice|reopen|

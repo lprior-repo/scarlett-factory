@@ -14,6 +14,7 @@ use crate::routed_sources::{Binding, GitLabSelection};
 pub use arrival::{embedded_author, untrusted_arrival};
 pub use event::event_name;
 pub use issue_update::{IssueCards, IssueUpdate, IssueUpdateOutcome, apply_issue_update};
+pub use keys::route_source_keys;
 pub use target::Route;
 
 pub struct ConfiguredKey {

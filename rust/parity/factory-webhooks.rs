@@ -29,7 +29,7 @@ use factory_github::request::{
 use factory_github::sender::{
     AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender, is_bot_sender,
 };
-use factory_gitlab::gitlab_rules::{event_name, untrusted_arrival};
+use factory_gitlab::gitlab_rules::{event_name, route_source_keys, untrusted_arrival};
 use factory_gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
 use factory_gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
 use mastra_contracts::gitlab_reference::encode_canonical_source_id;
@@ -817,6 +817,24 @@ async fn gitlab_intake_requires_original(
         return Ok(true);
     }
     let identity = format!("gitlab:{repository}:{}", event.delivery_id);
+    if event_name(event) == Some("mergeRequestCommented") {
+        let Some(id) = event.payload["project"]["id"].as_number() else {
+            return Ok(true);
+        };
+        let Ok((_, Some(key))) = route_source_keys(&host, id, event) else {
+            return Ok(true);
+        };
+        let mut tx = pool.begin().await?;
+        if related_work_item_exists(&mut tx, &targets, &[key]).await? {
+            return Ok(true);
+        }
+        let now = Utc::now().trunc_subsecs(3);
+        for (org, project) in &targets {
+            record_evaluation(&mut tx, org, project, &identity, None, now).await?;
+        }
+        tx.commit().await?;
+        return Ok(false);
+    }
     let Some(mut decision) = untrusted_arrival(event, &host, username, &identity) else {
         return Ok(true);
     };
