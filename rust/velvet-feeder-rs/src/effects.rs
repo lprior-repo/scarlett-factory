@@ -14,6 +14,7 @@ use reqwest::blocking::Client;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::cli::FetchFailure;
 use crate::model::{ACTOR, State, now, prefix};
 
 const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
@@ -41,10 +42,6 @@ impl HttpFailure {
         })
     }
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("TypeError: fetch failed")]
-pub(crate) struct FetchFailure;
 
 impl Effects {
     pub fn from_env() -> Result<Self> {

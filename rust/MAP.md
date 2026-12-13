@@ -1088,3 +1088,7 @@ In a loopback-only copy of the populated Factory with an available worker slot, 
 ## Retired capture drivers on 2026-12-13
 
 Removed 13 one-time JavaScript generators. The original drivers are recoverable at `6fe67c429` under [factory-processors/vectors](factory-processors/vectors), [factory-slack/tests/capture](factory-slack/tests/capture) and [mastra-om/tests/fixtures](mastra-om/tests/fixtures). The recorded inputs and expected outputs remain in use by Rust. The work-item vectors now identify their source module. Locked tests, all-target Clippy with warnings denied and formatting checks passed for all three crates. The observational memory suite used a fresh disposable PostgreSQL cluster.
+
+## Worker argument checks on 2026-12-13
+
+Both release workers attempted a pass and stayed running with `--onec` in an isolated HOME against a closed loopback port. They now reject misspelled or repeated flags and trailing arguments before loading worker state. This deliberate tightening has no valid original invocation to replay. The shared [worker CLI](parity/velvet-cli.rs) checks the [recorded error contract](parity/velvet-error-recordings.json). Each rebuilt binary returned the original usage text on stderr, empty stdout and exit 2 for four invalid invocations. Both crates passed locked tests, all-target Clippy with warnings denied and formatting checks.

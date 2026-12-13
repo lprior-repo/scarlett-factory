@@ -7,6 +7,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{SecondsFormat, Utc};
 use tokio::fs;
 
+use crate::cli::FetchFailure;
 use crate::model::{Board, Candidate, MainHealth, PullRequest, State};
 use crate::process::{self, Failed};
 
@@ -21,9 +22,6 @@ const PULL_REF: &str = "refs/automerge/pull";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(600);
 const GATE_TIMEOUT: Duration = Duration::from_secs(14_400);
-#[derive(Debug, thiserror::Error)]
-#[error("TypeError: fetch failed")]
-pub struct FetchFailure;
 
 pub struct Worker {
     client: reqwest::Client,
