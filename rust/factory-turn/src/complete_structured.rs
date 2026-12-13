@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::FactoryError;
 use crate::models_dev;
-use crate::provider_endpoint::post_responses;
+use crate::provider_endpoint::{post_responses, structured_user_agent};
 use crate::responses_wire::output_text;
 use crate::rig_boundary::anthropic_max_output_tokens;
 use crate::rig_http::RawReply;
@@ -98,7 +98,7 @@ pub async fn structured_output_text(
     } else {
         json_schema_chat_body(model_id, system, user, schema)
     };
-    post_chat_completions(&base_url, &api_key, &body).await
+    post_chat_completions(provider, &base_url, &api_key, &body).await
 }
 
 fn split_model_id(model: &str) -> Result<(&str, &str), StructuredError> {
@@ -109,6 +109,7 @@ fn split_model_id(model: &str) -> Result<(&str, &str), StructuredError> {
 }
 
 async fn post_chat_completions(
+    provider: &str,
     base_url: &str,
     api_key: &str,
     body: &Value,
@@ -117,6 +118,7 @@ async fn post_chat_completions(
     let response = send_json(
         reqwest::Client::new()
             .post(url)
+            .header(header::USER_AGENT, structured_user_agent(provider))
             .bearer_auth(api_key)
             .header(header::CONTENT_TYPE, "application/json")
             .body(serde_json::to_vec(body).unwrap_or_default()),
@@ -143,7 +145,7 @@ async fn mastra_gateway_text(
     let gateway = gateway.trim_end_matches('/');
     let base_url = format!("{}/v1", gateway.strip_suffix("/v1").unwrap_or(gateway));
     let body = openrouter_chat_body(model_id, system, user, schema);
-    post_chat_completions(&base_url, api_key, &body).await
+    post_chat_completions("mastra", &base_url, api_key, &body).await
 }
 
 fn openrouter_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
@@ -192,6 +194,7 @@ async fn gemini_generate_content(
     let response = send_json(
         reqwest::Client::new()
             .post(url)
+            .header(header::USER_AGENT, structured_user_agent("google"))
             .header("x-goog-api-key", api_key)
             .header(header::CONTENT_TYPE, "application/json")
             .body(serde_json::to_vec(&body).unwrap_or_default()),
@@ -374,6 +377,7 @@ async fn anthropic_messages(
     let response = send_json(
         reqwest::Client::new()
             .post(url)
+            .header(header::USER_AGENT, structured_user_agent("anthropic"))
             .header("x-api-key", api_key)
             .header("anthropic-version", "2023-06-01")
             .header(header::CONTENT_TYPE, "application/json")

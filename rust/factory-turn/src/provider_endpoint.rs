@@ -18,6 +18,20 @@ static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
         .unwrap_or(24)
 });
 
+pub(crate) fn structured_user_agent(provider: &str) -> String {
+    let node = *NODE_MAJOR;
+    match provider {
+        "anthropic" => WireKind::Anthropic.user_agent(),
+        "google" => format!(
+            "{MASTRA_USER_AGENT} ai-sdk/google/3.0.140 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
+        ),
+        "deepseek" => format!(
+            "{MASTRA_USER_AGENT} ai-sdk-deepseek/3.0.77 ai-sdk-provider-utils/5.0.81 node.js/{node}"
+        ),
+        _ => format!("{MASTRA_USER_AGENT} ai-sdk/provider-utils/4.0.23 runtime/node.js/{node}"),
+    }
+}
+
 pub trait WireEndpoint {
     fn base_var(self) -> &'static str;
     fn default_base(self) -> &'static str;

@@ -770,8 +770,6 @@ pub(super) async fn list_agent_providers(request: Request) -> Response {
     native_json(StatusCode::OK, providers_response, request.headers())
 }
 
-pub(super) use factory_catalog::provider as models_dev_provider;
-
 fn provider_listing() -> Option<Value> {
     let providers = factory_catalog::providers()?;
     if matches!(
