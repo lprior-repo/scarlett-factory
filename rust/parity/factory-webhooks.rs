@@ -1051,6 +1051,27 @@ async fn gitlab_intake_requires_original(
     targets.sort_unstable();
     targets.dedup();
     let identity = format!("gitlab:{repository}:{}", event.delivery_id);
+    if let Some(name @ ("mergeRequestClosed" | "mergeRequestUpdated")) = event_name(event) {
+        let [(org, project)] = targets.as_slice() else {
+            return Ok(true);
+        };
+        let Some(id) = event.payload["project"]["id"].as_number() else {
+            return Ok(true);
+        };
+        let Ok((_, Some(key))) = route_source_keys(&host, id, event) else {
+            return Ok(true);
+        };
+        return attached::apply(
+            pool,
+            feed,
+            (org, project),
+            &identity,
+            &key,
+            name,
+            &event.payload,
+        )
+        .await;
+    }
     if event_name(event) == Some("mergeRequestCommented") {
         return gitlab_comment_requires_original(
             storage,
@@ -1177,6 +1198,8 @@ async fn gitlab_intake_requires_original(
     Ok(false)
 }
 
+#[path = "factory-gitlab-attached.rs"]
+mod attached;
 #[path = "factory-gitlab-authoring.rs"]
 pub(super) mod authoring;
 #[path = "factory-gitlab-delivery.rs"]

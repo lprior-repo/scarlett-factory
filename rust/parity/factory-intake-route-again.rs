@@ -290,12 +290,19 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn linked(arrival: &'a Value) -> Option<Self> {
-        let (integration, kind) = source_type(arrival["source"].as_str()?);
-        Some(Self {
+        Some(Self::new(
+            arrival["source"].as_str()?,
+            arrival["sourceKey"].as_str()?,
+        ))
+    }
+
+    pub(super) fn new(source: &str, key: &'a str) -> Self {
+        let (integration, kind) = source_type(source);
+        Self {
             integration,
             kind,
-            key: arrival["sourceKey"].as_str()?,
-        })
+            key,
+        }
     }
 
     pub(super) async fn ownership(

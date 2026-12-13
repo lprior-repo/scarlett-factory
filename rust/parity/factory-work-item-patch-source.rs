@@ -36,6 +36,17 @@ pub(super) struct MetadataPatch {
 }
 
 impl MetadataPatch {
+    pub(super) fn settle_pull_request(merged: bool) -> Self {
+        Self {
+            board: Value::Null,
+            source: SourcePatch {
+                state: Some(Some(if merged { "merged" } else { "closed" }.into())),
+                metadata: Some(serde_json::json!({"state":"closed","merged":merged})),
+                ..SourcePatch::default()
+            },
+        }
+    }
+
     pub(super) fn with_identity(mut self, identity: Option<Identity>) -> Self {
         self.source.identity = identity;
         self

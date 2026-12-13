@@ -456,6 +456,45 @@ SQL
       .messages[3].errorName=="ProviderAuthRequiredError" and
       .messages[3].errorMessage=="No usable openai credential is available for openai/gpt-5.6-sol. This Factory uses organization credentials only, so personal provider sign-ins don\u0027t apply. Add an organization credential, then try again."
     ' "$state" >/dev/null
+    if [[ $1 == 2 ]]; then
+      local event action day delivery before_version expected actual event_index=0
+      local attached=a9300000-0000-4000-8000-000000000003
+      psql_q "UPDATE factory_work_item_sources SET external_id='pull-request:$mr',state='open',metadata=jsonb_build_object('preserve',true,'headBranch','$branch') WHERE id='$attached'"
+      psql_q "UPDATE factory_board_items SET metadata=jsonb_build_object('openPullRequestNumber',7,'reviewVerdict','approved') WHERE id='$board_item'"
+      for event in update:04 update:03 update:04 close:06 close:06 close:05; do
+        action=${event%:*}
+        day=${event#*:}
+        delivery="probe-$action-$day"
+        body=$(gitlab_body mr-close alice '' "$action" | jq -c --arg stamp "2026-01-${day}T00:00:00Z" --arg branch "$branch" \
+          '.object_attributes += {updated_at:$stamp,source_branch:$branch,source_project_id:99,last_commit:{id:"1234567890123456789012345678901234567890",timestamp:$stamp}}')
+        body=${body//gitlab.example/$host}
+        event_index=$((event_index+1))
+        expected=$(sed -n "${event_index}p" "$(dirname "$SCRIPT")/../app/tests/fixtures/gitlab-attached-mr.jsonl")
+        [[ -n $expected ]]
+        before_version=$(psql_q "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$project'")
+        status=$(curl -sS --max-time 60 -o "$LAB/$kind.$delivery.body" -w '%{http_code}' \
+          -H 'content-type: application/json' -H 'x-gitlab-event: Merge Request Hook' -H "x-gitlab-token: $GITLAB_SECRET" \
+          -H "x-gitlab-webhook-uuid: $delivery" --data-binary "$body" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+        [[ $status == 202 ]]
+        deadline=$((SECONDS+30))
+        while (( SECONDS < deadline )); do
+          actual=$(psql_q "SELECT jsonb_build_object(
+            'sourceRevision',s.revision,'sourceState',s.state,'sourceMetadata',s.metadata,
+            'boardRevision',b.revision,'boardMetadata',b.metadata,
+            'ingress',(SELECT result FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id='$project' AND identity='gitlab:99:$delivery'),
+            'decisions',(SELECT count(*) FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id='$project' AND work_item_id='$board_item' AND idempotency_key LIKE 'gitlab:99:probe-%'),
+            'version',(SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$project'))::text
+            FROM factory_work_item_sources s JOIN factory_board_items b ON b.work_item_id=s.work_item_id
+            WHERE s.id='$attached' AND b.id='$board_item'" |
+            jq -cS --arg prior "$before_version" '. + {versionChanged:(.version!=$prior)} | del(.version)')
+          [[ $actual == "$expected" ]] && break
+          sleep .1
+        done
+        diff -u <(echo "$expected") <(echo "$actual")
+        printf '== gitlab-attached-mr-%s status=%s\n' "$delivery" "$status" >>"$LAB/$kind.out"
+        printf '%s\n' "$actual" >>"$LAB/$kind.out"
+      done
+    fi
     {
       printf '== active-authoring-session-bootstrap status=%s\n' "$bootstrap_status"
       jq -cS 'del(.session.id,.session.createdAt,.session.updatedAt)' "$LAB/$kind.active-session.body"
