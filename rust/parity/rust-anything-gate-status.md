@@ -716,3 +716,11 @@ All five focused comparisons passed on the release. Work-item creation included 
 Some runs initially hit the recorder's 30-second wait for the original to start. The harness now allows 120 seconds for the affected recorders and uses the shared readiness helper for board and PATCH server startup. All request and persistence assertions remain in place.
 
 The final isolated `rust-anything app lift . --json` exited 0 with `lifted: true`, no blockers, 148 of 148 matches, no skips and no fallback. Its index tree `941251882327588ce33805686b04fbebab926000` differed from `991f532ea` only in README, MAP and this report. The executable sources, fixtures, scripts and build configuration matched. The obligations check also passed on main. These checks do not certify the unrecorded routes or the production service loops.
+
+## Populated worker checks on 2026-12-13
+
+A private copy of the three-project Factory database ran in a loopback-only namespace. Both configured merge projects returned HTTP 200 for work items. The Rust merger completed `merge --once` with exit 0. The test had no external remote and did not merge a real change.
+
+The model catalog returned HTTP 503 with copied credentials and an unrelated synthetic encryption key, even though readiness returned 200. Replacing only the two credential payloads in the copy with fixture data and migrating under the synthetic key restored HTTP 200. The feeder reached Beads and correctly failed when an existing card referenced a missing ticket.
+
+A separate scratch repository with no Git remote used the real `bd` executable and a private Dolt store. It held 24 synthetic in-progress tickets matching card references. The ready queue was empty. Two consecutive `feed --once` passes exited 0. This covers reconciliation with existing cards. Fresh-ticket dispatch, external synchronization and continuous service operation remain unverified here.
