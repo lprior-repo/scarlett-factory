@@ -17,6 +17,24 @@ pub(crate) struct Lab {
 
 impl Lab {
     pub(crate) async fn open(tag: &str) -> Result<Option<Self>, Box<dyn Error>> {
+        let lab = Self::empty(tag).await?;
+        if let Some(lab) = &lab {
+            ensure_public_schema(&mut *lab.pool.acquire().await?).await?;
+        }
+        Ok(lab)
+    }
+
+    pub(crate) async fn from_dump(tag: &str, sql: &str) -> Result<Option<Self>, Box<dyn Error>> {
+        let lab = Self::empty(tag).await?;
+        if let Some(lab) = &lab {
+            let mut connection = lab.pool.acquire().await?;
+            sqlx::raw_sql(sql).execute(&mut *connection).await?;
+            connection.close().await?;
+        }
+        Ok(lab)
+    }
+
+    pub(crate) async fn empty(tag: &str) -> Result<Option<Self>, Box<dyn Error>> {
         let Ok(database_url) = std::env::var("DATABASE_URL") else {
             eprintln!(
                 "ignored: DATABASE_URL is absent; set it to a fresh disposable PostgreSQL database"
@@ -30,9 +48,6 @@ impl Lab {
             return Ok(None);
         }
         let (admin, options, name) = scratch_database(&database_url, tag).await?;
-        let mut connection = PgConnection::connect_with(&options).await?;
-        ensure_public_schema(&mut connection).await?;
-        connection.close().await?;
         let pool = PgPool::connect_with(options).await?;
         Ok(Some(Self { pool, admin, name }))
     }

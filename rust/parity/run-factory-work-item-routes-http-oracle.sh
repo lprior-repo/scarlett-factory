@@ -2,7 +2,8 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  local server='' database_url=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
@@ -12,13 +13,14 @@ run_inner() {
   }
   trap cleanup EXIT
 
+  local -a original=(env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
+    FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY"
+    FACTORY_STATE_SECRET=work-item-routes-parity-only PORT=4127 HOST=127.0.0.1
+    MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev)
   start_original() {
     local log="$LAB/original.log" deadline=$((SECONDS + 60))
-    setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-      DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=work-item-routes-parity-only PORT=4127 HOST=127.0.0.1 \
-      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+    setsid "${original[@]}" >"$log" 2>&1 &
     server=$!
     while (( SECONDS < deadline )); do
       if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
@@ -41,15 +43,11 @@ run_inner() {
   stop_original
 
   local native_wrapper="$LAB/native-only"
-  printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$BINARY" > "$native_wrapper"
+  printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=%q SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$database_url" "$BINARY" > "$native_wrapper"
   chmod 700 "$native_wrapper"
   "$RECORDER" app record "$LAB/recording" --name work-item-mutation-refusals --http --port 4127 --no-traps \
     --inputs "$ROOT/work-item-routes-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 \
-    -- env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-      DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-      FACTORY_STATE_SECRET=work-item-routes-parity-only PORT=4127 HOST=127.0.0.1 \
-      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev
+    -- "${original[@]}"
   "$RECORDER" app replay "$LAB/recording" --build "$native_wrapper" --json > "$LAB/replay.json" || {
     jq . "$LAB/replay.json"
     return 1
@@ -57,12 +55,10 @@ run_inner() {
   jq -e --argjson count "$(wc -l < "$ROOT/work-item-routes-inputs.jsonl")" \
     '.total == $count and .passed == .total and .fallback.names == []' "$LAB/replay.json"
   printf 'Work-item mutation route refusal oracle matched.\n'
-  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
-    SCARLETT_PARITY_DISPOSABLE_DB=yes \
-    SCARLETT_PARITY_PG_PORT=54339 TARGET_REAPER_RUN_ROOT=${TARGET_REAPER_RUN_ROOT:-nested} "$ROOT/replay-factory-work-item-legacy-delete.sh" "$APP" "$BINARY"
-  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
-    SCARLETT_PARITY_DISPOSABLE_DB=yes \
-    SCARLETT_PARITY_PG_PORT=54339 TARGET_REAPER_RUN_ROOT=${TARGET_REAPER_RUN_ROOT:-nested} "$ROOT/replay-factory-work-item-create.sh" "$APP" "$RECORDER" "$BINARY"
+  export DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes
+  export SCARLETT_PARITY_PG_PORT=54339 TARGET_REAPER_RUN_ROOT=${TARGET_REAPER_RUN_ROOT:-nested}
+  "$ROOT/replay-factory-work-item-legacy-delete.sh" "$APP" "$BINARY"
+  "$ROOT/replay-factory-work-item-create.sh" "$APP" "$RECORDER" "$BINARY"
 }
 
 if [[ ${1:-} == --inner ]]; then

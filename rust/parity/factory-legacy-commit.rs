@@ -477,16 +477,13 @@ fn js_string(value: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod replay {
-    use std::error::Error;
-    use std::str::FromStr;
-
+    use crate::fresh_schema::tests::Lab;
     use serde::Deserialize;
-    use sqlx::{Connection, Executor, PgConnection, postgres::PgConnectOptions};
+    use std::error::Error;
 
     use super::*;
 
     const SEED: &str = include_str!("factory-legacy-work-items-seed.json");
-    const SCHEMA: &str = include_str!("factory-legacy-commit-schema.sql");
     const CASES: &str = include_str!("factory-legacy-commit-cases.json");
 
     #[derive(Deserialize)]
@@ -552,40 +549,27 @@ mod replay {
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn replays_recorded_legacy_commits_against_a_disposable_database()
     -> Result<(), Box<dyn Error>> {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            eprintln!("ignored: DATABASE_URL is absent; set it to a PostgreSQL server");
+        let Some(lab) = Lab::from_dump(
+            "legacy_commit",
+            include_str!("factory-legacy-commit-schema.sql"),
+        )
+        .await?
+        else {
             return Ok(());
         };
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-            eprintln!("ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in");
-            return Ok(());
-        }
-
-        let name = format!("scarlett_legacy_commit_{}", std::process::id());
-        let mut admin = PgConnection::connect(&database_url).await?;
-        admin
-            .execute(format!("DROP DATABASE IF EXISTS {name}").as_str())
-            .await?;
-        admin
-            .execute(format!("CREATE DATABASE {name}").as_str())
-            .await?;
-        let target = PgConnectOptions::from_str(&database_url)?.database(&name);
-        let mut schema = PgConnection::connect_with(&target).await?;
-        sqlx::raw_sql(SCHEMA).execute(&mut schema).await?;
-        schema.close().await?;
-        let pool = PgPool::connect_with(target).await?;
+        let pool = &lab.pool;
         let seed: Value = serde_json::from_str(SEED)?;
         sqlx::query(
             "INSERT INTO work_items SELECT * FROM jsonb_populate_recordset(NULL::work_items, $1::jsonb)",
         )
         .bind(Json(&seed["rows"]))
-        .execute(&pool)
+        .execute(pool)
         .await?;
 
         let oracle: Oracle = serde_json::from_str(CASES)?;
         assert!(!oracle.cases.is_empty(), "no recorded legacy commit cases");
         for case in &oracle.cases {
-            let committed = commit(&pool, &case.input).await?;
+            let committed = commit(pool, &case.input).await?;
             let status = if committed.replayed {
                 "replayed"
             } else {
@@ -598,17 +582,13 @@ mod replay {
             }));
             assert_eq!(actual, case.output, "case {}", case.name);
             assert_eq!(
-                snapshot(&pool).await?,
+                snapshot(pool).await?,
                 case.snapshot,
                 "case {} row snapshot",
                 case.name
             );
         }
 
-        pool.close().await;
-        admin
-            .execute(format!("DROP DATABASE {name}").as_str())
-            .await?;
-        Ok(())
+        lab.finish().await
     }
 }

@@ -93,15 +93,12 @@ pub(super) async fn apply_move(
 
 #[cfg(test)]
 mod replay {
-    use std::error::Error;
-    use std::str::FromStr;
-
+    use crate::fresh_schema::tests::Lab;
     use serde::Deserialize;
-    use sqlx::{Connection, Executor, PgConnection, postgres::PgConnectOptions};
+    use std::error::Error;
 
     use super::*;
 
-    const SCHEMA: &str = include_str!("factory-legacy-reroute-schema.sql");
     const CASES: &str = include_str!("factory-legacy-reroute-cases.json");
     const ORG: &str = "org-a";
     const ACTOR: &str = "user-1";
@@ -183,38 +180,25 @@ mod replay {
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn replays_recorded_legacy_reroutes_against_a_disposable_database()
     -> Result<(), Box<dyn Error>> {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            eprintln!("ignored: DATABASE_URL is absent; set it to a PostgreSQL server");
+        let Some(lab) = Lab::from_dump(
+            "legacy_reroute",
+            include_str!("factory-legacy-reroute-schema.sql"),
+        )
+        .await?
+        else {
             return Ok(());
         };
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-            eprintln!("ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in");
-            return Ok(());
-        }
-
-        let name = format!("scarlett_legacy_reroute_{}", std::process::id());
-        let mut admin = PgConnection::connect(&database_url).await?;
-        admin
-            .execute(format!("DROP DATABASE IF EXISTS {name}").as_str())
-            .await?;
-        admin
-            .execute(format!("CREATE DATABASE {name}").as_str())
-            .await?;
-        let target = PgConnectOptions::from_str(&database_url)?.database(&name);
-        let mut schema = PgConnection::connect_with(&target).await?;
-        sqlx::raw_sql(SCHEMA).execute(&mut schema).await?;
-        schema.close().await?;
-        let pool = PgPool::connect_with(target).await?;
+        let pool = &lab.pool;
 
         let oracle: Oracle = serde_json::from_str(CASES)?;
         assert!(!oracle.cases.is_empty(), "no recorded legacy reroute cases");
         let feed = Feed::default();
         for case in oracle.cases {
-            reset(&pool, &case.pre).await?;
+            reset(pool, &case.pre).await?;
             if let Some(sql) = &case.concurrent {
                 let literal = format!("'{}'", case.input.id);
                 sqlx::raw_sql(&sql.replace("$1", &literal))
-                    .execute(&pool)
+                    .execute(pool)
                     .await?;
             }
             match case.output.as_str() {
@@ -227,23 +211,19 @@ mod replay {
                         to: &case.input.target_board,
                         to_phase: case.input.target_stage.as_deref().unwrap_or(INITIAL_PHASE),
                     };
-                    let wrote = apply_move(&pool, ORG, ACTOR, &planned, &feed).await?;
+                    let wrote = apply_move(pool, ORG, ACTOR, &planned, &feed).await?;
                     assert_eq!(wrote, case.output == "moved", "case {}", case.name);
                 }
                 other => return Err(format!("case {}: unknown output {other}", case.name).into()),
             }
             assert_eq!(
-                work_items(&pool).await?,
+                work_items(pool).await?,
                 normalize(Value::Array(case.snapshot.work_items)),
                 "case {} row snapshot",
                 case.name
             );
         }
 
-        pool.close().await;
-        admin
-            .execute(format!("DROP DATABASE {name}").as_str())
-            .await?;
-        Ok(())
+        lab.finish().await
     }
 }

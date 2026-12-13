@@ -223,11 +223,11 @@ pub(super) async fn list_linked(
 
 #[cfg(test)]
 mod replay {
+    use crate::fresh_schema::tests::Lab;
     use std::error::Error;
-    use std::str::FromStr;
 
     use serde::Deserialize;
-    use sqlx::{Connection, Executor, PgConnection, postgres::PgConnectOptions};
+    use sqlx::Executor;
 
     use super::*;
 
@@ -355,25 +355,10 @@ mod replay {
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn replays_recorded_legacy_reads_against_a_disposable_database()
     -> Result<(), Box<dyn Error>> {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            eprintln!("ignored: DATABASE_URL is absent; set it to a PostgreSQL server");
+        let Some(lab) = Lab::empty("legacy_work_items").await? else {
             return Ok(());
         };
-        if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
-            eprintln!("ignored: set SCARLETT_PARITY_DISPOSABLE_DB=yes to opt in");
-            return Ok(());
-        }
-
-        let name = format!("scarlett_legacy_work_items_{}", std::process::id());
-        let mut admin = PgConnection::connect(&database_url).await?;
-        admin
-            .execute(format!("DROP DATABASE IF EXISTS {name}").as_str())
-            .await?;
-        admin
-            .execute(format!("CREATE DATABASE {name}").as_str())
-            .await?;
-        let pool = PgPool::connect_with(PgConnectOptions::from_str(&database_url)?.database(&name))
-            .await?;
+        let pool = &lab.pool;
         for statement in SCHEMA {
             pool.execute(*statement).await?;
         }
@@ -382,13 +367,13 @@ mod replay {
             "INSERT INTO work_items SELECT * FROM jsonb_populate_recordset(NULL::work_items, $1::jsonb)",
         )
         .bind(Json(&seed["rows"]))
-        .execute(&pool)
+        .execute(pool)
         .await?;
 
         let cases: Vec<Case> = serde_json::from_str(CASES)?;
         assert!(!cases.is_empty(), "no recorded legacy cases");
         for case in &cases {
-            let mut actual = run(&pool, &case.method, &case.input).await?;
+            let mut actual = run(pool, &case.method, &case.input).await?;
             let mut expected = case.output.clone();
             if matches!(case.method.as_str(), "listBySource" | "listByIds") {
                 sort_by_id(&mut actual);
@@ -397,10 +382,6 @@ mod replay {
             assert_eq!(actual, expected, "case {}", case.name);
         }
 
-        pool.close().await;
-        admin
-            .execute(format!("DROP DATABASE {name}").as_str())
-            .await?;
-        Ok(())
+        lab.finish().await
     }
 }
