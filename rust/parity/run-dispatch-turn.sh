@@ -11,6 +11,7 @@ if [[ -n $browser ]]; then
   }
 fi
 slice_lab_setup_sandbox
+cargo_args='{"package":"approved_tool_fixture"}'
 setup_trusted_mirror() {
   local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   git -C "$lab/worktree" init -q
@@ -37,7 +38,14 @@ EOF
       "$SCARLETT_CARGO" vendor --locked --offline --versioned-dirs "$lab/vendor" >/dev/null
     )
   fi
-  git -C "$lab/worktree" add Cargo.toml Cargo.lock approved-tool-fixture
+  if [[ ${SCARLETT_REPLAY_NESTED:-} == yes ]]; then
+    cargo_args=$(jq -c '.directory="approved-tool-fixture"' <<<"$cargo_args")
+    mv "$lab/worktree/Cargo.toml" "$lab/workspace.toml"
+    mv "$lab/worktree/Cargo.lock" "$lab/worktree/approved-tool-fixture/"
+  else
+    git -C "$lab/worktree" add Cargo.toml Cargo.lock
+  fi
+  git -C "$lab/worktree" add approved-tool-fixture
   git -C "$lab/worktree" commit -q -m "trusted fixture revision"
   mirror_revision=$(git -C "$lab/worktree" rev-parse HEAD)
   git clone -q --bare --no-local "$lab/worktree" "$lab/trusted-fixture.git"
@@ -54,7 +62,7 @@ setup_trusted_mirror
 slice_lab_start_db
 tool=run_cargo_test
 heading='# Factory Build'
-instructions="Call $tool exactly once with package approved_tool_fixture. Then report its result in one sentence."
+instructions="Call $tool exactly once with exactly $cargo_args. Then report its result in one sentence."
 fixtures=slice-03-fixtures
 outcome=done
 mode=${1:-}
@@ -76,7 +84,7 @@ case $mode in
   *) exit 2 ;;
 esac
 if [[ $publish == yes ]]; then
-  instructions="This task is pre-planned. Be concise. Use these four tools in sequence, once each, waiting for each result. First call factory_read_file on $file. Then call factory_apply_patch with these exact arguments: $patch_args. Then run_cargo_test with package approved_tool_fixture. Only if the test succeeds and the returned tree matches, call factory_publish with exactly $publish_args. Finally report whether the commit was published."
+  instructions="This task is pre-planned. Be concise. Use these four tools in sequence, once each, waiting for each result. First call factory_read_file on $file. Then call factory_apply_patch with these exact arguments: $patch_args. Then run_cargo_test with exactly $cargo_args. Only if the test succeeds and the returned tree matches, call factory_publish with exactly $publish_args. Finally report whether the commit was published."
   if [[ -z ${SCARLETT_TURN_PROVIDER_URL:-} ]]; then
     fixtures="$lab/model"
     original="$repo/rust/parity/slice-03-fixtures"
@@ -87,11 +95,11 @@ elif [[ -n $mode ]]; then
   [[ $mode == --progression || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
   tool=run_cargo_check
   heading='# Factory Plan'
-  instructions="This is an already implemented verification fixture. Call $tool exactly once with package approved_tool_fixture. On success call factory_report_outcome exactly once with outcome done and a brief reason. Then give a one-sentence final answer."
+  instructions="This is an already implemented verification fixture. Call $tool exactly once with exactly $cargo_args. On success call factory_report_outcome exactly once with outcome done and a brief reason. Then give a one-sentence final answer."
   fixtures="$lab/model"
   mkdir "$fixtures"
   original="$repo/rust/parity/slice-03-fixtures"
-  jq -c '.response.chunks[1].choices[0].delta.tool_calls[0].function.name="run_cargo_check"' "$original/x1_turn_tool_call.jsonl" >"$fixtures/x1.jsonl"
+  jq -c --arg args "$cargo_args" '.response.chunks[1].choices[0].delta.tool_calls[0].function={name:"run_cargo_check",arguments:$args}' "$original/x1_turn_tool_call.jsonl" >"$fixtures/x1.jsonl"
   jq -c --arg outcome "$outcome" '.response.chunks[1].choices[0].delta.tool_calls[0] |=
     (.id="call_report" | .function={name:"factory_report_outcome",arguments:({outcome:$outcome,reason:"Checked the fixture."}|tojson)})' "$fixtures/x1.jsonl" >"$fixtures/x2.jsonl"
   if [[ $mode == --failed-outcome ]]; then
@@ -100,6 +108,12 @@ elif [[ -n $mode ]]; then
   else
     jq -c '.matchContains.messages="Checked the fixture."' "$original/x2_turn_final_text.jsonl" >"$fixtures/x4.jsonl"
   fi
+fi
+if [[ ${SCARLETT_REPLAY_NESTED:-} == yes && -z $mode && -z ${SCARLETT_TURN_PROVIDER_URL:-} ]]; then
+  mkdir "$lab/model"
+  jq -c --arg args "$cargo_args" '.response.chunks[1].choices[0].delta.tool_calls[0].function.arguments=$args' "$repo/rust/parity/$fixtures/x1_turn_tool_call.jsonl" >"$lab/model/x1.jsonl"
+  cp "$repo/rust/parity/$fixtures/x2_turn_final_text.jsonl" "$lab/model/x2.jsonl"
+  fixtures="$lab/model"
 fi
 if [[ -n ${SCARLETT_TURN_PROVIDER_URL:-} ]]; then
   [[ $SCARLETT_TURN_PROVIDER_URL =~ ^http://127\.0\.0\.1:[0-9]+/v1$ ]] || exit 2
@@ -227,12 +241,12 @@ verify_session
 controller="/api/agent-controller/code/sessions/$session"
 await_tool() {
   for ((i=0; i<$1; i++)); do
-    jq -Rsc --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-null}" '
+    jq -Rsc --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-$cargo_args}" '
       split("\n") | map(ltrimstr("data: ") | fromjson?) |
       (.[] | select(.type=="tool_approval_required" and .toolName==$name and
       (if $name=="factory_report_outcome" then .args.outcome==$outcome and (.args.reason|length)>0
        elif $name=="factory_apply_patch" then (.args | .patch |= rtrimstr("\n"))==$expected
-       else .args==($expected // {package:"approved_tool_fixture"}) end)) |
+       else .args==$expected end)) |
        {toolCallId,toolName,args,thread:.threadId}) //
       (last(.[] | select(.type=="agent_end")) as $end |
        (last(.[] | select(.type=="tool_end") | .result.status) // "none") as $status |

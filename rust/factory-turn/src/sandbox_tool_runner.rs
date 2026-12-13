@@ -24,6 +24,7 @@ const OUTPUT_LIMIT_BYTES: usize = 1_048_576;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CargoTestArgs {
+    directory: Option<PathBuf>,
     package: String,
     filter: Option<String>,
 }
@@ -31,6 +32,7 @@ struct CargoTestArgs {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CargoCheckArgs {
+    directory: Option<PathBuf>,
     package: String,
 }
 
@@ -210,16 +212,20 @@ impl SandboxToolRunner {
 
 impl ToolRunner for SandboxToolRunner {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
-        let request = match name {
+        let (request, directory) = match name {
             RUN_CARGO_TEST => {
-                let CargoTestArgs { package, filter } = serde_json::from_value(args.clone())
+                let CargoTestArgs {
+                    package,
+                    filter,
+                    directory,
+                } = serde_json::from_value(args.clone())
                     .map_err(|error| FactoryError::new(error.to_string()))?;
-                JobRequest::CargoTest { package, filter }
+                (JobRequest::CargoTest { package, filter }, directory)
             }
             RUN_CARGO_CHECK => {
-                let CargoCheckArgs { package } = serde_json::from_value(args.clone())
+                let CargoCheckArgs { package, directory } = serde_json::from_value(args.clone())
                     .map_err(|error| FactoryError::new(error.to_string()))?;
-                JobRequest::CargoCheck { package }
+                (JobRequest::CargoCheck { package }, directory)
             }
             _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
         };
@@ -227,6 +233,7 @@ impl ToolRunner for SandboxToolRunner {
             roots: self.roots.clone(),
             toolchain: self.toolchain.clone(),
             request,
+            directory,
             timeout: self.limits.timeout,
             output_limit_bytes: self.limits.output_limit_bytes,
             staging_limit_bytes: self.limits.staging_limit_bytes,

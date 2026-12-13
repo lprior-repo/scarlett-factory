@@ -37,9 +37,9 @@ pub async fn run(
         temp: job.path().into(),
     })?;
     crate::bwrap::ensure_isolated_root()?;
-    stage_toolchain(&spec.toolchain, scope.temp())?;
-    stage_vendor(scope.worktree(), scope.temp(), spec.staging_limit_bytes)?;
     let plan = BwrapPlan::build(&spec, &scope)?;
+    stage_toolchain(&spec.toolchain, scope.temp())?;
+    stage_vendor(plan.cwd(), scope.temp(), spec.staging_limit_bytes)?;
     let mut command = if let Some(cpu) = spec.cpu_seconds {
         ensure_file(Path::new("/usr/bin/prlimit"))?;
         let mut command = tokio::process::Command::new("/usr/bin/prlimit");
@@ -364,7 +364,11 @@ fn stage_vendor_from(
     limit: u64,
 ) -> Result<(), SandboxError> {
     let vendor = temp.join("vendor");
-    let lock = match fs::read_to_string(worktree.join("Cargo.lock")) {
+    let lock_path = worktree.join("Cargo.lock");
+    if lock_path.is_symlink() {
+        return Err(SandboxError::PathEscape { path: lock_path });
+    }
+    let lock = match fs::read_to_string(lock_path) {
         Ok(lock) => lock,
         Err(_) => return Ok(()),
     };

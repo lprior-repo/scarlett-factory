@@ -191,6 +191,8 @@ For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain
 
 The sandbox runs offline with a private Cargo home. For a checkout with crates.io dependencies, run `cargo vendor --locked --versioned-dirs /absolute/path/to/vendor` in a trusted copy of the pinned revision. Set `SCARLETT_CARGO_VENDOR` in `native.env` to that directory outside the worktree and scratch directory. Keep the tree in sync with the lockfile. This setup covers registry crates. Git dependencies need separate handling.
 
+The `run_cargo_check` and `run_cargo_test` approvals can specify a repository-relative `directory` containing both `Cargo.toml` and `Cargo.lock`. Omit it for a root workspace. For Scarlett, use `{"package":"scarlett-health-rs","directory":"rust/scarlett-health-rs"}`. The sandbox mounts the entire checkout read-only so sibling dependencies remain available. The directory and both files must be real paths inside the checkout. Run the dispatch lab with `SCARLETT_REPLAY_NESTED=yes` to check this workflow.
+
 Set `SCARLETT_REPLAY_VENDOR=yes` on the dispatch lab to add a locked dependency and generate a disposable vendor tree offline. The host Cargo cache must contain `itoa 1.0.19`. Run this with `--publish` to exercise the locked test and documentation tests before approval.
 
 To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.

@@ -26,6 +26,7 @@ fn roots(worktree: &Path, temp: &Path) -> AllowedRoots {
 
 fn spec(worktree: &Path, temp: &Path, request: JobRequest) -> Result<JobSpec, Box<dyn Error>> {
     Ok(JobSpec {
+        directory: None,
         roots: roots(worktree, temp),
         toolchain: toolchain()?,
         request,

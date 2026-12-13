@@ -98,7 +98,7 @@ publish_fixtures() {
   model_call 1 factory_read_file "$(jq -cn --arg path "$file" '{path:$path}')"
   model_call 2 factory_apply_patch "$patch_args"
   if [[ $mode != --unverified-publish ]]; then
-    model_call 3 run_cargo_test '{"package":"approved_tool_fixture"}'
+    model_call 3 run_cargo_test "$cargo_args"
   fi
   model_call 4 factory_publish "$publish_args"
   jq -c 'del(.matchContains)' "$original/x2_turn_final_text.jsonl" >"$fixtures/x5.jsonl"

@@ -320,7 +320,10 @@ impl TurnRuntime {
 }
 
 fn cargo_schema(name: &str) -> Value {
-    let mut properties = json!({"package": {"type":"string"}});
+    let mut properties = json!({
+        "package": {"type":"string"},
+        "directory": {"type":"string","description":"Optional repository-relative directory containing Cargo.toml and Cargo.lock. Omit for the repository root."}
+    });
     let action = if name == RUN_CARGO_TEST {
         properties["filter"] = json!({"type":"string"});
         "Run tests for"

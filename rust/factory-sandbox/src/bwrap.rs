@@ -18,7 +18,10 @@ pub struct BwrapPlan {
 
 impl BwrapPlan {
     pub fn build(spec: &JobSpec, scope: &Scope) -> Result<Self, SandboxError> {
-        let cwd = scope.validate_cwd(scope.worktree())?;
+        let cwd = match &spec.directory {
+            Some(directory) => scope.cargo_directory(directory)?,
+            None => scope.worktree().to_owned(),
+        };
         ensure_present(BWRAP)?;
         let mut argv = Vec::with_capacity(ARGV_CAPACITY);
         argv.push(OsString::from(BWRAP));
@@ -311,6 +314,7 @@ mod tests {
             temp: roots.temp.clone(),
         })?;
         let spec = JobSpec {
+            directory: None,
             roots,
             toolchain: Toolchain {
                 cargo: PathBuf::from("/staged/cargo"),
@@ -469,6 +473,7 @@ mod tests {
             temp: temp.path().to_path_buf(),
         })?;
         let spec = |package: &str| JobSpec {
+            directory: None,
             roots: AllowedRoots {
                 worktree: worktree.path().to_path_buf(),
                 temp: temp.path().to_path_buf(),
@@ -517,6 +522,7 @@ mod tests {
             temp: temp.path().to_path_buf(),
         })?;
         let spec = |filter: Option<&str>| JobSpec {
+            directory: None,
             roots: AllowedRoots {
                 worktree: worktree.path().to_path_buf(),
                 temp: temp.path().to_path_buf(),
@@ -554,6 +560,7 @@ mod tests {
             temp: temp.path().to_path_buf(),
         })?;
         let spec = JobSpec {
+            directory: None,
             roots: AllowedRoots {
                 worktree: worktree.path().to_path_buf(),
                 temp: temp.path().to_path_buf(),

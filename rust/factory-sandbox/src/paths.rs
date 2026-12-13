@@ -64,6 +64,34 @@ impl Scope {
         Ok(resolved)
     }
 
+    pub(crate) fn cargo_directory(&self, directory: &Path) -> Result<PathBuf, SandboxError> {
+        let mut path = self.worktree.clone();
+        for component in directory.components() {
+            match component {
+                Component::Normal(name) if !name.eq_ignore_ascii_case(".git") => path.push(name),
+                _ => {
+                    return Err(SandboxError::PathEscape {
+                        path: directory.into(),
+                    });
+                }
+            }
+            if path.is_symlink() {
+                return Err(SandboxError::PathEscape { path });
+            }
+        }
+        if directory.as_os_str().is_empty()
+            || !["Cargo.toml", "Cargo.lock"].iter().all(|file| {
+                let entry = path.join(file);
+                !entry.is_symlink() && entry.is_file()
+            })
+        {
+            return Err(SandboxError::Staging {
+                message: "Cargo directory must contain a regular Cargo.toml and Cargo.lock".into(),
+            });
+        }
+        self.validate_cwd(&path)
+    }
+
     pub fn validate_cwd(&self, path: &Path) -> Result<PathBuf, SandboxError> {
         let resolved = self.validate(path, Root::Worktree)?;
         if !resolved.is_dir() {
@@ -90,7 +118,7 @@ mod tests {
     use std::error::Error;
     use std::fs;
     use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use tempfile::TempDir;
 
     struct Fixture {
@@ -117,6 +145,27 @@ mod tests {
             worktree,
             temp,
         })
+    }
+
+    #[test]
+    fn nested_cargo_jobs_need_a_locked_directory_inside_the_checkout() -> Result<(), Box<dyn Error>>
+    {
+        let fixture = fixture()?;
+        let scope = scope(&fixture)?;
+        let inner = fixture.worktree.join("inner");
+        fs::write(inner.join("Cargo.toml"), "")?;
+        let relative = Path::new("inner");
+        assert!(scope.cargo_directory(relative).is_err());
+        symlink("/etc/passwd", inner.join("Cargo.lock"))?;
+        assert!(scope.cargo_directory(relative).is_err());
+        fs::remove_file(inner.join("Cargo.lock"))?;
+        fs::write(inner.join("Cargo.lock"), "")?;
+        assert_eq!(scope.cargo_directory(relative)?, inner);
+        symlink(&inner, fixture.worktree.join("alias"))?;
+        for path in ["", ".", "alias", ".git", "escape", "../sub/inner", "/tmp"] {
+            assert!(scope.cargo_directory(Path::new(path)).is_err(), "{path}");
+        }
+        Ok(())
     }
 
     fn scope(fixture: &Fixture) -> Result<Scope, SandboxError> {

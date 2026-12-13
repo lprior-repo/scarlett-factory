@@ -33,14 +33,19 @@ fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
     let temp = base.join("temp");
     std::fs::create_dir_all(&worktree)?;
     std::fs::create_dir_all(&temp)?;
-    fixture(&worktree)?;
+    let nested = worktree.join("rust/slow");
+    std::fs::create_dir_all(&nested)?;
+    fixture(&nested)?;
     let mut runner = SandboxToolRunner::new(AllowedRoots { worktree, temp })?;
     assert!(
         runner
             .run("run_cargo_check", &json!({"package":"slow","filter":"x"}))
             .is_err()
     );
-    let outcome = runner.run("run_cargo_check", &json!({"package":"slow"}))?;
+    let outcome = runner.run(
+        "run_cargo_check",
+        &json!({"package":"slow","directory":"rust/slow"}),
+    )?;
     assert_eq!(outcome["status"], "succeeded", "{outcome}");
     assert_eq!(outcome["exit_code"], 0);
     assert!(

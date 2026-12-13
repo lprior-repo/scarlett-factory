@@ -41,6 +41,7 @@ pub struct JobSpec {
     pub roots: AllowedRoots,
     pub toolchain: Toolchain,
     pub request: JobRequest,
+    pub directory: Option<PathBuf>,
     pub timeout: Duration,
     pub output_limit_bytes: usize,
     pub staging_limit_bytes: u64,
