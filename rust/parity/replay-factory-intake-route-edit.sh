@@ -144,8 +144,7 @@ record_replay() {
     local label=$1 inputs=$2 recording=$proof/$1 cases
     mkdir -- "$recording"
     prepare
-    "$recorder" app record "$recording" --name "factory-intake-route-edit-$label" --http --no-traps \
-        --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    record_original_http "$recorder" "$lab" "$recording" "factory-intake-route-edit-$label" "$inputs"
     cases=$recording/rust/app-cases/http
     if [[ $label == local ]]; then
         jq -e '.error == "intake_route_limit"' "$cases/capped-destination.body" >/dev/null
@@ -166,19 +165,6 @@ record_replay local "$proof/inputs.jsonl"
 jq -cn --arg rule "$orphan" --arg path "$old_path" '{name:"forced-before-registry",method:"PATCH",path:($path+"/"+$rule),body:({expectedRevision:1,target:{boardKey:"work",phaseKey:"not-a-phase"}}|tojson)}' > "$proof/forced.jsonl"
 FACTORY_INTAKE_EVALUATOR=intake-order record_replay forced "$proof/forced.jsonl"
 
-serve() {
-    local log=$1
-    shift
-    PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
-    server=$!
-    for ((i=0; i<200; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
-    cat "$log" >&2
-    return 1
-}
 patch() {
     local expected=$1 path=$2 data=$3 file=$4 code
     code=$(curl -sS --max-time 15 -o "$file" -w '%{http_code}' -X PATCH \
@@ -221,18 +207,18 @@ exercise() {
     for case in updated-db final; do jq -S 'map(if .revision > 1 then .updated_at = "changed" else . end)' "$dir/$case.raw" > "$dir/$case.json"; done
 }
 prepare
-serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+start_intake_server "$proof/original.log" "$base"
 curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/original-reroute.json"
 exercise "$proof/original"
 stop_server
 prepare
-serve "$proof/preview.log" "$native"
+start_intake_server "$proof/preview.log" "$base" "$native"
 curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/native-reroute.json"
 stop_server
 diff -u -- "$proof/original-reroute.json" "$proof/native-reroute.json"
 printf 'PASS reroute preview matched in native-only mode\n'
 prepare
-serve "$proof/native.log" "$native"
+start_intake_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for case in cold stale updated retargeted repeated updated-db final locks audit merged-refusal cleared move-only; do

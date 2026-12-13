@@ -95,8 +95,7 @@ jq -cn --arg path "$path" --arg a "$a" --arg b "$b" --arg c "$c" '
 ' > "$proof/inputs.jsonl"
 
 reset
-"$recorder" app record "$recording" --name factory-intake-route-reorder --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-intake-route-reorder "$proof/inputs.jsonl"
 cases=$recording/rust/app-cases/http
 jq -e '.canEdit and ([.intakeRoutes[].position] == [20,23])' "$cases/scoped-unchanged.body" >/dev/null
 for name in scoped-stale project-stale case-sensitive-identity unicode-at-limit board-at-limit project-at-limit; do
@@ -114,19 +113,6 @@ jq -e --argjson total "$total" '.total == $total and .passed == .total and .fall
     "$recording/native.json" >/dev/null
 printf 'PASS intake rule reorder: %s HTTP cases, zero fallback\n' "$total"
 
-serve() {
-    local log=$1
-    shift
-    PORT=$port setsid "$@" > "$log" 2>&1 &
-    server=$!
-    for ((i=0; i<200; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
-    cat "$log" >&2
-    return 1
-}
 request() {
     local expected=$1 data=$2 file=$3 code
     code=$(curl -sS --max-time 15 -o "$file" -w '%{http_code}' -X POST \
@@ -181,11 +167,11 @@ exercise() {
     for case in swap project; do normalize_snapshot "$dir/$case-db.raw" > "$dir/$case-db.json"; done
 }
 reset
-serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+start_intake_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 reset
-serve "$proof/native.log" "$native"
+start_intake_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for name in stale swap no-op project swap-db project-db lock-swap lock-project audit; do

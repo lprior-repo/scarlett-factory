@@ -84,8 +84,7 @@ refusals=$source_dir/factory-work-item-patch-refusals.jsonl
 cd "$lab"
 sql -f "$fixtures"
 mkdir "$root/recording"
-"$recorder" app record "$root/recording" --name factory-work-item-patch-refusals --http --no-traps \
-    --inputs "$refusals" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root/recording" factory-work-item-patch-refusals "$refusals"
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusals.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusals.json"
     exit 1

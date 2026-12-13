@@ -91,8 +91,7 @@ reset() {
 }
 mkdir "$root/recording"
 reset
-"$recorder" app record "$root/recording" --name attention-bulk --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root/recording" attention-bulk "$root/inputs.jsonl"
 reset
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/replay.json" || {
     cat "$root/replay.json"

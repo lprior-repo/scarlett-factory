@@ -34,8 +34,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
     -f <(. "$source_dir/sql/attention-get-fixtures.sh"; attention_get_fixtures_sql) -f <(. "$source_dir/sql/attention-get-edge-fixtures.sh"; attention_get_edge_fixtures_sql)
 cat "$source_dir/attention-get-local-inputs.jsonl" "$source_dir/attention-get-edge-inputs.jsonl" > "$root/inputs.jsonl"
 mkdir "$root/recording"
-"$recorder" app record "$root/recording" --name factory-attention-list --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root/recording" factory-attention-list "$root/inputs.jsonl"
 
 http="$root/recording/rust/app-cases/http"
 jq -e '(.items | length) == 2 and all(.items[]; .title | startswith("aaaaaaaaaa"))' \

@@ -56,8 +56,7 @@ jq -cn --arg path "$path" --arg body "$review" '
 ' > "$inputs"
 
 reset
-"$recorder" app record "$root/comparison" --name board-create-review-key --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root/comparison" board-create-review-key "$inputs"
 dump_state "$root/original-state.tsv"
 
 reset

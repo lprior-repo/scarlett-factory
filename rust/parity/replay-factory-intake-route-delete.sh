@@ -99,8 +99,7 @@ jq -cn --arg path "$path" --arg url "$path/$remove" --arg root "$root" --arg col
 recording=$proof/http
 mkdir -- "$recording"
 prepare
-"$recorder" app record "$recording" --name factory-intake-route-delete --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-intake-route-delete "$proof/inputs.jsonl"
 prepare
 "$recorder" app replay "$recording" --build "$native" --json > "$proof/native.json" || {
     jq '{total,passed,fallback,failures}' "$proof/native.json" >&2
@@ -110,19 +109,6 @@ total=$(jq -s length "$proof/inputs.jsonl")
 jq -e --argjson total "$total" '.total == $total and .passed == $total and .fallback.names == []' "$proof/native.json" >/dev/null
 printf 'PASS intake rule delete refusals: %s HTTP cases, zero fallback\n' "$total"
 
-serve() {
-    local log=$1
-    shift
-    PORT=${base##*:} FACTORY_INTAKE_EVALUATOR=intake-order setsid "$@" > "$log" 2>&1 &
-    server=$!
-    for ((i=0; i<200; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
-    cat "$log" >&2
-    return 1
-}
 request() {
     local prefix=$1 expected=$2 method=$3 target=$4 status
     local headers=(-H 'User-Agent: IntakeRuleDeleteParity/1.0')
@@ -211,11 +197,11 @@ exercise() {
     [[ $(psql_local -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project' AND action='factory.intake_route.deleted'") == 1 ]]
 }
 prepare
-serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+FACTORY_INTAKE_EVALUATOR=intake-order start_intake_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 prepare
-serve "$proof/native.log" "$native"
+FACTORY_INTAKE_EVALUATOR=intake-order start_intake_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for artifact in deleted.json cold.body stale.body missing.body repeat.body conflict.body late-conflict.body; do

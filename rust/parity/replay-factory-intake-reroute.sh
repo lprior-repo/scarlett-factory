@@ -88,8 +88,7 @@ SQL
 }
 
 record() {
-    "$recorder" app record "$1" --name factory-intake-reroute --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    record_original_http "$recorder" "$lab" "$1" factory-intake-reroute "$2"
 }
 
 run_preview() {

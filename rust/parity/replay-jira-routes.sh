@@ -21,8 +21,7 @@ inputs=$source_dir/jira-routes-inputs.jsonl
 
 record() {
     mkdir -- "$1"
-    "$recorder" app record "$1" --name jira-routes --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    record_original_http "$recorder" "$lab" "$1" jira-routes "$2"
 }
 
 record "$recording/native" "$inputs"

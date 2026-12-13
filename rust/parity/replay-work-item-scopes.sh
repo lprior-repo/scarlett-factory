@@ -293,8 +293,7 @@ cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-i
     "$source_dir/work-item-sessions-inputs.jsonl" "$source_dir/work-item-cursor-inputs.jsonl" \
     "$source_dir/work-item-activity-inputs.jsonl" "$source_dir/work-item-filter-options-inputs.jsonl" \
     "$source_dir/work-item-legacy-review-inputs.jsonl" >"$recording/inputs.jsonl"
-"$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
-    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" work-item-scopes "$recording/inputs.jsonl"
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {

@@ -33,8 +33,7 @@ cleanup() {
 trap cleanup EXIT
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-audit-read-fixtures.sql"
 inputs=$source_dir/audit-read-inputs.jsonl
-"$recorder" app record "$recording" --name factory-audit-read --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-audit-read "$inputs"
 cases=$recording/rust/app-cases/http
 jq -e '(.events | length) == 50 and has("nextCursor") and (.events[0].id | endswith("000000000001"))' \
     "$cases/audit-default-page.body" >/dev/null

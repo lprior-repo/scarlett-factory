@@ -61,8 +61,7 @@ jq -cn --arg over_name "$(printf '%201s' '' | tr ' ' x)" --arg over_description 
   post("null-model-id";({name:"x",defaultModelId:null}|tojson))
 ' > "$proof/refusals.jsonl"
 baseline=$(pg -c "SELECT count(*) FROM factory_projects WHERE org_id='local'")
-"$recorder" app record "$proof" --name project-create-refusals --http --no-traps \
-    --inputs "$proof/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$proof" project-create-refusals "$proof/refusals.jsonl"
 "$recorder" app replay "$proof" --build "$wrapper" --json >"$proof/refusal-replay.json" || {
     cat "$proof/refusal-replay.json" >&2
     exit 1

@@ -32,8 +32,7 @@ inputs=$source_dir/disabled-integration-status-inputs.jsonl
 
 record() {
     mkdir -- "$1"
-    "$recorder" app record "$1" --name integration-status --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    record_original_http "$recorder" "$lab" "$1" integration-status "$2"
 }
 
 record "$recording/native" "$inputs"

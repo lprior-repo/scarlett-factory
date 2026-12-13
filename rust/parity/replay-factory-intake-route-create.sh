@@ -111,8 +111,7 @@ prepare_refusals() {
 prepare_refusals
 recording=$proof/http
 mkdir -- "$recording"
-"$recorder" app record "$recording" --name factory-intake-route-create --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-intake-route-create "$proof/inputs.jsonl"
 jq -e '.error == "intake_route_limit"' "$recording/rust/app-cases/http/capped-board.body" >/dev/null
 jq -e '.error == "join_retired"' "$recording/rust/app-cases/http/join-before-board-lookup.body" >/dev/null
 prepare_refusals
@@ -124,19 +123,6 @@ total=$(jq -s length "$proof/inputs.jsonl")
 jq -e --argjson total "$total" '.total == $total and .passed == .total and .fallback.names == []' "$recording/native.json" >/dev/null
 printf 'PASS intake rule creation refusals: %s HTTP cases, zero fallback\n' "$total"
 
-serve() {
-    local log=$1
-    shift
-    PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
-    server=$!
-    for ((i=0; i<200; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
-    cat "$log" >&2
-    return 1
-}
 post() {
     local path=$1 data=$2 file=$3
     curl -sS --max-time 20 -o "$file" -w '%{http_code}' -X POST \
@@ -211,11 +197,11 @@ SQL
     jq -S 'map(.targets[0].id = .targets[0].name) | sort_by(.targets[0].name)' "$dir/audit.raw" > "$dir/audit.json"
 }
 prepare
-serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+start_intake_server "$proof/original.log" "$base"
 exercise "$proof/original"
 stop_server
 prepare
-serve "$proof/native.log" "$native"
+start_intake_server "$proof/native.log" "$base" "$native"
 exercise "$proof/native"
 stop_server
 for case in cold-refusal dense dense-positions sparse append moves cold state locks audit; do

@@ -67,8 +67,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     post("invalid-object-agent-id"; $settled; ({key:"invalid-obj",name:"Obj",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"run",name:"Run",kind:"working",runner:{agentId:{}}}]}|tojson)),
     post("invalid-other-agent-id"; $settled; ({key:"invalid-other",name:"Other",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"run",name:"Run",kind:"working",runner:{agentId:"other"}}]}|tojson))
 ' > "$proof/inputs.jsonl"
-"$recorder" app record "$proof" --name board-create --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$proof" board-create "$proof/inputs.jsonl"
 "$recorder" app replay "$proof" --build "$wrapper" --json >"$proof/replay.json" || {
     cat "$proof/replay.json" >&2
     exit 1

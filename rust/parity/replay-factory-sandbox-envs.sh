@@ -86,8 +86,7 @@ stop
 sql -f "$source_dir/project-storage-fixtures.sql"
 sql -f <(. "$source_dir/sql/sandbox-env-read-fixtures.sh"; sandbox_env_read_fixtures_sql)
 cat "$source_dir/sandbox-env-read-inputs.jsonl" "$source_dir/sandbox-env-refusal-inputs.jsonl" > "$recording/inputs.jsonl"
-"$recorder" app record "$recording" --name factory-sandbox-envs --http --no-traps \
-    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-sandbox-envs "$recording/inputs.jsonl"
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$native" --json > "$report" || { cat "$report"; exit 1; }

@@ -78,8 +78,7 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$native"
 sql -f <(. "$source_dir/sql/decision-dismiss-fixtures.sh"; decision_dismiss_fixtures_sql)
 mkdir "$root/recording"
-"$recorder" app record "$root/recording" --name decision-dismiss-refusals --http --no-traps \
-    --inputs "$source_dir/decision-dismiss-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root/recording" decision-dismiss-refusals "$source_dir/decision-dismiss-inputs.jsonl"
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/replay.json" || {
     cat "$root/replay.json"
     exit 1

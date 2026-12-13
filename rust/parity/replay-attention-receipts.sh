@@ -160,8 +160,7 @@ mkdir "$stable"
 jq -c 'select(.name | test("invalid-project|unknown-project|unknown-kind|noncanonical|invalid-source|stale|succeeded-decision|own-existing-keeps|archived-proposed-keeps"))' \
     "$inputs" > "$root/stable-inputs.jsonl"
 sql -f "$fixture"
-"$recorder" app record "$stable" --name attention-receipts --http --no-traps \
-    --inputs "$root/stable-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$stable" attention-receipts "$root/stable-inputs.jsonl"
 sql -f "$fixture"
 "$recorder" app replay "$stable" --build "$native" --json > "$root/replay.json" || {
     cat "$root/replay.json"

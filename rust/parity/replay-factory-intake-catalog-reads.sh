@@ -37,8 +37,7 @@ cleanup() {
 trap cleanup EXIT
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$fixtures"
 inputs=$source_dir/factory-intake-catalog-reads-inputs.jsonl
-"$recorder" app record "$recording" --name factory-intake-catalog-reads --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-intake-catalog-reads "$inputs"
 cases=$recording/rust/app-cases/http
 
 expect() {

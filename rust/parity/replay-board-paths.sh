@@ -33,8 +33,7 @@ printf 'Board path recording: %s\n' "$root"
 inputs=$source_dir/board-path-inputs.jsonl
 recording=$root/comparison
 mkdir -p -- "$recording"
-"$recorder" app record "$recording" --name board-paths --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" board-paths "$inputs"
 cases=$recording/rust/app-cases
 while read -r name; do
     case "$name" in

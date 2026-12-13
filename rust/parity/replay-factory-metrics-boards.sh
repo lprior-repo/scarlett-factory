@@ -41,8 +41,8 @@ cleanup() {
 }
 trap cleanup EXIT
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-metrics-boards-fixtures.sql"
-"$recorder" app record "$recording" --name factory-metrics-boards --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env LD_PRELOAD="$clock_shim" SCARLETT_PARITY_FAKE_NOW_MS="$fake_now_ms" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$recording" factory-metrics-boards "$inputs" \
+    LD_PRELOAD="$clock_shim" SCARLETT_PARITY_FAKE_NOW_MS="$fake_now_ms"
 
 "$recorder" app replay "$recording"
 report=$recording/replay.json

@@ -255,8 +255,7 @@ jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --sl
     patch("unknown-skill-before-stale";$path;($changed[0]|.phases[1].runner.skill="absent-parity-skill"|tojson))
 ' > "$root/inputs.jsonl"
 snapshot > "$root/before-record.json"
-"$recorder" app record "$root" --name board-replace --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+record_original_http "$recorder" "$lab" "$root" board-replace "$root/inputs.jsonl"
 "$recorder" app replay "$root" --build "$wrapper" --json > "$root/replay.json" || {
     cat "$root/replay.json" >&2
     exit 1
