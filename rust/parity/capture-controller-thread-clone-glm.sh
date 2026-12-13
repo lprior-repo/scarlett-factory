@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+capture_http() {
+  bash "$root/capture-controller-http.sh" "$root/capture-controller-thread-clone-glm.jsonl" |
+    jq 'map({name,status,body} |
+      if .name == "clone_offsite_origin" or .name == "clone_malformed_json" then
+        if (.body | type) == "string" then .body |= fromjson else . end
+      elif (.body | type) == "object" and (.body.id | type) == "string" and
+          (.body.id | test("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
+      then .body.id = "<uuid>" else . end)' >"$1"
+}
 if [[ ${1:-} == --inner ]]; then
   db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
   server=
@@ -71,7 +80,7 @@ SQL
   "$root/sql/factory-controller-thread-clone-glm-fixtures.sh" "$db"
   start original
   before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  node "$root/capture-controller-thread-clone-glm.mjs" >"$LAB/http.json"
+  capture_http "$LAB/http.json"
   after=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   stop
   rows >"$LAB/rows.json"
@@ -87,7 +96,7 @@ SQL
   if [[ -n $BINARY ]]; then
     psql -XqAt -v ON_ERROR_STOP=1 "$db" -c "DELETE FROM mastra_threads WHERE metadata ? 'clone'" >/dev/null
     start native
-    node "$root/capture-controller-thread-clone-glm.mjs" >"$LAB/native-http.json"
+    capture_http "$LAB/native-http.json"
     stop
     rows >"$LAB/native-rows.json"
     messages >"$LAB/native-messages.json"
