@@ -86,7 +86,7 @@ async fn anthropic_text(
     Ok(anthropic_content(&body))
 }
 
-pub(crate) fn anthropic_content(body: &Value) -> String {
+pub fn anthropic_content(body: &Value) -> String {
     body["content"]
         .as_array()
         .into_iter()

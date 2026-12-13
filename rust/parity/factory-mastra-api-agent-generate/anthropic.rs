@@ -6,18 +6,7 @@ use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID};
 use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
-pub(super) fn anthropic_text(response: &Value) -> String {
-    response["content"]
-        .as_array()
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter(|block| block["type"] == "text")
-                .filter_map(|block| block["text"].as_str())
-                .collect()
-        })
-        .unwrap_or_default()
-}
+pub(super) use factory_turn::complete_text::anthropic_content as anthropic_text;
 
 pub(super) fn anthropic_provider_metadata(response: &Value) -> Value {
     json!({"anthropic":{

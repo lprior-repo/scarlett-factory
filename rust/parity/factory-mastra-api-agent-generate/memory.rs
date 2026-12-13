@@ -1272,10 +1272,16 @@ fn assistant_error_part(error: &Value, created_at: i64) -> Value {
     if let Some(code) = error.get("code").and_then(Value::as_str) {
         stored["codes"] = json!([code]);
     }
-    let mut part = json!({"type":"error","error":stored,"createdAt":created_at});
+    estimated_part(
+        json!({"type":"error","error":stored,"createdAt":created_at}),
+        "part-error",
+    )
+}
+
+fn estimated_part(mut part: Value, kind: &str) -> Value {
     let mut serialized = String::new();
     mastra_contracts::js_json::write_js_value(&part, &mut serialized);
-    part["providerMetadata"]["mastra"]["tokenEstimate"] = token_estimate("part-error", &serialized);
+    part["providerMetadata"]["mastra"]["tokenEstimate"] = token_estimate(kind, &serialized);
     part
 }
 

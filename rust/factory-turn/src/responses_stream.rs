@@ -1,12 +1,14 @@
 use rig_core::http_client::framing::SseFramer;
 use serde_json::Value;
 
-use crate::FactoryError;
 use crate::step_observer::StepObserver;
+use crate::{FactoryError, anthropic_stream, turn_wire::WireKind};
+use rig_core::wire::WireEvent;
 
 pub struct StreamReducer {
     framer: SseFramer,
     completed: Option<Value>,
+    messages: Option<anthropic_stream::Message>,
 }
 
 impl Default for StreamReducer {
@@ -17,7 +19,12 @@ impl Default for StreamReducer {
 
 impl StreamReducer {
     pub fn new() -> Self {
+        Self::for_provider(WireKind::OpenAi)
+    }
+
+    pub fn for_provider(kind: WireKind) -> Self {
         Self {
+            messages: matches!(kind, WireKind::Anthropic).then(anthropic_stream::Message::default),
             framer: SseFramer::new(),
             completed: None,
         }
@@ -60,6 +67,22 @@ impl StreamReducer {
         if data.is_empty() || data == "[DONE]" {
             return Ok(());
         }
+        if let Some(state) = self.messages.as_mut() {
+            if self.completed.is_some() {
+                return Ok(());
+            }
+            let event = match anthropic_stream::classify(data.to_owned()) {
+                WireEvent::Known(event) => event.fields,
+                WireEvent::Unknown { .. } => return Ok(()),
+                WireEvent::Corrupt(_) => return Err(FactoryError::new("invalid Anthropic stream")),
+            };
+            observer.event(&event);
+            if let Some((mut message, text)) = state.event(event, |_| {})? {
+                message["content"] = serde_json::json!([{"type":"text","text":text}]);
+                self.completed = Some(message);
+            }
+            return Ok(());
+        }
         let event: Value = serde_json::from_str(data).map_err(|error| {
             FactoryError::new(format!("provider stream event is not JSON: {error}"))
         })?;
@@ -72,6 +95,17 @@ impl StreamReducer {
         }
         observer.event(&event);
         Ok(())
+    }
+
+    pub(crate) fn require_complete(
+        self,
+        observer: &impl StepObserver,
+    ) -> Result<Value, FactoryError> {
+        if self.completed.is_none() {
+            observer.event(&serde_json::json!({"type":"stream.ended"}));
+            return Err(FactoryError::new("incomplete provider stream"));
+        }
+        Ok(self.finish(observer))
     }
 
     pub fn finish(self, observer: &impl StepObserver) -> Value {

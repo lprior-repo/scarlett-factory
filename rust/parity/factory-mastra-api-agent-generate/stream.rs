@@ -1,8 +1,9 @@
-use std::{ops::ControlFlow, sync::LazyLock};
+use std::ops::ControlFlow;
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
+use factory_turn::anthropic_stream::{self, Message as AnthropicState};
 use factory_turn::{
     provider::WireRequest,
     rig_http::{BodyStream, RigHttp, StreamReply},
@@ -10,14 +11,13 @@ use factory_turn::{
 use futures_util::{StreamExt, future, stream};
 use mastra_contracts::js_json::write_js_value;
 use rig_core::http_client::framing::SseFramer;
-use rig_core::providers::anthropic::{streaming::MessagesDecoder, wire::Quirks};
 use rig_core::providers::openai::responses_api::streaming::{
     ResponsesEvent, classify_responses_payload,
 };
-use rig_core::wire::{Decoder, WireEvent, WireFrame};
+use rig_core::wire::WireEvent;
 use serde_json::{Value, json};
 
-use super::anthropic::{anthropic_stream_payload, anthropic_text};
+use super::anthropic::anthropic_stream_payload;
 use super::completion::provider_headers;
 use super::memory::{StreamFinish, StreamOutcome, StreamTurn};
 use super::openai::{FailedEvent, failed_stream_payload, output_text, stream_payload};
@@ -273,19 +273,10 @@ struct ResponsesState {
     text: String,
 }
 
-#[derive(Default)]
-struct AnthropicState {
-    message: Value,
-    text: String,
-}
-
 enum ProviderDecoder {
     Responses(ResponsesState),
     Messages(AnthropicState),
 }
-
-static ANTHROPIC_CLASSIFIER: LazyLock<MessagesDecoder> =
-    LazyLock::new(|| MessagesDecoder::new(Quirks::anthropic()));
 
 enum End {
     Complete(Completion),
@@ -340,8 +331,28 @@ impl ProviderDecoder {
             Self::Responses(state) => {
                 state.event(classify_responses_payload(&data), projection, out)
             }
-            Self::Messages(state) => match ANTHROPIC_CLASSIFIER.classify(WireFrame::Text(data)) {
-                WireEvent::Known(event) => state.event(event.fields, projection, out),
+            Self::Messages(state) => match anthropic_stream::classify(data) {
+                WireEvent::Known(event) => {
+                    if event.fields["content_block"]["type"] == "tool_use"
+                        && let Some(turn) = &mut projection.tasks
+                    {
+                        turn.first_tool.get_or_insert(state.text_len());
+                    }
+                    if projection.tool_frame(&event.fields, out).is_err() {
+                        return invalid();
+                    }
+                    match state.event(event.fields, |text| projection.text(out, STABLE_UUID, text))
+                    {
+                        Ok(Some((response, text))) => {
+                            ControlFlow::Break(End::Complete(Completion::Messages {
+                                response,
+                                text,
+                            }))
+                        }
+                        Ok(None) => ControlFlow::Continue(()),
+                        Err(_) => invalid(),
+                    }
+                }
                 _ => ControlFlow::Continue(()),
             },
         }
@@ -415,81 +426,6 @@ impl ResponsesState {
         projection.start(out);
         projection.end_text(out);
         ControlFlow::Break(End::OpenAiFailed(FailedEvent::from_frame(frame)))
-    }
-}
-
-impl AnthropicState {
-    fn event(
-        &mut self,
-        mut event: Value,
-        projection: &mut Projection,
-        out: &mut String,
-    ) -> Progress {
-        if event["content_block"]["type"] == "tool_use"
-            && let Some(turn) = &mut projection.tasks
-        {
-            turn.first_tool.get_or_insert(self.text.len());
-        }
-        if projection.tool_frame(&event, out).is_err() {
-            return invalid();
-        }
-        match event["type"].as_str() {
-            Some("message_start") if event["message"].is_object() => {
-                self.message = event["message"].take();
-            }
-            Some("content_block_delta") => {
-                if let Some(text) = event
-                    .pointer("/delta/text")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                {
-                    self.text.push_str(text);
-                    projection.text(out, STABLE_UUID, text);
-                }
-            }
-            Some("message_delta") => self.update_usage(&mut event),
-            Some("message_stop") if self.message.is_object() => {
-                let text = if self.text.is_empty() {
-                    anthropic_text(&self.message)
-                } else {
-                    std::mem::take(&mut self.text)
-                };
-                return ControlFlow::Break(End::Complete(Completion::Messages {
-                    response: self.message.take(),
-                    text,
-                }));
-            }
-            Some("message_stop" | "error") => return invalid(),
-            _ => {}
-        }
-        ControlFlow::Continue(())
-    }
-
-    fn update_usage(&mut self, event: &mut Value) {
-        let Some(message) = self.message.as_object_mut() else {
-            return;
-        };
-        let delta = &mut event["delta"];
-        message.insert(
-            "stop_reason".into(),
-            delta
-                .get_mut("stop_reason")
-                .map_or(Value::Null, Value::take),
-        );
-        message.insert(
-            "stop_sequence".into(),
-            delta
-                .get_mut("stop_sequence")
-                .map_or(Value::Null, Value::take),
-        );
-        if let Some(usage) = message.get_mut("usage").and_then(Value::as_object_mut) {
-            usage.insert(
-                "output_tokens".into(),
-                event
-                    .pointer_mut("/usage/output_tokens")
-                    .map_or(Value::Null, Value::take),
-            );
-        }
     }
 }
 

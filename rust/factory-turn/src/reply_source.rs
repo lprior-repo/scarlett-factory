@@ -1,12 +1,12 @@
 use futures_util::StreamExt;
 use serde_json::Value;
 
-use crate::FactoryError;
 use crate::provider::{
     AsyncProvider, ProviderReply, StreamedReply, StreamingProvider, WireRequest,
 };
 use crate::responses_stream::StreamReducer;
 use crate::step_observer::StepObserver;
+use crate::{FactoryError, turn_wire::WireKind};
 
 pub trait ReplySource {
     fn reply(
@@ -25,6 +25,7 @@ impl<P: AsyncProvider> ReplySource for P {
 }
 
 pub struct Streamed<'a, S, O> {
+    pub kind: WireKind,
     pub provider: &'a S,
     pub observer: &'a O,
 }
@@ -49,7 +50,7 @@ where
                 raw: String::from_utf8_lossy(&bytes).into_owned(),
             });
         }
-        let mut reducer = StreamReducer::new();
+        let mut reducer = StreamReducer::for_provider(self.kind);
         let mut raw = String::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
@@ -58,7 +59,7 @@ where
         }
         Ok(ProviderReply {
             status,
-            body: reducer.finish(self.observer),
+            body: reducer.require_complete(self.observer)?,
             raw,
         })
     }
@@ -127,6 +128,7 @@ mod tests {
         };
         let observer = Events::default();
         let source = Streamed {
+            kind: WireKind::OpenAi,
             provider: &provider,
             observer: &observer,
         };
@@ -160,6 +162,7 @@ mod tests {
         };
         let observer = Events::default();
         let source = Streamed {
+            kind: WireKind::OpenAi,
             provider: &provider,
             observer: &observer,
         };
@@ -174,6 +177,48 @@ mod tests {
                 .lock()
                 .map(|seen| seen.is_empty())
                 .unwrap_or(false)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn anthropic_requires_a_terminal_message() -> Result<(), FactoryError> {
+        let mut provider = Chunked {status:200, chunks:vec![
+            b"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":{\"input_tokens\":7}}}\n\n",
+            b"data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hel",
+            b"lo\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
+        ]};
+        let observer = Events::default();
+        let source = |provider| Streamed {
+            kind: WireKind::Anthropic,
+            provider,
+            observer: &observer,
+        };
+        assert!(source(&provider).reply(&request()).await.is_err());
+        provider
+            .chunks
+            .push(b"data: {\"type\":\"message_stop\"}\n\n");
+        let reply = Streamed {
+            kind: WireKind::Anthropic,
+            provider: &provider,
+            observer: &observer,
+        }
+        .reply(&request())
+        .await?;
+        assert_eq!(
+            reply.body,
+            json!({"id":"msg_1","usage":{"input_tokens":7,"output_tokens":2},"stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":"hello"}]})
+        );
+        provider.chunks.insert(3, b"data: {\"type\":\"error\"}\n\n");
+        assert!(
+            Streamed {
+                kind: WireKind::Anthropic,
+                provider: &provider,
+                observer: &observer
+            }
+            .reply(&request())
+            .await
+            .is_err()
         );
         Ok(())
     }

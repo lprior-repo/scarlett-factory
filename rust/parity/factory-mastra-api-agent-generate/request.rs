@@ -219,6 +219,26 @@ pub(super) fn provider_request(
     streaming: bool,
     tools: &[Value],
 ) -> Result<WireRequest, FactoryError> {
+    provider_request_with_key(
+        provider,
+        model_id,
+        instructions,
+        turns,
+        streaming,
+        tools,
+        &provider.api_key(),
+    )
+}
+
+pub(super) fn provider_request_with_key(
+    provider: WireKind,
+    model_id: &str,
+    instructions: &[&str],
+    turns: &[Turn<'_>],
+    streaming: bool,
+    tools: &[Value],
+    api_key: &str,
+) -> Result<WireRequest, FactoryError> {
     let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
         .iter()
         .filter_map(|turn| {
@@ -255,11 +275,10 @@ pub(super) fn provider_request(
     } else {
         Mode::Unary
     };
-    let api_key = provider.api_key();
     match provider {
         WireKind::OpenAi => {
             let mut wire = responses_body(
-                &api_key,
+                api_key,
                 &Exchange {
                     model: model_id,
                     max_tokens: None,
@@ -278,7 +297,7 @@ pub(super) fn provider_request(
                 super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
                     .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
             anthropic_body(
-                &api_key,
+                api_key,
                 &Exchange {
                     model: model_id,
                     max_tokens: Some(max_tokens),
