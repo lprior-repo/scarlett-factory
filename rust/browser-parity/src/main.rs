@@ -305,6 +305,9 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     verify_wasm(http, s, base)?;
 
     s.fill(&field("Factory name"), "Browser parity factory")?;
+    s.click(&button("Continue"))?;
+    s.wait_text("Step 2 of 2")?;
+    s.wait_text("Factory name: Browser parity factory")?;
     s.click(&button("Create factory"))?;
     let project = until("Work board route", || {
         Ok(work_project(&s.current_url()?, base))
@@ -489,6 +492,16 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
 
     s.click(&link(sidebar, "Settings"))?;
     s.wait_text("Preferences")?;
+    s.click(&link(
+        "//nav[@aria-label='Settings sections']",
+        "Preferences",
+    ))?;
+    until("Preferences route", || {
+        Ok(s.current_url()?
+            .ends_with("/settings/preferences")
+            .then_some(()))
+    })?;
+    s.wait_text("Color scheme for the interface.")?;
     s.click(&format!("{}//option[@value='dark']", field("Theme")))?;
     refresh()?;
     until("saved dark theme", || {

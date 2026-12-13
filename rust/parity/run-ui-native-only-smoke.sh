@@ -64,6 +64,7 @@ fi
 BINARY=$(realpath -e -- "$binary")
 DIST=$(realpath -e -- "$dist")
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+APP=$(cd -- "$ROOT/../.." && pwd -P)
 [[ -x $BINARY ]] || { echo "Rust binary is not executable: $BINARY" >&2; exit 2; }
 BP_MANIFEST="$ROOT/../browser-parity/Cargo.toml"
 cargo build --locked --release --manifest-path "$BP_MANIFEST" --bin ui-native-only-driver --bin ui-native-only-report >&2
@@ -76,13 +77,15 @@ done
 [[ -x /usr/bin/chromium && -x /usr/bin/chromedriver ]] || { echo 'Missing /usr/bin/chromium or /usr/bin/chromedriver' >&2; exit 2; }
 LAB=$(mktemp -d "$TMPDIR/ui-native-only.XXXXXX")
 chmod 700 "$LAB"
-mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/tmp"
+mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/tmp" "$LAB/mastra"
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 status=0
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
+  --bind "$LAB/mastra" "$APP/.mastra" \
   --bind "$LAB/tmp" /tmp --proc /proc --dev /dev \
   --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv TMPDIR /tmp \
   --setenv BINARY "$BINARY" --setenv DIST "$DIST" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+  --setenv APP "$APP" \
   --setenv BP_BIN_DIR "$BP_BIN_DIR" \
   /bin/bash "$ROOT/run-ui-native-only-smoke.sh" --inner || status=$?
 out=${UI_GAPS_OUT:-"${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/ui-native-only-gaps.md"}

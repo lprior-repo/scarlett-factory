@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use reqwest::blocking::Client;
 use reqwest::{header, redirect};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
