@@ -4,7 +4,7 @@ use gloo_net::http::{Request, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-const PROJECTS: &str = "/web/factory/projects";
+pub(super) const PROJECTS: &str = "/web/factory/projects";
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Debug)]
@@ -140,7 +140,7 @@ pub(super) fn project_path(id: &str) -> String {
     format!("{PROJECTS}/{}", encode(id))
 }
 
-fn board_path(id: &str, key: &str) -> String {
+pub(super) fn board_path(id: &str, key: &str) -> String {
     format!("{}/boards/{}", project_path(id), encode(key))
 }
 

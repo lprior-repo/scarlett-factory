@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
+use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -11,10 +11,8 @@ use crate::{
     ui,
 };
 
-const PROJECTS: &str = "/web/factory/projects";
 const CONTROLLER_ID: &str = "code";
 const TRANSCRIPT_PAGE_SIZE: u32 = 100;
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -348,10 +346,6 @@ fn filter_controls(mut filters: Signal<SessionQuery>) -> Element {
             }
         }
     }
-}
-
-fn encode(value: &str) -> String {
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
 }
 
 fn session_rows_url(project_id: &str, query: SessionQuery) -> String {

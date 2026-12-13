@@ -241,6 +241,7 @@ fn main() {
 fn App() -> Element {
     let features = use_resource(api::features);
     use_context_provider(|| features);
+    use_context_provider(|| Signal::new(card_metadata::Drafts::default()));
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
         Router::<Route> {}
@@ -373,12 +374,21 @@ fn Onboarding() -> Element {
                     onsubmit: move |event: FormEvent| {
                         event.prevent_default();
                         let Some(value) = form_text(&event, "name").map(|value| value.trim().to_owned()) else { return; };
-                        if value.is_empty() { return; }
+                        if value.is_empty() {
+                            state.set(Some("Enter a factory name.".into()));
+                            return;
+                        }
+                        state.set(None);
                         name.set(value);
                         step.set(1);
                     },
                     label { r#for: "factory-name", "Factory name" }
-                    input { id: "factory-name", name: "name", required: true, maxlength: 120 }
+                    input { id: "factory-name", name: "name", required: true, maxlength: 120,
+                        value: "{name}", oninput: move |event| {
+                            name.set(event.value());
+                            state.set(None);
+                        }
+                    }
                     button { r#type: "submit", "Continue" }
                 }
             } else {
@@ -402,7 +412,10 @@ fn Onboarding() -> Element {
                             }
                         },
                         button { r#type: "submit", disabled: busy(), "Create factory" }
-                        button { r#type: "button", onclick: move |_| step.set(0), "Back" }
+                        button { r#type: "button", disabled: busy(), onclick: move |_| {
+                            state.set(None);
+                            step.set(0);
+                        }, "Back" }
                     }
                 }
             }

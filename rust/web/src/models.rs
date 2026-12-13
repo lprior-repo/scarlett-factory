@@ -1,6 +1,6 @@
+use crate::api::{encode, project_path};
 use dioxus::prelude::*;
 use gloo_net::http::Request;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -14,8 +14,6 @@ mod providers;
 use builtin_providers::{BuiltInProviders, ProvidersConfig};
 use pack_editor::PackEditor;
 use providers::CustomProviders;
-
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -209,18 +207,8 @@ struct Failure {
     error: Option<String>,
 }
 
-fn project_path(project_id: &str) -> String {
-    format!(
-        "/web/factory/projects/{}",
-        utf8_percent_encode(project_id, URI_COMPONENT)
-    )
-}
-
 fn catalog_path(project_id: &str) -> String {
-    format!(
-        "/web/config/models?factoryId={}",
-        utf8_percent_encode(project_id, URI_COMPONENT)
-    )
+    format!("/web/config/models?factoryId={}", encode(project_id))
 }
 
 async fn save_project<T: Serialize>(project_id: &str, patch: &T) -> Result<(), ApiError> {

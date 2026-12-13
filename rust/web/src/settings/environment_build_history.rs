@@ -1,5 +1,5 @@
+use crate::api::encode;
 use dioxus::prelude::*;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
 use crate::{
@@ -7,7 +7,6 @@ use crate::{
     api::{self, ApiError},
 };
 
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const NO_BUILDS: &str = "no_builds";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -58,16 +57,12 @@ struct BuildResponse {
 fn builds_path(project_id: &str) -> String {
     format!(
         "/web/factory/projects/{}/environment/builds",
-        utf8_percent_encode(project_id, URI_COMPONENT)
+        encode(project_id)
     )
 }
 
 fn build_path(project_id: &str, build_id: &str) -> String {
-    format!(
-        "{}/{}",
-        builds_path(project_id),
-        utf8_percent_encode(build_id, URI_COMPONENT)
-    )
+    format!("{}/{}", builds_path(project_id), encode(build_id))
 }
 
 async fn load_builds(project_id: String) -> (String, Result<Vec<EnvironmentBuild>, ApiError>) {

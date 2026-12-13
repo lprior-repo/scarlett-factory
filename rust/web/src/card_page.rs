@@ -21,6 +21,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
                 }
             }
             CardMetadataEditor {
+                key: "{project_id}/{work_item_id}",
                 project_id: project_id.clone(),
                 work_item_id: work_item_id.clone(),
                 refresh: card_refresh(),

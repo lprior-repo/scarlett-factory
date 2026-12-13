@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
+use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
 use gloo_net::http::{Request, RequestBuilder, Response};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{
     Deserialize, Serialize,
     de::{DeserializeOwned, IgnoredAny},
@@ -17,9 +17,7 @@ use crate::{
 #[path = "intake_retest.rs"]
 mod retest;
 
-const PROJECTS: &str = "/web/factory/projects";
 const NAME_MAX: usize = 120;
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const LEGACY_EVENT: &str = "work_item.created";
 pub(super) const STATUS_EVENTS: [&str; 11] = [
     "work_item.opened",
@@ -212,10 +210,6 @@ fn target_label(target: &Target) -> String {
         .as_deref()
         .map_or(String::new(), |board| format!(", then moves to {board}"));
     format!("{}{phase}{moved}", target.board_key)
-}
-
-fn encode(value: &str) -> String {
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
 }
 
 fn routes_url(project: &str) -> String {

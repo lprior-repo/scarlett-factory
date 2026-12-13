@@ -54,6 +54,20 @@ pub(super) async fn handle(
     let Some(input) = parse(&input) else {
         return reply(StatusCode::BAD_REQUEST, "invalid_work_item_patch");
     };
+    let expected = match parts.headers.get("x-factory-revision") {
+        None => None,
+        Some(header) => {
+            let Some(pair) = header
+                .to_str()
+                .ok()
+                .and_then(|s| s.split_once(':'))
+                .and_then(|(card, work)| Some((card.parse().ok()?, work.parse().ok()?)))
+            else {
+                return reply(StatusCode::BAD_REQUEST, "invalid_work_item_revision");
+            };
+            Some(pair)
+        }
+    };
     match patch(
         &storage.pool,
         &storage.split_window,
@@ -61,6 +75,7 @@ pub(super) async fn handle(
         LOCAL,
         &id,
         &input,
+        expected,
     )
     .await
     {

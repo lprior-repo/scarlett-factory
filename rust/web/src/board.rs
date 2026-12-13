@@ -102,14 +102,12 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
                 if let Some(queue) = queue {
                     { board_run_queue::render(&project_id, catalog, queue, queue_expanded) }
                 }
-                button { onclick: move |_| create_open.toggle(), "New work item" }
+                button { aria_expanded: create_open(), onclick: move |_| create_open.toggle(), "New work item" }
             }
             if let Some(description) = &board.description { p { class: "muted", "{description}" } }
             for problem in &board.problems { p { class: "warning", "{problem}" } }
-            if create_open() {
-                CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(),
-                    on_done: move |_| { create_open.set(false); view.restart(); } }
-            }
+            CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(), open: create_open(),
+                on_done: move |_| { create_open.set(false); view.restart(); } }
             BoardToolbar { options }
             match &*view.read() {
                 Some(Ok(data)) => render_view(board, data, &project_id, &board_id, item.as_deref(), &positions,
@@ -261,34 +259,61 @@ fn move_targets(phases: &[api::Phase], stages: &[String]) -> Vec<api::Phase> {
 }
 
 #[component]
-fn CreateCardForm(project_id: String, board_id: String, on_done: EventHandler<()>) -> Element {
+fn CreateCardForm(
+    project_id: String,
+    board_id: String,
+    open: bool,
+    on_done: EventHandler<()>,
+) -> Element {
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let mut title = use_signal(String::new);
+    let mut description = use_signal(String::new);
+    let mut created = use_signal(|| None::<String>);
+    if !open {
+        return rsx! {
+            if let Some(id) = created() {
+                p { role: "status", "Work item created. "
+                    Link { to: board_route(&project_id, &board_id, Some(id)), "Open new work item" }
+                    button { onclick: move |_| created.set(None), "Dismiss" }
+                }
+            }
+        };
+    }
     rsx! {
         form { class: "card-editor",
+            oninput: move |_| {
+                created.set(None);
+                error.set(None);
+            },
             onsubmit: move |event| {
                 event.prevent_default();
                 let project_id = project_id.clone();
                 let board_id = board_id.clone();
                 async move {
                     if busy() { return; }
-                    let title = form_text(&event, "title").unwrap_or_default();
-                    if title.trim().is_empty() { error.set(Some("Enter a title.".into())); return; }
-                    let description = form_text(&event, "description").unwrap_or_default();
+                    if let Err(message) = crate::card_metadata::validate(&title.peek(), &description.peek()) { error.set(Some(message)); return; }
                     busy.set(true);
                     error.set(None);
-                    let result = api::create_card(&project_id, &board_id, title.trim(), &description).await;
+                    let result = api::create_card(&project_id, &board_id, &title(), &description()).await;
                     busy.set(false);
                     match result {
-                        Ok(_) => on_done.call(()),
+                        Ok(card) => {
+                            created.set(Some(card.id));
+                            title.write().clear();
+                            description.write().clear();
+                            on_done.call(());
+                        }
                         Err(failure) => error.set(Some(failure.to_string())),
                     }
                 }
             },
-            label { r#for: "card-title", "Title" }
-            input { id: "card-title", name: "title", required: true, maxlength: 500 }
-            label { r#for: "card-description", "Description" }
-            textarea { id: "card-description", name: "description", maxlength: 8000 }
+            label { r#for: "new-card-title", "Title" }
+            input { id: "new-card-title", name: "title", required: true, disabled: busy(),
+                value: "{title}", oninput: move |event| title.set(event.value()) }
+            label { r#for: "new-card-description", "Description" }
+            textarea { id: "new-card-description", name: "description", disabled: busy(),
+                value: "{description}", oninput: move |event| description.set(event.value()) }
             button { r#type: "submit", disabled: busy(), "Create work item" }
             if let Some(message) = error() { ErrorNotice { message } }
         }

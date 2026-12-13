@@ -14,3 +14,20 @@ bash rust/parity/run-ui-native-only-smoke.sh "$release/scarlett-native" "$releas
 ```
 
 The runner prints the path of the per-request evidence. The separate [browser acceptance scenario](README.md#dioxus-browser-acceptance) exercises live board updates, card edits, persisted history, settings and theme persistence.
+
+## Interactive checks on 2026-12-13
+
+The following checks used Chromium against the Rust server, a release Dioxus build and disposable PostgreSQL data. All test projects and cards were synthetic.
+
+| Interaction | Observed result after the fix |
+| --- | --- |
+| Enter only spaces, then a name with leading and trailing spaces. Continue and go Back. | An inline error appears for whitespace. Back restores the trimmed name. |
+| Create a second factory, switch back, and combine session filters for Created, Board, Mine and Done. | The empty filtered result is distinct from an empty project. Reset restores Activity, No grouping, Everyone and Any status. |
+| Search for Chinese characters and for a literal plus sign and hash. | Both find the intended card. Creating outside the filter offers an immediate link to open the new item. |
+| Open the create form with a card editor visible. Collapse and expand the form. | The form fields have distinct IDs. Both new-card fields retain their contents. |
+| Leave a dirty card, edit its description in another tab and reopen it. | The unsaved title and original revision return. Save stays disabled until the user reviews or discards the edits. Reviewing preserves the new server description. Saving and reloading showed both changes at revision 4. |
+| Try a 501-character title, then a 500-character title without spaces. | The former is rejected inline. The latter saves, wraps on the board and reopens. |
+| Rename a custom board and clear its description. | The sidebar label changes immediately. Reload confirms the empty description. |
+| Test a 320 by 640 viewport. | New board and Board settings initially overflowed by 17 and 57 CSS pixels. Both now fit the 305-pixel content width. Routing, card detail, Models, Repositories, Factory details, Skills and Connections also fit. |
+
+The automated [browser scenario](../browser-parity/src/main.rs) checks the WASM response, invalid title rejection, an independent concurrent edit, HTTP 409 with both stored revisions unchanged, draft retention and explicit discard. In-memory drafts survive in-app navigation for an existing card. Closing the tab or reloading the document clears unsaved drafts. The UI checks do not exercise every integration or provider credential flow.

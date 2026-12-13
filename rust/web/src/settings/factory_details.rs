@@ -1,6 +1,6 @@
+use crate::api::project_path;
 use dioxus::prelude::*;
 use gloo_net::http::Request;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -10,7 +10,6 @@ use crate::{
 
 const NAME_MAX: usize = 200;
 const DESCRIPTION_MAX: usize = 2000;
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct FactoryProject {
@@ -50,13 +49,6 @@ impl Details {
             description: project.description.clone().unwrap_or_default(),
         }
     }
-}
-
-fn project_path(project_id: &str) -> String {
-    format!(
-        "/web/factory/projects/{}",
-        utf8_percent_encode(project_id, URI_COMPONENT)
-    )
 }
 
 async fn load_details(project_id: String) -> (String, Result<FactoryProject, ApiError>) {

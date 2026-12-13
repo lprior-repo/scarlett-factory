@@ -1,6 +1,6 @@
+use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
 use gloo_net::http::Request;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use std::collections::BTreeMap;
 
@@ -10,8 +10,6 @@ use crate::{
     board_route, feed, form_text,
 };
 
-const PROJECTS: &str = "/web/factory/projects";
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const UNCURRENT: &str = "This attention item changed. Refresh the inbox and try again.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,10 +177,6 @@ enum Action {
     Retry,
 }
 
-fn encode(value: &str) -> String {
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
-}
-
 fn inbox_url(project: &str, query: &Query, before: Option<&str>) -> String {
     let mut url = format!(
         "{PROJECTS}/{}/attention?view={}",
@@ -195,11 +189,11 @@ fn inbox_url(project: &str, query: &Query, before: Option<&str>) -> String {
     }
     if !query.search.is_empty() {
         url.push_str("&search=");
-        url.push_str(&encode(&query.search));
+        url.push_str(&encode(&query.search).to_string());
     }
     if let Some(cursor) = before {
         url.push_str("&before=");
-        url.push_str(&encode(cursor));
+        url.push_str(&encode(cursor).to_string());
     }
     url
 }

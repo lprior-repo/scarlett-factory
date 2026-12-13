@@ -1,12 +1,9 @@
+use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
 use gloo_net::http::Request;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use crate::{ErrorNotice, Route, api, board_route, form_text};
-
-const PROJECTS: &str = "/web/factory/projects";
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,10 +48,6 @@ struct CreatedBoard {
 struct Failure {
     error: Option<String>,
     message: Option<String>,
-}
-
-fn encode(value: &str) -> String {
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
 }
 
 async fn load_can_edit(project: String) -> Result<bool, api::ApiError> {

@@ -1,5 +1,5 @@
+use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
 use crate::{
@@ -7,13 +7,7 @@ use crate::{
     api::{self, ApiError},
 };
 
-const PROJECTS: &str = "/web/factory/projects";
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const NOT_AVAILABLE: &str = "No data";
-
-fn encode(value: &str) -> String {
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Range {

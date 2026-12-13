@@ -1,6 +1,6 @@
+use crate::api::encode;
 use dioxus::prelude::*;
 use gloo_net::http::Request;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -22,7 +22,6 @@ use sandbox_envs::SandboxEnvsBlock;
 const AUTH_ME: &str = "/auth/me";
 const THEME_KEY: &str = "mastracode.theme";
 const SYSTEM_DARK_QUERY: &str = "(prefers-color-scheme: dark)";
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
@@ -239,10 +238,7 @@ struct EnvironmentPatch<'a> {
 }
 
 fn environment_path(project_id: &str) -> String {
-    format!(
-        "/web/factory/projects/{}/environment",
-        utf8_percent_encode(project_id, URI_COMPONENT)
-    )
+    format!("/web/factory/projects/{}/environment", encode(project_id))
 }
 
 async fn load_environment(project_id: &str) -> Result<Environment, ApiError> {

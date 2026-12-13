@@ -1,6 +1,6 @@
+use crate::api::board_path;
 use dioxus::prelude::*;
 use gloo_net::http::{Request, Response};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -9,8 +9,6 @@ use crate::{
     api::{self, ApiError},
 };
 
-const PROJECTS: &str = "/web/factory/projects";
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const REVISION_MISMATCH: &str = "revision_mismatch";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -103,14 +101,6 @@ impl SaveError {
     }
 }
 
-fn encode(value: &str) -> String {
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
-}
-
-fn board_url(project: &str, board: &str) -> String {
-    format!("{PROJECTS}/{}/boards/{}", encode(project), encode(board))
-}
-
 fn transport(error: gloo_net::Error) -> SaveError {
     SaveError::Failed(error.to_string())
 }
@@ -144,7 +134,7 @@ async fn send(request: Result<Request, gloo_net::Error>) -> Result<BoardResponse
 }
 
 async fn load_board(project: String, board: String) -> Result<BoardResponse, ApiError> {
-    api::get(&board_url(&project, &board)).await
+    api::get(&board_path(&project, &board)).await
 }
 
 async fn save_board(
@@ -152,7 +142,7 @@ async fn save_board(
     board: &str,
     body: &BoardPatch,
 ) -> Result<BoardResponse, SaveError> {
-    let request = Request::patch(&board_url(project, board))
+    let request = Request::patch(&board_path(project, board))
         .header("accept", "application/json")
         .json(body);
     send(request).await
@@ -164,7 +154,7 @@ async fn reset_board(
     expected_revision: i64,
 ) -> Result<BoardResponse, SaveError> {
     let body = ResetBody { expected_revision };
-    let request = Request::post(&format!("{}/reset", board_url(project, board)))
+    let request = Request::post(&format!("{}/reset", board_path(project, board)))
         .header("accept", "application/json")
         .json(&body);
     send(request).await
@@ -173,7 +163,7 @@ async fn reset_board(
 async fn delete_board(project: &str, board: &str, expected_revision: i64) -> Result<(), SaveError> {
     let url = format!(
         "{}?expectedRevision={expected_revision}",
-        board_url(project, board)
+        board_path(project, board)
     );
     let request = Request::delete(&url)
         .header("accept", "application/json")
@@ -255,7 +245,11 @@ pub(super) fn BoardSettingsPage(
     let mut loaded = use_resource(use_reactive!(|project_id, board_id| load_board(
         project_id, board_id
     )));
-    let refresh = EventHandler::new(move |()| loaded.restart());
+    let mut shell = use_context::<crate::FactoryShellData>();
+    let refresh = EventHandler::new(move |()| {
+        loaded.restart();
+        shell.restart();
+    });
     match &*loaded.read() {
         Some(Ok(response)) => {
             let version = format!("{:?}", response.board.revision);
@@ -453,6 +447,11 @@ fn BoardForm(
                 None => rsx! {},
             }
             form { class: "board-settings-form", "data-testid": "board-settings-form", onsubmit: save,
+                oninput: move |_| {
+                    if matches!(&*notice.peek(), Some(Notice::Text(_))) {
+                        notice.set(None);
+                    }
+                },
                 label { r#for: "board-name", "Board name" }
                 input { id: "board-name", name: "name", r#type: "text", required: true,
                     disabled: !writable || busy(), initial_value: name }

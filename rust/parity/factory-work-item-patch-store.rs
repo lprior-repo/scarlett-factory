@@ -55,9 +55,10 @@ pub(super) async fn patch(
     user: &str,
     id: &str,
     patch: &Map<String, Value>,
+    expected: Option<(u64, u64)>,
 ) -> Result<Outcome, Error> {
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        if let Some(outcome) = patch_legacy(pool, org, user, id, patch).await? {
+        if let Some(outcome) = patch_legacy(pool, org, user, id, patch, expected).await? {
             return Ok(outcome);
         }
     } else {
@@ -153,7 +154,7 @@ pub(super) async fn patch(
     let project: String = row.try_get("factory_project_id")?;
     let Some(mut work): Option<Value> = sqlx::query_scalar(
         "SELECT to_jsonb(w) FROM factory_work_items w \
-         WHERE w.id = $1::uuid AND w.org_id = $2 AND w.factory_project_id = $3",
+         WHERE w.id = $1::uuid AND w.org_id = $2 AND w.factory_project_id = $3 FOR UPDATE",
     )
     .bind(&work_item_id)
     .bind(org)
@@ -163,6 +164,9 @@ pub(super) async fn patch(
     else {
         return Ok(Outcome::NotFound);
     };
+    if expected.is_some_and(|(card, item)| board["revision"] != card || work["revision"] != item) {
+        return Ok(Outcome::RevisionConflict);
+    }
     let Json(mut sources): Json<Vec<Value>> = sqlx::query_scalar(
         "SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
          FROM factory_work_item_sources s \
@@ -360,6 +364,7 @@ async fn patch_legacy(
     user: &str,
     id: &str,
     patch: &Map<String, Value>,
+    expected: Option<(u64, u64)>,
 ) -> Result<Option<Outcome>, Error> {
     let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
         .fetch_one(pool)
@@ -398,6 +403,9 @@ async fn patch_legacy(
     else {
         return Ok(Some(Outcome::NotFound));
     };
+    if expected.is_some_and(|(card, item)| row["revision"] != card || item != 1) {
+        return Ok(Some(Outcome::RevisionConflict));
+    }
     let board_key = patch.get("board").and_then(Value::as_str);
     let assignment = if let Some(key) = board_key {
         if !row["board"].is_null() {
@@ -893,11 +901,60 @@ mod tests {
         Ok(sessions.0)
     }
 
+    #[tokio::test]
+    #[ignore = "requires fresh disposable PostgreSQL"]
+    async fn concurrent_edits_commit_once_and_check_both_revisions() -> Result<(), Box<dyn Error>> {
+        let Some((pool, admin, name)) = open("patch_revision").await? else {
+            return Ok(());
+        };
+        seed(&pool, "{}").await?;
+        let window = SplitWindow::default();
+        let edit = |name: &'static str, version| {
+            let pool = &pool;
+            let window = &window;
+            async move {
+                let mut fields = Map::new();
+                fields.insert("title".into(), json!(name));
+                patch(pool, window, "local", "local", CARD, &fields, Some(version)).await
+            }
+        };
+        let (first, second) = tokio::join!(edit("A", (3, 3)), edit("B", (3, 3)));
+        let winner = match (first?, second?) {
+            (Outcome::Updated { changed: true, .. }, Outcome::RevisionConflict) => "A",
+            (Outcome::RevisionConflict, Outcome::Updated { changed: true, .. }) => "B",
+            _ => return Err("expected one update and one conflict".into()),
+        };
+        for version in [(3, 4), (4, 3)] {
+            assert!(matches!(
+                edit("stale", version).await?,
+                Outcome::RevisionConflict
+            ));
+        }
+        let persisted: (String, i64, i64) = sqlx::query_as(
+            "SELECT w.title, b.revision::bigint, w.revision::bigint FROM factory_board_items b
+             JOIN factory_work_items w ON w.id::text = b.work_item_id WHERE b.id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(persisted, (winner.to_owned(), 4, 4));
+        finish(pool, admin, name).await
+    }
+
     async fn patch_sessions(pool: &PgPool, sessions: Value) -> Result<Outcome, Box<dyn Error>> {
         let Value::Object(map) = json!({"sessions": sessions}) else {
             return Err("patch must be a JSON object".into());
         };
-        Ok(patch(pool, &SplitWindow::default(), "local", "lewis", CARD, &map).await?)
+        Ok(patch(
+            pool,
+            &SplitWindow::default(),
+            "local",
+            "lewis",
+            CARD,
+            &map,
+            None,
+        )
+        .await?)
     }
 
     #[tokio::test]

@@ -205,6 +205,17 @@ impl Session<'_> {
         Ok(v.as_array().map_or(0, Vec::len))
     }
 
+    fn check_draft(&self, title: &str, description: &str) -> Res<()> {
+        for (label, expected) in [("Title", title), ("Description", description)] {
+            let id = self.find(&field(label))?;
+            let actual = self.cmd(Method::GET, &format!("/element/{id}/property/value"), None)?;
+            if actual != expected {
+                return Err(format!("{label}: expected {expected:?}, got {actual}").into());
+            }
+        }
+        Ok(())
+    }
+
     fn wait_text(&self, text: &str) -> Res<()> {
         let xpath = exact_text(text);
         until(text, || Ok((self.count(&xpath)? > 0).then_some(())))
@@ -269,6 +280,51 @@ fn is_wasm(url: &str) -> bool {
         .is_some_and(|p| p.ends_with(".wasm"))
 }
 
+fn work_item(http: &Client, cards_url: &str, title: &str) -> Res<Value> {
+    let response: Value = http.get(cards_url).send()?.error_for_status()?.json()?;
+    response["workItems"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["title"] == title))
+        .cloned()
+        .ok_or_else(|| format!("work item {title:?} missing from the project read").into())
+}
+
+fn assert_stale_card_patch_rejected(
+    http: &Client,
+    base: &str,
+    cards: &str,
+    item_id: &str,
+    revision: &str,
+    title: &str,
+) -> Res<()> {
+    let before = work_item(http, cards, title)?;
+    let response = http
+        .patch(format!("{base}/web/factory/work-items/{item_id}"))
+        .header("x-factory-revision", revision)
+        .json(&json!({
+            "title": "Rejected stale save",
+            "description": "Must remain unchanged."
+        }))
+        .send()?;
+    let status = response.status();
+    let error: Value = response.json()?;
+    if status.as_u16() != 409 || error["error"] != "work_item_update_conflict" {
+        return Err(format!("stale card PATCH returned {status}: {error}").into());
+    }
+    let after = work_item(http, cards, title)?;
+    if after["revision"] != before["revision"]
+        || after["workItem"]["revision"] != before["workItem"]["revision"]
+        || after["title"] != before["title"]
+        || after["description"] != before["description"]
+    {
+        return Err(format!(
+            "rejected stale PATCH changed the card: before={before}, after={after}"
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn verify_wasm(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
     let wasm_url = until("WASM resource entry", || {
         let names = s.exec("return performance.getEntriesByType('resource').map(e => e.name);")?;
@@ -307,6 +363,8 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.fill(&field("Factory name"), "Browser parity factory")?;
     s.click(&button("Continue"))?;
     s.wait_text("Step 2 of 2")?;
+    s.click(&button("Back"))?;
+    s.click(&button("Continue"))?;
     s.wait_text("Factory name: Browser parity factory")?;
     s.click(&button("Create factory"))?;
     let project = until("Work board route", || {
@@ -329,6 +387,9 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.click(&button("New work item"))?;
     s.fill(&field("Title"), "Governed browser move")?;
     s.fill(&field("Description"), "Created by the WASM client.")?;
+    s.click(&button("New work item"))?;
+    s.click(&button("New work item"))?;
+    s.check_draft("Governed browser move", "Created by the WASM client.")?;
     s.click(&button("Create work item"))?;
     s.find(&link(intake, "Governed browser move"))?;
     s.fill(&field("Search work items"), "Governed browser")?;
@@ -339,17 +400,77 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     }
     s.click(&link(intake, "Governed browser move"))?;
     s.wait_text("Created by the WASM client.")?;
+    let item = work_item(http, &cards, "Governed browser move")?;
+    let item_id = item["id"].as_str().ok_or("created work item id missing")?;
     let history = "//*[@data-testid='card-timeline']/ol";
     s.find(&format!(
         "{history}/li[1][@data-stage='intake'][@data-state='current']"
     ))?;
 
-    s.fill(&field("Title"), "Governed browser edit")?;
+    s.fill(&field("Title"), " ")?;
     s.fill(&field("Description"), "Updated by the WASM client.")?;
     s.wait_text("Unsaved changes")?;
     s.click(&button("Save"))?;
+    s.wait_text("Title is required")?;
+    let invalid_title_record = work_item(http, &cards, "Governed browser move")?;
+    if invalid_title_record["title"] != "Governed browser move"
+        || invalid_title_record["description"] != "Created by the WASM client."
+    {
+        return Err(format!("invalid title mutated persisted card: {invalid_title_record}").into());
+    }
+    s.fill(&field("Title"), "Governed browser edit")?;
+    s.click(&button("Save"))?;
     s.wait_text("Saved")?;
     s.wait_text("Updated by the WASM client.")?;
+    s.fill(&field("Title"), "Local stale draft")?;
+    s.fill(
+        &field("Description"),
+        "Keep this draft after a concurrent edit.",
+    )?;
+    s.click(&link("//article", "Back to board"))?;
+    s.click(&link(intake, "Governed browser edit"))?;
+    s.wait_text("Unsaved changes")?;
+    let before_concurrent = work_item(http, &cards, "Governed browser edit")?;
+    let stale_revision = format!(
+        "{}:{}",
+        before_concurrent["revision"], before_concurrent["workItem"]["revision"]
+    );
+    let concurrent = http
+        .patch(format!("{base}/web/factory/work-items/{item_id}"))
+        .json(&json!({
+            "title": "Server concurrent edit",
+            "description": "Saved by another editor."
+        }))
+        .send()?;
+    let concurrent_status = concurrent.status();
+    let concurrent_item: Value = concurrent.json()?;
+    if !concurrent_status.is_success()
+        || concurrent_item["workItem"]["title"] != "Server concurrent edit"
+    {
+        return Err(format!(
+            "concurrent card update failed with {concurrent_status}: {concurrent_item}"
+        )
+        .into());
+    }
+    assert_stale_card_patch_rejected(
+        http,
+        base,
+        &cards,
+        item_id,
+        &stale_revision,
+        "Server concurrent edit",
+    )?;
+    s.find("//*[@role='alert' and contains(., 'This work item changed on the server')]")?;
+    s.check_draft(
+        "Local stale draft",
+        "Keep this draft after a concurrent edit.",
+    )?;
+    s.find("//button[normalize-space(.)='Save' and @disabled]")?;
+    s.click(&button("Load server version (discards edits)"))?;
+    s.check_draft("Server concurrent edit", "Saved by another editor.")?;
+    if s.count("//*[@class='dirty' and normalize-space(.)='Unsaved changes']")? != 0 {
+        return Err("server version still marked dirty".into());
+    }
     if let Some(path) = shot {
         let png = s.cmd(Method::GET, "/screenshot", None)?;
         let bytes = base64::engine::general_purpose::STANDARD
@@ -357,8 +478,8 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         std::fs::write(path, bytes)?;
     }
     s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    s.wait_text("Governed browser edit")?;
-    s.wait_text("Updated by the WASM client.")?;
+    s.wait_text("Server concurrent edit")?;
+    s.wait_text("Saved by another editor.")?;
 
     s.click(&format!("{}//option[@value='canceled']", field("Move to")))?;
     s.click(&button("Move work item"))?;
@@ -391,6 +512,14 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
 
     s.wait_text("No sessions yet.")?;
     verify_session_filters(s)?;
+
+    s.click(&link(sidebar, "Board settings"))?;
+    s.fill(&field("Board name"), "Renamed Work")?;
+    s.click(&button("Save changes"))?;
+    s.find(&link(sidebar, "Renamed Work"))?;
+    s.click(&button("Reset to default"))?;
+    s.click(&button("Reset"))?;
+    s.find(&link(sidebar, "Work"))?;
 
     s.click(&link(sidebar, "Routing"))?;
     s.wait_text("Intake routing")?;

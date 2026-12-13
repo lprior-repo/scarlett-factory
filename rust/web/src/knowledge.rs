@@ -1,10 +1,9 @@
+use crate::api::encode;
 use dioxus::prelude::*;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
 use crate::{ErrorNotice, api, form_text};
 
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const TREE_LIMIT: &str = "100";
 const NOTE_LIMIT: &str = "50";
 const SEARCH_LIMIT: &str = "20";
@@ -111,10 +110,6 @@ struct ActivityEvent {
 struct ActivityResponse {
     events: Vec<ActivityEvent>,
     next_cursor: Option<String>,
-}
-
-fn encode(value: &str) -> impl std::fmt::Display + '_ {
-    utf8_percent_encode(value, URI_COMPONENT)
 }
 
 fn endpoint(project_id: &str, rest: &str, params: &[(&str, &str)]) -> String {
