@@ -1104,3 +1104,7 @@ The [dispatch lab](parity/run-dispatch-turn.sh) paused Git's branch discovery af
 ## Work board load failures on 2026-12-13
 
 The expanded [Work board comparison](parity/replay-board-reads.sh) passed all 31 recorded requests with zero fallback, including both catalog and detail responses for a transition pointing at an undefined phase. The original omits the broken board from the catalog, returns its load error at the project level and retains the stored phases in detail. Rust now follows that contract. Phase lists use the same board lookup as the editor. The dedicated [phase comparison](parity/replay-board-phases.sh) passed with the shared startup wait. The [browser test](browser-parity/src/main.rs) covers the repair flow from the empty catalog through settings, reset and reloading Intake.
+
+### PostgreSQL capture cleanup on 2026-12-13
+
+Retired `capture-terminal-cleanup.mjs` and `capture-tool-result-cursors.mjs` from [mastra-pg/parity](mastra-pg/parity). The drivers and their JSON recordings were committed together at `d3faf5e134392ce43cf9e0d371fad81eed2912e2`. Both recordings and their Rust comparisons remain. Locked test binaries executed in an isolated PostgreSQL lab passed 57 tests, with 104 ignored. Clippy and formatting passed.
