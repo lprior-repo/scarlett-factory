@@ -8,9 +8,7 @@ pub struct Tenant {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    Unauthorized {
-        invalid_token: bool,
-    },
+    Unauthorized { invalid_token: bool },
     OrganizationRequired,
     OrganizationForbidden,
     NotFound,

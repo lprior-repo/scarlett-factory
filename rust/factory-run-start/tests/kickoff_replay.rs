@@ -213,8 +213,7 @@ impl RunHost for ReplayHost {
         Ok(())
     }
 
-    fn auto_approving(&mut self, _change: AutoApproving) {
-    }
+    fn auto_approving(&mut self, _change: AutoApproving) {}
 
     fn abort(&mut self) {
         self.trace.push(json!({"op": "abort"}));

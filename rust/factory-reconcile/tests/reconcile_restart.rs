@@ -48,11 +48,7 @@ impl InMemoryStore {
 
     fn write_count(&self, card_id: &str) -> usize {
         let state = lock(&self.inner);
-        state
-            .writes
-            .iter()
-            .filter(|(id, _)| id == card_id)
-            .count()
+        state.writes.iter().filter(|(id, _)| id == card_id).count()
     }
 
     fn total_writes(&self) -> usize {
@@ -214,14 +210,12 @@ impl ReconcilePolicy for SeedPolicy {
         resolved: &Value,
     ) -> Result<Map<String, Value>, String> {
         let _ = (card, resolved);
-        Ok(
-            [(
-                "externalState".to_owned(),
-                issue.get("stateType").cloned().unwrap_or(Value::Null),
-            )]
-            .into_iter()
-            .collect(),
-        )
+        Ok([(
+            "externalState".to_owned(),
+            issue.get("stateType").cloned().unwrap_or(Value::Null),
+        )]
+        .into_iter()
+        .collect())
     }
 }
 
@@ -256,13 +250,8 @@ impl WorkerClock for TestClock {
     }
 }
 
-type FixtureReconciler = IssueReconciler<
-    StorageCards<InMemoryStore>,
-    InMemoryStore,
-    SeedIntake,
-    SeedPolicy,
-    TestClock,
->;
+type FixtureReconciler =
+    IssueReconciler<StorageCards<InMemoryStore>, InMemoryStore, SeedIntake, SeedPolicy, TestClock>;
 
 struct ReconcilerSweep {
     reconciler: FixtureReconciler,
@@ -290,7 +279,13 @@ impl Reconcile for YieldingSweep {
     }
 }
 
-fn seed() -> (InMemoryStore, SeedIntake, SeedPolicy, TestClock, SharedLeases) {
+fn seed() -> (
+    InMemoryStore,
+    SeedIntake,
+    SeedPolicy,
+    TestClock,
+    SharedLeases,
+) {
     let store = InMemoryStore::new();
     store.seed(
         vec![Project {
