@@ -126,6 +126,14 @@ The native Rust server still has unported Factory routes. Its startup checks and
 
 Create a separate evaluation database and protect its environment file. Preserve any existing configuration when repeating setup.
 
+The native unit sets `MASTRA_SKIP_DOTENV=true`. It reads `~/.config/scarlett/native.env` and skips the checkout’s dotenv files. Transfer only the settings you need. Keep the environment file private.
+
+| Integration | Settings |
+| --- | --- |
+| GitHub | `GITHUB_ACCESS_TOKEN` or the GitHub App settings `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` and `GITHUB_APP_WEBHOOK_SECRET` |
+| GitLab | `GITLAB_ACCESS_TOKEN`, `GITLAB_ACCESS_TOKEN_TYPE`, `GITLAB_BASE_URL`, `GITLAB_WEBHOOK_SECRET` |
+| MCP | `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER`, `MASTRACODE_PUBLIC_URL` |
+
 ```bash
 mkdir -p ~/.config/scarlett
 cp --no-clobber deploy/native.env.example ~/.config/scarlett/native.env
@@ -154,12 +162,15 @@ Stop and disable the candidate with `systemctl --user disable --now scarlett-nat
 
 ### Reverting a native evaluation release
 
-Before upgrading, record `readlink -f ~/.local/lib/scarlett-native/current` and back up the evaluation database. A readiness failure retries the selected release automatically. To revert, stop the native workers and server, then set `previous` to the recorded absolute release path. With the services stopped, restore the files as follows.
+Before upgrading, record `readlink -f ~/.local/lib/scarlett-native/current` and back up the evaluation database. A readiness failure retries the selected release automatically. To revert, stop the native workers and server, then enter the recorded absolute release path when prompted.
 
 ```bash
 (
   set -eu
   base="$HOME/.local/lib/scarlett-native"
+  printf 'Enter the previous release path\n'
+  IFS= read -r previous
+  test "$(dirname -- "$previous")" = "$base"
   test -x "$previous/scarlett-native"
   test -s "$previous/ui/index.html"
   ln -sT "$previous" "$base/restore"
