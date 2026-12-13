@@ -32,6 +32,10 @@ impl Policy<'_> {
         self.scope
     }
 
+    pub(super) fn default_model_id(&self) -> Option<&str> {
+        self.default_model.as_str()
+    }
+
     pub(super) fn catalog(self, models: Vec<Value>) -> Value {
         let selection = self
             .packs
@@ -100,7 +104,7 @@ pub(super) async fn check_authority(
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Result<(), PolicyDenial>, sqlx::Error> {
-    Ok(authority(pool, principal, address, integrations)
+    Ok(authority(pool, principal, principal, address, integrations)
         .await?
         .map(|_| ()))
 }
@@ -111,7 +115,17 @@ pub(super) async fn resolve<'a>(
     address: Address<'_>,
     integrations: &[&str],
 ) -> Result<Option<Policy<'a>>, sqlx::Error> {
-    let Ok(authority) = authority(pool, principal, address, integrations).await? else {
+    resolve_for(pool, principal, principal, address, integrations).await
+}
+
+pub(super) async fn resolve_for<'a>(
+    pool: &PgPool,
+    org: &'a str,
+    principal: &'a str,
+    address: Address<'_>,
+    integrations: &[&str],
+) -> Result<Option<Policy<'a>>, sqlx::Error> {
+    let Ok(authority) = authority(pool, org, principal, address, integrations).await? else {
         return Ok(None);
     };
     let (owner, scope, packs, default_model, personal_thinking) = match authority {
@@ -126,16 +140,10 @@ pub(super) async fn resolve<'a>(
                 .and_then(|model| model.get("modelId"))
                 .cloned()
                 .unwrap_or(Value::Null);
-            (
-                principal.into(),
-                CredentialScope::Factory,
-                packs,
-                default,
-                None,
-            )
+            (org.into(), CredentialScope::Factory, packs, default, None)
         }
         Authority::Personal(owner) => {
-            let defaults = factory_personal_models::get(pool, principal, owner.as_ref()).await?;
+            let defaults = factory_personal_models::get(pool, org, owner.as_ref()).await?;
             (
                 owner,
                 CredentialScope::User,
@@ -156,6 +164,7 @@ pub(super) async fn resolve<'a>(
 
 async fn authority<'a>(
     pool: &PgPool,
+    org: &str,
     principal: &'a str,
     address: Address<'_>,
     integrations: &[&str],
@@ -175,7 +184,7 @@ async fn authority<'a>(
         "SELECT DISTINCT factory_project_id FROM factory_run_bindings \
          WHERE org_id = $1 AND resource_id = $2 AND session_id = $3 AND thread_id = $4 LIMIT 2",
     )
-    .bind(principal)
+    .bind(org)
     .bind(address.resource)
     .bind(address.session)
     .bind(address.thread)
@@ -188,7 +197,7 @@ async fn authority<'a>(
     };
     let selected_id = match (source.as_ref(), binding) {
         (Some(source), _) => {
-            if source.org_id != principal
+            if source.org_id != org
                 || (source.visibility.as_deref() == Some("private") && source.user_id != principal)
             {
                 return Ok(Err(PolicyDenial::SessionUnavailable));
@@ -214,7 +223,7 @@ async fn authority<'a>(
                          AND NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id=$3)
                      )",
                 )
-                .bind(principal)
+                .bind(org)
                 .bind(project)
                 .bind(address.session)
                 .bind(address.resource)
@@ -240,7 +249,7 @@ async fn authority<'a>(
         "SELECT model_scope, default_thinking_level, default_model_id, model_packs, default_model_pack_id \
          FROM factory_projects WHERE org_id = $1 AND id = $2::uuid",
     )
-    .bind(principal)
+    .bind(org)
     .bind(selected_id)
     .fetch_optional(pool)
     .await?;

@@ -173,11 +173,9 @@ async fn generate(
         )
         .await
         .map_err(|_| unavailable())?;
-        let key = credentials.get(provider)
-            .filter(|secret| secret["type"] == "api_key")
-            .and_then(|secret| secret["key"].as_str())
-            .filter(|key| !key.trim().is_empty())
-            .ok_or_else(||error(StatusCode::INTERNAL_SERVER_ERROR, &format!("No usable {provider} credential is available for {provider}/{model}. This Factory uses personal credentials only, so organization credentials don't apply. Connect the provider, then try again.")))?;
+        let key =
+            super::factory_model_credential_reads::personal_key(&credentials, provider, model)
+                .map_err(|message| error(StatusCode::INTERNAL_SERVER_ERROR, &message))?;
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
             ControllerTitle::generate_personal(kind, model, key, &text),

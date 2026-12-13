@@ -25,6 +25,20 @@ use crate::units::{
 };
 
 const LOCK_STRIPES: usize = 64;
+pub(in crate::units) fn build_model() -> String {
+    crate::catalog_environment::app_data_dir()
+        .and_then(|dir| std::fs::read(dir.join("settings.json")).ok())
+        .and_then(|contents| serde_json::from_slice::<Value>(&contents).ok())
+        .and_then(|value| {
+            value
+                .pointer("/models/modeDefaults/build")?
+                .as_str()
+                .filter(|model| !model.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| DEFAULT_BUILD_MODEL.to_owned())
+}
+
 const DEFAULT_BUILD_MODEL: &str = "openai/gpt-5.6-sol";
 const LOCAL: &str = "local";
 pub(super) const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
@@ -51,17 +65,7 @@ pub(super) struct CloneCtx {
 
 impl Registry {
     pub(in crate::units) fn new(shutdown: watch::Receiver<bool>) -> Self {
-        let build_model = crate::catalog_environment::app_data_dir()
-            .and_then(|dir| std::fs::read(dir.join("settings.json")).ok())
-            .and_then(|contents| serde_json::from_slice::<Value>(&contents).ok())
-            .and_then(|value| {
-                value
-                    .pointer("/models/modeDefaults/build")?
-                    .as_str()
-                    .filter(|model| !model.is_empty())
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| DEFAULT_BUILD_MODEL.to_owned());
+        let build_model = build_model();
         Self {
             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
             hash: RandomState::new(),

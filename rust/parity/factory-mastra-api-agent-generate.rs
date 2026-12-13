@@ -32,6 +32,7 @@ mod deprecated;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
 pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
+pub(super) use memory::notification;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]

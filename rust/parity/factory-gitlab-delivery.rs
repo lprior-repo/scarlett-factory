@@ -1,0 +1,228 @@
+use super::{
+    ParsedGitLabWebhook, ProjectReads, classify_gitlab_webhook, js_number_string,
+    merge_request_target_key,
+};
+use crate::units::factory_mastra_api_agent_generate::notification;
+use factory_gitlab::subscriptions::{Subscription, SubscriptionFields};
+use factory_gitlab::webhook_classify::{GitLabNotification, Priority};
+use factory_gitlab::webhook_dispatch::{requires_member, status_after_delivery};
+use factory_gitlab::webhook_signal::build_signal;
+use mastra_pg::mastra_memory::{self, NewMessage};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction, types::Json};
+use uuid::Uuid;
+
+pub(super) async fn dispatch(
+    storage: &ProjectReads,
+    event: &ParsedGitLabWebhook,
+) -> sqlx::Result<()> {
+    let Some(note) = classify_gitlab_webhook(event) else {
+        return Ok(());
+    };
+    let meta = &note.metadata;
+    let project = js_number_string(meta.project_id);
+    let key = merge_request_target_key(
+        &meta.host,
+        &project,
+        &js_number_string(meta.merge_request_iid),
+    );
+    let subscriptions = sqlx::query_as::<_, (Json<Subscription>, String)>(
+        "SELECT jsonb_build_object('id', id, 'orgId', org_id, 'targetKey', target_key,
+          'sessionId', session_id, 'resourceId', resource_id, 'threadId', thread_id,
+          'status', status, 'data', data), xmin::text
+         FROM integration_subscriptions WHERE integration_id='gitlab' AND target_key=$1
+          AND (status='open' OR $2) ORDER BY created_at,id",
+    )
+    .bind(key)
+    .bind(note.action == "reopen")
+    .fetch_all(&storage.pool)
+    .await?;
+    if subscriptions.is_empty() {
+        return Ok(());
+    }
+    let gated = requires_member(note.kind);
+    if gated {
+        let (Some(client), Some(sender)) = (&storage.gitlab, &meta.sender) else {
+            return Ok(());
+        };
+        if !client.webhook_actor(&meta.host, &project, sender).await.0 {
+            return Ok(());
+        }
+    }
+    for (Json(subscription), version) in subscriptions {
+        let data = &subscription.fields.data;
+        if (gated && data.installation_external_id != "direct")
+            || data.project_id.to_string() != project
+            || data.host != meta.host
+            || data.change_request_id.to_string() != js_number_string(meta.merge_request_iid)
+        {
+            continue;
+        }
+        receive(storage, &subscription, &version, &note, &event.delivery_id).await?;
+    }
+    Ok(())
+}
+
+async fn receive(
+    storage: &ProjectReads,
+    sub: &Subscription,
+    version: &str,
+    note: &GitLabNotification,
+    delivery_id: &str,
+) -> sqlx::Result<()> {
+    let scope = &sub.fields;
+    let mut tx = storage.pool.begin().await?;
+    let active = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (SELECT 1 FROM factory_run_bindings WHERE thread_id=t.id AND status='active')
+           FROM integration_subscriptions i JOIN mastra_threads t
+             ON t.id=i.thread_id AND t."resourceId"=i.resource_id
+           WHERE i.id::text=$1 AND i.xmin::text=$2 FOR UPDATE OF i,t"#,
+    ).bind(&sub.id).bind(version).fetch_optional(&mut *tx).await?;
+    let Some(active) = active else { return Ok(()) };
+    let mut signal = build_signal(note, delivery_id, sub);
+    let reason = match (note.priority, active) {
+        (Priority::Urgent, _) => "urgent",
+        (Priority::High, false) => "idle-high",
+        (Priority::Medium, false) => "idle-medium",
+        (Priority::High, true) => "active-high-summary-then-full",
+        (Priority::Low, false) => "idle-low-summary",
+        (_, true) => "active-batch-summary",
+    };
+    let summary = note.priority == Priority::Low || (active && note.priority != Priority::Urgent);
+    if summary {
+        signal["summaryAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if note.priority == Priority::High {
+            signal["deliverAt"] = signal["summaryAt"].clone();
+        }
+        signal["deliveryReason"] = json!(reason);
+    }
+    let receipt = mastra_pg::notifications::receive(
+        &mut tx,
+        &scope.thread_id,
+        &scope.resource_id,
+        "code-agent",
+        &signal,
+    )
+    .await?;
+    let mut wake = None;
+    if !summary && owner(&mut tx, scope).await? {
+        let id = Uuid::new_v4().to_string();
+        let content = notification::content(&signal, &receipt.id, &id);
+        append(&mut tx, scope, &id, "signal", &content).await?;
+        sqlx::query(
+            r#"UPDATE mastra_notifications SET status='delivered', "deliveredSignalId"=$3,
+             "deliveredAt"=now(), "deliveredAtZ"=now(), "deliveryReason"=$4
+             WHERE "threadId"=$1 AND id=$2"#,
+        )
+        .bind(&scope.thread_id)
+        .bind(&receipt.id)
+        .bind(id)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+        wake = Some(content);
+    } else {
+        if !summary {
+            let error = format!(
+                "Factory session {} can't be woken as its owner: no Factory session row names its owner.",
+                scope.thread_id
+            );
+            sqlx::query(
+                r#"UPDATE mastra_notifications SET "lastDeliveryError"=$3,
+               "lastDeliveryAttemptAt"=now(), "lastDeliveryAttemptAtZ"=now(),
+               "deliveryAttempts"="deliveryAttempts"+1, "deliverAt"=now(), "deliverAtZ"=now()
+               WHERE "threadId"=$1 AND id=$2"#,
+            )
+            .bind(&scope.thread_id)
+            .bind(&receipt.id)
+            .bind(error)
+            .execute(&mut *tx)
+            .await?;
+        }
+        schedule(&mut tx).await?;
+    }
+    if let Some(status) = status_after_delivery(note.kind) {
+        sqlx::query(
+            "UPDATE integration_subscriptions SET status=$2,updated_at=now() WHERE id::text=$1",
+        )
+        .bind(&sub.id)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    if let Some(content) = wake {
+        let answer = notification::respond(storage, scope, &content).await;
+        let mut tx = storage.pool.begin().await?;
+        if owner(&mut tx, scope).await? {
+            append(
+                &mut tx,
+                scope,
+                &Uuid::new_v4().to_string(),
+                "assistant",
+                &answer,
+            )
+            .await?;
+            tx.commit().await?;
+        }
+    }
+    Ok(())
+}
+
+async fn owner(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &SubscriptionFields,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT true FROM source_control_sessions s
+           JOIN mastra_threads t ON t.id=$4 AND t."resourceId"=$5
+           WHERE s.session_id=$1 AND s.org_id=$2 AND s.user_id=$3 AND s.project_repository_id=$6
+             AND (s.session_id=t.id OR t.metadata->>'factorySessionId'=s.session_id)
+             AND (t."resourceId" IN (s.session_id,s.user_id)
+               OR (t."resourceId"=s.factory_project_id AND (s.visibility='org' OR EXISTS (
+                 SELECT 1 FROM factory_run_bindings b WHERE b.org_id=s.org_id
+                   AND b.factory_project_id=s.factory_project_id AND b.session_id=s.session_id))))
+           FOR SHARE OF s"#,
+    )
+    .bind(&scope.session_id)
+    .bind(&scope.org_id)
+    .bind(&scope.data.owner_id)
+    .bind(&scope.thread_id)
+    .bind(&scope.resource_id)
+    .bind(&scope.data.project_repository_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map(|row| row.is_some())
+}
+
+async fn append(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &SubscriptionFields,
+    id: &str,
+    role: &str,
+    content: &Value,
+) -> sqlx::Result<()> {
+    mastra_memory::append_turn_in(
+        tx,
+        &[NewMessage {
+            id,
+            role,
+            thread_id: &scope.thread_id,
+            resource_id: &scope.resource_id,
+            content: &content.to_string(),
+            created_at: None,
+        }],
+        None,
+    )
+    .await
+    .map_err(|error| sqlx::Error::Protocol(error.to_string()))
+}
+
+async fn schedule(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
+    sqlx::query(r#"INSERT INTO mastra_schedules (id, target, cron, status, next_fire_at, created_at, updated_at, metadata)
+       VALUES ('__mastra_notification_dispatch','{"type":"workflow","inputData":{"limit":100},"workflowId":"__mastra_notification_dispatcher"}',
+          '*/1 * * * *','active',($1::bigint/60000+1)*60000,$1,$1,'{"feature":"notifications","internal":true}')
+       ON CONFLICT (id) DO UPDATE SET updated_at=EXCLUDED.updated_at"#)
+      .bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
+    Ok(())
+}

@@ -85,7 +85,7 @@ pub(super) async fn prepare(
     now: DateTime<Utc>,
 ) -> Result<Prepared, Error> {
     let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
-    let record = get_or_create(pool, run, now, config).await?;
+    let record = get_or_create(pool, &run.thread, &run.resource, now, config).await?;
     if record.resource_id != run.resource {
         return Err(Error::Scope);
     }
@@ -104,8 +104,7 @@ pub(super) async fn prepare(
             content: user_content(text, ms),
         }
     }));
-    let unobserved = get_unobserved_messages(&messages, &record, false);
-    let pending_tokens = count_messages(&unobserved)?;
+    let pending_tokens = pending_tokens(&messages, &record)?;
     let status = status_input(config, &record, pending_tokens)?;
     let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
     Ok(Prepared {
@@ -115,13 +114,44 @@ pub(super) async fn prepare(
     })
 }
 
+pub(in crate::units) async fn notification_pending_tokens(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+) -> Result<(), String> {
+    let config = CONFIG
+        .as_ref()
+        .map_err(|_| "invalid Factory observational-memory configuration".to_owned())?;
+    let now = Utc::now();
+    let record = get_or_create(pool, thread, resource, now, config)
+        .await
+        .map_err(|error| error.to_string())?;
+    if record.resource_id != resource {
+        return Err(
+            "observational memory record does not belong to the thread resource".to_owned(),
+        );
+    }
+    let messages = mastra_pg::mastra_memory::unobserved_messages(pool, thread, resource)
+        .await
+        .map_err(|error| error.to_string())?
+        .iter()
+        .map(history_message)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let pending_tokens = pending_tokens(&messages, &record).map_err(|error| error.to_string())?;
+    set_pending_message_tokens(pool, &SystemClock, &record.id, pending_tokens as f64)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 async fn get_or_create(
     pool: &PgPool,
-    run: &Run,
+    thread: &str,
+    resource: &str,
     now: DateTime<Utc>,
     config: &Value,
 ) -> Result<ObservationalMemoryRecord, Error> {
-    if let Some(record) = get_observational_memory(pool, Some(&run.thread), &run.resource).await? {
+    if let Some(record) = get_observational_memory(pool, Some(thread), resource).await? {
         return Ok(record);
     }
     let timezone = iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned());
@@ -131,13 +161,21 @@ async fn get_or_create(
             id: &Uuid::new_v4().to_string(),
             now_ms: now.timestamp_millis(),
             scope: "thread",
-            thread_id: Some(&run.thread),
-            resource_id: &run.resource,
+            thread_id: Some(thread),
+            resource_id: resource,
             config,
             observed_timezone: Some(&timezone),
         },
     )
     .await?)
+}
+
+fn pending_tokens(
+    messages: &[OmMessage],
+    record: &ObservationalMemoryRecord,
+) -> Result<i64, Error> {
+    let unobserved = get_unobserved_messages(messages, record, false);
+    Ok(count_messages(&unobserved)?)
 }
 
 fn history_message(message: &Value) -> Result<OmMessage, Error> {

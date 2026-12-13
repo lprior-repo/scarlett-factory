@@ -173,6 +173,18 @@ async fn read_initialized_credentials(
         .collect())
 }
 
+pub(super) fn personal_key<'a>(
+    credentials: &'a BTreeMap<String, Value>,
+    provider: &str,
+    model: &str,
+) -> Result<&'a str, String> {
+    credentials.get(provider)
+        .filter(|secret| secret["type"] == "api_key")
+        .and_then(|secret| secret["key"].as_str())
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(||format!("No usable {provider} credential is available for {provider}/{model}. This Factory uses personal credentials only, so organization credentials don't apply. Connect the provider, then try again."))
+}
+
 pub(crate) async fn read_credential_snapshot(
     pool: &PgPool,
     org: &str,

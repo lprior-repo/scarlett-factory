@@ -34,6 +34,106 @@ run_inner() {
   }
   trap cleanup EXIT
   psql_q() { psql -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" -At -c "$1"; }
+  seed_gitlab_session() {
+    gitlab_link_seed 1
+    psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL'
+INSERT INTO source_control_sessions(id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,title,visibility,created_at,updated_at)
+VALUES(gen_random_uuid(),'gl-sess','e8000000-0000-4000-8000-000000000001','a8000000-0000-4000-8000-000000000001','org_gl_oracle','user_oracle','feature/session','main','Subscriber','private',now(),now());
+INSERT INTO mastra_threads(id,"resourceId",title,metadata,"createdAt","updatedAt")
+VALUES('gl-sess','gl-sess','Subscriber','{"factorySessionId":"gl-sess"}',now(),now());
+INSERT INTO integration_subscriptions(id,integration_id,org_id,target_key,session_id,resource_id,thread_id,status,data,created_at,updated_at)
+VALUES(gen_random_uuid(),'gitlab','org_gl_oracle','change-request:gitlab:gitlab.example:99:7','gl-sess','gl-sess','gl-sess','open','{"host":"gitlab.example","projectId":"99","projectPath":"octo/repo","projectRepositoryId":"e8000000-0000-4000-8000-000000000001","installationExternalId":"direct","changeRequestId":"7","ownerId":"user_oracle","source":"gitlab","subscribedByUserId":"user_oracle"}',now(),now());
+SQL
+  }
+  gitlab_session_state() {
+    psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL'
+SELECT jsonb_build_object(
+  'subscriptionStatus', (SELECT status FROM integration_subscriptions WHERE integration_id='gitlab' AND org_id='org_gl_oracle' AND session_id='gl-sess' AND thread_id='gl-sess'),
+  'intakeEnabled', COALESCE((SELECT (config#>>'{gitlab,enabled}')::boolean FROM intake_org_settings WHERE org_id='org_gl_oracle'),FALSE),
+  'notifications', COALESCE((
+    SELECT jsonb_agg(jsonb_build_object(
+      'kind',n.kind,'status',n.status,'priority',n.priority,'summary',n.summary,
+      'reason',n."deliveryReason",'attempts',n."deliveryAttempts",'count',n."coalescedCount",
+      'timestamps',n."deliverAtZ" IS NOT NULL AND n."summaryAtZ" IS NOT NULL AND n."deliveredAt" IS NOT NULL,
+      'sourceId',n."sourceId",'dedupeKey',n."dedupeKey",'coalesceKey',n."coalesceKey",
+      'event',n.metadata->>'event','action',n.metadata->>'action','repository',n.metadata->>'repository',
+      'mergeRequestIid',n.metadata->>'mergeRequestIid','deliveryId',n.metadata->>'deliveryId','targetUrl',n.metadata->>'targetUrl',
+      'payloadAction',n.payload#>>'{object_attributes,action}','payloadUser',n.payload#>>'{user,username}',
+      'payloadProjectId',n.payload#>>'{project,id}','payloadPath',n.payload#>>'{project,path_with_namespace}',
+      'linked',COALESCE(s.message_id=s.signal_id AND s.signal_id=n."deliveredSignalId" AND s.record_id=n.id AND s.attribute_id=n.id,FALSE),
+      'signalText',s.signal_text,'signalAttributes',s.signal_attributes,'signalMetadata',s.signal_metadata
+    ) ORDER BY n."createdAt",n.id)
+    FROM mastra_notifications n
+    LEFT JOIN LATERAL (
+      SELECT m.id AS message_id, m.content::jsonb#>>'{metadata,signal,id}' AS signal_id,
+             m.content::jsonb#>>'{metadata,signal,attributes,id}' AS attribute_id,
+             m.content::jsonb#>>'{metadata,signal,metadata,notification,recordId}' AS record_id,
+             m.content::jsonb#>>'{parts,0,text}' AS signal_text,
+             (m.content::jsonb#>'{metadata,signal,attributes}') - 'id' AS signal_attributes,
+             (m.content::jsonb#>'{metadata,signal,metadata}') #- '{notification,recordId}' AS signal_metadata
+      FROM mastra_messages m
+      WHERE m.thread_id=n."threadId" AND m.role='signal'
+        AND m.content::jsonb#>>'{metadata,signal,id}'=n."deliveredSignalId"
+      LIMIT 1
+    ) s ON TRUE
+    WHERE n.source='gitlab' AND n."threadId"='gl-sess'
+  ),'[]'::jsonb),
+  'credentialErrors', COALESCE((
+    SELECT jsonb_agg(jsonb_build_object('name',e.parsed#>>'{parts,0,error,name}','message',e.parsed#>>'{parts,0,error,message}') ORDER BY e.created_at)
+    FROM (
+      SELECT m.content::jsonb AS parsed,m."createdAt" AS created_at
+      FROM mastra_messages m WHERE m.thread_id='gl-sess' AND m.role='assistant'
+    ) e
+    WHERE e.parsed#>>'{parts,0,error,name}'='ProviderAuthRequiredError'
+  ),'[]'::jsonb)
+)::text;
+SQL
+  }
+  post_gitlab_session_event() {
+    local name=$1 body=$2
+    local status
+    status=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.$name.body" -w '%{http_code}' \
+      -H 'content-type: application/json' -H 'x-gitlab-event: Merge Request Hook' \
+      -H "x-gitlab-token: $GITLAB_SECRET" --data-binary "$body" \
+      http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+    [[ $status == 202 ]] || { cat "$LAB/$kind.$name.body" >&2; return 1; }
+  }
+  assert_gitlab_session_state() {
+    local name=$1 expected_status=$2 expected_count=$3 expected_errors=$4 action=$5 kind_name=$6 expected_text=$7
+    local observed=''
+    for attempt in {1..100}; do
+      observed=$(gitlab_session_state)
+      if jq -e --arg status "$expected_status" --argjson count "$expected_count" \
+        --argjson errors "$expected_errors" --arg action "$action" --arg kind "$kind_name" \
+        --arg text "$expected_text" '
+        .subscriptionStatus==$status and .intakeEnabled==false and (.notifications|length)==$count and (.credentialErrors|length)==$errors and
+        all(.credentialErrors[]; .name=="ProviderAuthRequiredError" and .message=="No usable openai credential is available for openai/gpt-5.6-sol. This Factory uses personal credentials only, so organization credentials don\u0027t apply. Connect the provider, then try again.") and
+        all(.notifications[]; .priority!="low" and .linked and .timestamps and .attempts==0 and .count==1 and .coalesceKey=="gitlab:gitlab.example:99:merge-request:7" and
+          .dedupeKey==(.sourceId+":gl-sess:gl-sess") and .deliveryId==.sourceId and .status=="delivered" and
+          .payloadUser=="alice" and .signalAttributes.source=="gitlab" and .signalAttributes.kind==.kind and
+          .signalAttributes.type==.kind and .signalAttributes.status=="delivered" and
+          .event=="Merge Request Hook" and .repository=="octo/repo" and .mergeRequestIid=="7" and
+          .payloadProjectId=="99" and .payloadPath=="octo/repo" and
+          .signalMetadata.event=="Merge Request Hook" and .signalMetadata.action==.action and
+          .signalMetadata.repository=="octo/repo" and .signalMetadata.mergeRequestIid==7 and
+          .signalMetadata.notification.signal=="notification") and
+        (if $action=="suppressed" then true else
+          ([.notifications[]|select(.action==$action and .kind==$kind)]|length)==1 and
+          ([.notifications[]|select(.action==$action and .kind==$kind)][0] as $n |
+            $n.summary==$text and $n.signalText==$text and $n.payloadAction==$action and
+            $n.targetUrl=="https://gitlab.example/octo/repo/-/merge_requests/7" and
+            $n.signalMetadata.targetUrl==$n.targetUrl and $n.signalMetadata.deliveryId==$n.deliveryId and
+            $n.signalMetadata.notification.signal=="notification")
+        end)
+      ' <<<"$observed" >/dev/null 2>&1; then
+        printf '== gitlab-session %s status=202\n%s\n' "$name" "$observed" >>"$LAB/$kind.out"
+        return 0
+      fi
+      sleep .1
+    done
+    printf 'GitLab session parity check failed at %s: %s\n' "$name" "$observed" >&2
+    return 1
+  }
   snapshot() {
     psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL' | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g; s/"(enteredAt|exitedAt)": "[^"]*"/"\1": "TS"/g' | sort
 SELECT format('SELECT %L || ''|'' || row_to_json(x)::text FROM %I.%I x', tablename, schemaname, tablename)
@@ -164,6 +264,19 @@ SQL
       snapshot >"$gafter"
       { printf '== %s status=%s\n' "$gname" "$gstatus"; cat "$LAB/$kind.$gname.body"; printf '\n'; diff "$gbefore" "$gafter" || true; } >>"$LAB/$kind.out"
     done <"$GITLAB_CASES"
+    seed_gitlab_session
+    session_body=$(gitlab_body mr-close alice '' close)
+    post_gitlab_session_event close "$session_body"
+    assert_gitlab_session_state close closed 1 1 close pull-request-closed 'alice closed the merge request on octo/repo!7'
+    duplicate_body=${session_body/2026-01-02T00:00:00Z/2026-01-03T00:00:00Z}
+    post_gitlab_session_event duplicate-closed "$duplicate_body"
+    assert_gitlab_session_state duplicate-closed closed 1 1 suppressed '' ''
+    session_body=$(gitlab_body mr-reopen alice '' reopen)
+    post_gitlab_session_event reopen "$session_body"
+    assert_gitlab_session_state reopen open 2 2 reopen pull-request-reopened 'alice reopened the merge request on octo/repo!7'
+    session_body=$(gitlab_body mr-merge alice '' merge)
+    post_gitlab_session_event merge "$session_body"
+    assert_gitlab_session_state merge merged 3 3 merge pull-request-merged 'alice merged the merge request on octo/repo!7'
     if [[ -n $gitlab_fixture ]]; then
       kill "$gitlab_fixture"
       wait "$gitlab_fixture" || true

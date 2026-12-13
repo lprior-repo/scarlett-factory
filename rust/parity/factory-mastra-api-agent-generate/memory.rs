@@ -19,6 +19,9 @@ use super::usage::{anthropic_usage, usage};
 use super::{STABLE_UUID, output_text, tokenx};
 use factory_turn::turn_wire::WireKind;
 
+#[path = "notification.rs"]
+pub(in crate::units) mod notification;
+
 #[path = "memory_observer.rs"]
 pub(super) mod observer;
 

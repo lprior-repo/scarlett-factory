@@ -766,10 +766,19 @@ async fn gitlab_requires_original(
     feed: &Feed,
     event: &ParsedGitLabWebhook,
 ) -> Result<bool, OrderError> {
-    let pool = &storage.pool;
-    if gitlab_subscribed(pool, event).await? {
+    if gitlab_intake_requires_original(storage, feed, event).await? {
         return Ok(true);
     }
+    delivery::dispatch(storage, event).await?;
+    Ok(false)
+}
+
+async fn gitlab_intake_requires_original(
+    storage: &ProjectReads,
+    feed: &Feed,
+    event: &ParsedGitLabWebhook,
+) -> Result<bool, OrderError> {
+    let pool = &storage.pool;
     let Some((host, repository, username)) = gitlab_repository(event) else {
         return Ok(false);
     };
@@ -921,25 +930,8 @@ async fn gitlab_requires_original(
     Ok(false)
 }
 
-async fn gitlab_subscribed(pool: &PgPool, event: &ParsedGitLabWebhook) -> sqlx::Result<bool> {
-    let Some(notification) = classify_gitlab_webhook(event) else {
-        return Ok(false);
-    };
-    let meta = notification.metadata;
-    let key = merge_request_target_key(
-        &meta.host,
-        &js_number_string(meta.project_id),
-        &js_number_string(meta.merge_request_iid),
-    );
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM integration_subscriptions
-        WHERE integration_id='gitlab' AND target_key=$1 AND (status='open' OR $2))",
-    )
-    .bind(key)
-    .bind(notification.action == "reopen")
-    .fetch_one(pool)
-    .await
-}
+#[path = "factory-gitlab-delivery.rs"]
+mod delivery;
 
 fn normalize_github_webhook_metadata(
     event: &str,
