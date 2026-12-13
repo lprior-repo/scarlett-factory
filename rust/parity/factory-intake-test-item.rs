@@ -4,6 +4,7 @@ use futures_util::TryStreamExt;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Row, postgres::PgRow};
 
+use super::ProjectReads;
 use super::factory_intake_dry_sample::{RECENT_DECISIONS, decision_facts};
 use super::factory_intake_order_compare::ArrivalBoard;
 use super::factory_intake_route_edit_input::ItemKey;
@@ -12,8 +13,8 @@ use super::factory_intake_sample::{
     card_wire_for_facts, check_scope,
 };
 use super::factory_js_text::is_whitespace;
-use super::github_collaborator::GithubAppAuth;
 use super::github_intake_ports::GithubIntake;
+use factory_gitlab::intake_lookup::lookup_gitlab_intake;
 
 pub(super) type Refusal = (StatusCode, &'static str, &'static str);
 const MISSING: Refusal = (
@@ -31,12 +32,6 @@ const UNSUPPORTED: Refusal = (
     "intake_url_unsupported",
     "Paste a GitHub or GitLab issue or pull request URL, or pick a recent item.",
 );
-const PROVIDER_UNAVAILABLE: Refusal = (
-    StatusCode::NOT_IMPLEMENTED,
-    "native_route_unavailable",
-    "Native provider lookup is unavailable.",
-);
-
 const NOT_LINKED: Refusal = (
     StatusCode::UNPROCESSABLE_ENTITY,
     "not_linked",
@@ -66,18 +61,18 @@ pub(super) struct Current {
 pub(super) struct Catalog<'a> {
     pub(super) boards: &'a [ArrivalBoard],
     pub(super) keeps_review: bool,
-    pub(super) integrations: &'a [&'a str],
-    pub(super) github: Option<&'a GithubAppAuth>,
+    pub(super) storage: &'a ProjectReads,
 }
 
 pub(super) async fn resolve(
-    pool: &PgPool,
     org: &str,
     project: &str,
     catalog: Catalog<'_>,
     item: ItemKey<'_>,
     event: bool,
 ) -> Result<Result<Item, Refusal>, SampleError> {
+    let storage = catalog.storage;
+    let pool = &storage.pool;
     let raw_url = match item {
         ItemKey::Url(url) => url,
         ItemKey::Id(id) => {
@@ -118,26 +113,31 @@ pub(super) async fn resolve(
     if event {
         return Ok(Err(NEEDS_CARD));
     }
-    let github = if catalog.integrations.contains(&"github") {
-        let ports = GithubIntake {
-            pool,
-            auth: catalog.github,
-        };
-        lookup_github_intake(&ports, org, project, raw_url)
-            .await
-            .map_err(|failure| SampleError::GitHubLookup(failure.0))?
-    } else {
-        None
-    };
-    if let Some(found) = github.as_ref().filter(|found| found["status"] == "found") {
-        return Ok(Ok(fetched(found)?));
-    }
-    if item_providers(raw_url)
-        .into_iter()
-        .flatten()
-        .any(|provider| provider != "github" && catalog.integrations.contains(&provider))
-    {
-        return Ok(Err(PROVIDER_UNAVAILABLE));
+    let mut result = None;
+    for integration in storage.integrations {
+        result = match *integration {
+            "github" => {
+                lookup_github_intake(
+                    &GithubIntake {
+                        pool,
+                        auth: storage.github_app.as_deref(),
+                    },
+                    org,
+                    project,
+                    raw_url,
+                )
+                .await
+            }
+            "gitlab" => lookup_gitlab_intake(storage, org, project, raw_url).await,
+            _ => continue,
+        }
+        .map_err(|failure| SampleError::Lookup(failure.0))?;
+        if let Some(found) = &result {
+            if found["status"] == "found" {
+                return Ok(Ok(fetched(found)?));
+            }
+            break;
+        }
     }
     let mut records = sqlx::query(RECENT_DECISIONS)
         .bind(org)
@@ -155,7 +155,7 @@ pub(super) async fn resolve(
             .await?));
         }
     }
-    let status = github.as_ref().and_then(|found| found["status"].as_str());
+    let status = result.as_ref().and_then(|found| found["status"].as_str());
     Ok(Err(match status {
         Some("not_linked") => NOT_LINKED,
         Some("not_found") => NOT_FOUND_ITEM,
@@ -347,102 +347,4 @@ fn item_suffix(value: &str) -> Option<(&'static str, &str)> {
         (true, false) => "issue",
     };
     Some((family, &number[..digits]))
-}
-
-fn item_providers(raw: &str) -> [Option<&'static str>; 2] {
-    let Some((scheme, suffix)) = raw.trim_matches(is_whitespace).split_once("://") else {
-        return [None, None];
-    };
-    let Some((host, path)) = suffix.split_once('/') else {
-        return [None, None];
-    };
-    if !["http", "https"]
-        .iter()
-        .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
-    {
-        return [None, None];
-    }
-    let segments = path.split('/').collect::<Vec<_>>();
-    let github_host = host.eq_ignore_ascii_case("github.com")
-        || host
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
-            && host
-                .get(4..)
-                .is_some_and(|rest| rest.eq_ignore_ascii_case("github.com"));
-    let github_item = github_host
-        && matches!(
-            segments.as_slice(),
-            [owner, repo, kind, number, ..]
-                if !owner.is_empty()
-                    && !repo.is_empty()
-                    && (kind.eq_ignore_ascii_case("issues") || kind.eq_ignore_ascii_case("pull"))
-                    && item_number(number)
-        );
-    let gitlab_item = segments.windows(4).any(|window| {
-        !window[0].is_empty()
-            && window[1] == "-"
-            && ["issues", "work_items", "merge_requests"]
-                .iter()
-                .any(|allowed| window[2].eq_ignore_ascii_case(allowed))
-            && item_number(window[3])
-    });
-    [
-        github_item.then_some("github"),
-        gitlab_item.then_some("gitlab"),
-    ]
-}
-
-fn item_number(segment: &str) -> bool {
-    let digits = segment.bytes().take_while(u8::is_ascii_digit).count();
-    digits > 0
-        && segment
-            .as_bytes()
-            .get(digits)
-            .is_none_or(|c| matches!(c, b'?' | b'#'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::item_providers;
-
-    #[test]
-    fn github_item_urls_need_the_github_lookup() {
-        assert_eq!(
-            item_providers("https://github.com/acme/app/issues/7"),
-            [Some("github"), None]
-        );
-        assert_eq!(
-            item_providers("https://WWW.GitHub.com/acme/app/pull/12"),
-            [Some("github"), None]
-        );
-    }
-
-    #[test]
-    fn github_host_with_gitlab_item_path_can_need_the_gitlab_lookup() {
-        assert_eq!(
-            item_providers("https://github.com/group/-/issues/7"),
-            [Some("github"), Some("gitlab")]
-        );
-        assert_eq!(
-            item_providers("https://github.com/group/app/-/merge_requests/3?x=1"),
-            [None, Some("gitlab")]
-        );
-    }
-
-    #[test]
-    fn urls_matching_no_provider_pattern_need_no_lookup() {
-        assert_eq!(
-            item_providers("https://github.com/acme/app/wiki/7"),
-            [None, None]
-        );
-        assert_eq!(
-            item_providers("ftp://gitlab.example/g/-/issues/1"),
-            [None, None]
-        );
-        assert_eq!(
-            item_providers("https://gitlab.example/g/-/issues/x1"),
-            [None, None]
-        );
-    }
 }

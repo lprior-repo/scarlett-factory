@@ -1,7 +1,6 @@
 use factory_github::intake_lookup::{Failure, GitHubIntakePorts, Read};
 use factory_github::js::{js_number_string, js_to_string, js_truthy};
 use factory_github::rest::{encode_path_segment, split_repo_full_name};
-use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -9,29 +8,9 @@ use sqlx::PgPool;
 
 use super::github_collaborator::GithubAppAuth;
 
-const LINKED_SQL: &str = "SELECT c.id::text AS connection_id, i.external_id AS installation_external_id, \
-    r.slug AS repository_slug, r.external_id AS repository_external_id \
-    FROM factory_project_source_control_connections c \
-    JOIN source_control_installations i ON i.id::text = c.installation_id \
-      AND i.integration_id = c.integration_id AND i.org_id = $1 \
-    JOIN factory_project_repositories pr ON pr.connection_id = c.id::text \
-    JOIN source_control_repositories r ON r.id::text = pr.repository_id \
-    JOIN source_control_installations ri ON ri.id::text = r.installation_id \
-      AND ri.org_id = $1 AND ri.integration_id = 'github' \
-    WHERE c.factory_project_id = $2 AND c.integration_id = 'github' \
-    ORDER BY c.created_at, c.id, pr.created_at, pr.id";
-
 pub(crate) struct GithubIntake<'a> {
     pub(crate) pool: &'a PgPool,
     pub(crate) auth: Option<&'a GithubAppAuth>,
-}
-
-#[derive(sqlx::FromRow)]
-struct LinkRow {
-    connection_id: String,
-    installation_external_id: String,
-    repository_slug: String,
-    repository_external_id: String,
 }
 
 #[derive(Deserialize)]
@@ -103,38 +82,14 @@ impl GitHubIntakePorts for GithubIntake<'_> {
         org_id: &str,
         factory_project_id: &str,
     ) -> Result<Option<Vec<Value>>, Failure> {
-        let rows = sqlx::query_as::<_, LinkRow>(LINKED_SQL)
-            .bind(org_id)
-            .bind(factory_project_id)
-            .fetch_all(self.pool)
-            .await
-            .map_err(|error| Failure(error.to_string()))?;
-        let mut connections: IndexMap<String, (String, Vec<Value>)> = IndexMap::new();
-        for row in rows {
-            let LinkRow {
-                connection_id,
-                installation_external_id,
-                repository_slug,
-                repository_external_id,
-            } = row;
-            let (_, repositories) = connections
-                .entry(connection_id)
-                .or_insert_with(|| (installation_external_id, Vec::new()));
-            repositories.push(json!({
-                "repository": {"slug": repository_slug, "externalId": repository_external_id}
-            }));
-        }
-        Ok(Some(
-            connections
-                .into_values()
-                .map(|(installation, repositories)| {
-                    json!({
-                        "installation": {"externalId": installation},
-                        "repositories": repositories,
-                    })
-                })
-                .collect(),
-        ))
+        super::factory_source_control_reads::intake_connections(
+            self.pool,
+            org_id,
+            factory_project_id,
+            "github",
+        )
+        .await
+        .map(Some)
     }
 
     async fn fetch_issue_state(&self, read: &Read) -> Result<Option<Value>, Failure> {

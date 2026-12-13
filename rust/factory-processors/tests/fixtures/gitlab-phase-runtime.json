@@ -1,0 +1,63 @@
+{
+  "bindingId": "a9400000-0000-4000-8000-000000000002",
+  "role": "work",
+  "runtime": [
+    "openai/gpt-5.6-sol",
+    "medium"
+  ],
+  "item": {
+    "id": "a9200000-0000-4000-8000-000000000002",
+    "revision": 1,
+    "title": "GitLab authoring card",
+    "board": "work",
+    "stages": [
+      "execute"
+    ]
+  },
+  "expected": {
+    "id": "factory-phase",
+    "cacheKey": "7ceab6e5f8d4e1833a832287b29901f4ea6b9e5025464178f93dd853bd794445",
+    "mode": "snapshot",
+    "tagName": "factory-phase",
+    "contents": "Factory work phase: Building (execute)\nWork item: GitLab authoring card (a9200000-0000-4000-8000-000000000002)\nRole: work\nRevision: 1\nConfig: factory-self-hosted-v1\nRuntime: model=openai/gpt-5.6-sol, reasoning-setting=medium\nNext phases: Review (pr-review); Planning (planning); Done (done); Canceled (canceled)\nBoard phases by part: rest: Intake (intake); triage: Triage (triage); build: Building (execute); pull request review: Review (pr-review); completed: Done (done); canceled: Canceled (canceled)\nOutcomes: review: Change request opened for review → Review; replan: The plan proved wrong → Planning; done: Nothing left to change → Done; cancel: Not worth doing → Canceled\nReport one with factory_report_outcome when this phase's work ends. Factory moves the card once your run ends; you never move it yourself.\n",
+    "value": {
+      "phase": {
+        "bindingId": "a9400000-0000-4000-8000-000000000002",
+        "board": "work",
+        "configVersion": "factory-self-hosted-v1",
+        "itemId": "a9200000-0000-4000-8000-000000000002",
+        "modelId": "openai/gpt-5.6-sol",
+        "revision": 1,
+        "role": "work",
+        "stage": "execute",
+        "status": "active",
+        "thinkingLevel": "medium"
+      }
+    },
+    "attributes": {
+      "board": "work",
+      "modelId": "openai/gpt-5.6-sol",
+      "revision": 1,
+      "role": "work",
+      "stage": "execute",
+      "status": "active",
+      "thinkingLevel": "medium"
+    },
+    "metadata": {
+      "value": {
+        "phase": {
+          "bindingId": "a9400000-0000-4000-8000-000000000002",
+          "board": "work",
+          "configVersion": "factory-self-hosted-v1",
+          "itemId": "a9200000-0000-4000-8000-000000000002",
+          "modelId": "openai/gpt-5.6-sol",
+          "revision": 1,
+          "role": "work",
+          "stage": "execute",
+          "status": "active",
+          "thinkingLevel": "medium"
+        }
+      }
+    }
+  }
+}

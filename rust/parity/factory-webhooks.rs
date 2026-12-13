@@ -89,6 +89,12 @@ const GITLAB_OWN_MR_CARD_SQL: &str = r#"SELECT b.id::text, b.revision
              AND (attached.source_type <> 'pull-request' OR attached.role='attached'))
     LIMIT 2"#;
 const GITLAB_BRANCH_OWNERS_SQL: &str = r#"SELECT b.id::text, b.revision, b.board,
+    (SELECT count(*) <= 1 AND count(*) = count(*) FILTER (
+        WHERE mr.work_item_id=b.work_item_id AND mr.provider='gitlab')
+     FROM factory_work_item_sources mr
+     WHERE mr.org_id=b.org_id AND mr.factory_project_id=b.factory_project_id
+       AND mr.integration_id='gitlab' AND mr.source_type='pull-request' AND mr.role='attached'
+       AND mr.external_id IN ($4, 'pull-request:' || $4)) AS compatible,
     CASE WHEN src.integration_id='gitlab' AND src.source_type='issue' THEN src.external_id END AS issue
     FROM factory_board_items b
     LEFT JOIN LATERAL (
@@ -843,6 +849,7 @@ struct BranchOwner {
     id: String,
     revision: i32,
     board: String,
+    compatible: bool,
     issue: Option<String>,
 }
 
@@ -905,16 +912,23 @@ async fn gitlab_comment_requires_original(
                 .bind(org)
                 .bind(project)
                 .bind(branch)
+                .bind(&key)
                 .fetch_all(&mut *tx)
                 .await?;
             let mut owners = owners
                 .into_iter()
                 .filter(|owner| owns_gitlab_branch(owner.issue.as_deref(), host, repository));
             let Some(owner) = owners.next() else { continue };
-            if targets.len() != 1 || owners.next().is_some() || !trusted || factory_authored {
+            if targets.len() != 1
+                || owners.next().is_some()
+                || !trusted
+                || factory_authored
+                || owner.board != "work"
+                || !owner.compatible
+            {
                 return Ok(true);
             }
-            let Some((board, role)) = owner.build_role(&mut tx, org, project, &key).await? else {
+            let Some((board, role)) = authoring::work_board(&mut tx, org, project).await? else {
                 return Ok(true);
             };
             let Some(decision) = gitlab_note_decision(&event.payload, &role, identity, host) else {

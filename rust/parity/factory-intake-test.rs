@@ -98,14 +98,12 @@ async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<R
     stored_keys.retain(|key| keys.contains(key));
     let active_keys = drafted.keys.as_deref().unwrap_or(&stored_keys);
     let item = match resolve(
-        pool,
         LOCAL,
         project,
         Catalog {
             boards: &boards,
             keeps_review,
-            integrations: storage.integrations,
-            github: storage.github_app.as_deref(),
+            storage,
         },
         query.item,
         query.event.is_some(),
@@ -171,12 +169,19 @@ async fn run(storage: &ProjectReads, project: &str, query: Test<'_>) -> Result<R
     } else {
         (Value::Null, Vec::new())
     };
+    let kind = match (&item.current, &item.id) {
+        (Some(_), _) => "card",
+        (None, Some(_)) => "not_routed",
+        (None, None) => "fetched",
+    };
+    let note = (kind == "fetched" && item.facts.get("source.kind").and_then(Value::as_str) == Some("pull_request"))
+        .then_some("A pull request that closes an issue with a card, or comes from a card's branch, joins that card instead; this test doesn't check for that.");
     let Item { id, title, url, .. } = item;
     Ok((
         StatusCode::OK,
         json!({
-            "item":{"title":title,"url":url,"kind":if current.is_null() { "not_routed" } else { "card" },"id":id},
-            "current":current,"moves":moves,"placement":placement,"reason":reason,"note":null,
+            "item":{"title":title,"url":url,"kind":kind,"id":id},
+            "current":current,"moves":moves,"placement":placement,"reason":reason,"note":note,
             "boards":trace,"evaluator":evaluator,
         }),
     ))

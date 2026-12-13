@@ -14,6 +14,7 @@ pub fn active_snapshot(
     item: &Value,
     binding_id: &str,
     role: &str,
+    runtime: Option<(&str, &str)>,
 ) -> Option<StateSnapshot> {
     let stages = item.get("stages")?.as_array()?;
     if stages.len() != 1 {
@@ -36,7 +37,7 @@ pub fn active_snapshot(
     let board_id = board.id();
     let phase_name_text = escape_text(&phase.name);
     let stage_text = escape_text(stage);
-    let value = json!({
+    let mut value = json!({
         "status": "active",
         "bindingId": binding_id,
         "itemId": id,
@@ -46,6 +47,10 @@ pub fn active_snapshot(
         "configVersion": CONFIG_VERSION,
         "board": board_id,
     });
+    if let Some((model_id, thinking_level)) = runtime {
+        value["modelId"] = json!(model_id);
+        value["thinkingLevel"] = json!(thinking_level);
+    }
     let outcomes: Vec<(&str, &str, &str)> = if phase.outcomes.is_empty() {
         phase
             .next_phases
@@ -159,18 +164,27 @@ pub fn active_snapshot(
         )
     });
     let contents = format!(
-        "Factory {board_id} phase: {phase_name_text} ({stage_text})\nWork item: {} ({id})\nRole: {}\nRevision: {revision}\nConfig: {CONFIG_VERSION}\nNext phases: {next_text}\nBoard phases by part: {}\n{outcomes_text}{exit_text}",
+        "Factory {board_id} phase: {phase_name_text} ({stage_text})\nWork item: {} ({id})\nRole: {}\nRevision: {revision}\nConfig: {CONFIG_VERSION}\n{}Next phases: {next_text}\nBoard phases by part: {}\n{outcomes_text}{exit_text}",
         escape_text(title),
         escape_text(role),
+        runtime.map_or_else(String::new, |(model, thinking)| format!(
+            "Runtime: model={}, reasoning-setting={}\n",
+            escape_text(model),
+            escape_text(thinking)
+        )),
         flow_parts.join("; ")
     );
-    let attributes = Map::from_iter([
+    let mut attributes = Map::from_iter([
         ("status".to_owned(), json!("active")),
         ("board".to_owned(), json!(board_id)),
         ("stage".to_owned(), json!(stage)),
         ("role".to_owned(), json!(role)),
         ("revision".to_owned(), json!(revision)),
     ]);
+    if let Some((model_id, thinking_level)) = runtime {
+        attributes.insert("modelId".to_owned(), json!(model_id));
+        attributes.insert("thinkingLevel".to_owned(), json!(thinking_level));
+    }
     Some(StateSnapshot {
         id: STATE_ID,
         cache_key,
@@ -198,9 +212,33 @@ mod tests {
             &fixture["item"],
             fixture["bindingId"].as_str().ok_or("missing binding id")?,
             fixture["role"].as_str().ok_or("missing role")?,
+            None,
         )
         .ok_or("phase snapshot missing")?;
         assert_eq!(snapshot.to_json(), fixture["expected"]);
+
+        let runtime_fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/gitlab-phase-runtime.json"))?;
+        let runtime_snapshot = active_snapshot(
+            &board,
+            &runtime_fixture["item"],
+            runtime_fixture["bindingId"]
+                .as_str()
+                .ok_or("missing runtime binding id")?,
+            runtime_fixture["role"]
+                .as_str()
+                .ok_or("missing runtime role")?,
+            Some((
+                runtime_fixture["runtime"][0]
+                    .as_str()
+                    .ok_or("missing runtime model")?,
+                runtime_fixture["runtime"][1]
+                    .as_str()
+                    .ok_or("missing runtime thinking level")?,
+            )),
+        )
+        .ok_or("runtime phase snapshot missing")?;
+        assert_eq!(runtime_snapshot.to_json(), runtime_fixture["expected"]);
         Ok(())
     }
 }

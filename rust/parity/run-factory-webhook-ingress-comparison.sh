@@ -244,12 +244,7 @@ SQL
     local repository=c9000000-0000-4000-8000-000000000001
     local connection=d9000000-0000-4000-8000-000000000001
     local project_repository=e9000000-0000-4000-8000-000000000001
-    local work_item=a9100000-0000-4000-8000-000000000001
-    local board_item=a9200000-0000-4000-8000-000000000001
-    local source=a9300000-0000-4000-8000-000000000001
-    local binding=a9400000-0000-4000-8000-000000000001
-    local session=a9500000-0000-4000-8000-000000000001
-    local host=127.0.0.1:44123 source_id bootstrap_status body status state unavailable_uuid unavailable_key before_messages before_notifications observed deadline
+    local host=127.0.0.1:44123 source_id
     source_id="gitlab-project:$(printf '{\"version\":2,\"host\":\"%s\",\"projectId\":\"99\"}' "$host" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
     gitlab_link_seed 0
     psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<SQL
@@ -268,29 +263,75 @@ VALUES (gen_random_uuid(),'local',jsonb_build_object('gitlab',jsonb_build_object
 ON CONFLICT (org_id) DO UPDATE SET config=EXCLUDED.config,updated_at=now();
 INSERT INTO intake_source_subscriptions (id,org_id,integration_id,source_id,factory_project_id,created_at,updated_at)
 VALUES (gen_random_uuid(),'local','gitlab','$source_id','$project',now(),now());
+SQL
+    active_authoring_card 1 parity-authoring-branch
+    active_authoring_card 2 parity-attached-branch
+    local item expected status body
+    for item in octo/repo/-/issues/42 octo/repo/-/work_items/42 octo/repo/-/merge_requests/43 octo/repo/-/issues/404 other/repo/-/issues/42; do
+      case $item in
+        other/*) expected=422 ;;
+        */404) expected=404 ;;
+        *) expected=200 ;;
+      esac
+      body=$(jq -cn --arg url "https://$host/$item" '{url:$url}')
+      status=$(curl -sS --max-time 15 -o "$LAB/$kind.intake.body" -w '%{http_code}' --json "$body" \
+        "http://127.0.0.1:4127/web/factory/projects/$project/intake/test")
+      printf '== gitlab-intake %s status=%s\n' "$item" "$status" >>"$LAB/$kind.out"
+      [[ $status == "$expected" ]] || { echo "$kind $item returned $status" >&2; return 1; }
+      jq -ceS '
+        if .error then . else
+          [.boards[].rules[].routeId] as $ids |
+          if .item.kind != "fetched" or .item.id != null or ($ids|length) != ($ids|unique|length)
+             or ([.boards[].rules[] | select(.outcome=="took").routeId] != [.placement.routeId])
+          then error("invalid fetched placement") else
+            walk(if type=="object" and has("routeId") then
+              .routeId as $id | .routeId=($ids|index($id))
+            else . end)
+          end
+        end
+      ' "$LAB/$kind.intake.body" >>"$LAB/$kind.out"
+    done
+  }
+  active_authoring_card() {
+    local branch=$2 bootstrap_status body status state unavailable_uuid unavailable_key before_messages before_notifications observed deadline
+    local work_item=a9100000-0000-4000-8000-00000000000$1
+    local board_item=a9200000-0000-4000-8000-00000000000$1
+    local source=a9300000-0000-4000-8000-00000000000$1
+    local binding=a9400000-0000-4000-8000-00000000000$1
+    local session=a9500000-0000-4000-8000-00000000000$1
+    printf '== %s\n' "$branch" >>"$LAB/$kind.out"
+    psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<SQL
 INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at)
 VALUES ('$work_item','local','$project','GitLab authoring card',now(),now());
 INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,created_by,created_at,updated_at)
 VALUES ('$board_item','local','$project','$work_item','work','["execute"]','[]',
-  jsonb_build_object('work',jsonb_build_object('sessionId','$session','threadId','$session','branch','parity-authoring-branch','startedBy','local')),
+  jsonb_build_object('work',jsonb_build_object('sessionId','$session','threadId','$session','branch','$branch','startedBy','local')),
   'local',now(),now());
 INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,url,labels,role,created_at,updated_at)
-VALUES ('$source','local','$project','$work_item','gitlab','gitlab','issue','fixture-authoring-issue',
+VALUES ('$source','local','$project','$work_item','gitlab','gitlab','issue','fixture-authoring-issue-$1',
   'https://127.0.0.1:44123/octo/repo/-/issues/11','[]','origin',now(),now());
 INSERT INTO factory_run_bindings (id,org_id,factory_project_id,work_item_id,role,thread_id,resource_id,session_id,branch,status,created_at)
-VALUES ('$binding','local','$project','$board_item','work','$session','local','$session','parity-authoring-branch','active',now());
+VALUES ('$binding','local','$project','$board_item','work','$session','local','$session','$branch','active',now());
 INSERT INTO source_control_sessions (id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,title,visibility,created_at,updated_at)
-VALUES (gen_random_uuid(),'$session','$project_repository','$project','local','local','parity-authoring-branch','main','Authoring fixture','private',now(),now());
+VALUES (gen_random_uuid(),'$session','$project_repository','$project','local','local','$branch','main','Authoring fixture','private',now(),now());
 INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES ('$session','local','Authoring fixture',jsonb_build_object('factorySessionId','$session'),now(),now());
 SQL
-    unavailable_uuid=parity-active-authoring-controller-unavailable
+    if [[ $1 == 2 ]]; then
+      local mr
+      mr="gitlab-pr:$(printf '{"version":1,"host":"%s","projectId":99,"mergeRequestIid":7}' "$host" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+      psql_q "INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,url,labels,role,created_at,updated_at)
+        VALUES ('a9300000-0000-4000-8000-000000000003','local','$project','$work_item','gitlab','gitlab','pull-request','$mr',
+          'https://$host/octo/repo/-/merge_requests/7','[]','attached',now(),now())"
+    fi
+    unavailable_uuid=parity-active-authoring-controller-unavailable-$1
     unavailable_key="gitlab:99:$unavailable_uuid:address-merge-request-comment"
     before_messages=$(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'")
     before_notifications=$(psql_q "SELECT count(*) FROM mastra_notifications WHERE \"threadId\"='$session'")
     [[ $before_messages == 0 && $before_notifications == 0 ]]
     body=$(gitlab_body note-authoring alice 'looks good to me' '')
     body=${body//gitlab.example/$host}
+    body=${body//parity-authoring-branch/$branch}
     status=$(curl -sS --max-time 60 -o "$LAB/$kind.active-unavailable.body" -w '%{http_code}' -X POST \
       -H 'content-type: application/json' -H 'x-gitlab-event: Note Hook' -H "x-gitlab-token: $GITLAB_SECRET" \
       -H "x-gitlab-webhook-uuid: $unavailable_uuid" --data-binary "$body" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
@@ -327,17 +368,17 @@ DELETE FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id='$p
 COMMIT;
 SQL
     local session_body
-    session_body=$(jq -cn --arg session "$session" '{sessionId:$session,branch:"parity-authoring-branch"}')
+    session_body=$(jq -cn --arg session "$session" --arg branch "$branch" '{sessionId:$session,branch:$branch}')
     bootstrap_status=$(curl -sS --max-time 20 -o "$LAB/$kind.active-session.body" -w '%{http_code}' -X POST \
       -H 'content-type: application/json' --data-binary "$session_body" \
       "http://127.0.0.1:4127/web/source-control/projects/$project_repository/sessions" 2>/dev/null || true)
     [[ $bootstrap_status == 200 ]]
-    jq -e --arg session "$session" --arg project "$project" --arg repository "$project_repository" '
+    jq -e --arg session "$session" --arg project "$project" --arg repository "$project_repository" --arg branch "$branch" '
       .session.sessionId==$session and .session.orgId=="local" and .session.userId=="local" and
       .session.factoryProjectId==$project and .session.projectRepositoryId==$repository and
-      .session.branch=="parity-authoring-branch" and .session.visibility=="private"
+      .session.branch==$branch and .session.visibility=="private"
     ' "$LAB/$kind.active-session.body" >/dev/null
-    local suffix deadline
+    local suffix
     for suffix in first duplicate; do
       status=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.active-$suffix.body" -w '%{http_code}' \
         -H 'content-type: application/json' -H 'x-gitlab-event: Note Hook' -H "x-gitlab-token: $GITLAB_SECRET" \
@@ -374,7 +415,7 @@ SELECT jsonb_build_object(
    FROM mastra_messages m WHERE m.thread_id='$session'),
  'threadSignals',(SELECT metadata#>'{mastra,stateSignals}' FROM mastra_threads WHERE id='$session'))::text;
 SQL
-    jq -e --arg board "$board_item" --arg binding "$binding" --arg note 'alice commented on GitLab merge request !7 (https://127.0.0.1:44123/octo/repo/-/merge_requests/7#note_15). Read the comment, address it if you agree, and push the fixes to the merge-request branch. Reply in GitLab to anything you are deliberately not changing.' '
+    jq -e --arg branch "$branch" --arg board "$board_item" --arg binding "$binding" --arg note 'alice commented on GitLab merge request !7 (https://127.0.0.1:44123/octo/repo/-/merge_requests/7#note_15). Read the comment, address it if you agree, and push the fixes to the merge-request branch. Reply in GitLab to anything you are deliberately not changing.' '
       (.ingress|length)==1 and .ingress[0].result.status=="accepted" and .ingress[0].result.itemId==$board and
       (.ingress[0].result.decisions|length)==1 and
       (.decisions|length)==1 and .decisions[0].status=="succeeded" and .decisions[0].attempts==1 and
@@ -406,7 +447,8 @@ SQL
       .threadSignals["factory-phase"].lastSignalId==.messages[1].signal.id and
       .threadSignals["factory-phase"].currentCacheKey==.messages[1].signal.metadata.state.cacheKey and
       (.messages[2].text|contains("Work item: \"GitLab authoring card\"")) and
-      (.messages[2].text|contains("Your branch: parity-authoring-branch")) and
+      (.messages[2].text|contains("Your branch: "+$branch)) and
+      ((.messages[2].text|contains("gitlab merge request, https://127.0.0.1:44123/octo/repo/-/merge_requests/7"))==($branch=="parity-attached-branch")) and
       .messages[2].signal.attributes.id==$board and .messages[2].signal.attributes.stage=="execute" and
       .messages[2].signal.metadata.value.workItem.id==$board and
       .threadSignals["factory-work-item"].lastSignalId==.messages[2].signal.id and

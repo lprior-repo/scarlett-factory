@@ -247,8 +247,8 @@ pub(super) enum SampleError {
     IncompleteScope,
     #[error("intake sample row has an invalid stored shape")]
     Shape,
-    #[error("GitHub intake lookup failed: {0}")]
-    GitHubLookup(String),
+    #[error("intake lookup failed: {0}")]
+    Lookup(String),
 }
 
 pub(super) async fn sample(

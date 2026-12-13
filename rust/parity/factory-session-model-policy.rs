@@ -73,12 +73,25 @@ struct SourceSession {
 }
 
 #[derive(sqlx::FromRow)]
-struct Project {
+pub(super) struct Project {
     model_scope: Option<String>,
     default_thinking_level: Option<String>,
     default_model_id: Option<String>,
     model_packs: Option<Value>,
     default_model_pack_id: Option<String>,
+}
+
+impl Project {
+    pub(super) fn packs(self) -> (PackSet, String) {
+        let level = column_thinking_level(self.default_thinking_level.as_deref());
+        let packs = pack_set(
+            self.model_packs,
+            self.default_model_pack_id,
+            self.default_model_id,
+            level,
+        );
+        (packs, level.to_owned())
+    }
 }
 
 enum Authority<'a> {
@@ -130,12 +143,7 @@ pub(super) async fn resolve_for<'a>(
     };
     let (owner, scope, packs, default_model, personal_thinking) = match authority {
         Authority::Factory(project) => {
-            let packs = pack_set(
-                project.model_packs,
-                project.default_model_pack_id,
-                project.default_model_id,
-                column_thinking_level(project.default_thinking_level.as_deref()),
-            );
+            let (packs, _) = project.packs();
             let default = default_model(&packs)
                 .and_then(|model| model.get("modelId"))
                 .cloned()

@@ -13,8 +13,14 @@ use mastra_pg::factory_dispatch_leases::DeferredDecisionRow;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Transaction};
 
-use super::super::{factory_intake_registry::load_work_board, factory_work_item_wire::card_wire};
-use super::{BranchOwner, OrderError, ProjectReads, delivery};
+use super::super::{
+    factory_intake_registry::load_work_board,
+    factory_mastra_api_agent_controller::build_model,
+    factory_projects::{column_thinking_level, default_model},
+    factory_session_model_policy::Project,
+    factory_work_item_wire::card_wire,
+};
+use super::{OrderError, ProjectReads, delivery};
 
 pub(super) enum Target {
     Inactive,
@@ -22,14 +28,26 @@ pub(super) enum Target {
     Active(Box<Active>),
 }
 
+#[derive(sqlx::FromRow)]
+struct BoundCard {
+    board: Value,
+    work: Value,
+    sources: Value,
+    owner: String,
+    metadata: Value,
+    #[sqlx(flatten)]
+    project: Project,
+}
+
 pub(super) struct Active {
     binding: WorkItemRunBinding,
     owner: String,
     resource: String,
     item: Value,
+    runtime: Option<(String, String)>,
 }
 
-async fn work_board(
+pub(super) async fn work_board(
     conn: &mut PgConnection,
     org: &str,
     project: &str,
@@ -50,33 +68,6 @@ async fn work_board(
     };
 
     Ok(Some((board, role)))
-}
-
-impl BranchOwner {
-    pub(super) async fn build_role(
-        &self,
-        conn: &mut PgConnection,
-        org: &str,
-        project: &str,
-        key: &str,
-    ) -> Result<Option<(Board, String)>, OrderError> {
-        if self.board != "work" {
-            return Ok(None);
-        }
-        let Some((board, role)) = work_board(conn, org, project).await? else {
-            return Ok(None);
-        };
-        let attached = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT FROM factory_work_item_sources s JOIN factory_board_items b
-                ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id AND b.work_item_id=s.work_item_id
-                WHERE s.org_id=$1 AND s.factory_project_id=$2 AND b.id::text=$3
-                AND s.integration_id='gitlab' AND s.source_type='pull-request'
-                AND s.external_id IN ($4, 'pull-request:' || $4))",
-        )
-        .bind(org).bind(project).bind(&self.id).bind(key)
-        .fetch_one(conn).await?;
-        Ok((!attached).then_some((board, role)))
-    }
 }
 
 pub(super) async fn target(
@@ -107,12 +98,14 @@ pub(super) async fn target(
     if session != thread {
         return Ok(None);
     }
-    let row = sqlx::query_as::<_,(Value, Value, Value, String)>(
-            r#"SELECT to_jsonb(b), to_jsonb(w),
+    let row = sqlx::query_as::<_, BoundCard>(
+            r#"SELECT to_jsonb(b) AS board, to_jsonb(w) AS work,
                 (SELECT COALESCE(jsonb_agg(to_jsonb(src) ORDER BY src.created_at,src.id),'[]'::jsonb)
                  FROM factory_work_item_sources src WHERE src.work_item_id=b.work_item_id
-                 AND src.org_id=b.org_id AND src.factory_project_id=b.factory_project_id), s.user_id
+                 AND src.org_id=b.org_id AND src.factory_project_id=b.factory_project_id) AS sources, s.user_id AS owner,
+               t.metadata, p.model_scope, p.model_packs, p.default_model_pack_id, p.default_model_id, p.default_thinking_level
                FROM factory_board_items b
+               JOIN factory_projects p ON p.id::text=b.factory_project_id AND p.org_id=b.org_id
                JOIN factory_work_items w ON w.id::text=b.work_item_id
                   AND w.org_id=b.org_id AND w.factory_project_id=b.factory_project_id
                JOIN source_control_sessions s ON s.session_id=$4 AND s.branch=$5
@@ -125,7 +118,15 @@ pub(super) async fn target(
                FOR SHARE OF s,w FOR UPDATE OF t"#,
         ).bind(org).bind(project).bind(item_id).bind(session)
             .bind(branch).bind(resource).bind(role).fetch_optional(conn).await?;
-    let Some((board, work, sources, owner)) = row else {
+    let Some(BoundCard {
+        board,
+        work,
+        sources,
+        owner,
+        metadata,
+        project: settings,
+    }) = row
+    else {
         return Ok(None);
     };
     let Some(live) = storage.sessions.get_session(session) else {
@@ -150,6 +151,21 @@ pub(super) async fn target(
     else {
         return Ok(None);
     };
+    let runtime = factory_board_engine::factory_contract::has_pull_request(&item).then(|| {
+        let (packs, level) = settings.packs();
+        let default = default_model(&packs);
+        let model = metadata["currentModelId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| default?.get("modelId")?.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(build_model);
+        let thinking = metadata["thinkingLevel"]
+            .as_str()
+            .or_else(|| default?.get("thinkingLevel")?.as_str())
+            .unwrap_or(&level);
+        (model, column_thinking_level(Some(thinking)).to_owned())
+    });
     Ok(Some(Target::Active(Box::new(Active {
         binding: WorkItemRunBinding {
             id: id.clone(),
@@ -164,6 +180,7 @@ pub(super) async fn target(
         owner,
         resource: resource.clone(),
         item,
+        runtime,
     }))))
 }
 
@@ -176,7 +193,15 @@ impl Active {
         decision: &Value,
         source_id: String,
     ) -> sqlx::Result<Option<Value>> {
-        let Some(phase) = phase::active_snapshot(&board, &self.item, &self.binding.id, role) else {
+        let Some(phase) = phase::active_snapshot(
+            &board,
+            &self.item,
+            &self.binding.id,
+            role,
+            self.runtime
+                .as_ref()
+                .map(|(model, level)| (model.as_str(), level.as_str())),
+        ) else {
             return Ok(None);
         };
         let Ok(Some(work)) = work_item::active_snapshot(

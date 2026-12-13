@@ -1,3 +1,4 @@
+use factory_integration_core::Failure;
 use rig_reqwest::reqwest;
 #[path = "factory-gitlab-config.rs"]
 mod configuration;
@@ -169,24 +170,37 @@ impl DirectGitLab {
         if normalize_gitlab_host(host) != self.endpoint_host || username.trim().is_empty() {
             return (false, false);
         }
-        let query = [("query", username), ("page", "1"), ("per_page", "100")];
-        let member = tokio::time::timeout(
-            Duration::from_secs(5),
-            self.read_project(project, &["members", "all"], &query),
+        let (member, current_user) = tokio::join!(
+            self.member_access(project, username),
+            self.current_username()
         );
-        let current_user = self.current_username();
-        let (member, current_user) = tokio::join!(member, current_user);
-        let trusted = member
-            .ok()
-            .and_then(|result| result.ok())
-            .flatten()
-            .as_ref()
-            .and_then(|members| matching_member_access(members, username))
-            .is_some_and(|access_level| access_level >= 30);
+        let trusted = member.is_some_and(|access_level| access_level >= 30);
         let factory_authored = current_user
             .as_deref()
             .is_some_and(|current| usernames_match(current, username));
         (trusted, factory_authored)
+    }
+
+    async fn member_access(&self, project: &str, username: &str) -> Option<i64> {
+        let query = [("query", username), ("page", "1"), ("per_page", "100")];
+        let members = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.read_project(project, &["members", "all"], &query),
+        )
+        .await
+        .ok()?
+        .ok()??;
+        matching_member_access(&members, username)
+    }
+
+    async fn work_item(&self, project: &str, merge: bool, iid: u64) -> Option<Value> {
+        if merge {
+            self.read_project(project, &["merge_requests", &iid.to_string()], &[])
+                .await
+                .ok()?
+        } else {
+            issue_read::get_issue(self, project, iid).await.ok()?
+        }
     }
 
     pub(super) async fn webhook_author(
@@ -201,27 +215,9 @@ impl DirectGitLab {
         {
             return None;
         }
-        let number = iid.to_string();
-        let data = if kind == "issues" {
-            let query = [
-                ("iids[]", number.as_str()),
-                ("state", "all"),
-                ("scope", "all"),
-                ("with_labels_details", "true"),
-            ];
-            self.read_project(project, &["issues"], &query)
-                .await
-                .ok()??
-        } else {
-            self.read_project(project, &["merge_requests", &number], &[])
-                .await
-                .ok()??
-        };
-        let item = if kind == "issues" {
-            data.as_array()?.iter().find(|item| item["iid"] == iid)?
-        } else {
-            &data
-        };
+        let item = self
+            .work_item(project, kind == "merge_requests", iid)
+            .await?;
         item["author"]["username"]
             .as_str()
             .filter(|name| !name.is_empty())
@@ -375,6 +371,65 @@ impl DirectGitLab {
             Err(message) => return Err(message),
         };
         Ok((status, body))
+    }
+}
+
+impl factory_gitlab::intake_lookup::GitLabIntakePorts for ProjectReads {
+    async fn connections_with_repositories(
+        &self,
+        org: &str,
+        project: &str,
+    ) -> Result<Vec<Value>, Failure> {
+        super::factory_source_control_reads::intake_connections(&self.pool, org, project, "gitlab")
+            .await
+    }
+
+    async fn resolve_connection(
+        &self,
+        _external_id: &Value,
+        host: &str,
+    ) -> Result<String, Failure> {
+        Ok(host.to_owned())
+    }
+
+    async fn read_work_item(
+        &self,
+        host: &str,
+        project: &Value,
+        kind: &str,
+        iid: f64,
+    ) -> Result<Option<Value>, Failure> {
+        let (Some(client), Some(project)) = (
+            self.gitlab.as_ref().filter(|c| c.serves(host)),
+            project.as_str(),
+        ) else {
+            return Ok(None);
+        };
+        if !(1.0..=9_007_199_254_740_991.0).contains(&iid) {
+            return Ok(None);
+        }
+        Ok(client
+            .work_item(project, kind == "merge_request", iid as u64)
+            .await)
+    }
+
+    async fn member_access_level(
+        &self,
+        host: &str,
+        project: &Value,
+        username: &Value,
+    ) -> Result<Option<f64>, Failure> {
+        let (Some(client), Some(project), Some(user)) = (
+            self.gitlab.as_ref().filter(|c| c.serves(host)),
+            project.as_str(),
+            username.as_str(),
+        ) else {
+            return Ok(None);
+        };
+        Ok(client
+            .member_access(project, user)
+            .await
+            .map(|level| level as f64))
     }
 }
 

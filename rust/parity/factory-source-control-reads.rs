@@ -162,6 +162,24 @@ pub(super) async fn catalog(
     .await
 }
 
+pub(super) async fn intake_connections(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    provider: &str,
+) -> Result<Vec<Value>, factory_integration_core::Failure> {
+    let result = connections(pool, org, project, &[provider])
+        .await
+        .map_err(|e| factory_integration_core::Failure(e.to_string()))?;
+    Ok(match result {
+        Some(mut value) => match value["connections"].take() {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    })
+}
+
 pub(super) async fn connections(
     pool: &PgPool,
     org_id: &str,

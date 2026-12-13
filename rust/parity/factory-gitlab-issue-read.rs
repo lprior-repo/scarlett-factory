@@ -193,6 +193,21 @@ async fn read_issue(
             })?;
         value.get("path_with_namespace").and_then(Value::as_str)
     };
+    let Some(raw) = get_issue(gitlab, project_id, issue_iid).await? else {
+        return Ok(None);
+    };
+    let issue = normalize_issue(raw).map_err(fetch_failure)?;
+    let notes = fetch_notes(gitlab, project_id, &issue_iid.to_string()).await?;
+    issue_result::project_issue(project_path, &issue, &notes)
+        .map(Some)
+        .map_err(fetch_failure)
+}
+
+pub(super) async fn get_issue(
+    gitlab: &DirectGitLab,
+    project_id: &str,
+    issue_iid: u64,
+) -> super::ReadResult {
     let iid = issue_iid.to_string();
     let issues = gitlab
         .read_project(
@@ -221,11 +236,7 @@ async fn read_issue(
         if raw.get("iid").and_then(Value::as_f64) != Some(issue_iid as f64) {
             continue;
         }
-        let issue = normalize_issue(raw).map_err(fetch_failure)?;
-        let notes = fetch_notes(gitlab, project_id, &iid).await?;
-        return issue_result::project_issue(project_path, &issue, &notes)
-            .map(Some)
-            .map_err(fetch_failure);
+        return Ok(Some(raw));
     }
     Ok(None)
 }
