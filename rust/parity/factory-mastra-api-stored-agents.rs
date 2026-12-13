@@ -96,24 +96,18 @@ pub(super) fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
         headers,
     )
 }
-fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid request body","issues":[{"field":"body","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}]}),
-        headers,
-    )
-}
-#[derive(Debug)]
-enum BodyError {
-    Read,
-    Json,
-}
-
-async fn read_body(request: Request) -> Result<Value, BodyError> {
+pub(super) async fn read_body(
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Result<Value, Response> {
     let bytes = to_bytes(request.into_body(), BODY_LIMIT)
         .await
-        .map_err(|_| BodyError::Read)?;
-    serde_json::from_slice(&bytes).map_err(|_| BodyError::Json)
+        .map_err(|_| invalid_body(headers))?;
+    if bytes.is_empty() {
+        return Err(invalid_body(headers));
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|error| super::factory_mastra_api_agents::malformed_json(&bytes, &error, headers))
 }
 
 fn merged(parent: &mut Value, version: Option<&Value>) {
@@ -278,10 +272,9 @@ async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response 
 }
 
 async fn create(pool: &PgPool, request: Request, headers: &axum::http::HeaderMap) -> Response {
-    let body = match read_body(request).await {
+    let body = match read_body(request, headers).await {
         Ok(body) => body,
-        Err(BodyError::Json) => return malformed_json(headers),
-        Err(BodyError::Read) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(name) = body.get("name").and_then(Value::as_str) else {
         return invalid_body(headers);
@@ -357,10 +350,9 @@ async fn update(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let body = match read_body(request).await {
+    let body = match read_body(request, headers).await {
         Ok(body) => body,
-        Err(BodyError::Json) => return malformed_json(headers),
-        Err(BodyError::Read) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let mut existing = match get_resolved(pool, id, "draft").await {
         Ok(Some(value)) => value,
@@ -539,10 +531,9 @@ async fn versions(
             );
         }
         if method == Method::POST {
-            let body = match read_body(request).await {
+            let body = match read_body(request, headers).await {
                 Ok(body) => body,
-                Err(BodyError::Json) => return malformed_json(headers),
-                Err(BodyError::Read) => return invalid_body(headers),
+                Err(response) => return response,
             };
             let config = match get_resolved(pool, id, "draft").await {
                 Ok(Some(value)) => value,
@@ -945,15 +936,14 @@ async fn export_body(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Result<serde_json::Map<String, Value>, Response> {
-    match read_body(request).await {
+    match read_body(request, headers).await {
         Ok(Value::Object(body)) => Ok(body),
         Ok(other) => Err(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
             headers,
         )),
-        Err(BodyError::Json) => Err(malformed_json(headers)),
-        Err(BodyError::Read) => Err(invalid_body(headers)),
+        Err(response) => Err(response),
     }
 }
 
@@ -1068,7 +1058,7 @@ fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
 }
 
 async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap) -> Response {
-    let body = match read_body(request).await {
+    let body = match read_body(request, headers).await {
         Ok(Value::Object(body)) => body,
         Ok(other) => {
             return native_json(
@@ -1077,8 +1067,7 @@ async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap)
                 headers,
             );
         }
-        Err(BodyError::Json) => return malformed_json(headers),
-        Err(BodyError::Read) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let mut issues = Vec::new();
     match body.get("blocks") {

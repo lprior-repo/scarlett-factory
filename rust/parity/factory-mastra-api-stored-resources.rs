@@ -1,5 +1,4 @@
 use axum::{
-    body::to_bytes,
     extract::{Extension, Request},
     http::{Method, StatusCode},
     response::Response,
@@ -11,7 +10,7 @@ use super::{ProjectReads, local_mutation_request, native_json};
 #[path = "factory-mastra-api-stored-resources-versions.rs"]
 mod version_routes;
 
-const BODY_LIMIT: usize = 1_048_576;
+use super::factory_mastra_api_stored_agents::{invalid_body, read_body};
 const PROMPT_FIELDS: [&str; 5] = [
     "name",
     "description",
@@ -123,19 +122,6 @@ impl Kind {
     }
 }
 
-#[derive(Debug)]
-enum BodyError {
-    Read,
-    Json,
-}
-
-async fn read_body(request: Request) -> Result<Value, BodyError> {
-    let bytes = to_bytes(request.into_body(), BODY_LIMIT)
-        .await
-        .map_err(|_| BodyError::Read)?;
-    serde_json::from_slice(&bytes).map_err(|_| BodyError::Json)
-}
-
 fn error(
     status: StatusCode,
     message: impl Into<String>,
@@ -144,21 +130,6 @@ fn error(
     native_json(status, json!({"error": message.into()}), headers)
 }
 
-fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid request body","issues":[{"field":"root","message":"Invalid input: expected object, received undefined"}]}),
-        headers,
-    )
-}
-
-fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid request body","issues":[{"field":"body","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}]}),
-        headers,
-    )
-}
 fn invalid_status(status: Option<&str>, headers: &axum::http::HeaderMap) -> Option<Response> {
     status
         .filter(|status| !matches!(*status, "draft" | "published" | "archived"))
@@ -517,10 +488,9 @@ async fn create(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let body = match read_body(request).await {
+    let body = match read_body(request, headers).await {
         Ok(body) => body,
-        Err(BodyError::Json) => return malformed_json(headers),
-        Err(BodyError::Read) => return invalid_body(headers),
+        Err(response) => return response,
     };
     if kind
         .required_config()
@@ -609,10 +579,9 @@ async fn update(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let body = match read_body(request).await {
+    let body = match read_body(request, headers).await {
         Ok(body) => body,
-        Err(BodyError::Json) => return malformed_json(headers),
-        Err(BodyError::Read) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(parent) = (match get_resolved(pool, kind, id, "draft").await {
         Ok(value) => value,

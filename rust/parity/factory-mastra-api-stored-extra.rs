@@ -1,5 +1,4 @@
 use axum::{
-    body::to_bytes,
     extract::{Extension, Request},
     http::{HeaderMap, Method, StatusCode},
     response::Response,
@@ -16,7 +15,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const BODY_LIMIT: usize = 1_048_576;
+use super::factory_mastra_api_stored_agents::{invalid_body, read_body};
 
 #[derive(Default)]
 pub(super) struct Readiness(tokio::sync::OnceCell<()>);
@@ -46,26 +45,6 @@ async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx:
 
 fn err(status: StatusCode, message: impl Into<String>, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error": message.into()}), headers)
-}
-
-fn body_error(headers: &HeaderMap, malformed: bool) -> Response {
-    let message = if malformed {
-        "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
-    } else {
-        "Invalid input: expected object, received undefined"
-    };
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid request body","issues":[{"field":if malformed {"body"} else {"root"},"message":message}]}),
-        headers,
-    )
-}
-
-async fn body(request: Request) -> Result<Value, bool> {
-    let bytes = to_bytes(request.into_body(), BODY_LIMIT)
-        .await
-        .map_err(|_| false)?;
-    serde_json::from_slice(&bytes).map_err(|_| true)
 }
 
 fn query(uri: &axum::http::Uri, key: &str) -> Option<String> {
@@ -293,10 +272,10 @@ async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMa
 }
 
 async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
-    let config = match body(request).await {
+    let config = match read_body(request, headers).await {
         Ok(value) if value.is_object() => value,
-        Ok(_) => return body_error(headers, false),
-        Err(malformed) => return body_error(headers, malformed),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let name = config.get("name").and_then(Value::as_str);
     let servers = config.get("servers");
@@ -388,10 +367,10 @@ async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Res
 }
 
 async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
-    let changes = match body(request).await {
+    let changes = match read_body(request, headers).await {
         Ok(value) if value.is_object() => value,
-        Ok(_) => return body_error(headers, false),
-        Err(malformed) => return body_error(headers, malformed),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(mut current) = (match resolved_mcp(pool, id).await {
         Ok(value) => value,
@@ -604,10 +583,10 @@ async fn mcp_versions(
                 );
             }
         };
-        let b = match body(request).await {
+        let b = match read_body(request, headers).await {
             Ok(value) if value.is_object() => value,
-            Ok(_) => return body_error(headers, false),
-            Err(malformed) => return body_error(headers, malformed),
+            Ok(_) => return invalid_body(headers),
+            Err(response) => return response,
         };
         let version = match create_mcp_version(
             pool,
@@ -913,10 +892,10 @@ async fn collection_workspace(
 }
 
 async fn create_workspace(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
-    let config = match body(request).await {
+    let config = match read_body(request, headers).await {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return body_error(headers, false),
-        Err(m) => return body_error(headers, m),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(name) = config.get("name").and_then(Value::as_str) else {
         return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
@@ -1009,10 +988,10 @@ async fn update_workspace(
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
-    let changes = match body(request).await {
+    let changes = match read_body(request, headers).await {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return body_error(headers, false),
-        Err(m) => return body_error(headers, m),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(current) = (match resolved_workspace(pool, id).await {
         Ok(v) => v,
@@ -1307,10 +1286,10 @@ async fn collection_skill(pool: &PgPool, uri: &axum::http::Uri, headers: &Header
 }
 
 async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
-    let config = match body(request).await {
+    let config = match read_body(request, headers).await {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return body_error(headers, false),
-        Err(m) => return body_error(headers, m),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(name) = config.get("name").and_then(Value::as_str) else {
         return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
@@ -1409,10 +1388,10 @@ async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> R
 }
 
 async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
-    let changes = match body(request).await {
+    let changes = match read_body(request, headers).await {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return body_error(headers, false),
-        Err(m) => return body_error(headers, m),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(current) = (match resolved_skill(pool, id).await {
         Ok(v) => v,
@@ -1722,13 +1701,13 @@ fn subdirectory_paths(paths: &[String], directory: &str) -> Vec<String> {
 }
 
 async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
-    let input = match body(request).await {
+    let input = match read_body(request, headers).await {
         Ok(v) if v.is_object() => v,
-        Ok(_) => return body_error(headers, false),
-        Err(m) => return body_error(headers, m),
+        Ok(_) => return invalid_body(headers),
+        Err(response) => return response,
     };
     let Some(skill_path) = input.get("skillPath").and_then(Value::as_str) else {
-        return body_error(headers, false);
+        return invalid_body(headers);
     };
     let Some(current) = (match resolved_skill(pool, id).await {
         Ok(v) => v,
@@ -2068,10 +2047,10 @@ async fn workflows(pool: &PgPool, request: Request, headers: &HeaderMap) -> Resp
                 )
             }
             Method::POST => {
-                let config = match body(request).await {
+                let config = match read_body(request, headers).await {
                     Ok(value) if value.is_object() => value,
-                    Ok(_) => return body_error(headers, false),
-                    Err(malformed) => return body_error(headers, malformed),
+                    Ok(_) => return invalid_body(headers),
+                    Err(response) => return response,
                 };
                 let Some(id) = config.get("id").and_then(Value::as_str) else {
                     return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);

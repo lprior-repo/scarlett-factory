@@ -27,10 +27,9 @@ pub(super) async fn versions(
         );
     }
     if tail.is_empty() && method == Method::POST {
-        let body = match read_body(request).await {
+        let body = match read_body(request, headers).await {
             Ok(body) => body,
-            Err(BodyError::Json) => return malformed_json(headers),
-            Err(BodyError::Read) => return invalid_body(headers),
+            Err(response) => return response,
         };
         let parent = match get_resolved(pool, kind, id, "draft").await {
             Ok(Some(value)) => value,
