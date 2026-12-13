@@ -9,7 +9,7 @@ use sqlx::{PgConnection, PgPool};
 use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_intake_registry::{RegistryError, ready_registry_snapshot};
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
+use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
@@ -28,7 +28,10 @@ const NEEDS_ORIGINAL: &str = "SELECT to_regclass('work_items') IS NOT NULL OR EX
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND (w.id IS NULL OR b.board IS DISTINCT FROM 'work')) OR EXISTS (\
+        AND (w.id IS NULL OR (b.board IS DISTINCT FROM 'work' \
+            AND b.sessions IS NOT NULL \
+            AND b.sessions <> '{}'::jsonb \
+            AND b.sessions <> 'null'::jsonb))) OR EXISTS (\
     SELECT 1 FROM factory_work_item_subscriptions WHERE org_id = $1 AND factory_project_id = $2)";
 
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.user_id, \
@@ -342,7 +345,7 @@ async fn supported_board_scope(
     connection: &mut PgConnection,
     project_id: &str,
 ) -> Result<bool, ReadError> {
-    match require_seeded_work(&mut *connection, LOCAL, project_id).await {
+    match require_seeded_work_among_boards(&mut *connection, LOCAL, project_id).await {
         Ok(()) => return Ok(true),
         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
         Err(MetricsStorageError::UnsupportedBoard) => {}
@@ -1258,9 +1261,13 @@ fn card_session_index(cards: &[Value]) -> Option<HashMap<&str, (&str, &str)>> {
     let mut index: HashMap<&str, (&str, &str)> = HashMap::new();
     for card in cards {
         let id = card.get("id")?.as_str()?;
-        let (plan, others): (Vec<_>, Vec<_>) = card_sessions(card)?
-            .iter()
-            .partition(|(key, _)| key.as_str() == "plan");
+        let sessions = match card.get("sessions") {
+            Some(Value::Object(sessions)) => sessions,
+            Some(Value::Null) | None => continue,
+            _ => return None,
+        };
+        let (plan, others): (Vec<_>, Vec<_>) =
+            sessions.iter().partition(|(key, _)| key.as_str() == "plan");
         for (_, value) in others.into_iter().chain(plan) {
             let reference = session_ref(value)?;
             match index.entry(reference.session_id) {
@@ -1336,6 +1343,18 @@ mod card_session_tests {
             json!({"id": "c2", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
         ];
         assert!(card_session_index(&cards).is_none());
+    }
+
+    #[test]
+    fn cards_without_sessions_do_not_block_other_session_rows() {
+        let cards = [
+            json!({"id": "empty", "sessions": {}}),
+            json!({"id": "missing"}),
+            json!({"id": "null", "sessions": null}),
+            json!({"id": "active", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
+        ];
+        let index = card_session_index(&cards).expect("session index");
+        assert_eq!(index.get("s"), Some(&("active", "t")));
     }
 
     #[test]
