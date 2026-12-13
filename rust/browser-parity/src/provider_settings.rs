@@ -279,15 +279,19 @@ pub(super) fn verify_providers(
     assert_secret_provider(&required_provider(http, base, "org")?, EDITED_URL)?;
     assert_disconnected_builtins(s)?;
     open_scope(s, "Personal defaults")?;
+    s.check_narrow_layout()?;
+    s.viewport(390, 844)?;
     assert_disconnected_builtins(s)?;
     let model = make_failure_provider(s, http, base)?;
     saved_failure_check(s, http, base)?;
+    s.viewport(320, 640)?;
     recover_saved_failure(s, http, base)?;
     s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
     s.find("//h1[@id='settings-models']")?;
     open_scope(s, "Personal defaults")?;
     s.find(&format!("{}//p[normalize-space(.)='1 model']", row()))?;
     s.find(&model)?;
+    s.check_narrow_layout()?;
     remove_provider(s, http, base, "user", "org")?;
     until(
         "removed endpoint no longer offered by the pack picker",
