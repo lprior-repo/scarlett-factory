@@ -41,7 +41,7 @@ pub async fn run(
     stage_vendor(scope.worktree(), scope.temp(), spec.staging_limit_bytes)?;
     let plan = BwrapPlan::build(&spec, &scope)?;
     let mut command = if let Some(cpu) = spec.cpu_seconds {
-        ensure_present("/usr/bin/prlimit")?;
+        ensure_file(Path::new("/usr/bin/prlimit"))?;
         let mut command = tokio::process::Command::new("/usr/bin/prlimit");
         command
             .arg(format!("--cpu={cpu}"))
@@ -137,28 +137,6 @@ pub async fn run(
     })
 }
 
-fn ensure_present(program: &str) -> Result<(), SandboxError> {
-    let path = PathBuf::from(program);
-    match fs::metadata(&path) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(SandboxError::MissingTool { path }),
-    }
-}
-
-fn ensure_source(path: &Path) -> Result<(), SandboxError> {
-    if !path.is_absolute() {
-        return Err(SandboxError::MissingTool {
-            path: path.to_path_buf(),
-        });
-    }
-    match fs::metadata(path) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(SandboxError::MissingTool {
-            path: path.to_path_buf(),
-        }),
-    }
-}
-
 fn ensure_file(path: &Path) -> Result<(), SandboxError> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(()),
@@ -177,13 +155,18 @@ fn ensure_dir(path: &Path) -> Result<(), SandboxError> {
     }
 }
 
-fn toolchain_root(rustc: &Path) -> Result<PathBuf, SandboxError> {
-    match rustc.parent().and_then(Path::parent) {
-        Some(root) => Ok(root.to_path_buf()),
-        None => Err(SandboxError::MissingTool {
-            path: rustc.to_path_buf(),
-        }),
+fn toolchain_root(toolchain: &Toolchain) -> Result<&Path, SandboxError> {
+    let rustc = &toolchain.rustc;
+    if rustc.is_absolute()
+        && rustc.ends_with("bin/rustc")
+        && toolchain.cargo == rustc.with_file_name("cargo")
+        && let Some(root) = rustc.ancestors().nth(2)
+    {
+        return Ok(root);
     }
+    Err(SandboxError::Staging {
+        message: "cargo and rustc must share an absolute toolchain bin directory".into(),
+    })
 }
 
 fn matching_libs(
@@ -440,14 +423,12 @@ fn canonical_dir(path: &Path) -> Result<PathBuf, SandboxError> {
 }
 
 fn stage_toolchain(toolchain: &Toolchain, temp: &Path) -> Result<(), SandboxError> {
-    ensure_source(&toolchain.cargo)?;
-    ensure_source(&toolchain.rustc)?;
-    let root = toolchain_root(&toolchain.rustc)?;
+    let root = toolchain_root(toolchain)?;
     let bin = root.join("bin");
-    let driver_libs = matching_libs(&root, |name| {
+    let driver_libs = matching_libs(root, |name| {
         name.starts_with("librustc_driver-") && name.ends_with(".so")
     })?;
-    let llvm_libs = matching_libs(&root, |name| {
+    let llvm_libs = matching_libs(root, |name| {
         name.starts_with("libLLVM") && name.contains(".so")
     })?;
     let rustlib = root.join("lib").join("rustlib");
@@ -615,8 +596,22 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{lock_packages, stage_vendor_from};
-    use crate::SandboxError;
+    use super::{lock_packages, stage_vendor_from, toolchain_root};
+    use crate::{SandboxError, Toolchain};
+
+    #[test]
+    fn configured_cargo_must_match_the_staged_toolchain() {
+        for cargo in ["/other/bin/cargo", "/tools/bin/wrapper", "tools/bin/cargo"] {
+            let tools = Toolchain {
+                cargo: cargo.into(),
+                rustc: "/tools/bin/rustc".into(),
+            };
+            assert!(matches!(
+                toolchain_root(&tools),
+                Err(SandboxError::Staging { .. })
+            ));
+        }
+    }
 
     fn vendor_fixture() -> Result<(TempDir, TempDir), Box<dyn Error>> {
         let worktree = TempDir::new()?;
