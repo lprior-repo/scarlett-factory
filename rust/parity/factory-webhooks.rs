@@ -22,7 +22,7 @@ use super::{Original, ProjectReads, native_json, original};
 use factory_github::classify::{Notification, classify};
 use factory_github::identity::GithubAppIdentity;
 use factory_github::js::js_number_string;
-use factory_github::metadata::normalize;
+use factory_github::metadata::{Metadata, normalize};
 use factory_github::request::{
     DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
 };
@@ -156,9 +156,6 @@ pub(super) async fn github(
     if !is_supported_event(&parsed.event) {
         return response(StatusCode::ACCEPTED, acknowledged(true), &parts.headers);
     }
-    let metadata =
-        normalize_github_webhook_metadata(&parsed.event, &parsed.delivery_id, &parsed.payload);
-    eprintln!("[GitHub Webhook] {metadata}");
     match github_ingress(
         &projects.pool,
         projects.github_app.as_deref(),
@@ -216,10 +213,11 @@ async fn github_ingress(
     window: &SplitWindow,
     parsed: &ParsedWebhook,
 ) -> Result<GithubIngress, sqlx::Error> {
+    let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
+    eprintln!("[GitHub Webhook] {}", github_log(&metadata));
     if parsed.event == "push" {
         return Ok(GithubIngress::Proxy);
     }
-    let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
     let (Some(installation_id), Some(repository_id)) =
         (metadata.installation_id, metadata.repository_id)
     else {
@@ -1206,108 +1204,29 @@ pub(super) mod authoring;
 mod delivery;
 pub(crate) use delivery::run as run_notifications;
 
-fn normalize_github_webhook_metadata(
-    event: &str,
-    delivery: &str,
-    payload: &Map<String, Value>,
-) -> Value {
-    let repository = payload.get("repository").and_then(Value::as_object);
-    let issue = payload.get("issue").and_then(Value::as_object);
-    let pull_request = payload.get("pull_request").and_then(Value::as_object);
-    let sender = payload.get("sender").and_then(Value::as_object);
-    let installation = payload.get("installation").and_then(Value::as_object);
-    let issue_pull_request = issue
-        .and_then(|value| value.get("pull_request"))
-        .and_then(Value::as_object);
-    let pull_request_number = pull_request
-        .and_then(|value| value.get("number"))
-        .filter(|value| finite_number(value))
-        .cloned()
-        .or_else(|| {
-            (event == "issue_comment" && issue_pull_request.is_some())
-                .then(|| {
-                    issue
-                        .and_then(|value| value.get("number"))
-                        .filter(|value| finite_number(value))
-                        .cloned()
-                })
-                .flatten()
-        });
-    let mut metadata = Map::new();
-    metadata.insert("event".to_owned(), Value::String(event.to_owned()));
-    metadata.insert("deliveryId".to_owned(), Value::String(delivery.to_owned()));
-    insert_metadata(
-        &mut metadata,
-        "action",
-        payload.get("action").and_then(nonempty_string),
-    );
-    insert_metadata(
-        &mut metadata,
-        "repository",
-        repository
-            .and_then(|value| value.get("full_name"))
-            .and_then(nonempty_string),
-    );
-    insert_metadata(
-        &mut metadata,
-        "repositoryId",
-        repository
-            .and_then(|value| value.get("id"))
-            .filter(|value| finite_number(value))
-            .cloned(),
-    );
-    insert_metadata(
-        &mut metadata,
-        "issueNumber",
-        issue
-            .and_then(|value| value.get("number"))
-            .filter(|value| finite_number(value))
-            .cloned(),
-    );
-    insert_metadata(&mut metadata, "pullRequestNumber", pull_request_number);
-    insert_metadata(
-        &mut metadata,
-        "sender",
-        sender
-            .and_then(|value| value.get("login"))
-            .and_then(nonempty_string),
-    );
-    insert_metadata(
-        &mut metadata,
-        "senderType",
-        sender
-            .and_then(|value| value.get("type"))
-            .and_then(nonempty_string),
-    );
-    insert_metadata(
-        &mut metadata,
-        "installationId",
-        installation
-            .and_then(|value| value.get("id"))
-            .filter(|value| finite_number(value))
-            .cloned(),
-    );
-    Value::Object(metadata)
-}
-
-fn insert_metadata<T>(metadata: &mut Map<String, Value>, key: &str, value: Option<T>)
-where
-    T: Into<Value>,
-{
-    if let Some(value) = value {
-        metadata.insert(key.to_owned(), value.into());
+fn github_log(metadata: &Metadata) -> String {
+    let mut fields = json!({
+        "event": metadata.event,
+        "action": metadata.action,
+        "deliveryId": metadata.delivery_id,
+        "repository": metadata.repository,
+        "repositoryId": metadata.repository_id,
+        "issueNumber": metadata.issue_number,
+        "pullRequestNumber": metadata.pull_request_number,
+        "sender": metadata.sender,
+        "senderType": metadata.sender_type,
+        "installationId": metadata.installation_id,
+    });
+    if let Value::Object(map) = &mut fields {
+        map.retain(|_, value| !value.is_null());
     }
+    let mut line = String::new();
+    mastra_contracts::js_json::write_js_value(&fields, &mut line);
+    line
 }
 
 fn nonempty_string(value: &Value) -> Option<&str> {
     value.as_str().filter(|value| !value.is_empty())
-}
-
-fn finite_number(value: &Value) -> bool {
-    value
-        .as_number()
-        .and_then(|number| number.as_f64())
-        .is_some_and(f64::is_finite)
 }
 
 fn gitlab_error_status(error: GitLabWebhookRequestError) -> StatusCode {
@@ -1334,6 +1253,21 @@ mod tests {
     use crate::original::Original;
 
     use super::{gitlab_note_decision, owns_gitlab_branch, proxy_or_unavailable};
+
+    #[test]
+    fn github_log_matches_installed_webhook_metadata() -> serde_json::Result<()> {
+        for line in include_str!("../app/tests/fixtures/github-webhook-metadata.jsonl").lines() {
+            let case: Value = serde_json::from_str(line)?;
+            let input: Value = serde_json::from_str(case["input"].as_str().unwrap())?;
+            let metadata = super::normalize(
+                input["event"].as_str().unwrap(),
+                input["deliveryId"].as_str().unwrap(),
+                input["payload"].as_object().unwrap(),
+            );
+            assert_eq!(super::github_log(&metadata), case["expected"]);
+        }
+        Ok(())
+    }
 
     #[test]
     fn gitlab_authoring_note_matches_recorded_rule() -> serde_json::Result<()> {

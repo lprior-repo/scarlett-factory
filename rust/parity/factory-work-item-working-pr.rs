@@ -6,6 +6,9 @@ use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{SecondsFormat, Utc};
+use factory_integration_core::pull_request_contract::{
+    is_open_pull_request_source, pull_request_source_number,
+};
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 
@@ -351,7 +354,7 @@ async fn select_working_pr(
     {
         return Ok(Decision::NotLinked);
     }
-    if !is_open(source) {
+    if !is_open_pull_request_source(source) {
         return Ok(Decision::NotOpen);
     }
 
@@ -363,7 +366,7 @@ async fn select_working_pr(
         return Ok(Decision::Stale);
     }
     let sources = read_sources(&mut tx, project, &current.work_item_id).await?;
-    if !linked_source(&sources, selection.number).is_some_and(is_open) {
+    if !linked_source(&sources, selection.number).is_some_and(is_open_pull_request_source) {
         return Ok(Decision::NotOpen);
     }
     let legacy_review = current.board["board"] == "review";
@@ -473,25 +476,8 @@ fn present_as_work(board: &mut Value) {
 fn linked_source(sources: &[Value], number: i64) -> Option<&Value> {
     sources.iter().find(|source| {
         source["source_type"] == "pull-request"
-            && ["githubPullRequestNumber", "gitlabMergeRequestIid", "number"]
-                .iter()
-                .find_map(|key| {
-                    source["metadata"]
-                        .get(*key)
-                        .filter(|value| !value.is_null())
-                })
-                .and_then(Value::as_f64)
-                == Some(number as f64)
+            && pull_request_source_number(source) == Some(number)
     })
-}
-
-fn is_open(source: &Value) -> bool {
-    let metadata = &source["metadata"];
-    let state = source
-        .get("state")
-        .filter(|value| !value.is_null())
-        .unwrap_or(&metadata["state"]);
-    !matches!(state.as_str(), Some("closed" | "merged")) && metadata["merged"] != true
 }
 
 async fn audit(pool: &PgPool, project: &str, item: &Value, headers: &axum::http::HeaderMap) {
