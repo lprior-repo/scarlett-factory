@@ -1,6 +1,8 @@
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -19,7 +21,6 @@ pub struct Checkout {
     workspace: TempDir,
     mapping: Mapping,
     applied_tree: Option<String>,
-    published: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -96,16 +97,19 @@ impl Checkout {
         Ok(tree)
     }
 
-    pub fn publish(&mut self, tree: &str, branch: &str, message: &str) -> Result<String, String> {
+    pub fn publish(
+        &self,
+        tree: &str,
+        branch: &str,
+        message: &str,
+        active: impl Fn() -> bool,
+    ) -> Result<String, String> {
         let expected_tree = self
             .applied_tree
             .as_deref()
             .ok_or_else(|| "publish requires an applied and verified patch".to_owned())?;
         if tree != expected_tree {
             return Err("publish tree does not match the applied patch".to_owned());
-        }
-        if self.published {
-            return Err("this checkout has already published its approved branch".to_owned());
         }
         if message.is_empty() || message.len() > 500 || message.contains('\0') {
             return Err(
@@ -126,8 +130,11 @@ impl Checkout {
             return Err("staged tree changed after verification".into());
         }
         let target = format!("refs/heads/{branch}");
-        let remote = |args: &[&str]| git.run(args, Some((&self.mapping, remote_url)));
-        let refs = remote(&["ls-remote", "--symref", remote_url, "HEAD", &target])?;
+        let remote = Some((&self.mapping, remote_url));
+        let refs = git.run(
+            &["ls-remote", "--symref", remote_url, "HEAD", &target],
+            remote,
+        )?;
         if !refs
             .lines()
             .any(|line| line.starts_with("ref: refs/heads/") && line.ends_with("\tHEAD"))
@@ -149,14 +156,15 @@ impl Checkout {
             "-m",
             message,
         ])?;
-        remote(&[
+        let mut push = git.command(remote)?;
+        push.args([
             "push",
             "--porcelain",
             &format!("--force-with-lease={target}:"),
             remote_url,
             &format!("{commit}:{target}"),
-        ])?;
-        self.published = true;
+        ]);
+        push_if_active(&mut push, active)?;
         Ok(commit)
     }
 }
@@ -360,7 +368,6 @@ fn provision_workspace(mapping: Mapping, temp_root: PathBuf) -> Result<Checkout,
         workspace,
         mapping,
         applied_tree: None,
-        published: false,
     })
 }
 
@@ -505,7 +512,7 @@ impl<'a> Git<'a> {
     fn local(&self, args: &[&str]) -> Result<String, String> {
         self.run(args, None)
     }
-    fn run(&self, args: &[&str], remote: Option<(&Mapping, &str)>) -> Result<String, String> {
+    fn command(&self, remote: Option<(&Mapping, &str)>) -> Result<Command, String> {
         let mut command = Command::new("/usr/bin/timeout");
         command
             .current_dir(self.cwd)
@@ -551,7 +558,12 @@ impl<'a> Git<'a> {
                 .env("GIT_CONFIG_KEY_0", auth.key)
                 .env("GIT_CONFIG_VALUE_0", auth.header);
         }
-        let output = command
+        Ok(command)
+    }
+
+    fn run(&self, args: &[&str], remote: Option<(&Mapping, &str)>) -> Result<String, String> {
+        let output = self
+            .command(remote)?
             .args(args)
             .output()
             .map_err(|e| format!("Git failed to start: {e}"))?;
@@ -564,6 +576,32 @@ impl<'a> Git<'a> {
     }
 }
 
+fn push_if_active(command: &mut Command, active: impl Fn() -> bool) -> Result<(), String> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    if !active() {
+        return Err("No active writable repository binding".into());
+    }
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Git failed to start: {e}"))?;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("Git push failed ({status})")),
+            Ok(None) if active() => continue,
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+    let _ = child.wait();
+    Err("Git push interrupted, verify the remote branch before retrying".into())
+}
+
 fn set_private_permissions(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
@@ -574,7 +612,25 @@ fn set_private_permissions(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::cell::Cell;
     use std::error::Error;
+
+    #[test]
+    fn revocation_prevents_spawn_and_interrupts_a_running_push() {
+        let result = push_if_active(&mut Command::new("/nonexistent"), || false);
+        assert_eq!(
+            result,
+            Err("No active writable repository binding".to_owned())
+        );
+        let first = Cell::new(true);
+        let result = push_if_active(Command::new("/usr/bin/sleep").arg("5"), || {
+            first.replace(false)
+        });
+        assert_eq!(
+            result,
+            Err("Git push interrupted, verify the remote branch before retrying".to_owned())
+        );
+    }
 
     #[test]
     fn revision_requires_a_full_commit_hash() {

@@ -191,8 +191,10 @@ impl TurnRuntime {
         if let Some((tool, _, _)) = &outcome {
             schemas.push(tool.schema());
         }
-        let repository =
-            checkout.map(|checkout| Repository::new(checkout, self.pool.clone(), run_id));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let repository = checkout.map(|checkout| {
+            Repository::new(checkout, self.pool.clone(), run_id, Arc::clone(&cancel))
+        });
         if let Some(repository) = &repository {
             repository
                 .schemas(&mut schemas)
@@ -215,7 +217,6 @@ impl TurnRuntime {
             max_steps: MAX_STEPS,
             yolo: false,
         };
-        let cancel = Arc::new(AtomicBool::new(false));
         let mut shutdown = registry.shutdown_receiver();
         if *shutdown.borrow() {
             return Err(TurnStartError::Failed(

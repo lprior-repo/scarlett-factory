@@ -1092,3 +1092,7 @@ Removed 13 one-time JavaScript generators. The original drivers are recoverable 
 ## Worker argument checks on 2026-12-13
 
 Both release workers attempted a pass and stayed running with `--onec` in an isolated HOME against a closed loopback port. They now reject misspelled or repeated flags and trailing arguments before loading worker state. This deliberate tightening has no valid original invocation to replay. The shared [worker CLI](parity/velvet-cli.rs) checks the [recorded error contract](parity/velvet-error-recordings.json). Each rebuilt binary returned the original usage text on stderr, empty stdout and exit 2 for four invalid invocations. Both crates passed locked tests, all-target Clippy with warnings denied and formatting checks.
+
+## Publication revocation on 2026-12-13
+
+The [dispatch lab](parity/run-dispatch-turn.sh) paused Git's branch discovery after approval, revoked the binding and released the request. The prior release created a branch on the disposable Git server. With the active binding and cancellation checks repeated before push, the run failed with `No active writable repository binding`, sent no receive-pack request and created no branch. A Rust test also checks that a denied launch never spawns and that revocation interrupts a running subprocess. This operator-configured publication tool has no original Node counterpart. The approval, denial, missing verification and branch conflict scenarios passed separately. Revocation cannot undo a push already accepted by the remote.

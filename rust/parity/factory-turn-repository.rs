@@ -1,5 +1,8 @@
 use std::io::Read;
 use std::path::{Component, Path};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use factory_turn::FactoryError;
 use serde::Deserialize;
@@ -18,6 +21,8 @@ pub(super) struct Repository {
     pool: PgPool,
     run: String,
     verified: bool,
+    published: bool,
+    cancel: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -30,17 +35,24 @@ struct Publish<'a> {
 }
 
 impl Repository {
-    pub(super) fn new(checkout: Checkout, pool: PgPool, run: &str) -> Self {
+    pub(super) fn new(
+        checkout: Checkout,
+        pool: PgPool,
+        run: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             checkout,
             pool,
             run: run.into(),
             verified: false,
+            published: false,
+            cancel,
         }
     }
 
     async fn writable(&self) -> Result<bool, FactoryError> {
-        if self.checkout.publish_branch().is_none() {
+        if self.cancel.load(Ordering::Relaxed) || self.checkout.publish_branch().is_none() {
             return Ok(false);
         }
         sqlx::query_scalar(
@@ -131,10 +143,21 @@ impl Repository {
                 "Only the verified tree and configured destination may be published",
             ));
         }
+        if self.published {
+            return Err(FactoryError::new(
+                "this checkout has already published its approved branch",
+            ));
+        }
         let commit = self
             .checkout
-            .publish(input.tree, input.branch, input.message)
+            .publish(input.tree, input.branch, input.message, || {
+                let binding = Handle::current().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(2), self.writable()).await
+                });
+                matches!(binding, Ok(Ok(true))) && !self.cancel.load(Ordering::Relaxed)
+            })
             .map_err(FactoryError::new)?;
+        self.published = true;
         self.verified = false;
         Ok(json!({"status":"published","branch":input.branch,"commit":commit,"tree":input.tree}))
     }

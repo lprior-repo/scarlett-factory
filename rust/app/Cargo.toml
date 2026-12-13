@@ -54,7 +54,7 @@ mastra-contracts = { path = "../mastra-contracts" }
 rig-reqwest = "=0.47.1"
 rig-core = { version = "=0.47.1", default-features = false }
 ring = "0.17"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 ryu-js = "=1.0.4"
 saphyr = "=0.0.6"
 saphyr-parser = "=0.0.6"

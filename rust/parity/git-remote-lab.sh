@@ -24,6 +24,17 @@ if [[ ${1:-} == serve ]]; then
     exit
   fi
   printf '%s %s\n' "$REQUEST_METHOD" "$PATH_INFO" >>requests
+  if [[ -e pause-ls-remote && $PATH_INFO == /trusted-fixture.git/info/refs ]]; then
+    : >ls-remote-started
+    for _ in {1..600}; do
+      [[ -e release-ls-remote ]] && break
+      sleep .1
+    done
+    [[ -e release-ls-remote ]] || {
+      printf 'HTTP/1.1 504 Gateway Timeout\r\nConnection: close\r\n\r\n'
+      exit
+    }
+  fi
   printf 'HTTP/1.1 200 OK\r\nConnection: close\r\n'
   export GIT_PROJECT_ROOT="$PWD" GIT_HTTP_EXPORT_ALL=1 REMOTE_USER=fixture
   exec git http-backend

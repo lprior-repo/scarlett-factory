@@ -50,8 +50,8 @@ case $mode in
     filing='{"title":"[vb-123] Test the fixture","description":"Synthetic Beads task","board":"work","externalSource":{"integrationId":"beads","type":"issue","externalId":"beads:vb-123"}}'
     ;;
   --handoff) outcome=advance ;;
-  --publish|--deny-publish|--unverified-publish|--conflict-publish)
-    [[ $mode == --publish || $mode == --deny-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
+  --publish|--deny-publish|--unverified-publish|--conflict-publish|--revoke-publish)
+    [[ $mode == --publish || $mode == --deny-publish || $mode == --revoke-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
     source "$repo/rust/parity/git-remote-lab.sh"
     start_remote
     publish=yes
@@ -183,6 +183,13 @@ await_tool() {
   tail "$lab/app.log" >&2
   return 1
 }
+await_file() {
+  for ((i=0; i<$1; i++)); do
+    [[ -e $2 ]] && return
+    sleep .1
+  done
+  return 1
+}
 listen() {
   : >"$lab/events"
   curl -fsSN --max-time 600 "$base$controller/stream" >"$lab/events" &
@@ -222,6 +229,26 @@ if [[ $publish == yes ]]; then
   fi
   await_tool 1200 factory_publish "$publish_args"
   [[ $(git -C "$lab/trusted-fixture.git" for-each-ref --count=1 "refs/heads/$branch") == "" ]]
+  if [[ $mode == --revoke-publish ]]; then
+    publish_call=$call
+    : >"$lab/pause-ls-remote"
+    answer
+    await_file 300 "$lab/ls-remote-started"
+    [[ $(sql "UPDATE factory_run_bindings SET status='revoked', revoked_at=now() WHERE session_id='$session' AND status='active' RETURNING id" | wc -l) == 1 ]]
+    : >"$lab/release-ls-remote"
+    await_sql "SELECT count(*) FROM factory_open_runs WHERE session_id='$session' AND closed_at IS NOT NULL" 1 300
+    [[ -z $(git -C "$lab/trusted-fixture.git" for-each-ref --format='%(objectname)' "refs/heads/$branch") ]]
+    [[ $(grep -c git-receive-pack "$lab/requests" || true) == 0 ]]
+    sed -n 's/^data: *//p' "$lab/events" | jq -e -Rs --arg id "$publish_call" '
+      split("\n") | map(fromjson?) as $events |
+      any($events[]; .type=="tool_approval_required" and .toolName=="factory_publish" and .toolCallId==$id) and
+      any($events[]; .type=="error" and .error=="No active writable repository binding") and
+      any($events[]; .type=="agent_end" and .reason=="error") and
+      all($events[]; .type!="tool_end" or .toolCallId!=$id or .isError==true or .result.status!="published")
+    ' >/dev/null
+    echo 'Passed publish revocation during ls-remote without a push.'
+    exit 0
+  fi
   if [[ $mode == --conflict-publish || $mode == --unverified-publish ]]; then
     expected=
     if [[ $mode == --conflict-publish ]]; then
@@ -254,7 +281,7 @@ if [[ $mode == --failed-outcome ]]; then
   exit 0
 fi
 [[ $(sql "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL") == complete ]]
-sed -n 's/^data: *//p' "$lab/events" | jq -Res --arg id "$first_call" 'split("\n") | map(fromjson?) | any(.[]; .type=="tool_end" and .toolCallId==$id and .result.exit_code==0 and .result.status=="succeeded") and any(.[]; .type=="agent_end")' >/dev/null
+sed -n 's/^data: *//p' "$lab/events" | jq -e -Rs --arg id "$first_call" 'split("\n") | map(fromjson?) | any(.[]; .type=="tool_end" and .toolCallId==$id and .result.exit_code==0 and .result.status=="succeeded") and any(.[]; .type=="agent_end")' >/dev/null
 if [[ $tool == run_cargo_check ]]; then
   [[ $(sql "SELECT status FROM factory_run_bindings WHERE session_id='$session'") == revoked ]]
   if [[ $mode == --handoff ]]; then

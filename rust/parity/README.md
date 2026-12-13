@@ -225,6 +225,10 @@ Run `bash rust/parity/run-dispatch-turn.sh --publish` and `--deny-publish` with 
 
 The scripted cases `--unverified-publish` and `--conflict-publish` deliberately approve a publication without a successful build or after another writer creates the branch. Both require a failed run, unchanged refs and zero push requests.
 
+Run `bash rust/parity/run-dispatch-turn.sh --revoke-publish` to revoke the binding while the remote branch check is in flight. The run must end with a binding error and no push attempt. The worker checks the binding again before starting the push and while it runs. If interrupted during transfer, check the remote before retrying. The remote might already have created the branch.
+
+Temporary checkouts are removed when the run releases its workspace. After a crash or forced shutdown, inspect the dedicated sandbox temporary directory for abandoned `scarlett-run-*` checkouts before reusing the host.
+
 ### Direct GitLab reads and registration
 
 For the isolated direct GitLab profile, the native server handles issue and merge-request detail, merge-request subscriptions, and project registration with the original local tenant and repository boundaries. Set `SCARLETT_PARITY_NATIVE_ONLY=yes`; supply a synthetic `GITLAB_ACCESS_TOKEN` and a `GITLAB_BASE_URL` on `127.0.0.1` in the lab. This profile does not connect to real GitLab instances, start polling, or process webhooks.
