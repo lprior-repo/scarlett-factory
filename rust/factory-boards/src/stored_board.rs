@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::board::{Board, BoardResult, refuse};
@@ -8,31 +9,53 @@ use crate::decl::{
     SourceClosedDecl, ToolRuleDecl,
 };
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredPhase {
     pub key: String,
+    #[serde(default)]
     pub position: i32,
     pub name: String,
     pub description: Option<String>,
     pub kind: String,
     pub next_phases: Option<Vec<String>>,
     pub runner: Option<RunnerDecl>,
+    #[serde(default)]
     pub auto_start: bool,
     pub auto_start_when: Option<Value>,
     pub exit_tool: Option<ExitToolDecl>,
+    #[serde(default, deserialize_with = "null_vec")]
     pub tools: Vec<String>,
+    #[serde(default, deserialize_with = "null_vec")]
     pub outcomes: Vec<OutcomeDecl>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredBoard {
     pub key: String,
     pub name: String,
+    #[serde(default = "first_revision")]
     pub revision: i32,
+    #[serde(default = "factory_user")]
     pub created_by: String,
+    #[serde(default = "factory_user")]
     pub updated_by: String,
     pub description: Option<String>,
     pub phases: Vec<StoredPhase>,
+}
+
+fn null_vec<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
+fn first_revision() -> i32 {
+    1
+}
+fn factory_user() -> String {
+    "factory".into()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

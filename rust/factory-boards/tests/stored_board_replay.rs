@@ -2,13 +2,12 @@ use std::collections::HashMap;
 use std::error::Error;
 
 use factory_boards::decl::{
-    BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, Handler, PhaseDecl, RunnerDecl,
-    SourceClosedDecl, ToolRuleDecl,
+    BoardDecl, Callable, EventRulesDecl, Handler, PhaseDecl, RunnerDecl, SourceClosedDecl,
+    ToolRuleDecl,
 };
 use factory_boards::semantics::board_phase_outcomes;
 use factory_boards::{
-    Board, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
-    merge_code_behaviour,
+    Board, StoredBoard, code_behaviour_conflicts, compile_stored_board, merge_code_behaviour,
 };
 use serde_json::{Value, json};
 
@@ -19,9 +18,6 @@ fn fixture() -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_str(text)?)
 }
 
-fn opt_str(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_owned)
-}
 fn text_of(value: &Value, key: &str) -> Result<String, Box<dyn Error>> {
     value
         .get(key)
@@ -30,83 +26,8 @@ fn text_of(value: &Value, key: &str) -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| format!("missing string `{key}`").into())
 }
 
-fn stored_from_json(value: &Value) -> Result<StoredBoard, Box<dyn Error>> {
-    let phases = value
-        .get("phases")
-        .and_then(Value::as_array)
-        .ok_or("missing phases")?
-        .iter()
-        .map(|phase| {
-            let next_phases = match phase.get("nextPhases") {
-                None => None,
-                Some(list) => Some(
-                    list.as_array()
-                        .ok_or("nextPhases is not an array")?
-                        .iter()
-                        .map(|target| {
-                            target
-                                .as_str()
-                                .map(str::to_owned)
-                                .ok_or("nextPhases entry is not a string")
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                ),
-            };
-            let runner = phase.get("runner").map(|runner| RunnerDecl {
-                context: opt_str(runner, "context"),
-                skill: opt_str(runner, "skill"),
-                instructions: opt_str(runner, "instructions"),
-                goal: None,
-            });
-            Ok::<_, Box<dyn Error>>(StoredPhase {
-                key: text_of(phase, "key")?,
-                position: phase
-                    .get("position")
-                    .and_then(Value::as_i64)
-                    .map(|v| v as i32)
-                    .unwrap_or(0),
-                name: text_of(phase, "name")?,
-                kind: text_of(phase, "kind")?,
-                next_phases,
-                runner,
-                auto_start: phase
-                    .get("autoStart")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                exit_tool: phase.get("exitTool").map(|exit| ExitToolDecl {
-                    id: opt_str(exit, "id").unwrap_or_default(),
-                    auto_approve: exit
-                        .get("autoApprove")
-                        .and_then(Value::as_bool)
-                        .map(Flag::Bool),
-                    auto_approve_when: exit.get("autoApproveWhen").cloned(),
-                    ..ExitToolDecl::default()
-                }),
-                ..StoredPhase::default()
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(StoredBoard {
-        key: text_of(value, "key")?,
-        name: text_of(value, "name")?,
-        revision: value
-            .get("revision")
-            .and_then(Value::as_i64)
-            .map(|v| v as i32)
-            .unwrap_or(1),
-        created_by: value
-            .get("createdBy")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| "factory".to_owned()),
-        updated_by: value
-            .get("updatedBy")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| "factory".to_owned()),
-        description: opt_str(value, "description"),
-        phases,
-    })
+fn stored_from_json(value: &Value) -> Result<StoredBoard, serde_json::Error> {
+    serde_json::from_value(value.clone())
 }
 
 fn project(board: &Board) -> Value {

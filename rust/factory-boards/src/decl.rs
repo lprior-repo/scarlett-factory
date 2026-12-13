@@ -1,6 +1,8 @@
+use serde::Deserialize;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
 pub enum Flag {
     Bool(bool),
     Other,
@@ -19,13 +21,15 @@ pub enum Handler {
     Other,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GoalDecl {
     pub objective: Option<String>,
     pub max_runs: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RunnerDecl {
     pub context: Option<String>,
     pub skill: Option<String>,
@@ -46,18 +50,21 @@ pub struct EventRulesDecl {
     pub handlers: Option<Vec<(String, Option<Handler>)>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OutcomeDecl {
     pub key: String,
     pub label: Option<String>,
     pub to: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExitToolDecl {
     pub id: String,
     pub auto_approve: Option<Flag>,
     pub auto_approve_when: Option<Value>,
+    #[serde(skip)]
     pub unknown_keys: bool,
 }
 
