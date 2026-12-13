@@ -80,8 +80,6 @@ const NO_MODEL_ERROR: &str = "No model available: this run started without a con
 
 const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
 
-const ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS: u64 = 128_000;
-
 fn received_type(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
@@ -271,43 +269,17 @@ pub(super) async fn handle(
             return native_unavailable(&headers);
         }
     };
-    let agent_instructions = agent
-        .get("instructions")
-        .and_then(Value::as_str)
-        .map(|text| request::system_texts([text]));
-    let instructions = match input.get("instructions") {
-        None | Some(Value::Null | Value::Bool(false)) => agent_instructions,
-        Some(Value::String(text)) if text.is_empty() => agent_instructions,
-        Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
-        Some(Value::String(text)) => Some(request::system_texts([text.as_str()])),
-        Some(Value::Bool(true)) => return invalid_instruction("true", &headers),
-        Some(Value::Number(number)) => {
-            let mut buffer = ryu_js::Buffer::new();
-            return invalid_instruction(
-                buffer.format(number.as_f64().unwrap_or_default()),
-                &headers,
-            );
-        }
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(Value::as_str)
-            .collect::<Option<Vec<&str>>>()
-            .map(request::system_texts),
-        Some(object @ Value::Object(map)) if !map.contains_key("role") => {
+    let system = match request::instructions(&input, &agent) {
+        Ok(texts) => texts,
+        Err(error) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!(
-                    "Expected role \"system\" but saw undefined for message {}",
-                    serde_json::to_string_pretty(object).unwrap_or_default()
-                )}),
+                json!({"error":error}),
                 &headers,
             );
         }
-        Some(_) => None,
     };
-    let Some(instructions) = instructions else {
-        return unavailable(&headers);
-    };
+    let instructions: Vec<&str> = system.iter().map(AsRef::as_ref).collect();
     let is_stream = action == "stream";
     let task_stream = is_stream
         && agent_id == "code-agent"
@@ -350,9 +322,6 @@ pub(super) async fn handle(
             json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
             &headers,
         );
-    }
-    if memory.is_none() && matches!(provider, WireKind::Anthropic) && instructions.is_empty() {
-        return unavailable(&headers);
     }
     let request_wire =
         || provider_request(provider, model_id, &instructions, &turns, is_stream, &tools);
@@ -619,14 +588,6 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     );
     super::factory_health::add_cors(headers, response.headers_mut());
     response
-}
-
-fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error":format!("Cannot use 'in' operator to search for 'content' in {value}")}),
-        headers,
-    )
 }
 
 fn missing_key_response(

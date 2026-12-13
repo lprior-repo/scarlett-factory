@@ -6,6 +6,7 @@ use factory_turn::rig_boundary::{
     Exchange, Speaker, Turn as RigTurn, anthropic_body, responses_body,
 };
 use factory_turn::turn_wire::WireKind;
+use mastra_contracts::provider_registry::js::{js_string, truthy};
 use rig_core::wire::Mode;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -160,7 +161,7 @@ fn parse_content<'a>(content: &'a Value, role: &str) -> Result<Vec<Part<'a>>, Tu
     }
 }
 
-const SYSTEM_IMAGE_ERROR: &str = "Invalid system message format. System messages must include 'role' and 'content' properties. The content should be a string.";
+const INVALID_SYSTEM_MESSAGE: &str = "Invalid system message format. System messages must include 'role' and 'content' properties. The content should be a string.";
 
 fn image_url(image: &str) -> String {
     format!("data:{IMAGE_MIME};base64,{image}")
@@ -188,7 +189,7 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
         return Ok(native);
     }
     if role == "system" && native.iter().any(|part| matches!(part, Part::Image(_))) {
-        return Err(Turns::Failed(SYSTEM_IMAGE_ERROR.to_owned()));
+        return Err(Turns::Failed(INVALID_SYSTEM_MESSAGE.to_owned()));
     }
     let mut merged: Vec<Part<'a>> = Vec::with_capacity(native.len());
     for part in native {
@@ -201,14 +202,81 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
     Ok(merged)
 }
 
-pub(super) fn system_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut kept: Vec<&'a str> = Vec::new();
-    for text in texts {
+pub(super) fn instructions<'a>(
+    input: &'a Value,
+    agent: &'a Value,
+) -> Result<Vec<Cow<'a, str>>, String> {
+    let source = input
+        .get("instructions")
+        .filter(|v| truthy(Some(v)))
+        .unwrap_or(&agent["instructions"]);
+    let mut kept = Vec::new();
+    for item in messages(source).iter().flat_map(messages) {
+        let text = match item {
+            Value::Null => return Err("Cannot read properties of null (reading 'content')".into()),
+            Value::String(text) => Cow::Borrowed(text.as_str()),
+            Value::Object(_) => instruction_text(item)?,
+            _ if !truthy(Some(item)) => continue,
+            _ => {
+                return Err(format!(
+                    "Cannot use 'in' operator to search for 'content' in {}",
+                    js_string(item)
+                ));
+            }
+        };
         if !text.is_empty() && !kept.contains(&text) {
             kept.push(text);
         }
     }
-    kept
+    Ok(kept)
+}
+
+fn messages(value: &Value) -> &[Value] {
+    match value {
+        Value::Array(items) => items,
+        other => std::slice::from_ref(other),
+    }
+}
+
+fn instruction_text(message: &Value) -> Result<Cow<'_, str>, String> {
+    let Some(content) = message.get("content") else {
+        if message["role"] == "system" {
+            return Ok(Cow::Borrowed(""));
+        }
+        let role = message
+            .get("role")
+            .map(js_string)
+            .unwrap_or_else(|| "undefined".to_owned());
+        return Err(format!(
+            "Expected role \"system\" but saw {role} for message {}",
+            serde_json::to_string_pretty(message).unwrap_or_default()
+        ));
+    };
+    let text = match content {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        Value::Array(parts) => Cow::Owned(
+            parts
+                .iter()
+                .filter(|part| part["type"] == "text" && truthy(part.get("text")))
+                .map(|part| js_string(&part["text"]))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Value::Object(_) if content["format"] == 2 => {
+            Cow::Borrowed(content["content"].as_str().unwrap_or_default())
+        }
+        Value::Number(_) | Value::Bool(true) if truthy(Some(content)) => {
+            return Err(format!(
+                "Cannot use 'in' operator to search for 'format' in {}",
+                js_string(content)
+            ));
+        }
+        _ => return Err(INVALID_SYSTEM_MESSAGE.into()),
+    };
+    if message["role"] != "system" || text.is_empty() {
+        return Err(INVALID_SYSTEM_MESSAGE.into());
+    }
+    Ok(text)
 }
 
 pub(super) fn provider_request(
@@ -293,9 +361,7 @@ pub(super) fn provider_request_with_key(
             Ok(wire)
         }
         WireKind::Anthropic => {
-            let max_tokens =
-                super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
-                    .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
+            let max_tokens = factory_turn::complete_text::anthropic_output_cap(model_id);
             anthropic_body(
                 api_key,
                 &Exchange {

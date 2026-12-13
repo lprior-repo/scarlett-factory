@@ -15,7 +15,6 @@ const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com/v1";
 const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com/v1";
 const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 const MASTRA_DEFAULT_GATEWAY: &str = "https://gateway-api.mastra.ai";
-const UNLISTED_ANTHROPIC_OUTPUT_CAP: u64 = 4_096;
 
 pub async fn complete_text(
     provider: &str,
@@ -96,8 +95,21 @@ pub fn anthropic_content(body: &Value) -> String {
         .collect()
 }
 
-pub(crate) fn anthropic_output_cap(model_id: &str) -> u64 {
-    anthropic_max_output_tokens(model_id).unwrap_or(UNLISTED_ANTHROPIC_OUTPUT_CAP)
+pub fn anthropic_output_cap(model_id: &str) -> u64 {
+    static LEGACY: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"claude-(?:instant(?:-|$)|v?2(?:$|[-.:])|3(?:$|[-.]))").ok()
+    });
+    anthropic_max_output_tokens(model_id).unwrap_or_else(|| {
+        if model_id.contains("claude-")
+            && !LEGACY
+                .as_ref()
+                .is_some_and(|legacy| legacy.is_match(model_id))
+        {
+            128_000
+        } else {
+            4_096
+        }
+    })
 }
 
 async fn google(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
@@ -378,6 +390,25 @@ pub(crate) fn strip_think(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replays_anthropic_model_caps() -> Result<(), serde_json::Error> {
+        for line in include_str!("../tests/fixtures/anthropic_caps.jsonl").lines() {
+            let case: serde_json::Value = serde_json::from_str(line)?;
+            let model = case["model"].as_str().unwrap_or_default();
+            assert_eq!(
+                case["maxTokens"],
+                super::anthropic_output_cap(model),
+                "{model}"
+            );
+            assert_eq!(
+                case["known"],
+                super::anthropic_max_output_tokens(model).is_some(),
+                "{model}"
+            );
+        }
+        Ok(())
+    }
+
     use super::{ChatShape, chat_request, google_wire, origin, strip_think};
     use crate::rig_boundary::{Speaker, Turn};
     use serde_json::json;

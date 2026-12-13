@@ -373,8 +373,8 @@ pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
             64_000,
         ),
         (&["claude-opus-4-1"], 32_000),
-        (&["claude-sonnet-4-"], 64_000),
-        (&["claude-opus-4-"], 32_000),
+        (&["claude-sonnet-4-", "claude-sonnet-4@"], 64_000),
+        (&["claude-opus-4-", "claude-opus-4@"], 32_000),
         (&["claude-3-haiku"], 4_096),
     ];
     LIMITS

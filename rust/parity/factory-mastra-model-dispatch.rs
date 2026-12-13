@@ -1,6 +1,5 @@
 use axum::http::StatusCode;
 use factory_turn::complete_structured::{self, StructuredError};
-pub(super) use factory_turn::rig_boundary::anthropic_max_output_tokens;
 use serde_json::Value;
 
 type DispatchError = (StatusCode, String);
