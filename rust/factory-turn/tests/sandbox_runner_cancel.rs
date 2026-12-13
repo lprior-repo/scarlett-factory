@@ -27,6 +27,33 @@ fn fixture(worktree: &Path) -> TestResult {
 }
 
 #[test]
+fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
+    let base = std::env::temp_dir().join(format!("factory-turn-check-{}", std::process::id()));
+    let worktree = base.join("worktree");
+    let temp = base.join("temp");
+    std::fs::create_dir_all(&worktree)?;
+    std::fs::create_dir_all(&temp)?;
+    fixture(&worktree)?;
+    let mut runner = SandboxToolRunner::new(AllowedRoots { worktree, temp })?;
+    assert!(
+        runner
+            .run("run_cargo_check", &json!({"package":"slow","filter":"x"}))
+            .is_err()
+    );
+    let outcome = runner.run("run_cargo_check", &json!({"package":"slow"}))?;
+    assert_eq!(outcome["status"], "succeeded", "{outcome}");
+    assert_eq!(outcome["exit_code"], 0);
+    assert!(
+        !outcome["stdout"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("running 1 test")
+    );
+    std::fs::remove_dir_all(base)?;
+    Ok(())
+}
+
+#[test]
 fn cancel_stops_a_running_tool_call() -> TestResult {
     let base = std::env::temp_dir().join(format!("factory-turn-cancel-{}", std::process::id()));
     let worktree = base.join("worktree");

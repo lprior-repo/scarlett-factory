@@ -10,8 +10,12 @@ use factory_rig::RigChatProvider;
 use factory_sandbox::AllowedRoots;
 use factory_turn::FactoryError;
 use factory_turn::approval_park::{ApprovalHub, Field, GateScope, ParkingApprovalGate};
-use factory_turn::controller_turn::{Clock, IdSource, TurnConfig, TurnDeps, send_streaming};
-use factory_turn::sandbox_tool_runner::{RUN_CARGO_TEST, SandboxToolRunner};
+use factory_turn::controller_turn::{
+    Clock, IdSource, ToolRunner, TurnConfig, TurnDeps, send_streaming,
+};
+use factory_turn::sandbox_tool_runner::{
+    CancelHandle, RUN_CARGO_CHECK, RUN_CARGO_TEST, SandboxToolRunner,
+};
 use factory_turn::thread_history::ThreadHistory;
 use factory_turn_pg::{PgTurnRowSink, TurnStoreScope, load_thread_history};
 use mastra_pg::controller_turn_messages::TurnScope;
@@ -23,7 +27,7 @@ use tokio::time::{Duration, timeout};
 use super::lifecycle::Registry;
 use super::stream;
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
-use crate::units::hono_decode_component;
+use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
 
 const LOCAL: &str = "local";
 const MAX_STEPS: usize = 12;
@@ -78,11 +82,12 @@ impl TurnRuntime {
         &self,
         registry: &Registry,
         storage: &ProjectReads,
+        feed: &Arc<Feed>,
         binding: &factory_run_start::session::RunBinding,
         run_id: &str,
         text: &str,
     ) -> Result<(), String> {
-        self.start(registry, storage, binding, run_id, text)
+        self.start(registry, storage, Some(feed), binding, run_id, text)
             .await
             .map_err(|error| error.to_string())?
             .await
@@ -92,6 +97,7 @@ impl TurnRuntime {
         &self,
         registry: &Registry,
         storage: &ProjectReads,
+        feed: Option<&Arc<Feed>>,
         binding: &factory_run_start::session::RunBinding,
         run_id: &str,
         text: &str,
@@ -146,13 +152,57 @@ impl TurnRuntime {
         .map_err(|error| {
             TurnStartError::Failed(format!("controller turn history failed: {error}"))
         })?;
+        let trusted = self.sandbox.as_ref().filter(|_| match feed {
+            Some(_) => binding.resource_id != binding.session_id,
+            None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
+        });
+        let checkout = match (trusted, feed) {
+            (Some(roots), Some(_)) => factory_turn_checkout::provision(&self.pool, binding, roots)
+                .await
+                .map_err(TurnStartError::Failed)?,
+            _ => None,
+        };
+        let roots = checkout
+            .as_ref()
+            .map(|checkout| &checkout.roots)
+            .or(trusted);
+        let outcome = match feed {
+            Some(feed) => factory_run_outcome::prepare(storage, binding, run_id)
+                .await
+                .map_err(TurnStartError::Failed)?
+                .map(|tool| (tool, storage.clone(), feed.clone())),
+            None => None,
+        };
+        let mut schemas = Vec::new();
+        let sandbox = if let Some(roots) = roots {
+            schemas.push(cargo_schema(RUN_CARGO_TEST));
+            schemas.push(cargo_schema(RUN_CARGO_CHECK));
+            let roots = roots.clone();
+            Some(
+                tokio::task::spawn_blocking(move || SandboxToolRunner::new(roots))
+                    .await
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+        if let Some((tool, _, _)) = &outcome {
+            schemas.push(tool.schema());
+        }
+        let sandbox_cancel = sandbox.as_ref().map(SandboxToolRunner::cancel_handle);
+        let tools = TurnTools {
+            sandbox,
+            outcome,
+            _checkout: checkout,
+        };
         let config = TurnConfig {
             model: self.model.clone(),
             provider: "openai".to_owned(),
             instructions: self.instructions.clone(),
             thread_id: thread.clone(),
             resource_id: resource,
-            tools: self.tools(),
+            tools: schemas,
             max_steps: MAX_STEPS,
             yolo: false,
         };
@@ -165,7 +215,6 @@ impl TurnRuntime {
         }
         let provider_url = self.provider_url.clone();
         let api_key = self.api_key.clone();
-        let sandbox = self.sandbox.clone();
         let pool = self.pool.clone();
         let handle = Handle::current();
         let run_id = run_id.to_owned();
@@ -181,6 +230,7 @@ impl TurnRuntime {
                 cancellation_hub,
                 cancellation_thread,
                 cancellation_run,
+                sandbox_cancel,
             );
             let join = tokio::task::spawn_blocking(move || {
                 let mut run_guard = run_guard;
@@ -207,7 +257,7 @@ impl TurnRuntime {
                     &text,
                     &provider_url,
                     &api_key,
-                    sandbox,
+                    tools,
                     &pool,
                     handle,
                     hub,
@@ -244,27 +294,24 @@ impl TurnRuntime {
             result
         })
     }
+}
 
-    fn tools(&self) -> Vec<Value> {
-        if self.sandbox.is_none() {
-            return Vec::new();
+fn cargo_schema(name: &str) -> Value {
+    let mut properties = json!({"package": {"type":"string"}});
+    let action = if name == RUN_CARGO_TEST {
+        properties["filter"] = json!({"type":"string"});
+        "Run tests for"
+    } else {
+        "Type-check"
+    };
+    json!({
+        "type":"function",
+        "function":{
+            "name":name,
+            "description":format!("{action} one Cargo package in the locked sandbox."),
+            "parameters":{"type":"object", "properties":properties, "required":["package"], "additionalProperties":false}
         }
-        vec![json!({
-            "type": "function",
-            "function": {
-                "name": RUN_CARGO_TEST,
-                "description": "Run one package's Cargo tests inside the locked sandbox.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "package": {"type": "string"},
-                        "filter": {"type": "string"}
-                    },
-                    "required": ["package"]
-                }
-            }
-        })]
-    }
+    })
 }
 
 pub(super) async fn handle_message(
@@ -323,7 +370,7 @@ pub(super) async fn handle_message(
         resource_id,
     };
     match runtime
-        .start(registry, storage, &binding, &run_id, text)
+        .start(registry, storage, None, &binding, &run_id, text)
         .await
     {
         Ok(task) => {
@@ -371,7 +418,7 @@ fn run_turn(
     text: &str,
     provider_url: &str,
     api_key: &str,
-    sandbox: Option<AllowedRoots>,
+    mut tools: TurnTools,
     pool: &PgPool,
     handle: Handle,
     hub: Arc<factory_turn::approval_park::ApprovalHub>,
@@ -381,13 +428,6 @@ fn run_turn(
     emit: &mut dyn FnMut(Value),
 ) -> Result<(), FactoryError> {
     let provider = RigChatProvider::new(provider_url, api_key)?;
-    let mut tools = sandbox
-        .map(SandboxToolRunner::new)
-        .transpose()?
-        .map_or_else(
-            || Box::new(NoTools) as Box<dyn factory_turn::controller_turn::ToolRunner>,
-            |runner| Box::new(runner) as Box<dyn factory_turn::controller_turn::ToolRunner>,
-        );
     let mut ids = UuidIds;
     let clock = WallClock;
     let mut approval = ParkingApprovalGate::new(hub, &config.thread_id, run_id);
@@ -400,7 +440,7 @@ fn run_turn(
         provider: &provider,
         ids: &mut ids,
         clock: &clock,
-        tools: tools.as_mut(),
+        tools: &mut tools,
         approval: &mut approval,
         cancel,
         history: &history,
@@ -415,16 +455,24 @@ struct CancelOnDrop {
     hub: Arc<ApprovalHub>,
     thread: String,
     run: String,
+    sandbox: Option<CancelHandle>,
     armed: bool,
 }
 
 impl CancelOnDrop {
-    fn new(cancel: Arc<AtomicBool>, hub: Arc<ApprovalHub>, thread: String, run: String) -> Self {
+    fn new(
+        cancel: Arc<AtomicBool>,
+        hub: Arc<ApprovalHub>,
+        thread: String,
+        run: String,
+        sandbox: Option<CancelHandle>,
+    ) -> Self {
         Self {
             cancel,
             hub,
             thread,
             run,
+            sandbox,
             armed: true,
         }
     }
@@ -438,6 +486,9 @@ impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         if self.armed {
             self.cancel.store(true, Ordering::Relaxed);
+            if let Some(handle) = &self.sandbox {
+                let _ = handle.cancel();
+            }
             let scope = GateScope {
                 thread: Field::Is(&self.thread),
                 run: Field::Is(&self.run),
@@ -464,12 +515,24 @@ impl Clock for WallClock {
     }
 }
 
-struct NoTools;
+struct TurnTools {
+    sandbox: Option<SandboxToolRunner>,
+    outcome: Option<(factory_run_outcome::OutcomeTool, ProjectReads, Arc<Feed>)>,
+    _checkout: Option<factory_turn_checkout::Checkout>,
+}
 
-impl factory_turn::controller_turn::ToolRunner for NoTools {
-    fn run(&mut self, name: &str, _args: &Value) -> Result<Value, FactoryError> {
-        Err(FactoryError::new(format!(
-            "no tool runner is configured for {name}"
-        )))
+impl ToolRunner for TurnTools {
+    fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+        if name == "factory_report_outcome"
+            && let Some((tool, storage, feed)) = &mut self.outcome
+        {
+            return Handle::current()
+                .block_on(tool.execute(storage, feed, args))
+                .map_err(FactoryError::new);
+        }
+        self.sandbox
+            .as_mut()
+            .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
+            .run(name, args)
     }
 }

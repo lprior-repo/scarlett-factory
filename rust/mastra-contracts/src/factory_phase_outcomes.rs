@@ -17,10 +17,10 @@ pub struct PendingPhaseOutcome<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct Outcome<'a> {
-    key: &'a str,
-    label: &'a str,
-    to: &'a str,
+pub struct Outcome<'a> {
+    pub key: &'a str,
+    pub label: &'a str,
+    pub to: &'a str,
 }
 
 pub fn pending_phase_outcome<'a>(
@@ -86,7 +86,7 @@ pub fn pending_phase_outcome<'a>(
     })
 }
 
-fn phase_outcomes<'a>(
+pub fn phase_outcomes<'a>(
     phases: &'a Map<String, Value>,
     phase: &'a Value,
     stage: &'a str,

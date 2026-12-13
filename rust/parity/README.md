@@ -169,7 +169,27 @@ SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1 \
 SCARLETT_TURN_MODEL=qwen4-35b-a3b bash rust/parity/run-dispatch-turn.sh
 ```
 
-In the app, setting both variables enables local workflow dispatch and direct controller turns. Supply `SCARLETT_TURN_PROVIDER_KEY` if the server needs authentication. Only enable the worker against a database whose pending local work you intend to execute. The provider receives the prompt and conversation history. The tool requires explicit approval and both `SCARLETT_SANDBOX_WORKTREE` and `SCARLETT_SANDBOX_TEMP`. Each server uses one configured workspace. There is no per-project checkout provisioning in this path.
+### Working phases and repository checkouts
+
+Run `bash rust/parity/run-dispatch-turn.sh --progression` for a local Work card moving from Intake to Planning and then Done. A human requests the first move. The server queues the phase's skill, waits for consent, and streams the run. The model requests `run_cargo_check` and `factory_report_outcome`. The lab approves only the expected calls. The card moves after a successful run, and the old binding is revoked. A replay after restart must return the original transition receipt. Both the scripted model and the loopback inference configuration above work with this option. The test disables both parity switches on the server.
+
+Two scripted variants cover other outcomes. `--handoff` reports `advance` and checks that Building has exactly one pending approval for `factory-build`. `--failed-outcome` fails the provider after reporting Done, then completes a retry without a report. The card must stay in Planning. All modes test database readiness and use a disposable project with a synthetic repository link. The lab breaks the source workspace after creating a bare Git mirror so that only the pinned checkout compiles.
+
+Set `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL` to enable dispatch and direct turns. Set `SCARLETT_TURN_PROVIDER_KEY` for an authenticated provider. Enable this only for a database whose pending local work you intend to execute. The provider receives the prompt and conversation history.
+
+For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure `SCARLETT_SANDBOX_WORKTREE` and `SCARLETT_SANDBOX_TEMP` as dedicated directories. To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.
+
+```json
+[{
+  "org_id": "local",
+  "factory_project_id": "<project-id>",
+  "project_repository_id": "<link-id>",
+  "mirror_path": "/srv/scarlett/mirrors/project.git",
+  "revision": "<full-commit-hash>"
+}]
+```
+
+Omit `project_repository_id` only for an unlinked project. Git defaults to `/usr/bin/git`, configurable via `SCARLETT_GIT`. Each mapped run checks out one local bare mirror into a private temporary directory. Missing or ambiguous entries fail closed. Direct turns have no repository access when a map is configured. Without a map, unlinked trusted sessions can use the configured worktree. The server does not fetch remote repositories or publish changes.
 
 ### Direct GitLab reads and registration
 

@@ -1,7 +1,6 @@
 [Unit]
 Description=Feed velvet-ballistics beads to Scarlett Factory lanes
-After=scarlett.service
-Requires=scarlett.service
+After=network-online.target
 
 [Service]
 Type=simple

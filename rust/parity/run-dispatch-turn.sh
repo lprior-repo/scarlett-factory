@@ -4,16 +4,80 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 source "$repo/rust/parity/slice-turn-lab.sh"
 slice_lab_init dispatch-turn 4536 55446 live
 slice_lab_setup_sandbox
+setup_trusted_mirror() {
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  git -C "$lab/worktree" init -q
+  git -C "$lab/worktree" config user.name "Scarlett parity"
+  git -C "$lab/worktree" config user.email "parity@example.invalid"
+  git -C "$lab/worktree" config commit.gpgsign false
+  git -C "$lab/worktree" config tag.gpgsign false
+  git -C "$lab/worktree" config core.hooksPath /dev/null
+  cat >"$lab/worktree/approved-tool-fixture/src/lib.rs" <<'EOF'
+pub const SOURCE_REVISION: &str = "pinned-mirror";
+
+#[test]
+fn harmless_fixture_passes() {
+    assert_eq!(2 + 2, 4);
+    assert_eq!(SOURCE_REVISION, "pinned-mirror");
+}
+EOF
+  git -C "$lab/worktree" add Cargo.toml Cargo.lock approved-tool-fixture
+  git -C "$lab/worktree" commit -q -m "trusted fixture revision"
+  mirror_revision=$(git -C "$lab/worktree" rev-parse HEAD)
+  git clone -q --bare --no-local "$lab/worktree" "$lab/trusted-fixture.git"
+  cat >"$lab/worktree/approved-tool-fixture/src/lib.rs" <<'EOF'
+compile_error!("the pinned mirror revision must be used");
+
+#[test]
+fn harmless_fixture_passes() {
+    assert_eq!(2 + 2, 5);
+}
+EOF
+}
+setup_trusted_mirror
 slice_lab_start_db
+tool=run_cargo_test
+heading='# Factory Build'
+instructions="Call $tool exactly once with package approved_tool_fixture. Then report its result in one sentence."
+fixtures=slice-03-fixtures
+outcome=done
+mode=${1:-}
+case $mode in
+  --handoff) outcome=advance ;;
+  ''|--progression|--failed-outcome) ;;
+  *) exit 2 ;;
+esac
+if [[ -n $mode ]]; then
+  [[ $mode == --progression || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
+  tool=run_cargo_check
+  heading='# Factory Plan'
+  instructions="This is an already implemented verification fixture. Call $tool exactly once with package approved_tool_fixture. On success call factory_report_outcome exactly once with outcome done and a brief reason. Then give a one-sentence final answer."
+  fixtures="$lab/model"
+  mkdir "$fixtures"
+  original="$repo/rust/parity/slice-03-fixtures"
+  jq -c '.response.chunks[1].choices[0].delta.tool_calls[0].function.name="run_cargo_check"' "$original/x1_turn_tool_call.jsonl" >"$fixtures/x1.jsonl"
+  jq -c --arg outcome "$outcome" '.response.chunks[1].choices[0].delta.tool_calls[0] |=
+    (.id="call_report" | .function={name:"factory_report_outcome",arguments:({outcome:$outcome,reason:"Checked the fixture."}|tojson)})' "$fixtures/x1.jsonl" >"$fixtures/x2.jsonl"
+  if [[ $mode == --failed-outcome ]]; then
+    jq -c '.response={kind:"error",status:400,type:"invalid_request_error",message:"Failed after reporting"}' "$fixtures/x1.jsonl" >"$fixtures/x3.jsonl"
+    jq -c 'del(.matchContains)' "$original/x2_turn_final_text.jsonl" >"$fixtures/x4.jsonl"
+  else
+    jq -c '.matchContains.messages="Checked the fixture."' "$original/x2_turn_final_text.jsonl" >"$fixtures/x4.jsonl"
+  fi
+fi
 if [[ -n ${SCARLETT_TURN_PROVIDER_URL:-} ]]; then
   [[ $SCARLETT_TURN_PROVIDER_URL =~ ^http://127\.0\.0\.1:[0-9]+/v1$ ]] || exit 2
   : "${SCARLETT_TURN_MODEL:?Set the model served on loopback}"
   slice_lab_native_env
   native_env+=("SCARLETT_TURN_PROVIDER_URL=$SCARLETT_TURN_PROVIDER_URL" "SCARLETT_TURN_MODEL=$SCARLETT_TURN_MODEL" "SCARLETT_TURN_PROVIDER_KEY=local"
-    "SCARLETT_TURN_INSTRUCTIONS=Call run_cargo_test exactly once with package approved_tool_fixture. Then report its result in one sentence.")
+    "SCARLETT_TURN_INSTRUCTIONS=$instructions")
 else
-  slice_lab_start_loopback slice-03-fixtures
+  slice_lab_start_loopback "$fixtures"
   slice_lab_native_env
+fi
+native_env+=("SCARLETT_LOCAL_REPOSITORY_MAP=$lab/repositories.json" "SCARLETT_GIT=$(type -P git)")
+if [[ -n $mode ]]; then
+  native_env+=("SCARLETT_PARITY_NATIVE_ONLY=no" "SCARLETT_PARITY_DISPOSABLE_DB=no")
 fi
 slice_lab_start_app
 base="http://127.0.0.1:$port"
@@ -29,25 +93,58 @@ await_sql() {
   tail -10 "$lab/app.log" >&2
   return 1
 }
+curl -fsS "$base/ready" >"$lab/ready-response"
+jq -e '.=={status:"ready"}' "$lab/ready-response" >/dev/null
+sql 'ALTER TABLE factory_projects RENAME TO unavailable_projects'
+[[ $(curl -sS -o "$lab/readiness" -w '%{http_code}' "$base/ready") == 503 ]]
+jq -e '.=={status:"unavailable"}' "$lab/readiness" >/dev/null
+sql 'ALTER TABLE unavailable_projects RENAME TO factory_projects'
 project=$(post /web/factory/projects '{"name":"Dispatch fixture"}' | jq -er '.project.id')
+connection_id=da000000-0000-4000-8000-000000000001
+repository_id=ca000000-0000-4000-8000-000000000001
+link_id=ea000000-0000-4000-8000-000000000001
+psql -XqAt -v ON_ERROR_STOP=1 "$db" -c "INSERT INTO source_control_installations
+  (id,integration_id,org_id,connected_by_user_id,external_id,provider_metadata,created_at)
+  VALUES ('ba000000-0000-4000-8000-000000000001','github','local','local','fixture','{}',now());
+INSERT INTO source_control_repositories
+  (id,installation_id,external_id,slug,default_branch,provider_metadata,created_at,updated_at)
+  VALUES ('$repository_id','ba000000-0000-4000-8000-000000000001','fixture','local/fixture','main','{}',now(),now());
+INSERT INTO factory_project_source_control_connections
+  (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at)
+  VALUES ('$connection_id','$project','github','ba000000-0000-4000-8000-000000000001','local',now());
+INSERT INTO factory_project_repositories
+  (id,connection_id,repository_id,branch,position,in_environment,last_build_status,created_at,updated_at)
+  VALUES ('$link_id','$connection_id','$repository_id','main',1,true,'configured',now(),now());"
+jq -n --arg org_id local --arg factory_project_id "$project" \
+  --arg project_repository_id "$link_id" --arg mirror_path "$lab/trusted-fixture.git" \
+  --arg revision "$mirror_revision" \
+  '[{org_id:$org_id,factory_project_id:$factory_project_id,project_repository_id:$project_repository_id,mirror_path:$mirror_path,revision:$revision}]' \
+  >"$lab/repositories.json"
 path="/web/factory/projects/$project"
 card=$(post "$path/work-items" '{"title":"Test the fixture","board":"work","stages":["intake"]}' | jq -er '.workItem')
 item=$(jq -er '.id' <<<"$card")
 request=$(jq -c '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:"Call run_cargo_test once with package approved_tool_fixture. Report the result."}' <<<"$card")
 automation="$path/work-items/$item/automation-runs"
+if [[ $tool == run_cargo_check ]]; then
+  automation="$path/work-items/$item/transition"
+  request=$(jq -c '{requestId,expectedRevision,board:"work",stage:"planning",cause:"Start planning"}' <<<"$request")
+fi
 post "$automation" "$request" >"$lab/accepted.json"
+if [[ $tool == run_cargo_check ]]; then
+  jq -e '.result | .status=="accepted" and .stage=="planning" and (.decisions|length)==1 and .decisions[0].skillName=="factory-plan"' "$lab/accepted.json" >/dev/null
+fi
 await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item'" proposed
 [[ $(sql "SELECT count(*) FROM factory_pending_starts") == 0 ]]
 decision=$(sql "SELECT id FROM factory_deferred_decisions WHERE work_item_id='$item'")
 curl -fsS -X POST "$base$path/decisions/$decision/approve" >"$lab/approval.json"
 await_sql "SELECT count(*) FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'" 1
 session=$(sql "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")
+[[ $(sql "SELECT t.metadata->>'factoryProjectRepositoryId' FROM factory_run_bindings b JOIN mastra_threads t ON t.id=b.thread_id WHERE b.work_item_id='$item' AND b.status='active'") == "$link_id" ]]
 controller="/api/agent-controller/code/sessions/$session"
-listen() {
-  curl -fsSN --max-time 180 "$base$controller/stream" >"$lab/events" &
-  stream=$!
+await_tool() {
   for ((i=0; i<$1; i++)); do
-    call=$(sed -n 's/^data: *//p' "$lab/events" | jq -Rr 'fromjson? | select(.type=="tool_approval_required" and .toolName=="run_cargo_test" and .args=={package:"approved_tool_fixture"}) | .toolCallId')
+    call=$(sed -n 's/^data: *//p' "$lab/events" | jq -Rr --arg name "$2" --arg outcome "$outcome" 'fromjson? | select(.type=="tool_approval_required" and .toolName==$name and
+      (if $name=="factory_report_outcome" then .args.outcome==$outcome and (.args.reason|length)>0 else .args=={package:"approved_tool_fixture"} end)) | .toolCallId')
     if [[ -n $call ]]; then return; fi
     kill -0 "$stream" 2>/dev/null || break
     sleep .2
@@ -55,29 +152,63 @@ listen() {
   tail "$lab/app.log" >&2
   return 1
 }
+listen() {
+  : >"$lab/events"
+  curl -fsSN --max-time 240 "$base$controller/stream" >"$lab/events" &
+  stream=$!
+  await_tool "$1" "$tool"
+}
 disconnect() {
   kill "$stream" 2>/dev/null || true
   wait "$stream" 2>/dev/null || true
 }
 listen 600
 first_call=$call
+pinned_checkout=$(find "$lab/temp" -type f -path '*/repository/approved-tool-fixture/src/lib.rs' -print -quit)
+[[ -n $pinned_checkout ]]
+grep -q 'SOURCE_REVISION.*pinned-mirror' "$pinned_checkout"
+grep -q 'compile_error!' "$lab/worktree/approved-tool-fixture/src/lib.rs"
 disconnect
 listen 25
 [[ $call == "$first_call" ]]
 [[ $(sql "SELECT count(*) FROM factory_open_runs WHERE ended_at IS NULL AND session_id='$session'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM factory_deferred_decisions WHERE status='succeeded'") == 0 ]]
 post "$controller/tool-approval" "$(jq -cn --arg id "$call" '{toolCallId:$id,approved:true}')" >"$lab/tool.json"
+if [[ $tool == run_cargo_check ]]; then
+  await_tool 600 factory_report_outcome
+  [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item'") == planning ]]
+  post "$controller/tool-approval" "$(jq -cn --arg id "$call" '{toolCallId:$id,approved:true}')" >"$lab/report.json"
+fi
 await_sql "SELECT status FROM factory_pending_starts" sent 600
-await_sql "SELECT status FROM factory_deferred_decisions" succeeded
-[[ $(sql "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL") == complete ]]
+await_sql "SELECT status FROM factory_deferred_decisions WHERE id='$decision'" succeeded
+[[ -z $(find "$lab/temp" -mindepth 1 -maxdepth 1 -type d -name 'scarlett-run-*' -print -quit) ]]
 disconnect
-sed -n 's/^data: *//p' "$lab/events" | jq -Res --arg id "$call" 'split("\n") | map(fromjson?) | any(.[]; .type=="tool_end" and .toolCallId==$id and .result.exit_code==0 and .result.status=="succeeded") and any(.[]; .type=="agent_end")' >/dev/null
-[[ $(sql "SELECT count(*) FROM mastra_messages WHERE thread_id='$session' AND content::text LIKE '%test result: ok%'") -ge 1 ]]
+if [[ $mode == --failed-outcome ]]; then
+  [[ $(sql "SELECT string_agg(end_reason,',' ORDER BY started_at) FROM factory_open_runs WHERE closed_at IS NOT NULL") == error,complete ]]
+  [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item' AND metadata->'phaseOutcome'->>'outcome'='done'") == planning ]]
+  [[ $(sql "SELECT status FROM factory_run_bindings WHERE session_id='$session'") == active ]]
+  echo 'Passed stale outcome isolation across failed and successful attempts.'
+  exit 0
+fi
+[[ $(sql "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL") == complete ]]
+sed -n 's/^data: *//p' "$lab/events" | jq -Res --arg id "$first_call" 'split("\n") | map(fromjson?) | any(.[]; .type=="tool_end" and .toolCallId==$id and .result.exit_code==0 and .result.status=="succeeded") and any(.[]; .type=="agent_end")' >/dev/null
+if [[ $tool == run_cargo_check ]]; then
+  [[ $(sql "SELECT status FROM factory_run_bindings WHERE session_id='$session'") == revoked ]]
+  if [[ $mode == --handoff ]]; then
+    [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item' AND metadata->'phaseOutcome'->>'outcome'='advance'") == execute ]]
+    await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item' AND decision->>'skillName'='factory-build'" proposed
+    echo 'Passed planning handoff to the next runner with consent pending.'
+    exit 0
+  fi
+  [[ $(sql "SELECT stages->>0 FROM factory_board_items WHERE id='$item' AND metadata->'phaseOutcome'->>'outcome'='done'") == done ]]
+else
+  [[ $(sql "SELECT count(*) FROM mastra_messages WHERE thread_id='$session' AND content::text LIKE '%test result: ok%'") -ge 1 ]]
+fi
 messages="$base$controller/threads/$session/messages"
 curl -fsS "$messages" >"$lab/before.json"
-jq -e '
+jq -e --arg heading "$heading" '
   ([.messages[] | select(.role=="signal") | .content.parts[] |
-    select(.type=="text" and (.text | contains("# Factory Build")) and (.text | contains("ARGUMENTS:")))] | length)==1 and
+    select(.type=="text" and (.text | contains($heading)) and (.text | contains("ARGUMENTS:")))] | length)==1 and
   any(.messages[] | select(.role=="assistant") | .content.parts[]; .type=="text" and (.text | length)>0)
 ' "$lab/before.json" >/dev/null
 slice_lab_stop_app
@@ -88,6 +219,11 @@ diff -u <(jq -S . "$lab/before.json") <(jq -S . "$lab/after.json")
 post "$automation" "$request" >"$lab/repeated.json"
 [[ $(sql 'SELECT count(*) FROM factory_pending_starts') == 1 ]]
 [[ $(sql 'SELECT count(*) FROM factory_deferred_decisions') == 1 ]]
+if [[ $tool == run_cargo_check ]]; then
+  diff -u <(jq -S . "$lab/accepted.json") <(jq -S . "$lab/repeated.json")
+  printf 'Passed intake, planning, pinned checkout, Cargo check, outcome, terminal move, restart and duplicate transition. lab=%s\n' "$lab"
+  exit 0
+fi
 sql "INSERT INTO factory_deferred_decisions
   (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain,
    actor, decision, status, attempts, available_at, created_at, updated_at)

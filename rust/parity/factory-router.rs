@@ -122,6 +122,21 @@ fn internal_error(headers: &HeaderMap) -> Response {
     )
 }
 
+async fn readiness(
+    Extension(storage): Extension<ProjectReads>,
+) -> (StatusCode, axum::Json<serde_json::Value>) {
+    let check = sqlx::query(
+        "SELECT 1 FROM factory_projects, factory_run_bindings, factory_pending_starts, mastra_threads LIMIT 0",
+    ).execute(&storage.pool);
+    match tokio::time::timeout(std::time::Duration::from_secs(2), check).await {
+        Ok(Ok(_)) => (StatusCode::OK, axum::Json(json!({"status":"ready"}))),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({"status":"unavailable"})),
+        ),
+    }
+}
+
 async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
     match *request.method() {
         Method::GET => factory_health::get(request.headers()),
@@ -1191,6 +1206,7 @@ pub fn router(
             any(factory_mastra_api_schedules::handle),
         )
         .route("/health", any(health_or_original))
+        .route("/ready", get(readiness))
         .route("/web/config/features", any(features_or_original))
         .route(
             "/web/telemetry/activity",

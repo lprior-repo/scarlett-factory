@@ -12,6 +12,10 @@ struct Route {
 
 const ROUTES: &[Route] = &[
     Route {
+        path: "/ready",
+        methods: &["GET"],
+    },
+    Route {
         path: "/health",
         methods: &["GET"],
     },
@@ -398,6 +402,7 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         }
         "/web/user-sessions/{session_id}" => None,
         "/health"
+        | "/ready"
         | "/web/config/features"
         | "/web/config/default-model"
         | "/web/config/model-packs"

@@ -19,7 +19,7 @@ macro_rules! card_query {
                AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id)
            AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
                AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
-               AND rb.status = 'active')
+               AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5))
            AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = b.org_id
                AND s.work_item_id = b.id::text)
            AND NOT coalesce(b.metadata ? 'phaseGoal', false)", $($lock)?)
@@ -38,6 +38,7 @@ pub(super) struct Move<'a> {
     pub(super) expected: i64,
     pub(super) ingress: &'a str,
     pub(super) cause: &'a str,
+    pub(super) runner: Option<&'a Value>,
 }
 
 #[derive(FromRow)]
@@ -105,7 +106,16 @@ pub(super) async fn commit(
     request: &Move<'_>,
     allows: impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
-    match commit_once(pool, request, &allows).await {
+    commit_with_binding(pool, request, None, allows).await
+}
+
+pub(super) async fn commit_with_binding(
+    pool: &PgPool,
+    request: &Move<'_>,
+    binding_id: Option<&str>,
+    allows: impl Fn(&str) -> Option<Allowance>,
+) -> Result<Outcome, sqlx::Error> {
+    match commit_once(pool, request, binding_id, &allows).await {
         Err(failure @ sqlx::Error::Database(_))
             if failure
                 .as_database_error()
@@ -129,10 +139,11 @@ pub(super) async fn commit(
 async fn commit_once(
     pool: &PgPool,
     request: &Move<'_>,
+    binding_id: Option<&str>,
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     if split_requires_original()
-        && let Some(outcome) = commit_legacy(pool, request, allows).await?
+        && let Some(outcome) = commit_legacy(pool, request, binding_id, allows).await?
     {
         return Ok(outcome);
     }
@@ -146,12 +157,16 @@ async fn commit_once(
     if let Some(result) = replay(&mut tx, org, project, ingress).await? {
         return Ok(Outcome::Replay(result));
     }
+    if !lock_active_binding(&mut tx, request, binding_id).await? {
+        return Ok(Outcome::OutsideContract);
+    }
     let snapshot: Option<(String, Value, i32)> =
         sqlx::query_as(card_query!("w.title, b.stages, b.revision"))
             .bind(org)
             .bind(project)
             .bind(request.card)
             .bind(request.board)
+            .bind(binding_id)
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
@@ -191,6 +206,7 @@ async fn commit_once(
     .bind(project)
     .bind(request.card)
     .bind(request.board)
+    .bind(binding_id)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(Card {
@@ -251,13 +267,17 @@ async fn commit_once(
         .execute(&mut *tx)
         .await?;
     }
-    let result = accepted(&transition, &id, next_revision, from, request);
+    let result = accepted(&transition, &id, next_revision, from, request, &title);
+    if !revoke_binding(&mut tx, request, binding_id).await? {
+        return Ok(Outcome::OutsideContract);
+    }
     settle(tx, request, from, title, result, now, changed).await
 }
 
 async fn commit_legacy(
     pool: &PgPool,
     request: &Move<'_>,
+    binding_id: Option<&str>,
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Option<Outcome>, sqlx::Error> {
     let table_exists: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
@@ -271,10 +291,14 @@ async fn commit_legacy(
     if let Some(result) = replay(&mut tx, request.org, request.project, request.ingress).await? {
         return Ok(Some(Outcome::Replay(result)));
     }
+    if !lock_active_binding(&mut tx, request, binding_id).await? {
+        return Ok(Some(Outcome::OutsideContract));
+    }
     let legacy: Option<Legacy> = sqlx::query_as(LEGACY_CARD)
         .bind(request.org)
         .bind(request.project)
         .bind(request.card)
+        .bind(binding_id)
         .fetch_optional(&mut *tx)
         .await?;
     let Some(Legacy {
@@ -349,10 +373,64 @@ async fn commit_legacy(
         .execute(&mut *tx)
         .await?;
     }
-    let result = accepted(&transition, request.card, next_revision, from, request);
+    let result = accepted(
+        &transition,
+        request.card,
+        next_revision,
+        from,
+        request,
+        &title,
+    );
+    if !revoke_binding(&mut tx, request, binding_id).await? {
+        return Ok(Some(Outcome::OutsideContract));
+    }
     settle(tx, request, from, title, result, now, changed)
         .await
         .map(Some)
+}
+
+async fn revoke_binding(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    binding_id: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    if let Some(binding_id) = binding_id {
+        let updated = sqlx::query(
+            "UPDATE factory_run_bindings SET status = 'revoked', revoked_at = date_trunc('milliseconds', clock_timestamp()) \
+             WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3 \
+               AND work_item_id = $4 AND status = 'active'",
+        )
+        .bind(binding_id)
+        .bind(request.org)
+        .bind(request.project)
+        .bind(request.card)
+        .execute(&mut **tx)
+        .await?;
+        return Ok(updated.rows_affected() == 1);
+    }
+    Ok(true)
+}
+
+async fn lock_active_binding(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    binding_id: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let Some(binding_id) = binding_id else {
+        return Ok(true);
+    };
+    let active: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM factory_run_bindings WHERE id::text = $1 \
+         AND org_id = $2 AND factory_project_id = $3 AND work_item_id = $4 \
+         AND status = 'active' FOR UPDATE",
+    )
+    .bind(binding_id)
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(active.is_some())
 }
 
 const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w.revision,
@@ -362,7 +440,7 @@ const LEGACY_CARD: &str = "SELECT w.title, w.board, w.stages, w.stage_history, w
         AND s.factory_project_id = w.factory_project_id AND s.work_item_id = w.id::text)
     AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = w.org_id
         AND rb.factory_project_id = w.factory_project_id AND rb.work_item_id = w.id::text
-        AND rb.status = 'active')
+        AND rb.status = 'active' AND ($4::text IS NULL OR rb.id::text <> $4))
     AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = w.org_id
         AND s.work_item_id = w.id::text)
     AND NOT coalesce(w.metadata::jsonb ? 'phaseGoal', false) AS eligible
@@ -401,14 +479,61 @@ async fn lock_board(
     Ok(locked.is_some())
 }
 
-fn queued_move(request: &Move<'_>, from: &str) -> bool {
-    from != request.stage && request.cause != "run_start"
+pub(super) fn supported_runner(runner: &Value) -> bool {
+    matches!(runner["context"].as_str(), Some("work" | "review"))
+        && runner["skill"]
+            .as_str()
+            .is_some_and(|skill| !skill.trim().is_empty())
 }
 
-fn accepted(transition: &str, card: &str, revision: i32, from: &str, request: &Move<'_>) -> Value {
-    let decisions = if queued_move(request, from) {
+fn accepted(
+    transition: &str,
+    card: &str,
+    revision: i32,
+    from: &str,
+    request: &Move<'_>,
+    title: &str,
+) -> Value {
+    use mastra_agent::phase_runner::{
+        Board, BoardPhase, EntryRule, PhaseRunner, WorkItemFacts, phase_run_decision,
+    };
+    let human = request.ingress.starts_with("human:");
+    let message = format!(
+        "This work was moved from the {from} stage to the {} stage.",
+        request.stage
+    );
+    let decisions = if let Some(runner) = request.runner {
+        let phase = BoardPhase {
+            kind: "working".into(),
+            runner: PhaseRunner {
+                context: runner["context"].as_str().unwrap_or_default().into(),
+                skill: runner["skill"].as_str().map(str::to_owned),
+                instructions: runner["instructions"].as_str().map(str::to_owned),
+                goal: runner.get("goal").cloned(),
+            },
+        };
+        let board = Board {
+            phases: [(request.stage.to_owned(), phase)].into(),
+        };
+        let rule = EntryRule {
+            from_stage: from.into(),
+            ingress_id: request.ingress.into(),
+            item: WorkItemFacts {
+                title: title.into(),
+                url: None,
+                source: "local".into(),
+                metadata: None,
+            },
+        };
+        let mut decisions =
+            json!(phase_run_decision(&board, request.stage, &rule, Default::default()).as_slice());
+        if human && request.cause != "run_start" && decisions.get(0).is_some() {
+            decisions[0]["precedingMessage"] = json!(message);
+        }
+        decisions
+    } else if human && from != request.stage && request.cause != "run_start" {
         json!([{"type":"sendMessage", "idempotencyKey":format!("factory-stage:{transition}"),
-            "message":format!("This work was moved from the {from} stage to the {} stage.", request.stage),
+            "message":message,
             "priority":"urgent", "idleBehavior":"wake"}])
     } else {
         json!([])
@@ -431,7 +556,7 @@ async fn settle(
     now: DateTime<Utc>,
     changed: bool,
 ) -> Result<Outcome, sqlx::Error> {
-    let queued = queued_move(request, from);
+    let queued = result["decisions"].get(0).is_some();
     let evaluation = record_evaluation(&mut tx, request, &result, now).await?;
     if queued {
         let decision = &result["decisions"][0];
@@ -594,7 +719,7 @@ async fn record_evaluation(
     .await
 }
 
-fn stage(stages: &Value) -> Option<&str> {
+pub(super) fn stage(stages: &Value) -> Option<&str> {
     let [only] = stages.as_array()?.as_slice() else {
         return None;
     };
@@ -725,6 +850,7 @@ mod tests {
             expected,
             ingress,
             cause: "move",
+            runner: None,
         }
     }
 

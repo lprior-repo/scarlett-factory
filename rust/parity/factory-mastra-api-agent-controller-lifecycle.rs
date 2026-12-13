@@ -768,11 +768,15 @@ pub(in crate::units) async fn ensure_thread(
     pool: &PgPool,
     id: &str,
     resource: &str,
+    repository: &str,
 ) -> Result<(), sqlx::Error> {
     let mut metadata = Map::new();
     metadata.insert("ownerId".to_owned(), json!("mastra-code"));
     metadata.insert("createdBy".to_owned(), json!("mastra-code"));
     metadata.insert("factorySessionId".to_owned(), json!(id));
+    if !repository.is_empty() {
+        metadata.insert("factoryProjectRepositoryId".into(), json!(repository));
+    }
     let mut conn = pool.acquire().await?;
     match insert_thread(&mut conn, Some(id), resource, metadata).await {
         Ok(_) => Ok(()),

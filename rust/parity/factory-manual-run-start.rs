@@ -256,8 +256,13 @@ pub(super) async fn start(
     };
 
     if request.message.is_some() {
-        super::factory_mastra_api_agent_controller::ensure_thread(pool, request.session, &resource)
-            .await?;
+        super::factory_mastra_api_agent_controller::ensure_thread(
+            pool,
+            request.session,
+            &resource,
+            &source.link,
+        )
+        .await?;
     }
     let existing_instructions = controller
         .create_session(&CreateSession {

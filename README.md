@@ -22,17 +22,14 @@ Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its
 
 ## Services and logs
 
-Both run as systemd user services (linger is on, so they survive logout and reboot). Copies of the units are in `deploy/systemd/`; they read `~/.config/scarlett/env`, which holds `PATH` (mise tool paths for `bd`, `jj`, `gh`, and `cargo`).
+The Velvet feeder runs as a systemd user service and reads `~/.config/scarlett/env`, which holds `PATH` entries for tools such as `bd`, `jj`, `gh`, and `cargo`. Its unit is in `deploy/systemd/scarlett-velvet-feeder.service`.
 
-| Service | What it runs | Logs |
-| --- | --- | --- |
-| `scarlett.service` | `npm run dev` on http://127.0.0.1:4111 | `journalctl --user -u scarlett -f` |
-| `scarlett-velvet-feeder.service` | the velvet feeder loop | `journalctl --user -u scarlett-velvet-feeder -f` |
+The repository's native Rust server unit is `scarlett-native.service`. It listens on `127.0.0.1:4112`, reads a dedicated `~/.config/scarlett/native.env`, and is installed without being enabled or started by `deploy/install-native-user-service.sh`. The existing installed `scarlett.service` is left untouched while evaluating the native candidate. The feeder unit starts independently and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`); end-to-end feeder compatibility with the native candidate is still unverified.
 
 ```bash
 systemctl --user status scarlett scarlett-velvet-feeder
-systemctl --user restart scarlett           # the feeder restarts with it
-cp deploy/systemd/*.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+journalctl --user -u scarlett -f
+journalctl --user -u scarlett-velvet-feeder -f
 ```
 
 The velvet beads database server logs to `~/src/velvet-ballistics/.beads/dolt-server.log`.
@@ -62,7 +59,9 @@ To change a service, replace its instance in `src/mastra/index.ts`. See [Configu
 > [!WARNING]
 > Local sandboxes run agent commands as the server's user, with access to its files and network. Use them only on a machine dedicated to this Factory. For shared or multi-tenant hosts, replace `LocalFactorySandbox` with an isolated provider such as `E2BFactorySandbox`.
 
-## Start the Factory Server
+## Verify the original Node Factory
+
+The Node implementation remains the reference for parity tests. Its former systemd unit is no longer shipped. Existing installations are unchanged.
 
 1. Install dependencies with `npm install` (`npm create factory` already did this).
 1. Copy `.env.example` to `.env` (`npm create factory` already did this).
@@ -72,7 +71,7 @@ To change a service, replace its instance in `src/mastra/index.ts`. See [Configu
    openssl rand -base64 32
    ```
 
-1. Start the local PostgreSQL service and set `DATABASE_URL=postgres://factory:factory@localhost:54330/factory`:
+1. Start the local PostgreSQL service and set `DATABASE_URL=postgres://factory:factory@localhost:54330/factory` for the verification run:
 
    ```bash
    npm run db:up
@@ -80,13 +79,13 @@ To change a service, replace its instance in `src/mastra/index.ts`. See [Configu
 
 1. Generate a secret with `openssl rand -base64 32` and set `FACTORY_STATE_SECRET`.
 1. Connect source control. For GitHub, log in with the GitHub CLI (`gh auth login`, with the `repo`, `read:org`, and `workflow` scopes) or set `GITHUB_ACCESS_TOKEN` to a classic personal access token with those scopes. Factory then acts as you: Connect GitHub records your account, the repository picker lists the repositories you can reach, and only repositories you can push to can be linked. This mode receives no GitHub webhooks. For a team or for webhook delivery, [create a GitHub App](https://factory.mastra.ai/configure/github) and set the `GITHUB_APP_*` variables instead, with the callback `http://localhost:4111/auth/github/callback`; webhook delivery then requires a publicly reachable receiver. For GitLab, set `GITLAB_ACCESS_TOKEN`.
-1. Install Git and your repository's build tools on this machine, then start the server:
+1. Install Git and your repository's build tools on this machine, then start the verification server:
 
    ```bash
    npm run dev
    ```
 
-Open http://localhost:4111. There is no sign-in: every request from this machine is the local admin user, and the server listens on 127.0.0.1 only. The onboarding wizard asks you to select the repository agents should change and connect a model provider.
+Open http://localhost:4111. The verification server listens on 127.0.0.1 only. This npm path is for checking original Factory behavior and captured parity output.
 
 ## Run your first issue
 
@@ -109,24 +108,44 @@ Continue with the [issue-to-pull-request walkthrough](https://factory.mastra.ai/
 | [Storage](https://factory.mastra.ai/configure/storage)     | Replace `PgFactoryStorage` with another Factory storage adapter.          |
 | [Sandboxes](https://factory.mastra.ai/configure/sandboxes) | Replace `LocalFactorySandbox`, for example with `E2BFactorySandbox`.      |
 
-## Deploy
+## Opt-in native service candidate
 
-Run Factory as a persistent Node.js service on a virtual machine or in a container. Set `MASTRACODE_PUBLIC_URL` to the public HTTPS origin, update your GitHub App callback URL to match, and supply the `.env` values through the deployment environment. Then build and start the server:
+The native Rust server is still a loopback parity candidate with unported Factory routes. It is not ready to replace the currently installed production service or support the Velvet feeder. Its startup performs database schema checks and migrations, so evaluate it only against a separate disposable copy of Factory data. Do not point it at the live Factory database.
+
+Create the dedicated environment file and database first. Keep the credential encryption key stable across restarts and protect the file:
 
 ```bash
-npm run build
-npm run start
+mkdir -p ~/.config/scarlett
+cp deploy/native.env.example ~/.config/scarlett/native.env
+chmod 600 ~/.config/scarlett/native.env
 ```
 
-See [self-hosting](https://factory.mastra.ai/deployment#self-host) for runtime requirements.
+Edit `native.env` with the credentials for a separate native evaluation database and a stable encryption key. Generate the key with `openssl rand -base64 32`, preserve it across restarts, and keep a protected backup. Then build and install the binary and unit. The installer copies the binary and unit without starting the service.
+
+```bash
+deploy/install-native-user-service.sh
+systemctl --user daemon-reload
+```
+
+Enable it only for the isolated evaluation database:
+
+```bash
+systemctl --user enable --now scarlett-native.service
+curl --fail http://127.0.0.1:4112/health
+curl --fail http://127.0.0.1:4112/ready
+```
+
+Stop and disable the candidate with `systemctl --user disable --now scarlett-native.service`. The existing installed `scarlett.service` is not changed by these commands.
+
+The sample environment starts the HTTP server with dispatch disabled. Follow the [provider, working phase and repository setup](rust/parity/README.md#working-phases-and-repository-checkouts) to enable queued work. The same guide describes the isolated intake-to-completion test.
 
 ## Scripts
 
 | Script                              | What it does                                         |
 | ----------------------------------- | ---------------------------------------------------- |
-| `npm run dev`                       | Start the local Factory Server with its UI and API.  |
-| `npm run build`                     | Build the server and Factory UI in `.mastra/output`. |
-| `npm run start`                     | Run the production build.                            |
+| `npm run dev`                       | Start the original Node Factory for local verification. |
+| `npm run build`                     | Build the original Node Factory for verification.       |
+| `npm run start`                     | Run the original Node production build for verification. |
 | `npm run db:up` / `npm run db:down` | Start or stop the local PostgreSQL service.          |
 
 ## Troubleshooting

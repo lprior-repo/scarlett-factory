@@ -19,7 +19,8 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     static GITLAB_CONFIGURED: LazyLock<bool> = LazyLock::new(|| {
         std::env::var("GITLAB_ACCESS_TOKEN").is_ok_and(|token| !token.trim().is_empty())
     });
-    registered_in(ROUTES, GITLAB_ROUTES, *GITLAB_CONFIGURED, method, path)
+    (method == Method::GET && path == "/ready")
+        || registered_in(ROUTES, GITLAB_ROUTES, *GITLAB_CONFIGURED, method, path)
 }
 
 fn registered_in(
@@ -184,8 +185,10 @@ fn vite_html_fallback(
         .strip_prefix('/')
         .and_then(|relative| relative.split('/').next())
         .is_some_and(|prefix| {
-            matches!(prefix, "api" | "web" | "auth" | "connect" | "health")
-                || (mcp_routes && prefix == "mcp")
+            matches!(
+                prefix,
+                "api" | "web" | "auth" | "connect" | "health" | "ready"
+            ) || (mcp_routes && prefix == "mcp")
         });
     let swagger_ui = path == "/swagger-ui";
     let is_registered = is_registered(method, path)

@@ -223,25 +223,30 @@ impl PendingHandler for Effects {
             heartbeat_at: Some(now),
             started_at: Some(now),
         };
-        if record.attempts > 1 {
-            let prior = kickoff_run_id(&record.id, record.attempts - 1);
-            if let Some(view) = runs::get(pool, &prior).await.map_err(storage_error)? {
-                if view
-                    .end
-                    .as_ref()
-                    .is_some_and(|end| end.reason == "complete")
-                {
-                    return Ok(());
-                }
-                if view.end.is_none() {
-                    runs::end(pool, &prior, "interrupted", now)
-                        .await
-                        .map_err(storage_error)?;
-                    runs::close(pool, &view.run, now)
-                        .await
-                        .map_err(storage_error)?;
-                }
+        for attempt in (1..record.attempts).rev() {
+            let prior = kickoff_run_id(&record.id, attempt);
+            let Some(view) = runs::get(pool, &prior).await.map_err(storage_error)? else {
+                continue;
+            };
+            if view.end.is_none() {
+                runs::end(pool, &prior, "interrupted", now)
+                    .await
+                    .map_err(storage_error)?;
             }
+            runs::close(pool, &view.run, now)
+                .await
+                .map_err(storage_error)?;
+            if view.end.is_some_and(|end| end.reason == "complete") {
+                return super::factory_run_outcome::finish(
+                    &self.storage,
+                    &self.feed,
+                    binding,
+                    &prior,
+                )
+                .await
+                .map_err(storage_error);
+            }
+            break;
         }
         if !runs::open(pool, &run, now).await.map_err(storage_error)? {
             return Err(StartError::unknown("Duplicate kickoff attempt"));
@@ -250,6 +255,7 @@ impl PendingHandler for Effects {
         let turn = self.runtime.turns.dispatch(
             &self.runtime.registry,
             &self.storage,
+            &self.feed,
             binding,
             &run.kickoff_id,
             message,
@@ -281,7 +287,10 @@ impl PendingHandler for Effects {
         runs::close(pool, &run, ended)
             .await
             .map_err(storage_error)?;
-        result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))
+        result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))?;
+        super::factory_run_outcome::finish(&self.storage, &self.feed, binding, &run.kickoff_id)
+            .await
+            .map_err(storage_error)
     }
 }
 

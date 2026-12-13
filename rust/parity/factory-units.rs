@@ -357,6 +357,8 @@ mod factory_route_dispatch_supervisor;
 mod factory_route_registry;
 #[path = "factory-router.rs"]
 mod factory_router;
+#[path = "factory-run-outcome.rs"]
+mod factory_run_outcome;
 #[path = "factory-run-queue.rs"]
 mod factory_run_queue;
 #[path = "factory-run-review-scope.rs"]
@@ -432,6 +434,8 @@ mod factory_status_voice;
 mod factory_tenant_credentials;
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
+#[path = "factory-turn-checkout.rs"]
+mod factory_turn_checkout;
 #[path = "factory-web-mastra-gateway.rs"]
 mod factory_web_mastra_gateway;
 #[path = "factory-web-provider-key.rs"]

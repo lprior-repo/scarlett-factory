@@ -6,8 +6,8 @@ Load the `mastra` skill BEFORE any Mastra work. Never rely on cached knowledge �
 
 ## Two implementations
 
-- **Node Factory — production today.** `src/mastra/index.ts` wires the shipped Factory; `deploy/systemd/scarlett.service` runs `npm run dev`. `vendor/*.tgz` are packed from the `factory-local-single-user` fork branch; do not hand-edit installed packages.
-- **Rust port — `rust/`, the migration target.** No root workspace: every crate is its own package, so drive cargo with `--manifest-path rust/<crate>/Cargo.toml`. The toolchain is pinned by `rust-toolchain.toml` (1.97.1). `rust/app` (binary `dev`) is a loopback parity candidate, not a deployment: it is native-only (no Node dependency), starts against `DATABASE_URL` alone, and answers `501 native_route_unavailable` for anything unported; `rust-anything app lift . --json` measures the cutover.
+- **Node Factory** remains the production reference. `src/mastra/index.ts` wires the shipped Factory for verification with `npm run dev`. The repository no longer ships the Node service unit. `vendor/*.tgz` are packed from the `factory-local-single-user` fork branch. Do not hand-edit installed packages.
+- **Rust port** lives in `rust/`. Each crate is its own package, so drive cargo with `--manifest-path rust/<crate>/Cargo.toml`. The toolchain is pinned by `rust-toolchain.toml` (1.97.1). `rust/app` (binary `dev`) is a native-only loopback candidate. It requires `DATABASE_URL` and `FACTORY_CREDENTIAL_ENCRYPTION_KEY`. The opt-in unit is `deploy/systemd/scarlett-native.service`. Unported routes can return `501 native_route_unavailable`. Use `rust-anything app lift . --json` to measure cutover.
 
 ## Ledgers
 

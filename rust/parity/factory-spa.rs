@@ -16,7 +16,8 @@ use rustix::io::Errno;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio_util::io::ReaderStream;
 
-const SERVER_OWNED_PREFIXES: [&str; 6] = ["api", "web", "auth", "connect", "health", "mcp"];
+const SERVER_OWNED_PREFIXES: [&str; 7] =
+    ["api", "web", "auth", "connect", "health", "ready", "mcp"];
 
 const MCP_DISCOVERY_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
 
@@ -532,7 +533,14 @@ mod tests {
             header::ACCEPT,
             axum::http::HeaderValue::from_static("text/html"),
         )]);
-        for path in ["/api/x", "/web", "/auth/login", "/connect", "/health"] {
+        for path in [
+            "/api/x",
+            "/web",
+            "/auth/login",
+            "/connect",
+            "/health",
+            "/ready",
+        ] {
             let uri: Uri = path.parse()?;
             assert!(
                 dist.serve(&Method::GET, &uri, &headers, false, false, true)

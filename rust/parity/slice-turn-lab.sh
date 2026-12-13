@@ -58,10 +58,11 @@ slice_lab_start_db() {
 
 slice_lab_start_loopback() {
   local fixtures=$1
+  [[ $fixtures == /* ]] || fixtures="$repo/rust/parity/$fixtures"
   : >"$lab/loopback.log"
   env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" \
     MASTRA_SKIP_DOTENV=1 MASTRA_OFFLINE=true \
-    "$loop_bin" "$repo/rust/parity/$fixtures" >"$lab/loopback.log" 2>&1 &
+    "$loop_bin" "$fixtures" >"$lab/loopback.log" 2>&1 &
   loop_pid=$!
   for _ in $(seq 1 100); do
     loopback=$(sed -n 's/^loopback-model-rs listening on \(http[^ ]*\) with.*/\1/p' "$lab/loopback.log")

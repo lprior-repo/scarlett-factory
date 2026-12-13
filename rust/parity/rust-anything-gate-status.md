@@ -662,3 +662,13 @@ The release app replay passed 148 of 148 cases with zero skips and zero fallback
 The native release passed all 148 recorded app cases without fallback. The controller HTTP oracle matched all 62 cases against the shipped Node application. The app tests passed 481 checks with 36 ignored. Both 15-step direct controller replays passed.
 
 The [queued turn lab](README.md#queued-factory-turn) passed with the recorded tool fixture and with local `qwen4-35b-a3b` inference. The SSE client disconnected at the approval prompt and recovered the same outstanding call on reconnect. The run ended after one approved sandboxed test and a persisted assistant response. An unavailable provider produced five closed failed attempts and a failed decision. This verifies local delivery through a final model response. Automatic phase reporting and source checkout provisioning remain outside this run.
+
+## Pinned checkouts and working phases (2026-12-12)
+
+The release replay passed all 148 cases with zero skips and zero fallback. The request gate matched 72 shipped responses both with and without the UI configured. The controller matched 62 cases. The resting-transition replay matched 10 recorded HTTP cases and its storage, feed, restart and shutdown comparisons. Five additional transition-store tests passed against disposable PostgreSQL.
+
+The app passed 484 tests with 36 ignored in the default suite. The turn crate passed 229 tests. The contracts crate passed 374 with one ignored. All three passed locked Clippy with warnings denied and formatting checks.
+
+The [working phase lab](README.md#working-phases-and-repository-checkouts) passed on the release binary with a scripted model and live local `qwen4-35b-a3b`. Both ran Cargo against the pinned mirror, reported Done and preserved the transcript and transition receipt across restart. The scripted handoff and failed-attempt isolation checks passed. The separate build workflow passed with both providers, including five failed follow-up attempts. These labs use fresh synthetic data. The installer copied the release binary and unit into a temporary home without changing an installed service.
+
+The source-language check still exits 1 with 693 findings. Removing the one-off root driver `test_trusted.cjs` invalidates all six existing obligation attestations, so it was retained. The obligations check passes with those existing attestations. No exceptions were added.

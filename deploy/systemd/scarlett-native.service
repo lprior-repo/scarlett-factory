@@ -1,0 +1,17 @@
+[Unit]
+Description=Scarlett native Rust server on 127.0.0.1:4112
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/lib/scarlett-native
+EnvironmentFile=%h/.config/scarlett/native.env
+Environment=MASTRA_SKIP_DOTENV=true
+Environment=PORT=4112
+ExecStart=%h/.local/lib/scarlett-native/scarlett-native
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

@@ -15,6 +15,7 @@ use factory_sandbox::{
     AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, SandboxError, Toolchain,
 };
 
+pub const RUN_CARGO_CHECK: &str = "run_cargo_check";
 pub const RUN_CARGO_TEST: &str = "run_cargo_test";
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(900);
@@ -25,6 +26,12 @@ const OUTPUT_LIMIT_BYTES: usize = 1_048_576;
 struct CargoTestArgs {
     package: String,
     filter: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CargoCheckArgs {
+    package: String,
 }
 
 struct Command {
@@ -203,18 +210,23 @@ impl SandboxToolRunner {
 
 impl ToolRunner for SandboxToolRunner {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
-        if name != RUN_CARGO_TEST {
-            return Err(FactoryError::new(format!("unsupported tool: {name}")));
-        }
-        let parsed: CargoTestArgs = serde_json::from_value(args.clone())
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let request = match name {
+            RUN_CARGO_TEST => {
+                let CargoTestArgs { package, filter } = serde_json::from_value(args.clone())
+                    .map_err(|error| FactoryError::new(error.to_string()))?;
+                JobRequest::CargoTest { package, filter }
+            }
+            RUN_CARGO_CHECK => {
+                let CargoCheckArgs { package } = serde_json::from_value(args.clone())
+                    .map_err(|error| FactoryError::new(error.to_string()))?;
+                JobRequest::CargoCheck { package }
+            }
+            _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
+        };
         let spec = JobSpec {
             roots: self.roots.clone(),
             toolchain: self.toolchain.clone(),
-            request: JobRequest::CargoTest {
-                package: parsed.package,
-                filter: parsed.filter,
-            },
+            request,
             timeout: self.limits.timeout,
             output_limit_bytes: self.limits.output_limit_bytes,
             staging_limit_bytes: self.limits.staging_limit_bytes,

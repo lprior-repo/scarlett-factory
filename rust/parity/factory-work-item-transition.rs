@@ -17,9 +17,11 @@ use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{compile, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
+use super::factory_mastra_api_agent_controller::TurnRuntime;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_split_migration::copy_legacy_card;
+use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{Allowance, Move, Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
 
@@ -63,6 +65,7 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     Extension(wake): Extension<Arc<Notify>>,
+    Extension(turns): Extension<Arc<TurnRuntime>>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -179,12 +182,24 @@ pub(super) async fn handle(
             .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
     let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
-    let is_terminal = |stage: &str| phase_kind(stage) == Some("terminal");
-    if phase_kind(input.stage).is_some_and(|kind| kind != "resting")
-        && !(input.board == "work" && is_terminal(input.stage))
-    {
-        return unavailable();
-    }
+    let runner = match phase_kind(input.stage) {
+        Some("working") if input.board == "work" && turns.enabled() => {
+            let Some(runner) = board.definition["phases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|phase| phase["key"] == input.stage)
+                .map(|phase| &phase["runner"])
+                .filter(|runner| supported_runner(runner))
+            else {
+                return unavailable();
+            };
+            Some(runner)
+        }
+        Some("resting") | None => None,
+        Some("terminal") if input.board == "work" => None,
+        _ => return unavailable(),
+    };
     let request = Move {
         org: LOCAL,
         project: &project,
@@ -197,6 +212,7 @@ pub(super) async fn handle(
         expected: input.expected,
         ingress: &identity,
         cause: input.cause,
+        runner,
     };
     match commit(pool, &request, |from| {
         phase_kind(from).map(|_| {
@@ -274,11 +290,15 @@ fn allowed(board: &Value, from: &str, to: &str) -> bool {
     let phase = board["phases"]
         .as_array()
         .and_then(|phases| phases.iter().find(|p| p["key"] == from));
-    phase.is_some_and(|phase| match phase.get("nextPhases") {
+    phase.is_some_and(|phase| allows_destination(phase, to))
+}
+
+pub(super) fn allows_destination(phase: &Value, to: &str) -> bool {
+    match phase.get("nextPhases") {
         None | Some(Value::Null) => true,
         Some(Value::Array(next)) => next.iter().any(|candidate| candidate == to),
         Some(_) => false,
-    })
+    }
 }
 
 fn refusal(board: &Value, from: &str, to: &str) -> String {
