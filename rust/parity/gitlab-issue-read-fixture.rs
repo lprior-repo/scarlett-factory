@@ -47,6 +47,9 @@ fn response<'a>(method: &str, path: &'a str) -> (u16, &'a str) {
     }
     match path {
         "/api/v4/user" => (200, USER),
+        "/api/v4/projects/99/members/all?query=alice&page=1&per_page=100" => (200, r#"[{"username":"alice-smith","access_level":50},{"username":"Alice","access_level":30,"state":"active"}]"#),
+        "/api/v4/projects/99/issues?iids%5B%5D=7&state=all&scope=all&with_labels_details=true" => (200, r#"[{"iid":7,"author":{"username":"alice"}}]"#),
+        "/api/v4/projects/99/merge_requests/7" => (200, r#"{"author":{"username":"alice"}}"#),
         "/api/v4/projects/740" => (200, PROJECT),
         "/api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100" => (200, NOTES),
         value if value.starts_with("/api/v4/projects/740/issues?") && value.contains("state=opened") => (200, "[]"),

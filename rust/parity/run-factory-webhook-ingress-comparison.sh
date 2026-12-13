@@ -26,16 +26,17 @@ gitlab_body() {
 }
 
 run_inner() {
-  local server='' fixture=''
+  local server='' fixture='' gitlab_fixture=''
   local db_url="postgres://factory@localhost/$DB?host=$LAB/pgsock"
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
+    [[ -z ${gitlab_fixture:-} ]] || kill -TERM "$gitlab_fixture" 2>/dev/null || true
     [[ -z ${fixture:-} ]] || kill -TERM "$fixture" 2>/dev/null || true
   }
   trap cleanup EXIT
   psql_q() { psql -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" -At -c "$1"; }
   snapshot() {
-    psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL' | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g' | sort
+    psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL' | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g; s/"(enteredAt|exitedAt)": "[^"]*"/"\1": "TS"/g' | sort
 SELECT format('SELECT %L || ''|'' || row_to_json(x)::text FROM %I.%I x', tablename, schemaname, tablename)
 FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
 \gexec
@@ -54,13 +55,22 @@ SQL
     fi
   }
   gitlab_link_seed() {
-    if [[ $1 == 1 ]]; then
+    if [[ $1 != 0 ]]; then
       psql_q "insert into factory_projects (id, org_id, created_by, name, created_at, updated_at) values ('a8000000-0000-4000-8000-000000000001', 'org_gl_oracle', 'user_oracle', 'Oracle GitLab linked', now(), now()) on conflict do nothing" >/dev/null
       psql_q "insert into source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, provider_metadata, created_at) values ('b8000000-0000-4000-8000-000000000001', 'gitlab', 'org_gl_oracle', 'user_oracle', 'direct', '{\"host\":\"gitlab.example\"}', now()) on conflict do nothing" >/dev/null
       psql_q "insert into source_control_repositories (id, installation_id, external_id, slug, default_branch, provider_metadata, created_at, updated_at) values ('c8000000-0000-4000-8000-000000000001', 'b8000000-0000-4000-8000-000000000001', '99', 'octo/repo', 'main', '{}', now(), now()) on conflict do nothing" >/dev/null
       psql_q "insert into factory_project_source_control_connections (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at) values ('d8000000-0000-4000-8000-000000000001', 'a8000000-0000-4000-8000-000000000001', 'gitlab', 'b8000000-0000-4000-8000-000000000001', 'user_oracle', now()) on conflict do nothing" >/dev/null
       psql_q "insert into factory_project_repositories (id, connection_id, repository_id, in_environment, position, created_at, updated_at) values ('e8000000-0000-4000-8000-000000000001', 'd8000000-0000-4000-8000-000000000001', 'c8000000-0000-4000-8000-000000000001', true, 0, now(), now()) on conflict do nothing" >/dev/null
       psql_q "insert into intake_org_settings (id, org_id, config, created_at, updated_at) values ('f8000000-0000-4000-8000-000000000001', 'org_gl_oracle', '{\"gitlab\":{\"enabled\":false,\"sourceIds\":null}}', now(), now()) on conflict (org_id) do update set config = EXCLUDED.config, updated_at = now()" >/dev/null
+      if [[ $1 == 2 || $1 == 3 ]]; then
+        local host=gitlab.example source_id
+        [[ $1 != 3 ]] || host=127.0.0.1:44123
+        source_id="gitlab-project:$(printf '{"version":2,"host":"%s","projectId":"99"}' "$host" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+        psql_q "UPDATE source_control_installations SET provider_metadata=jsonb_build_object('host','$host'::text) WHERE id='b8000000-0000-4000-8000-000000000001'" >/dev/null
+        psql_q "UPDATE intake_org_settings SET config=jsonb_build_object('gitlab',jsonb_build_object('enabled',true,'sourceIds',jsonb_build_array('$source_id'::text))) WHERE org_id='org_gl_oracle';
+          INSERT INTO intake_source_subscriptions(id,org_id,integration_id,source_id,factory_project_id,created_at,updated_at)
+          VALUES(gen_random_uuid(),'org_gl_oracle','gitlab','$source_id','a8000000-0000-4000-8000-000000000001',now(),now()) ON CONFLICT DO NOTHING" >/dev/null
+      fi
     else
       psql_q "delete from factory_project_repositories where id = 'e8000000-0000-4000-8000-000000000001'" >/dev/null
     fi
@@ -78,9 +88,9 @@ SQL
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 90))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST="$LAB/pgsock" PGUSER=factory DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 NODE_EXTRA_CA_CERTS="$LAB/ca.pem" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_ACCESS_TOKEN=oracle-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:9 GITLAB_WEBHOOK_SECRET=$GITLAB_SECRET MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST="$LAB/pgsock" PGUSER=factory DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 NODE_EXTRA_CA_CERTS="$LAB/ca.pem" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=oracle-local-only GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_ACCESS_TOKEN=oracle-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:44123 GITLAB_WEBHOOK_SECRET=$GITLAB_SECRET MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_GITHUB_CA_FILE="$LAB/ca.pem" GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_ACCESS_TOKEN=oracle-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:9 GITLAB_WEBHOOK_SECRET=$GITLAB_SECRET MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
+      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL="$db_url" SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_GITHUB_CA_FILE="$LAB/ca.pem" GITHUB_APP_WEBHOOK_SECRET=$SECRET GITHUB_APP_ID=1 GITHUB_APP_CLIENT_ID=oracle-client GITHUB_APP_CLIENT_SECRET=oracle-client-secret GITHUB_APP_SLUG=factory-oracle GITHUB_APP_PRIVATE_KEY="$(cat "$LAB/app-key.pem")" GITLAB_ACCESS_TOKEN=oracle-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:44123 GITLAB_WEBHOOK_SECRET=$GITLAB_SECRET MASTRACODE_GITHUB_AUTHORIZED_BOTS="$AUTHORIZED_BOTS" FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do
@@ -128,8 +138,14 @@ SQL
       { printf '== %s status=%s\n' "$name" "$status"; cat "$LAB/$kind.$name.body"; printf '\n'; tail -n +$((mark+1)) "$LAB/fixture.log" | sed -n 's/^[0-9.]* fixture \([A-Z]*\) \(.*\)$/github \1 \2/p'; diff "$before" "$after" || true; } >>"$LAB/$kind.out"
     done <"$CASES"
     while IFS='|' read -r gname gkind gevent gtoken glink gsender gaction gnote; do
+      if [[ $glink == 3 && -z $gitlab_fixture ]]; then
+        "$LAB/gitlab-api" 44123 "$LAB/$kind.gitlab.log" &
+        gitlab_fixture=$!
+        curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:44123/health >/dev/null
+      fi
       gitlab_link_seed "${glink:-0}"
       gbody=$(gitlab_body "$gkind" "${gsender:-octocat}" "${gnote:-}" "${gaction:-}")
+      if [[ $glink == 3 ]]; then gbody=${gbody//gitlab.example/127.0.0.1:44123}; fi
       local -a gheaders=(-H "content-type: application/json")
       [[ $gevent == - ]] || gheaders+=(-H "x-gitlab-event: $gevent")
       case $gtoken in
@@ -139,9 +155,20 @@ SQL
       gbefore=$LAB/$kind.$gname.before; gafter=$LAB/$kind.$gname.after
       snapshot >"$gbefore"
       gstatus=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.$gname.body" -w '%{http_code}' "${gheaders[@]}" --data-binary "$gbody" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+      if [[ $glink == 2 || $glink == 3 ]]; then
+        for attempt in {1..100}; do
+          [[ $(psql_q "SELECT count(*) FROM factory_deferred_decisions WHERE org_id='org_gl_oracle' AND status IN ('leased','pending')") == 0 ]] && break
+          sleep .1
+        done
+      fi
       snapshot >"$gafter"
       { printf '== %s status=%s\n' "$gname" "$gstatus"; cat "$LAB/$kind.$gname.body"; printf '\n'; diff "$gbefore" "$gafter" || true; } >>"$LAB/$kind.out"
     done <"$GITLAB_CASES"
+    if [[ -n $gitlab_fixture ]]; then
+      kill "$gitlab_fixture"
+      wait "$gitlab_fixture" || true
+      gitlab_fixture=''
+    fi
     stop_app
   done
   diff -u "$LAB/original.out" "$LAB/native.out"; echo DIFF_EXIT=$?
@@ -157,6 +184,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
 fi
 LAB=$(mktemp -d /tmp/wh.XXXXXX); chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+rustc --edition=2024 "$(dirname "$SCRIPT")/gitlab-issue-read-fixture.rs" -o "$LAB/gitlab-api"
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
 ln -s "$APP_SRC/node_modules" "$LAB/app/node_modules"
 APP=$LAB/app

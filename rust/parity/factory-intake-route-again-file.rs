@@ -17,6 +17,7 @@ pub(super) struct Filing<'a> {
     pub(super) initial: &'a str,
     pub(super) destination: &'a str,
     pub(super) arrival: &'a Value,
+    pub(super) proposal: Option<&'a Value>,
 }
 
 pub(super) struct Filed {
@@ -184,8 +185,23 @@ pub(super) async fn insert_receipt(
     let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
         .fetch_one(&mut *connection)
         .await?;
-    let result = json!({"status":"accepted", "transitionId":transition.clone(),
-        "itemId":card_id, "revision":revision, "stage":phase, "decisions":[]});
+    let decisions = match input.proposal.filter(|_| step == "destination") {
+        Some(runner) => super::factory_work_item_transition_store::phase_decisions(
+            runner,
+            phase,
+            input.initial,
+            &identity,
+            mastra_agent::phase_runner::WorkItemFacts {
+                title: required_text(input.arrival, "title")?.to_owned(),
+                source: required_text(input.arrival, "source")?.to_owned(),
+                url: optional_text(input.arrival, "url").map(str::to_owned),
+                metadata: input.arrival.get("metadata").cloned(),
+            },
+        ),
+        None => json!([]),
+    };
+    let result = json!({"status":"accepted", "transitionId":transition,
+        "itemId":card_id, "revision":revision, "stage":phase, "decisions":decisions});
     let ingress_id: String = sqlx::query_scalar(
         "INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id::text",
@@ -197,14 +213,32 @@ pub(super) async fn insert_receipt(
     .bind(now)
     .fetch_one(&mut *connection)
     .await?;
-    sqlx::query(
+    let evaluation: String = sqlx::query_scalar(
         "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
-         VALUES (gen_random_uuid(), $1, $2)",
+         VALUES (gen_random_uuid(), $1, $2) RETURNING id::text",
     )
     .bind(ingress_id)
     .bind(now)
-    .execute(connection)
+    .fetch_one(&mut *connection)
     .await?;
+    if let Some(decision) = decisions.get(0) {
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,
+                work_item_id,idempotency_key,causal_chain,decision,status,attempts,
+                delivery_generation,failure_occurrence,available_at,created_at,updated_at)
+             VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,'proposed',0,0,0,$8,$8,$8)",
+        )
+        .bind(input.org)
+        .bind(input.project)
+        .bind(evaluation)
+        .bind(card_id)
+        .bind(required_text(decision, "idempotencyKey")?)
+        .bind(json!([{"ingressId":input.attempt,"decisionType":"upsertLinkedWorkItem"}]))
+        .bind(decision)
+        .bind(now)
+        .execute(connection)
+        .await?;
+    }
     Ok(transition)
 }
 #[derive(sqlx::FromRow)]

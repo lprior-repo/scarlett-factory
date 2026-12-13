@@ -494,6 +494,36 @@ pub(super) fn supported_runner(runner: &Value) -> bool {
             .is_some_and(|skill| !skill.trim().is_empty())
 }
 
+pub(super) fn phase_decisions(
+    runner: &Value,
+    stage: &str,
+    from: &str,
+    ingress: &str,
+    item: mastra_agent::phase_runner::WorkItemFacts,
+) -> Value {
+    use mastra_agent::phase_runner::{
+        Board, BoardPhase, EntryRule, PhaseRunner, phase_run_decision,
+    };
+    let phase = BoardPhase {
+        kind: "working".into(),
+        runner: PhaseRunner {
+            context: runner["context"].as_str().unwrap_or_default().into(),
+            skill: runner["skill"].as_str().map(str::to_owned),
+            instructions: runner["instructions"].as_str().map(str::to_owned),
+            goal: runner.get("goal").cloned(),
+        },
+    };
+    let board = Board {
+        phases: [(stage.to_owned(), phase)].into(),
+    };
+    let rule = EntryRule {
+        from_stage: from.into(),
+        ingress_id: ingress.into(),
+        item,
+    };
+    json!(phase_run_decision(&board, stage, &rule, Default::default()).as_slice())
+}
+
 fn accepted(
     transition: &str,
     card: &str,
@@ -502,39 +532,24 @@ fn accepted(
     request: &Move<'_>,
     title: &str,
 ) -> Value {
-    use mastra_agent::phase_runner::{
-        Board, BoardPhase, EntryRule, PhaseRunner, WorkItemFacts, phase_run_decision,
-    };
     let human = request.ingress.starts_with("human:");
     let message = format!(
         "This work was moved from the {from} stage to the {} stage.",
         request.stage
     );
     let decisions = if let Some(runner) = request.runner {
-        let phase = BoardPhase {
-            kind: "working".into(),
-            runner: PhaseRunner {
-                context: runner["context"].as_str().unwrap_or_default().into(),
-                skill: runner["skill"].as_str().map(str::to_owned),
-                instructions: runner["instructions"].as_str().map(str::to_owned),
-                goal: runner.get("goal").cloned(),
-            },
-        };
-        let board = Board {
-            phases: [(request.stage.to_owned(), phase)].into(),
-        };
-        let rule = EntryRule {
-            from_stage: from.into(),
-            ingress_id: request.ingress.into(),
-            item: WorkItemFacts {
+        let mut decisions = phase_decisions(
+            runner,
+            request.stage,
+            from,
+            request.ingress,
+            mastra_agent::phase_runner::WorkItemFacts {
                 title: title.into(),
                 url: None,
                 source: "local".into(),
                 metadata: None,
             },
-        };
-        let mut decisions =
-            json!(phase_run_decision(&board, request.stage, &rule, Default::default()).as_slice());
+        );
         if human && request.cause != "run_start" && decisions.get(0).is_some() {
             decisions[0]["precedingMessage"] = json!(message);
         }

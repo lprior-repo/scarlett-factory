@@ -147,6 +147,27 @@ pub(super) async fn record_history(
     resolution: Result<&Placement, &str>,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    history(
+        connection,
+        LOCAL,
+        &receipt.project,
+        arrival,
+        "intake-order",
+        resolution,
+        now,
+    )
+    .await
+}
+
+pub(super) async fn history(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    arrival: &Value,
+    evaluator: &str,
+    resolution: Result<&Placement, &str>,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
     let (kind, board, route, reason) = match resolution {
         Ok(placement) => (
             "placed",
@@ -159,7 +180,7 @@ pub(super) async fn record_history(
     sqlx::query(
         "INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key,
             outcome, evaluator, board_key, route_id, reason, source_key, title, url, arrival, decided_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'intake-order', $5, $6, $7,
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $10, $5, $6, $7,
             $8::jsonb->>'sourceKey', $8::jsonb->>'title', $8::jsonb->>'url',
             CASE WHEN $4 = 'not_routed' THEN $8::jsonb END, $9)
          ON CONFLICT (org_id, factory_project_id, idempotency_key) DO UPDATE SET
@@ -168,15 +189,16 @@ pub(super) async fn record_history(
             title = EXCLUDED.title, url = EXCLUDED.url, arrival = EXCLUDED.arrival,
             decided_at = EXCLUDED.decided_at, resolved_at = NULL, resolved_by = NULL",
     )
-    .bind(LOCAL)
-    .bind(&receipt.project)
-    .bind(&receipt.attempt)
+    .bind(org)
+    .bind(project)
+    .bind(arrival["idempotencyKey"].as_str())
     .bind(kind)
     .bind(board)
     .bind(route)
     .bind(reason)
     .bind(arrival)
     .bind(now)
+    .bind(evaluator)
     .execute(connection)
     .await?;
     Ok(())
@@ -184,6 +206,7 @@ pub(super) async fn record_history(
 
 pub(super) async fn resolve_source(
     connection: &mut PgConnection,
+    org: &str,
     project: &str,
     source: &str,
     now: DateTime<Utc>,
@@ -193,7 +216,7 @@ pub(super) async fn resolve_source(
          WHERE org_id = $1 AND factory_project_id = $2 AND source_key = $3
             AND outcome = 'not_routed' AND resolved_at IS NULL",
     )
-    .bind(LOCAL)
+    .bind(org)
     .bind(project)
     .bind(source)
     .bind(now)

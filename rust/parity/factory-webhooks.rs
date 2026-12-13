@@ -6,8 +6,16 @@ use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
+use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_config::get_config;
 use super::factory_intake_init::{ensure_intake_ready, selection_enabled, selection_source_ids};
+use super::factory_intake_order_routes::OrderError;
+use super::factory_intake_order_store::uses_intake_order;
+use super::factory_intake_route_again::{
+    Placement, Resolution, Source, SourceOwnership, resolve_for,
+};
+use super::factory_intake_route_again_file::{Filing, file};
+use super::factory_intake_route_again_queue::{history, resolve_source};
 use super::factory_metrics_storage::SplitWindow;
 use super::github_collaborator::GithubAppAuth;
 use super::{Original, ProjectReads, native_json, original};
@@ -21,7 +29,7 @@ use factory_github::request::{
 use factory_github::sender::{
     AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender, is_bot_sender,
 };
-use factory_gitlab::gitlab_rules::event_name;
+use factory_gitlab::gitlab_rules::{event_name, untrusted_arrival};
 use factory_gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
 use factory_gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
 use mastra_contracts::gitlab_reference::encode_canonical_source_id;
@@ -34,6 +42,7 @@ use mastra_contracts::gitlab_webhook_request::{
 };
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
+use std::sync::Arc;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -62,7 +71,7 @@ const RULE_INGRESS_SQL: &str = "INSERT INTO factory_rule_ingress \
     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) \
     ON CONFLICT (org_id, factory_project_id, identity) DO NOTHING RETURNING id::text";
 const RULE_EVALUATION_SQL: &str = "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
-    VALUES (gen_random_uuid(), $1, $2)";
+    VALUES (gen_random_uuid(), $1, $2) RETURNING id::text";
 const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
     FROM integration_subscriptions
     WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
@@ -428,33 +437,42 @@ async fn record_linked(
         return Ok(false);
     }
     let now = Utc::now().trunc_subsecs(3);
-    let result = json!({
-        "status": "accepted",
-        "itemId": null,
-        "revision": null,
-        "code": null,
-        "reason": null,
-        "decisions": []
-    });
     for (org, project) in linked {
-        let ingress_id: Option<String> = sqlx::query_scalar(RULE_INGRESS_SQL)
-            .bind(org)
-            .bind(project)
-            .bind(&ingest.identity)
-            .bind(Json(&result))
-            .bind(now)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if let Some(ingress_id) = ingress_id {
-            sqlx::query(RULE_EVALUATION_SQL)
-                .bind(ingress_id)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-        }
+        record_evaluation(&mut tx, org, project, &ingest.identity, None, now).await?;
     }
     tx.commit().await?;
     Ok(true)
+}
+
+async fn record_evaluation(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+    identity: &str,
+    decision: Option<&Value>,
+    now: chrono::DateTime<Utc>,
+) -> sqlx::Result<Option<String>> {
+    let result = json!({
+        "status":"accepted","itemId":null,"revision":null,"code":null,"reason":null,
+        "decisions": decision.as_slice()
+    });
+    let Some(ingress) = sqlx::query_scalar::<_, String>(RULE_INGRESS_SQL)
+        .bind(org)
+        .bind(project)
+        .bind(identity)
+        .bind(Json(result))
+        .bind(now)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(RULE_EVALUATION_SQL)
+        .bind(ingress)
+        .bind(now)
+        .fetch_one(conn)
+        .await
+        .map(Some)
 }
 
 struct LinkedIngest {
@@ -522,6 +540,7 @@ impl CollaboratorPermissions for Prefetched {
 }
 
 pub(super) async fn gitlab(
+    Extension(feed): Extension<Arc<Feed>>,
     State(original): State<Original>,
     Extension(projects): Extension<ProjectReads>,
     request: Request,
@@ -548,7 +567,7 @@ pub(super) async fn gitlab(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );
-            match gitlab_needs_delivery(&projects.pool, &event).await {
+            match gitlab_requires_original(&projects, &feed, &event).await {
                 Ok(true) => route_to_ingress(original, parts, body).await,
                 Ok(false) => response(StatusCode::ACCEPTED, json!({"ok":true}), &parts.headers),
                 Err(error) => {
@@ -624,38 +643,285 @@ fn parse_gitlab(
     )
 }
 
-fn gitlab_repository(event: &ParsedGitLabWebhook) -> Option<(String, String)> {
+fn gitlab_repository(event: &ParsedGitLabWebhook) -> Option<(String, String, &str)> {
     event_name(event)?;
     let payload = &event.payload;
     nonempty_string(&payload["project"]["path_with_namespace"])?;
-    nonempty_string(&payload["user_username"])
+    let username = nonempty_string(&payload["user_username"])
         .or_else(|| nonempty_string(&payload["user"]["username"]))?;
     let project = payload["project"]["id"].as_f64().filter(|id| *id != 0.0)?;
     let host = gitlab_webhook_host(event).filter(|h| !h.is_empty())?;
-    Some((host, js_number_string(project)))
+    Some((host, js_number_string(project), username))
 }
 
-async fn gitlab_needs_delivery(
-    pool: &PgPool,
+async fn resolve_gitlab_actor(
+    storage: &ProjectReads,
     event: &ParsedGitLabWebhook,
-) -> Result<bool, super::factory_intake_registry::RegistryError> {
-    if let Some((host, repository)) = gitlab_repository(event) {
-        let source = encode_canonical_source_id(&host, &repository);
-        let projects = linked_projects(pool, "gitlab", None, &repository, Some(&host)).await?;
-        for (org, project) in projects {
-            super::factory_intake_registry::registry_snapshot(pool, &org, &project).await?;
-            ensure_intake_ready(pool).await?;
-            let Some(config) = get_config(pool, &org, &["gitlab"], true).await? else {
-                return Ok(true);
+    host: &str,
+    repository: &str,
+    username: &str,
+    decision: &mut Value,
+) -> Value {
+    let mut trusted = false;
+    let mut factory_authored = false;
+    if let Some(client) = storage.gitlab.as_ref().filter(|client| client.serves(host))
+        && let Some(iid) = event.payload["object_attributes"]["iid"].as_u64()
+    {
+        let kind = if decision["source"] == "gitlab-pr" {
+            "merge_requests"
+        } else {
+            "issues"
+        };
+        let author = match factory_gitlab::gitlab_rules::embedded_author(&event.payload, username) {
+            Some(author) => Some(author.to_owned()),
+            None => client.webhook_author(host, repository, kind, iid).await,
+        };
+        (trusted, factory_authored) = client.webhook_actor(host, repository, username).await;
+        if let Some(author) = author {
+            let can_write = if author == username {
+                trusted
+            } else {
+                client.webhook_actor(host, repository, &author).await.0
             };
-            let selection = &config["gitlab"];
-            if selection_enabled(selection)? && selection_source_ids(selection)?.contains(&source.as_str()) &&
-                sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT 1 FROM intake_source_subscriptions WHERE org_id=$1 AND factory_project_id=$2 AND integration_id='gitlab' AND source_id=$3)")
-                    .bind(&org).bind(&project).bind(&source).fetch_one(pool).await? {
+            decision["metadata"]["author"] = json!(author);
+            decision["metadata"]["authorTrusted"] = json!(can_write);
+        }
+    }
+    json!({"type":"gitlab","username":username,"trusted":trusted,"factoryAuthored":factory_authored})
+}
+
+struct GitlabPlan<'a> {
+    org: &'a str,
+    project: &'a str,
+    decision: Value,
+    proposal: Option<Value>,
+    site: Placement,
+    evaluator: &'static str,
+}
+
+async fn gitlab_plan<'a>(
+    pool: &PgPool,
+    org: &'a str,
+    project: &'a str,
+    arrival: &Value,
+    trusted: bool,
+) -> Result<Option<GitlabPlan<'a>>, OrderError> {
+    let mut decision = arrival.clone();
+    if trusted
+        && decision["metadata"]["authorTrusted"] == true
+        && let Some(created) = decision["metadata"]["sourceCreatedAt"]
+            .as_str()
+            .and_then(factory_decisions::js_date::parse_js_date)
+    {
+        let start: chrono::DateTime<Utc> = sqlx::query_scalar(
+            "SELECT created_at FROM factory_projects WHERE org_id=$1 AND id=$2::uuid",
+        )
+        .bind(org)
+        .bind(project)
+        .fetch_one(pool)
+        .await?;
+        decision["metadata"]["autoStartCandidate"] = json!(created > start.timestamp_millis());
+    }
+    let ordered = uses_intake_order(pool, org, project).await?;
+    let Some(Resolution::Placed(site)) =
+        resolve_for(pool, org, project, &decision, ordered).await?
+    else {
+        return Ok(None);
+    };
+    if site.board != "work" || site.initial != "intake" {
+        return Ok(None);
+    }
+    let proposal = if site.cold && site.destination == site.initial {
+        None
+    } else if site.destination == "pr-review" && decision["source"] == "gitlab-pr" {
+        let runner: Option<Value> = sqlx::query_scalar("SELECT b.runner FROM factory_board_phases b JOIN factory_projects p ON p.id::text=b.factory_project_id AND p.org_id=b.org_id
+                WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.board_key='work' AND b.phase_key='pr-review'
+                AND b.kind='working' AND NOT b.auto_start AND NOT p.auto_run_enabled AND b.runner IS NOT NULL")
+                .bind(org).bind(project).fetch_optional(pool).await?;
+        if runner.as_ref().is_none_or(|runner| {
+            !super::factory_work_item_transition_store::supported_runner(runner)
+        }) {
+            return Ok(None);
+        }
+        runner
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(GitlabPlan {
+        org,
+        project,
+        decision,
+        proposal,
+        site,
+        evaluator: if ordered {
+            "intake-order"
+        } else {
+            "route-list"
+        },
+    }))
+}
+
+async fn gitlab_requires_original(
+    storage: &ProjectReads,
+    feed: &Feed,
+    event: &ParsedGitLabWebhook,
+) -> Result<bool, OrderError> {
+    let pool = &storage.pool;
+    if gitlab_subscribed(pool, event).await? {
+        return Ok(true);
+    }
+    let Some((host, repository, username)) = gitlab_repository(event) else {
+        return Ok(false);
+    };
+    let source = encode_canonical_source_id(&host, &repository);
+    let projects = linked_projects(pool, "gitlab", None, &repository, Some(&host)).await?;
+    let mut targets = Vec::new();
+    for (org, project) in projects {
+        super::factory_intake_registry::registry_snapshot(pool, &org, &project).await?;
+        ensure_intake_ready(pool).await?;
+        let Some(config) = get_config(pool, &org, &["gitlab"], true).await? else {
+            return Ok(true);
+        };
+        let selection = &config["gitlab"];
+        if !selection_enabled(selection)?
+            || !selection_source_ids(selection)?.contains(&source.as_str())
+        {
+            continue;
+        }
+        let bound: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM intake_source_subscriptions WHERE org_id=$1
+             AND factory_project_id=$2 AND integration_id='gitlab' AND source_id=$3)",
+        )
+        .bind(&org)
+        .bind(&project)
+        .bind(&source)
+        .fetch_one(pool)
+        .await?;
+        if bound {
+            targets.push((org, project));
+        }
+    }
+    if targets.is_empty() {
+        return Ok(false);
+    }
+    if storage.split_window.pending() {
+        return Ok(true);
+    }
+    let identity = format!("gitlab:{repository}:{}", event.delivery_id);
+    let Some(mut decision) = untrusted_arrival(event, &host, username, &identity) else {
+        return Ok(true);
+    };
+    let actor =
+        resolve_gitlab_actor(storage, event, &host, &repository, username, &mut decision).await;
+    let Ok(arrival) = super::factory_intake_route_again_arrival::normalize(decision) else {
+        return Ok(true);
+    };
+    let arrival = arrival.value();
+    let Some(key) = Source::linked(arrival) else {
+        return Ok(true);
+    };
+    let Some(attempt) = arrival["idempotencyKey"].as_str() else {
+        return Ok(true);
+    };
+    if arrival["source"] == "gitlab-pr"
+        && event.payload["object_attributes"]["description"]
+            .as_str()
+            .is_some_and(|body| body.contains('#'))
+    {
+        return Ok(true);
+    }
+    targets.sort_unstable();
+    targets.dedup();
+    let mut plans = Vec::new();
+    for (org, project) in &targets {
+        let Some(plan) = gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
+        else {
+            return Ok(true);
+        };
+        plans.push(plan);
+    }
+    let now = Utc::now().trunc_subsecs(3);
+    let mut tx = pool.begin().await?;
+    let mut changed = Vec::new();
+    for plan in &plans {
+        let GitlabPlan {
+            org,
+            project,
+            decision: arrival,
+            proposal,
+            site,
+            evaluator,
+        } = plan;
+        key.lock(&mut tx, org, project).await?;
+        let Some(evaluation) =
+            record_evaluation(&mut tx, org, project, &identity, Some(arrival), now).await?
+        else {
+            let replay: bool = sqlx::query_scalar(
+                "SELECT result->>'status'='accepted' AND result->'decisions'->0->>'sourceKey'=$4
+                 FROM factory_rule_ingress WHERE org_id=$1 AND factory_project_id=$2 AND identity=$3",
+            )
+                .bind(org).bind(project).bind(&identity).bind(key.key).fetch_one(&mut *tx).await?;
+            if !replay || key.ownership(&mut tx, org, project).await? != SourceOwnership::Linked {
+                return Ok(true);
+            }
+            continue;
+        };
+        if key.ownership(&mut tx, org, project).await? != SourceOwnership::Unlinked {
+            return Ok(true);
+        }
+        if let Some(branch) = nonempty_string(&arrival["metadata"]["headBranch"]) {
+            let authored: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM factory_board_items b, jsonb_each(b.sessions) s
+                 WHERE b.org_id=$1 AND b.factory_project_id=$2 AND s.value->>'branch'=$3)",
+            )
+            .bind(org)
+            .bind(project)
+            .bind(branch)
+            .fetch_one(&mut *tx)
+            .await?;
+            if authored {
                 return Ok(true);
             }
         }
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions
+            (id,org_id,factory_project_id,evaluation_id,source_key,idempotency_key,causal_chain,actor,decision,status,attempts,delivery_generation,failure_occurrence,available_at,completed_at,created_at,updated_at)
+            VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,'succeeded',1,0,0,$8,$8,$8,$8)",
+        )
+            .bind(org).bind(project).bind(evaluation).bind(key.key).bind(attempt).bind(&actor).bind(arrival).bind(now).execute(&mut *tx).await?;
+        history(&mut tx, org, project, arrival, evaluator, Ok(site), now).await?;
+        let filed = file(
+            &mut tx,
+            &Filing {
+                org,
+                project,
+                attempt,
+                board: &site.board,
+                route: &site.route,
+                initial: &site.initial,
+                destination: &site.destination,
+                arrival,
+                proposal: proposal.as_ref(),
+            },
+            now,
+        )
+        .await?;
+        resolve_source(&mut tx, org, project, key.key, now).await?;
+        bump_board_version(&mut *tx, org, project).await?;
+        changed.push((org, project, arrival, site, filed));
     }
+    tx.commit().await?;
+    for (org, project, arrival, site, filed) in changed {
+        super::factory_intake_route_again_worker::audit_movement(
+            pool, org, project, arrival, site, filed,
+        )
+        .await;
+        feed.touch(project);
+    }
+    Ok(false)
+}
+
+async fn gitlab_subscribed(pool: &PgPool, event: &ParsedGitLabWebhook) -> sqlx::Result<bool> {
     let Some(notification) = classify_gitlab_webhook(event) else {
         return Ok(false);
     };
@@ -665,14 +931,14 @@ async fn gitlab_needs_delivery(
         &js_number_string(meta.project_id),
         &js_number_string(meta.merge_request_iid),
     );
-    Ok(sqlx::query_scalar::<_, bool>(
+    sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM integration_subscriptions
         WHERE integration_id='gitlab' AND target_key=$1 AND (status='open' OR $2))",
     )
     .bind(key)
     .bind(notification.action == "reopen")
     .fetch_one(pool)
-    .await?)
+    .await
 }
 
 fn normalize_github_webhook_metadata(

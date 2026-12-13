@@ -94,8 +94,12 @@ use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::OnceCell;
 
-use mastra_contracts::{js_json::write_js_value, v8_json_diagnostic::json_parse_error};
+use mastra_contracts::{
+    gitlab_reference::normalize_gitlab_host, js_json::write_js_value,
+    v8_json_diagnostic::json_parse_error,
+};
 
 use self::configuration::parse_gitlab_config;
 use self::result::{
@@ -119,9 +123,14 @@ pub(crate) struct DirectGitLab {
     projects_url: Url,
     endpoint_host: String,
     token: HeaderValue,
+    current_username: OnceCell<String>,
 }
 
 impl DirectGitLab {
+    pub(super) fn serves(&self, host: &str) -> bool {
+        self.endpoint_host == host
+    }
+
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
         let config = parse_gitlab_config(base_url)
             .ok_or("GitLab requires an HTTPS URL or loopback HTTP URL without credentials, query or fragment")?;
@@ -147,7 +156,93 @@ impl DirectGitLab {
             projects_url: config.projects_url,
             endpoint_host: config.endpoint_host,
             token,
+            current_username: OnceCell::new(),
         })
+    }
+
+    pub(super) async fn webhook_actor(
+        &self,
+        host: &str,
+        project: &str,
+        username: &str,
+    ) -> (bool, bool) {
+        if normalize_gitlab_host(host) != self.endpoint_host || username.trim().is_empty() {
+            return (false, false);
+        }
+        let query = [("query", username), ("page", "1"), ("per_page", "100")];
+        let member = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.read_project(project, &["members", "all"], &query),
+        );
+        let current_user = self.current_username();
+        let (member, current_user) = tokio::join!(member, current_user);
+        let trusted = member
+            .ok()
+            .and_then(|result| result.ok())
+            .flatten()
+            .as_ref()
+            .and_then(|members| matching_member_access(members, username))
+            .is_some_and(|access_level| access_level >= 30);
+        let factory_authored = current_user
+            .as_deref()
+            .is_some_and(|current| usernames_match(current, username));
+        (trusted, factory_authored)
+    }
+
+    pub(super) async fn webhook_author(
+        &self,
+        host: &str,
+        project: &str,
+        kind: &str,
+        iid: u64,
+    ) -> Option<String> {
+        if normalize_gitlab_host(host) != self.endpoint_host
+            || !matches!(kind, "issues" | "merge_requests")
+        {
+            return None;
+        }
+        let number = iid.to_string();
+        let data = if kind == "issues" {
+            let query = [
+                ("iids[]", number.as_str()),
+                ("state", "all"),
+                ("scope", "all"),
+                ("with_labels_details", "true"),
+            ];
+            self.read_project(project, &["issues"], &query)
+                .await
+                .ok()??
+        } else {
+            self.read_project(project, &["merge_requests", &number], &[])
+                .await
+                .ok()??
+        };
+        let item = if kind == "issues" {
+            data.as_array()?.iter().find(|item| item["iid"] == iid)?
+        } else {
+            &data
+        };
+        item["author"]["username"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    }
+
+    async fn current_username(&self) -> Option<String> {
+        self.current_username
+            .get_or_try_init(|| async { self.read_current_username().await.ok_or(()) })
+            .await
+            .ok()
+            .cloned()
+    }
+
+    async fn read_current_username(&self) -> Option<String> {
+        let (status, body) = self.request(self.user_url.clone()).await.ok()?;
+        if !status.is_success() || status == StatusCode::NO_CONTENT {
+            return None;
+        }
+        let user: Value = serde_json::from_slice(&body).ok()?;
+        user.get("username")?.as_str().map(str::to_owned)
     }
 
     pub(super) async fn intake_issues(
@@ -281,6 +376,23 @@ impl DirectGitLab {
         };
         Ok((status, body))
     }
+}
+
+fn matching_member_access(members: &Value, username: &str) -> Option<i64> {
+    let normalized = username.trim().to_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    members.as_array()?.iter().find_map(|member| {
+        let candidate = member.get("username")?.as_str()?;
+        (candidate.to_lowercase() == normalized
+            && member.get("state").and_then(Value::as_str) != Some("blocked"))
+        .then(|| member.get("access_level")?.as_i64())?
+    })
+}
+
+fn usernames_match(left: &str, right: &str) -> bool {
+    left.trim().to_lowercase() == right.trim().to_lowercase()
 }
 
 async fn owns_project(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
@@ -501,7 +613,30 @@ pub(super) async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use super::{ERROR_BYTES, RESPONSE_BYTES, bounded_body, path_segment, reqwest};
+    use super::{
+        ERROR_BYTES, RESPONSE_BYTES, bounded_body, matching_member_access, path_segment, reqwest,
+        usernames_match,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn member_access_matches_exact_unblocked_usernames() {
+        let members = json!([
+            {"username":"alice","state":"blocked","access_level":50},
+            {"username":"alice-smith","state":"active","access_level":50},
+            {"username":"ALICE","state":"active","access_level":30}
+        ]);
+        assert_eq!(matching_member_access(&members, " Alice "), Some(30));
+        assert_eq!(matching_member_access(&members, "alice-smith"), Some(50));
+        assert_eq!(matching_member_access(&members, "ali"), None);
+        assert_eq!(matching_member_access(&members, "   "), None);
+    }
+
+    #[test]
+    fn current_user_match_trims_and_ignores_case() {
+        assert!(usernames_match(" Alice ", "alice"));
+        assert!(!usernames_match("alice", "alice-smith"));
+    }
 
     #[tokio::test]
     async fn response_limits_allow_full_pages_and_bound_error_details() {

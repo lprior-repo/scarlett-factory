@@ -77,9 +77,9 @@ async fn settle(
         })
         .await?;
     let mut tx = pool.begin().await?;
-    source.lock(&mut tx, project).await?;
+    source.lock(&mut tx, LOCAL, project).await?;
     let ownership = if exists {
-        source.ownership(&mut tx, project).await?
+        source.ownership(&mut tx, LOCAL, project).await?
     } else {
         SourceOwnership::Unlinked
     };
@@ -116,7 +116,7 @@ async fn settle(
     }
     match resolution {
         _ if ownership == SourceOwnership::Linked => {
-            queue::resolve_source(&mut tx, project, source.key, now).await?;
+            queue::resolve_source(&mut tx, LOCAL, project, source.key, now).await?;
         }
         _ if ownership == SourceOwnership::JiraAlias => {}
         None => {}
@@ -136,11 +136,12 @@ async fn settle(
                     initial: &site.initial,
                     destination: &site.destination,
                     arrival,
+                    proposal: None,
                 },
                 now,
             )
             .await?;
-            queue::resolve_source(&mut tx, project, source.key, now).await?;
+            queue::resolve_source(&mut tx, LOCAL, project, source.key, now).await?;
             movement = Some((site, filed));
         }
     }
@@ -150,33 +151,44 @@ async fn settle(
         if let Err(error) = bump_board_version(pool, LOCAL, project).await {
             eprintln!("Native Route Again board invalidation failed: {error}");
         }
-        if let Some(moved) = filed.moved {
-            let event = Event {
-                org: LOCAL,
-                actor: DISPATCHER,
-                project: project.as_str(),
-                action: "factory.work_item.stage_moved",
-                targets: json!([{"type":"work_item","id":filed.card,"name":arrival["title"]}]),
-                metadata: json!({
-                    "transitionId":moved.transition, "ingressType":"rule",
-                    "cause":"linked_item_materialized", "configVersion":"factory-self-hosted-v1",
-                    "from":site.initial, "to":site.destination, "revision":moved.revision,
-                }),
-            };
-            if let Err(error) = factory_audit_write::record_system_once(
-                pool,
-                event,
-                &moved.transition,
-                &HeaderMap::new(),
-            )
-            .await
-            {
-                eprintln!("Native Route Again transition audit failed: {error}");
-            }
-        }
+        audit_movement(pool, LOCAL, project, arrival, &site, filed).await;
     }
     feed.touch(project);
     Ok(true)
+}
+
+pub(super) async fn audit_movement(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    arrival: &Value,
+    site: &super::factory_intake_route_again::Placement,
+    filed: super::factory_intake_route_again_file::Filed,
+) {
+    if let Some(moved) = filed.moved {
+        let event = Event {
+            org,
+            actor: DISPATCHER,
+            project,
+            action: "factory.work_item.stage_moved",
+            targets: json!([{"type":"work_item","id":filed.card,"name":arrival["title"]}]),
+            metadata: json!({
+                "transitionId":moved.transition, "ingressType":"rule",
+                "cause":"linked_item_materialized", "configVersion":"factory-self-hosted-v1",
+                "from":site.initial, "to":site.destination, "revision":moved.revision,
+            }),
+        };
+        if let Err(error) = factory_audit_write::record_system_once(
+            pool,
+            event,
+            &moved.transition,
+            &HeaderMap::new(),
+        )
+        .await
+        {
+            eprintln!("Native intake transition audit failed: {error}");
+        }
+    }
 }
 
 async fn same_filing(

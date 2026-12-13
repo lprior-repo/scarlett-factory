@@ -13,7 +13,7 @@ use super::factory_audit_write::{self, Event};
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_dry_sample::decision_facts;
 use super::factory_intake_order_compare::{
-    PhaseKind, landing_phase, match_order, no_match_reason, order_for,
+    PhaseKind, landing_phase, match_order, match_route_list, no_match_reason, order_for,
 };
 use super::factory_intake_order_routes::{OrderError, routes, split_pending};
 use super::factory_intake_order_store::read_order;
@@ -120,7 +120,7 @@ async fn check(
         return Ok(None);
     };
     let mut connection = pool.acquire().await?;
-    match source.ownership(&mut connection, project).await? {
+    match source.ownership(&mut connection, LOCAL, project).await? {
         SourceOwnership::Unlinked => {}
         SourceOwnership::JiraAlias if retains_jira_alias(arrival.value()) => {}
         SourceOwnership::Linked
@@ -178,10 +178,20 @@ pub(super) async fn resolve(
     project: &str,
     arrival: &Value,
 ) -> Result<Option<Resolution>, OrderError> {
-    if split_pending(pool, LOCAL, project).await? {
+    resolve_for(pool, LOCAL, project, arrival, true).await
+}
+
+pub(super) async fn resolve_for(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    arrival: &Value,
+    intake_order: bool,
+) -> Result<Option<Resolution>, OrderError> {
+    if split_pending(pool, org, project).await? {
         return Ok(None);
     }
-    let snapshot = registry_snapshot(pool, LOCAL, project).await?;
+    let snapshot = registry_snapshot(pool, org, project).await?;
     let keeps_review = snapshot.keeps_review_placements();
     let (names, boards): (Vec<_>, Vec<_>) = snapshot
         .compile()
@@ -191,17 +201,26 @@ pub(super) async fn resolve(
     let keys: Vec<_> = boards.iter().map(|board| board.id.clone()).collect();
     let ((rules, order), facts) = tokio::try_join!(
         async {
-            ensure(pool, LOCAL, project).await?;
-            tokio::try_join!(routes(pool, LOCAL, project), async {
-                Ok(read_order(pool, LOCAL, project, &keys).await?)
+            ensure(pool, org, project).await?;
+            tokio::try_join!(routes(pool, org, project), async {
+                if intake_order {
+                    Ok(read_order(pool, org, project, &keys).await?.board_keys)
+                } else {
+                    Ok(Vec::new())
+                }
             })
         },
-        async { Ok(decision_facts(pool, LOCAL, project, arrival, &boards, keeps_review).await?) },
+        async { Ok(decision_facts(pool, org, project, arrival, &boards, keeps_review).await?) },
     )?;
-    let mut saved = order.board_keys;
+    let mut saved = order;
     saved.retain(|key| keys.contains(key));
     let order = order_for(&rules, &saved, &boards);
-    if let Some((rule, board)) = match_order(&rules, &order, &boards, &facts) {
+    let matched = if intake_order {
+        match_order(&rules, &order, &boards, &facts)
+    } else {
+        match_route_list(&rules, &boards, &facts)
+    };
+    if let Some((rule, board)) = matched {
         let destination = landing_phase(board, rule.target.phase_key.as_deref());
         let resting = |phase: &str| board.phase_kinds.get(phase) == Some(&PhaseKind::Resting);
         let cold = resting(&board.initial_phase)
@@ -258,7 +277,7 @@ pub(super) struct Source<'a> {
 impl<'a> Source<'a> {
     pub(super) fn from_arrival(arrival: &'a Value) -> Option<Self> {
         let source = arrival["source"].as_str()?;
-        let (integration, kind) = source_type(source);
+        let (_, kind) = source_type(source);
         if kind == "pull-request"
             || arrival["skipRules"] == true
             || arrival.get("attachTo").is_some()
@@ -267,6 +286,11 @@ impl<'a> Source<'a> {
         {
             return None;
         }
+        Self::linked(arrival)
+    }
+
+    pub(super) fn linked(arrival: &'a Value) -> Option<Self> {
+        let (integration, kind) = source_type(arrival["source"].as_str()?);
         Some(Self {
             integration,
             kind,
@@ -277,6 +301,7 @@ impl<'a> Source<'a> {
     pub(super) async fn ownership(
         &self,
         connection: &mut PgConnection,
+        org: &str,
         project: &str,
     ) -> Result<SourceOwnership, sqlx::Error> {
         let alias: Option<bool> = sqlx::query_scalar(
@@ -301,9 +326,7 @@ impl<'a> Source<'a> {
             WHERE s.org_id = $1 AND s.factory_project_id = $2
               AND s.source_key = $3 || ':' || $4 || ':' || $5",
         )
-        .bind(LOCAL)
-        .bind(project)
-        .bind(self.integration)
+        .bind(org).bind(project).bind(self.integration)
         .bind(self.kind)
         .bind(self.key)
         .fetch_one(connection)
@@ -372,13 +395,14 @@ impl<'a> Source<'a> {
     pub(super) async fn lock(
         &self,
         connection: &mut PgConnection,
+        org: &str,
         project: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended(
                 jsonb_build_array($1::text, $2::text, $3::text, $4::text, $5::text)::text, 0))",
         )
-        .bind(LOCAL)
+        .bind(org)
         .bind(project)
         .bind(self.integration)
         .bind(self.kind)
