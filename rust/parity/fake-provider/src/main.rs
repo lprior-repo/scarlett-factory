@@ -411,7 +411,19 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
     events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
 }
 
-fn messages_stream(mut message: Value, text: &str) -> String {
+fn messages_stream(mut message: Value, text: &str, call: Option<&Value>) -> String {
+    let (block, delta, stop) = match call {
+        Some(call) => (
+            json!({"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}),
+            json!({"type":"input_json_delta","partial_json":call["arguments"]}),
+            "tool_use",
+        ),
+        None => (
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":text}),
+            "end_turn",
+        ),
+    };
     message["content"] = json!([]);
     message["stop_reason"] = Value::Null;
     message["usage"]["output_tokens"] = json!(0);
@@ -423,11 +435,11 @@ fn messages_stream(mut message: Value, text: &str) -> String {
         ),
         (
             "content_block_start",
-            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_start","index":0,"content_block":block}),
         ),
         (
             "content_block_delta",
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
+            json!({"type":"content_block_delta","index":0,"delta":delta}),
         ),
         (
             "content_block_stop",
@@ -435,7 +447,7 @@ fn messages_stream(mut message: Value, text: &str) -> String {
         ),
         (
             "message_delta",
-            json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}}),
+            json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},"usage":{"output_tokens":2}}),
         ),
         ("message_stop", json!({"type":"message_stop"})),
     ] {
@@ -786,13 +798,29 @@ async fn respond(
             })
             .and_then(|message| message["content"].as_array())
             .and_then(|parts| parts.iter().rev().find_map(|part| part["text"].as_str()));
-        if body["stream"] == true
+        if body["stream"] == true && canonical_json(body).contains("[anthropic-task-tool]") {
+            let mut call = tool_call(body, request_id, latest.unwrap_or_default());
+            if let Some(call) = &mut call {
+                call["id"] = json!(format!("toolu_{request_id}"));
+            }
+            let answer = if call.is_some() {
+                ""
+            } else {
+                "oracle:Task update recorded."
+            };
+            sse_response(messages_stream(
+                message_object(body, request_id, answer),
+                answer,
+                call.as_ref(),
+            ))
+        } else if body["stream"] == true
             && let Some(prompt) = latest.filter(|text| text.contains("[anthropic-sse]"))
         {
             let answer = format!("oracle:{prompt}");
             sse_response(messages_stream(
                 message_object(body, request_id, &answer),
                 &answer,
+                None,
             ))
         } else {
             json_response(StatusCode::OK, message_object(body, request_id, &text))

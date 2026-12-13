@@ -11,10 +11,19 @@ use factory_turn::{
     responses_task_frames::{TaskFrame, TaskFrames},
     tool_call::ToolCall,
     turn_task_tools::TaskToolName,
+    turn_wire::WireKind,
 };
 use serde_json::{Value, json};
 
+struct ToolInput {
+    index: u64,
+    id: String,
+    name: TaskToolName,
+    json: String,
+}
+
 pub(super) struct Turn {
+    block: Option<ToolInput>,
     active: Vec<TaskToolName>,
     frames: TaskFrames,
     pub(super) calls: Vec<ToolCall>,
@@ -42,6 +51,7 @@ impl Turn {
         }
         Some(Box::new(Self {
             active,
+            block: None,
             frames: TaskFrames::default(),
             calls: Vec::new(),
             snapshot: Snapshot::recall(memory.task_history()),
@@ -50,6 +60,73 @@ impl Turn {
             parts: Vec::new(),
             remaining: 5,
         }))
+    }
+}
+
+fn anthropic_frame<'a>(
+    block: &'a mut Option<ToolInput>,
+    active: &[TaskToolName],
+    frame: &'a Value,
+) -> Result<Option<TaskFrame<'a>>, StreamFailure> {
+    let invalid = StreamFailure::Invalid;
+    let index = || frame["index"].as_u64().ok_or(invalid);
+    let content = &frame["content_block"];
+    match frame["type"].as_str() {
+        Some("content_block_start") if content["type"] == "tool_use" => {
+            let name = task_wire::task_name(content["name"].as_str().ok_or(invalid)?)
+                .filter(|name| active.contains(name))
+                .ok_or(invalid)?;
+            let id = content["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or(invalid)?;
+            if block.is_some() || content["input"].as_object().is_none_or(|o| !o.is_empty()) {
+                return Err(invalid);
+            }
+            *block = Some(ToolInput {
+                index: index()?,
+                id: id.into(),
+                name,
+                json: String::new(),
+            });
+            Ok(Some(TaskFrame::InputStart { call_id: id, name }))
+        }
+        Some("content_block_delta") if frame["delta"]["type"] == "input_json_delta" => {
+            let current = block.as_mut().ok_or(invalid)?;
+            if current.index != index()? {
+                return Err(invalid);
+            }
+            let delta = frame["delta"]["partial_json"].as_str().ok_or(invalid)?;
+            current.json.push_str(delta);
+            Ok(Some(TaskFrame::InputDelta {
+                call_id: &current.id,
+                name: current.name,
+                delta,
+            }))
+        }
+        Some("content_block_stop") if block.is_some() => {
+            let current = block.take().ok_or(invalid)?;
+            if current.index != index()? {
+                return Err(invalid);
+            }
+            let args = if current.json.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&current.json).map_err(|_| invalid)?
+            };
+            Ok(Some(TaskFrame::Call(ToolCall::new(
+                current.id.clone(),
+                current.name,
+                current.id,
+                args,
+            ))))
+        }
+        Some("message_stop" | "content_block_start" | "content_block_delta" | "message_delta")
+            if block.is_some() =>
+        {
+            Err(invalid)
+        }
+        _ => Ok(None),
     }
 }
 
@@ -77,8 +154,13 @@ fn matches_output(calls: &[ToolCall], response: &Value) -> bool {
     }) && items.next().is_none()
 }
 
-fn payload(call: &ToolCall) -> Value {
-    json!({"toolCallId":call.call_id(),"toolName":call.name().as_str(),"args":call.args(),"providerMetadata":{"openai":{"itemId":call.trigger()}}})
+fn payload(call: &ToolCall, provider: WireKind) -> Value {
+    let mut payload =
+        json!({"toolCallId":call.call_id(),"toolName":call.name().as_str(),"args":call.args()});
+    if matches!(provider, WireKind::OpenAi) {
+        payload["providerMetadata"] = json!({"openai":{"itemId":call.trigger()}});
+    }
+    payload
 }
 
 fn emit(out: &mut String, kind: &str, payload: &Value) {
@@ -97,11 +179,14 @@ impl Projection {
         let Some(turn) = &mut self.tasks else {
             return Ok(());
         };
-        let Some(input) = turn
-            .frames
-            .observe(frame, &turn.active)
-            .map_err(|_| StreamFailure::Invalid)?
-        else {
+        let input = match self.provider {
+            WireKind::OpenAi => turn
+                .frames
+                .observe(frame, &turn.active)
+                .map_err(|_| StreamFailure::Invalid)?,
+            WireKind::Anthropic => anthropic_frame(&mut turn.block, &turn.active, frame)?,
+        };
+        let Some(input) = input else {
             return Ok(());
         };
         let (kind, data) = match input {
@@ -125,7 +210,14 @@ impl Projection {
                 if turn.calls.iter().any(|c| c.call_id() == call.call_id()) {
                     return Err(StreamFailure::Invalid);
                 }
-                let data = payload(&call);
+                if matches!(self.provider, WireKind::Anthropic) {
+                    emit(
+                        out,
+                        "tool-call-input-streaming-end",
+                        &json!({"toolCallId":call.call_id()}),
+                    );
+                }
+                let data = payload(&call, self.provider);
                 turn.calls.push(call);
                 ("tool-call", data)
             }
@@ -145,23 +237,31 @@ impl Relay {
     ) -> Result<bool, StreamFailure> {
         let invalid = StreamFailure::Invalid;
         let turn = self.projection.tasks.as_mut().ok_or(invalid)?;
-        if !matches_output(&turn.calls, &response) {
+        let provider = self.projection.provider;
+        let valid = match provider {
+            WireKind::OpenAi => matches_output(&turn.calls, &response),
+            WireKind::Anthropic => response["stop_reason"] == "tool_use" && turn.block.is_none(),
+        };
+        if !valid {
             return Err(invalid);
         }
         let retry = self.retry.as_mut().ok_or(invalid)?;
-        let input = retry.wire.body["input"].as_array_mut().ok_or(invalid)?;
+        let key = match provider {
+            WireKind::OpenAi => "input",
+            WireKind::Anthropic => "messages",
+        };
+        let input = retry.wire.body[key].as_array_mut().ok_or(invalid)?;
         let memory = self.memory.as_mut().ok_or(invalid)?;
         let (pool, thread) = memory.task_scope();
         let mut results = Vec::with_capacity(turn.calls.len());
         for call in turn.calls.drain(..) {
-            let mut invocation = payload(&call);
+            let mut invocation = payload(&call, provider);
             let tool = TaskTool::parse(call.name().as_str()).ok_or(invalid)?;
             invocation["result"] = match tool.validation_error(call.args()) {
                 Some(error) => error,
                 None => answer(pool, thread, tool, call.args()).await,
             };
             emit(out, "tool-result", &invocation);
-            task_wire::append(input, &invocation);
             results.push(invocation);
         }
         turn.remaining -= 1;
@@ -177,13 +277,11 @@ impl Relay {
         }
         let message = turn.signal.as_ref().map(to_llm_message);
         let text = message.as_ref().and_then(|m| m["content"].as_str());
-        if let Some(text) = text {
-            input.push(json!({"role":"user","content":[{"type":"input_text","text":text}]}));
-        }
+        task_wire::continue_turn(provider, input, &results, text);
         memory.record_tools(&results, turn.signal.as_ref());
         let mut step = turn
             .steps
-            .record(&self.projection.ctx, &response, &results, text);
+            .record(provider, &self.projection.ctx, &response, &results, text);
         step["stepResult"]["isContinued"] = more.into();
         if more {
             emit(out, "step-finish", &step);
@@ -212,6 +310,38 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anthropic_requires_active_complete_tool_input() {
+        let active = [TaskToolName::Complete];
+        let start = json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_a","name":"task_complete","input":{}}});
+        let delta = |index, text: &str| json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":text}});
+        let stop = json!({"type":"content_block_stop","index":1});
+        let mut block = None;
+        assert!(anthropic_frame(&mut block, &[], &start).is_err());
+        assert!(anthropic_frame(&mut block, &active, &delta(1, "{}")).is_err());
+        assert!(matches!(
+            anthropic_frame(&mut block, &active, &start),
+            Ok(Some(TaskFrame::InputStart {
+                call_id: "toolu_a",
+                ..
+            }))
+        ));
+        assert!(anthropic_frame(&mut block, &active, &delta(0, "{}")).is_err());
+        assert!(anthropic_frame(&mut block, &active, &json!({"type":"message_stop"})).is_err());
+        assert!(anthropic_frame(&mut block, &active, &delta(1, r#"{"id":"#)).is_ok());
+        assert!(anthropic_frame(&mut block, &active, &stop).is_err());
+        assert!(anthropic_frame(&mut block, &active, &start).is_ok());
+        for fragment in [r#"{"id":"#, r#""a"}"#] {
+            assert!(matches!(
+                anthropic_frame(&mut block, &active, &delta(1, fragment)),
+                Ok(Some(TaskFrame::InputDelta { .. }))
+            ));
+        }
+        assert!(matches!(anthropic_frame(&mut block,&active,&stop),
+            Ok(Some(TaskFrame::Call(call))) if call.call_id()=="toolu_a" && *call.args()==json!({"id":"a"})));
+        assert!(block.is_none());
+    }
 
     #[test]
     fn execute_only_the_confirmed_call_set() {

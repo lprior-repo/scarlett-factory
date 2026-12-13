@@ -116,7 +116,7 @@ pub(super) async fn prepare(
     let Ok(exists) = mastra_memory::thread_exists(pool, thread, resource).await else {
         return Err(storage_failure(headers));
     };
-    let history = if exists {
+    let mut history = if exists {
         match last_messages(
             pool,
             thread,
@@ -138,6 +138,13 @@ pub(super) async fn prepare(
     let Some(wire) = memory_wire(call, &history, turns) else {
         return Ok(None);
     };
+    if call.agent_id == "code-agent"
+        && estimate_signals(pool, thread, resource, &mut history)
+            .await
+            .is_err()
+    {
+        return Err(storage_failure(headers));
+    }
     if !exists {
         match mastra_memory::ensure_thread(pool, thread, resource).await {
             Ok(true) => {}
@@ -170,6 +177,35 @@ pub(super) async fn prepare(
     }))
 }
 
+async fn estimate_signals(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    history: &mut [Value],
+) -> Result<(), sqlx::Error> {
+    for message in history.iter_mut().filter(|m| m["role"] == "signal") {
+        let part = &message["content"]["parts"][0];
+        let Some(text) = part["text"].as_str() else {
+            continue;
+        };
+        if !part["providerMetadata"].is_null() {
+            continue;
+        }
+        let estimate = token_estimate("text", text);
+        let original = message["content"].to_string();
+        message["content"]["parts"][0]["providerMetadata"] =
+            json!({"mastra":{"tokenEstimate":estimate}});
+        sqlx::query(r#"UPDATE mastra_messages SET content = $1 WHERE id = $2 AND thread_id = $3 AND "resourceId" = $4 AND role = 'signal' AND content::jsonb = $5::jsonb"#)
+            .bind(message["content"].to_string())
+            .bind(message["id"].as_str())
+            .bind(thread)
+            .bind(resource)
+            .bind(original)
+            .execute(pool).await?;
+    }
+    Ok(())
+}
+
 fn scaffolding(call: &Call<'_>) -> &'static [&'static str] {
     if call.agent_id == "code-agent" {
         &[
@@ -194,24 +230,14 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option
             Some(openai_responses_wire(body))
         }
         WireKind::Anthropic => {
-            let mut all = Vec::with_capacity(history.len() + turns.len() + 2);
+            let mut all = Vec::with_capacity(turns.len() + 2);
             all.extend(
                 scaffolding(call)
                     .iter()
                     .map(|&text| Turn::from_text("system", text)),
             );
-            for message in history {
-                let role = message["role"].as_str()?;
-                if !matches!(role, "user" | "assistant") {
-                    return None;
-                }
-                all.push(Turn::from_text(
-                    role,
-                    message["content"]["content"].as_str()?,
-                ));
-            }
             all.extend(turns.iter().cloned());
-            provider_request(
+            let mut wire = provider_request(
                 call.provider,
                 call.model_id,
                 call.instructions,
@@ -219,9 +245,67 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option
                 call.stream,
                 &[],
             )
-            .ok()
+            .ok()?;
+            if !history.is_empty() {
+                let mut messages = anthropic_history(history)?;
+                messages.append(wire.body["messages"].as_array_mut()?);
+                messages.dedup_by(|next, previous| {
+                    if previous["role"] != next["role"] {
+                        return false;
+                    }
+                    match (
+                        previous["content"].as_array_mut(),
+                        next["content"].as_array_mut(),
+                    ) {
+                        (Some(left), Some(right)) => {
+                            left.append(right);
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+                wire.body["messages"] = Value::Array(messages);
+            }
+            Some(wire)
         }
     }
+}
+
+fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
+    let mut messages: Vec<Value> = Vec::new();
+    for message in history {
+        let content = &message["content"];
+        let role = message["role"].as_str()?;
+        if role == "signal" {
+            let signal = signal_value(content)?;
+            let text = super::super::factory_mastra_task_state::to_llm_message(&signal);
+            let part = json!({"type":"text","text":text["content"]});
+            messages.push(json!({"role":"user","content":[part]}));
+        } else if role == "assistant" && content["content"].is_null() {
+            for group in content["parts"]
+                .as_array()?
+                .split(|p| p["type"] == "step-start")
+            {
+                let calls: Vec<_> = group
+                    .iter()
+                    .map(|p| p.get("toolInvocation").cloned())
+                    .collect::<Option<_>>()?;
+                if !calls.is_empty() {
+                    super::task_wire::continue_turn(
+                        WireKind::Anthropic,
+                        &mut messages,
+                        &calls,
+                        None,
+                    );
+                }
+            }
+        } else if matches!(role, "user" | "assistant") {
+            messages.push(json!({"role":role,"content":[{"type":"text","text":content["content"].as_str()?}]}));
+        } else {
+            return None;
+        }
+    }
+    Some(messages)
 }
 
 fn openai_input(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option<Vec<Value>> {
@@ -427,15 +511,11 @@ impl Run {
                 }
                 stored_signal["acceptedAt"] = json!(created_at_iso);
                 stored_signal["createdAt"] = json!(created_at);
-                let mut signal_content = json!({
+                let signal_content = json!({
                     "format": 2,
                     "metadata": {"signal": stored_signal},
                     "parts": [{"type":"text","text":signal["contents"],"createdAt":created_at}]
                 });
-                if self.estimated {
-                    signal_content["parts"][0]["providerMetadata"]["mastra"]["tokenEstimate"] =
-                        token_estimate("text", signal["contents"].as_str().unwrap_or_default());
-                }
                 rows.push(Row {
                     id: signal["id"]
                         .as_str()
@@ -476,10 +556,17 @@ impl Run {
         mastra_memory::save_messages(pool, &messages).await
     }
 
+    fn provider_name(&self) -> &'static str {
+        match self.provider {
+            WireKind::OpenAi => "openai",
+            WireKind::Anthropic => "anthropic",
+        }
+    }
+
     fn tool_content(&self) -> Option<StreamAssistant> {
         let first = self.task_steps.first()?;
         let mut parts = Vec::new();
-        let mut metadata = json!({"modelId":self.model_id,"provider":"openai"});
+        let mut metadata = json!({"modelId":self.model_id,"provider":self.provider_name()});
         for (index, step) in self.task_steps.iter().enumerate() {
             parts.extend(
                 step.invocations
@@ -490,7 +577,7 @@ impl Run {
                 metadata["mastra"] = json!({"responseBoundary":true});
                 parts.push(json!({"type":"step-start","createdAt":step.created_at}));
             } else if index + 1 < self.task_steps.len() {
-                parts.push(json!({"type":"step-start","createdAt":step.created_at,"model":format!("openai/{}",self.model_id)}));
+                parts.push(json!({"type":"step-start","createdAt":step.created_at,"model":format!("{}/{}",self.provider_name(),self.model_id)}));
             }
         }
         Some(StreamAssistant {
@@ -565,10 +652,7 @@ impl Run {
             "content":text,
             "metadata":{
                 "modelId":self.model_id,
-                "provider": match self.provider {
-                    WireKind::OpenAi => "openai",
-                    WireKind::Anthropic => "anthropic",
-                },
+                "provider":self.provider_name(),
             },
             "parts":parts,
         });

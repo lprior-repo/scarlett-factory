@@ -298,6 +298,13 @@ impl Completion {
 type Progress = ControlFlow<End>;
 
 impl ProviderDecoder {
+    fn new(provider: WireKind) -> Self {
+        match provider {
+            WireKind::OpenAi => Self::Responses(ResponsesState::default()),
+            WireKind::Anthropic => Self::Messages(AnthropicState::default()),
+        }
+    }
+
     fn frame(&mut self, data: String, projection: &mut Projection, out: &mut String) -> Progress {
         match self {
             Self::Responses(state) => {
@@ -388,6 +395,9 @@ impl AnthropicState {
         projection: &mut Projection,
         out: &mut String,
     ) -> Progress {
+        if projection.tool_frame(&event, out).is_err() {
+            return invalid();
+        }
         match event["type"].as_str() {
             Some("message_start") if event["message"].is_object() => {
                 self.message = event["message"].take();
@@ -488,12 +498,13 @@ impl Relay {
         };
         match progress {
             ControlFlow::Continue(()) => (Ok(out), Some(self)),
-            ControlFlow::Break(End::Complete(Completion::Responses(response)))
-                if self
-                    .projection
-                    .tasks
-                    .as_ref()
-                    .is_some_and(|tasks| !tasks.calls.is_empty()) =>
+            ControlFlow::Break(End::Complete(
+                Completion::Responses(response) | Completion::Messages { response, .. },
+            )) if self
+                .projection
+                .tasks
+                .as_ref()
+                .is_some_and(|tasks| !tasks.calls.is_empty()) =>
             {
                 match self.run_tasks(response, &mut out).await {
                     Ok(more) => (Ok(out), more.then_some(self)),
@@ -538,7 +549,9 @@ impl Relay {
         self.upstream = reply.body;
         self.projection.ctx.provider_headers = provider_headers(&reply.headers);
         self.framer = SseFramer::new();
-        self.decoder = ProviderDecoder::Responses(ResponsesState::default());
+        self.decoder = ProviderDecoder::new(self.projection.provider);
+        self.legacy_anthropic_json =
+            matches!(self.projection.provider, WireKind::Anthropic) && is_json(&reply.headers);
         self.projection.step_started = false;
         Ok(())
     }
@@ -676,10 +689,7 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
     };
     let provider_headers = provider_headers(&headers);
     let legacy_anthropic_json = matches!(provider, WireKind::Anthropic) && is_json(&headers);
-    let decoder = match provider {
-        WireKind::OpenAi => ProviderDecoder::Responses(ResponsesState::default()),
-        WireKind::Anthropic => ProviderDecoder::Messages(AnthropicState::default()),
-    };
+    let decoder = ProviderDecoder::new(provider);
     Relay {
         upstream: body,
         decoder,

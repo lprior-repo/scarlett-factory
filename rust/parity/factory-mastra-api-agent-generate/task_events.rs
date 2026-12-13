@@ -1,4 +1,5 @@
 use super::{memory, openai::stream_payload, stream::StreamContext, usage};
+use factory_turn::turn_wire::WireKind;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -10,12 +11,16 @@ pub(super) struct Steps {
 impl Steps {
     pub(super) fn record(
         &mut self,
+        provider: WireKind,
         ctx: &StreamContext,
         response: &Value,
         calls: &[Value],
         injected: Option<&str>,
     ) -> Value {
-        let mut payload = stream_payload(ctx, response);
+        let mut payload = match provider {
+            WireKind::OpenAi => stream_payload(ctx, response),
+            WireKind::Anthropic => super::anthropic::anthropic_stream_payload(ctx, response, ""),
+        };
         let mut step = payload["output"]["steps"][0].take();
         let [mut assistant, mut tool] = pair(calls);
         let mut content = assistant["content"].clone();
@@ -26,7 +31,8 @@ impl Steps {
         step["response"]["messages"] =
             json!([{"role":"assistant","content":content},{"role":"tool","content":[]}]);
         payload["output"]["toolCalls"] = Value::Array(calls.iter().map(output_call).collect());
-        payload["stepResult"] = json!({"reason":"tool-calls","isContinued":true});
+        payload["stepResult"]["reason"] = json!("tool-calls");
+        payload["stepResult"]["isContinued"] = json!(true);
         self.project(ctx, &mut payload, &mut step, &[&assistant, &tool]);
 
         let mut finalized = Vec::new();
@@ -34,7 +40,10 @@ impl Steps {
             let estimates = call_token_estimates(call);
             assistant["content"][i]["providerOptions"]["mastra"] = estimates.clone();
             tool["content"][i]["providerOptions"]["mastra"] = estimates;
-            finalized.push(assistant["content"][i].clone());
+            finalized.push(match provider {
+                WireKind::OpenAi => assistant["content"][i].clone(),
+                WireKind::Anthropic => call_part(call),
+            });
             let mut result = tool["content"][i].clone();
             if let Some(fields) = result.as_object_mut() {
                 fields.shift_remove("providerOptions");
@@ -119,11 +128,19 @@ pub(super) fn pair(calls: &[Value]) -> [Value; 2] {
 }
 
 fn call_part(call: &Value) -> Value {
-    json!({"type":"tool-call","toolCallId":call["toolCallId"],"toolName":call["toolName"],"input":call["args"],"providerOptions":call["providerMetadata"]})
+    let mut part = json!({"type":"tool-call","toolCallId":call["toolCallId"],"toolName":call["toolName"],"input":call["args"]});
+    if let Some(options) = call.get("providerMetadata") {
+        part["providerOptions"] = options.clone();
+    }
+    part
 }
 
 fn output_call(call: &Value) -> Value {
-    json!({"toolCallId":call["toolCallId"],"toolName":call["toolName"],"args":call["args"],"providerMetadata":call["providerMetadata"]})
+    let mut output = call.clone();
+    if let Some(fields) = output.as_object_mut() {
+        fields.shift_remove("result");
+    }
+    output
 }
 
 fn result_part(call: &Value) -> Value {
@@ -165,6 +182,9 @@ fn sum_usage(previous: &Value, current: &Value) -> Value {
         "reasoningTokens",
         "cachedInputTokens",
     ] {
+        if previous.get(key).is_none() && current.get(key).is_none() {
+            continue;
+        }
         let left = previous.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let right = current.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         total[key] = usage::js_number(left + right);

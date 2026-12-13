@@ -411,7 +411,7 @@ pub(super) async fn handle(
             model_id,
             turns: &turns,
             headers: &headers,
-            retry: matches!(provider, WireKind::OpenAi).then_some((http, wire)),
+            retry: (task_stream || matches!(provider, WireKind::OpenAi)).then_some((http, wire)),
             memory,
             framing,
         })

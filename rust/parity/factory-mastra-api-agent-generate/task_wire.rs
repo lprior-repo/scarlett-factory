@@ -84,6 +84,37 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
     input.push(json!({"type":"function_call_output","call_id":id,"output":sorted(result)}));
 }
 
+pub(super) fn continue_turn(
+    provider: WireKind,
+    input: &mut Vec<Value>,
+    calls: &[Value],
+    text: Option<&str>,
+) {
+    match provider {
+        WireKind::OpenAi => {
+            for call in calls {
+                append(input, call);
+            }
+            if let Some(text) = text {
+                input.push(json!({"role":"user","content":[{"type":"input_text","text":text}]}));
+            }
+        }
+        WireKind::Anthropic => {
+            let mut tools = Vec::new();
+            let mut results = Vec::new();
+            for call in calls {
+                tools.push(json!({"type":"tool_use","id":call["toolCallId"],"name":call["toolName"],"input":call["args"]}));
+                results.push(json!({"type":"tool_result","tool_use_id":call["toolCallId"],"content":sorted(&call["result"])}));
+            }
+            if let Some(text) = text {
+                results.push(json!({"type":"text","text":text}));
+            }
+            input.push(json!({"role":"assistant","content":tools}));
+            input.push(json!({"role":"user","content":results}));
+        }
+    }
+}
+
 fn sorted(value: &Value) -> String {
     let mut value = value.clone();
     value.sort_all_objects();
