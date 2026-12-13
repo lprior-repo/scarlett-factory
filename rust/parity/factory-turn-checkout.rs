@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 const MAP_ENV: &str = "SCARLETT_LOCAL_REPOSITORY_MAP";
 const GIT_ENV: &str = "SCARLETT_GIT";
+const GIT_CA_ENV: &str = "SCARLETT_GIT_CA_FILE";
 
 pub struct Checkout {
     pub roots: AllowedRoots,
@@ -406,6 +407,9 @@ fn validate_mapping_source(mapping: &Mapping) -> Result<(), String> {
     {
         return Err("token_env must use the SCARLETT_GIT_ prefix".into());
     }
+    if mapping.token_env.as_deref() == Some(GIT_CA_ENV) {
+        return Err("token_env cannot use the Git CA file setting".into());
+    }
     Ok(())
 }
 
@@ -535,6 +539,16 @@ impl<'a> Git<'a> {
         if let Some(index) = &self.index {
             command.env("GIT_INDEX_FILE", index);
         }
+        if let Some((_, url)) = remote
+            && let Some(path) = std::env::var_os(GIT_CA_ENV)
+        {
+            if !url.starts_with("https://") {
+                return Err("Git CA file can only be used with an HTTPS remote".to_owned());
+            }
+            let path = PathBuf::from(path);
+            validate_git_ca_file(&path)?;
+            command.env("GIT_SSL_CAINFO", path);
+        }
         command
             .args(["--kill-after=5s", "120s"])
             .arg(&self.executable)
@@ -574,6 +588,13 @@ impl<'a> Git<'a> {
             .trim_end_matches('\n')
             .to_owned())
     }
+}
+
+fn validate_git_ca_file(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() || !path.is_file() || fs::File::open(path).is_err() {
+        return Err("Git CA file must be an absolute readable file".to_owned());
+    }
+    Ok(())
 }
 
 fn push_if_active(command: &mut Command, active: impl Fn() -> bool) -> Result<(), String> {
@@ -659,6 +680,32 @@ mod tests {
                 BASE64.encode("x-access-token:fixture-secret")
             )
         );
+    }
+
+    #[test]
+    fn git_ca_file_requires_an_absolute_readable_file() -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let ca = dir.path().join("ca.pem");
+        fs::write(&ca, "local fixture")?;
+        assert!(validate_git_ca_file(&ca).is_ok());
+        assert!(validate_git_ca_file(Path::new("relative.pem")).is_err());
+        assert!(validate_git_ca_file(&dir.path().join("missing.pem")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ca_file_setting_cannot_be_used_as_a_git_token() {
+        let mapping = Mapping {
+            org_id: "org".into(),
+            factory_project_id: "project".into(),
+            project_repository_id: None,
+            mirror_path: None,
+            remote_url: Some("https://example.com/repo.git".into()),
+            publish_branch: None,
+            token_env: Some(GIT_CA_ENV.into()),
+            revision: "a".repeat(40),
+        };
+        assert!(validate_mapping_source(&mapping).is_err());
     }
 
     #[test]

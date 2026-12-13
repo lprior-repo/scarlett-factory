@@ -46,10 +46,27 @@ if [[ ${1:-} == serve ]]; then
 fi
 
 start_remote() {
+  local scheme=http listener=TCP-LISTEN:0,bind=127.0.0.1,reuseaddr,fork
   cp "$repo/rust/parity/git-remote-lab.sh" "$lab/serve.sh"
-  : >"$lab/remote.log"
+  if [[ ${SCARLETT_REPLAY_GIT_TLS:-no} == yes ]]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout "$lab/ca.key" -out "$lab/ca.crt" \
+      -days 1 -subj '/CN=Scarlett replay CA' \
+      -addext 'basicConstraints=critical,CA:TRUE' \
+      -addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1
+    openssl req -newkey rsa:2048 -nodes -keyout "$lab/server.key" -out "$lab/server.csr" \
+      -subj '/CN=localhost' >/dev/null 2>&1
+    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n' >"$lab/server.ext"
+    openssl x509 -req -in "$lab/server.csr" -CA "$lab/ca.crt" -CAkey "$lab/ca.key" \
+      -CAcreateserial -out "$lab/server.crt" -days 1 -extfile "$lab/server.ext" >/dev/null 2>&1
+    chmod 600 "$lab/ca.key" "$lab/server.key"
+    scheme=https
+    listener="OPENSSL-LISTEN:0,bind=127.0.0.1,reuseaddr,fork,cert=$lab/server.crt,key=$lab/server.key,verify=0"
+  elif [[ ${SCARLETT_REPLAY_GIT_TLS:-no} != no ]]; then
+    echo 'SCARLETT_REPLAY_GIT_TLS must be yes or no.' >&2
+    return 2
+  fi
   (cd "$lab" && exec env -i PATH=/usr/bin:/bin HOME="$lab/pghome" GIT_CONFIG_NOSYSTEM=1 \
-    socat -d -d TCP-LISTEN:0,bind=127.0.0.1,reuseaddr,fork 'EXEC:bash serve.sh serve') 2>"$lab/remote.log" &
+    socat -d -d "$listener" 'EXEC:bash serve.sh serve') 2>"$lab/remote.log" &
   remote_pid=$!
   trap 'kill "$remote_pid" 2>/dev/null || true; wait "$remote_pid" 2>/dev/null || true; slice_lab_cleanup' EXIT
   for _ in {1..100}; do
@@ -58,7 +75,12 @@ start_remote() {
     sleep .05
   done
   [[ -n $remote_port ]] || { cat "$lab/remote.log" >&2; return 1; }
-  remote_url="http://127.0.0.1:$remote_port/trusted-fixture.git"
+  remote_url="$scheme://127.0.0.1:$remote_port/trusted-fixture.git"
+  if [[ $scheme == https ]]; then
+    local rc=0
+    env -i PATH=/usr/bin:/bin curl -s --max-time 5 "$remote_url" >/dev/null || rc=$?
+    [[ $rc == 60 ]] || { echo "Expected untrusted replay certificate, got curl status $rc" >&2; return 1; }
+  fi
   branch=scarlett/verified
   file=approved-tool-fixture/src/lib.rs
   git -C "$lab/worktree" restore "$file"

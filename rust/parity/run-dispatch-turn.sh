@@ -105,6 +105,9 @@ fi
 native_env+=("SCARLETT_LOCAL_REPOSITORY_MAP=$lab/repositories.json" "SCARLETT_GIT=$(type -P git)")
 if [[ $publish == yes ]]; then
   native_env+=("SCARLETT_GIT_FIXTURE=fixture-only")
+  if [[ ${SCARLETT_REPLAY_GIT_TLS:-no} == yes ]]; then
+    native_env+=("SCARLETT_GIT_CA_FILE=$lab/ca.crt")
+  fi
 fi
 if [[ -n $mode ]]; then
   native_env+=("SCARLETT_PARITY_NATIVE_ONLY=no" "SCARLETT_PARITY_DISPOSABLE_DB=no")
