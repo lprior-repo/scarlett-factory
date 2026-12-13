@@ -1,7 +1,7 @@
 use crate::memory_messages::ORDER_KEY;
 use crate::om_record::{GENERATION_ORDER, OM_TABLE};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashSet;
 
 #[derive(Debug, thiserror::Error)]
@@ -119,7 +119,9 @@ pub async fn thread_exists(
 }
 
 pub async fn save_messages(pool: &PgPool, messages: &[NewMessage<'_>]) -> Result<(), MemoryError> {
-    write_messages(pool, messages, true, None).await
+    let mut tx = pool.begin().await?;
+    write_messages(&mut tx, messages, true, None).await?;
+    Ok(tx.commit().await?)
 }
 
 pub async fn append_turn(
@@ -127,15 +129,25 @@ pub async fn append_turn(
     messages: &[NewMessage<'_>],
     prior: Option<&Value>,
 ) -> Result<(), MemoryError> {
+    let mut tx = pool.begin().await?;
+    append_turn_in(&mut tx, messages, prior).await?;
+    Ok(tx.commit().await?)
+}
+
+pub async fn append_turn_in(
+    tx: &mut Transaction<'_, Postgres>,
+    messages: &[NewMessage<'_>],
+    prior: Option<&Value>,
+) -> Result<(), MemoryError> {
     let mut ids = HashSet::with_capacity(messages.len());
     if messages.iter().any(|m| !ids.insert(m.id)) {
         return Err(MemoryError::MessageScope);
     }
-    write_messages(pool, messages, false, prior).await
+    write_messages(tx, messages, false, prior).await
 }
 
 async fn write_messages(
-    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
     messages: &[NewMessage<'_>],
     upsert: bool,
     prior: Option<&Value>,
@@ -149,14 +161,13 @@ async fn write_messages(
         .collect();
     threads.sort_unstable();
     threads.dedup();
-    let mut tx = pool.begin().await?;
     for (thread_id, resource_id) in threads {
         let updated = sqlx::query(
             r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1 AND "resourceId"=$2"#,
         )
         .bind(thread_id)
         .bind(resource_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if updated.rows_affected() == 0 {
             return Err(MemoryError::ThreadNotFound(thread_id.to_owned()));
@@ -181,7 +192,7 @@ async fn write_messages(
             .bind(message.resource_id)
             .bind(message.content)
             .bind(&prior["content"])
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
             if saved.rows_affected() == 0 {
                 return Err(MemoryError::MessageScope);
@@ -203,13 +214,12 @@ async fn write_messages(
         .bind(message.created_at)
         .bind(message.resource_id)
         .bind(upsert)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if saved.rows_affected() == 0 {
             return Err(MemoryError::MessageScope);
         }
     }
-    tx.commit().await?;
     Ok(())
 }
 
