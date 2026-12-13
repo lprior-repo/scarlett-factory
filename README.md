@@ -112,15 +112,15 @@ Continue with the [issue-to-pull-request walkthrough](https://factory.mastra.ai/
 
 The native Rust server is still a loopback parity candidate with unported Factory routes. It is not ready to replace the currently installed production service or support the Velvet feeder. Its startup performs database schema checks and migrations, so evaluate it only against a separate disposable copy of Factory data. Do not point it at the live Factory database.
 
-Create the dedicated environment file and database first. Keep the credential encryption key stable across restarts and protect the file:
+Create a separate evaluation database and protect its environment file. Preserve any existing configuration when repeating setup.
 
 ```bash
 mkdir -p ~/.config/scarlett
-cp deploy/native.env.example ~/.config/scarlett/native.env
+cp --no-clobber deploy/native.env.example ~/.config/scarlett/native.env
 chmod 600 ~/.config/scarlett/native.env
 ```
 
-Edit `native.env` with the credentials for a separate evaluation database and a stable encryption key. Generate the key with `openssl rand -base64 32`, preserve it across restarts, and keep a protected backup. See [working phases and repository checkouts](rust/parity/README.md#working-phases-and-repository-checkouts) for the optional provider, sandbox and Git settings.
+Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](rust/parity/README.md#working-phases-and-repository-checkouts) for optional provider, sandbox and Git settings.
 
 Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12 and `jq`. The installer builds the server and Dioxus UI with their lockfiles, stages them together under `~/.local/lib/scarlett-native`, and switches the `current` link. It leaves previous releases in place and does not start the service.
 
@@ -129,12 +129,13 @@ deploy/install-native-user-service.sh
 systemctl --user daemon-reload
 ```
 
-Enable it only for the isolated evaluation database:
+Enable it only for the isolated evaluation database. Check the model catalog separately because it can fail even when readiness succeeds.
 
 ```bash
 systemctl --user enable --now scarlett-native.service
 curl --fail http://127.0.0.1:4112/health
 curl --fail http://127.0.0.1:4112/ready
+curl --fail --silent --show-error http://127.0.0.1:4112/web/config/models | jq -e '.models | type == "array"'
 ```
 
 Stop and disable the candidate with `systemctl --user disable --now scarlett-native.service`. The existing installed `scarlett.service` is not changed by these commands.
