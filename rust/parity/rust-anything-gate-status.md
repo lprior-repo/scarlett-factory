@@ -811,7 +811,18 @@ The installed release served the browser with Node unavailable and passed readin
 
 Live local Qwen completed a pinned checkout and progressed a card to Done. Browser runs exercised both approval and denial of publication against an authenticated disposable HTTPS Git remote, including verification after restart. Hosted repository publication and existing production data remain unverified.
 
+### Native streams, browser decisions and Cargo through `b56f086f9` on 2026-12-13
+
+The isolated lift ran the runtime code from `124343bd9` and passed all 148 cases with no skips, blockers or fallback. Later changes added a sandbox regression fixture, stopped replay waits on terminal events and validated the configured Cargo path. These were checked separately. Obligations exited 0 with six existing attestations and incomplete enumeration. No waivers were added.
+
+The regular agent replay matched 181 HTTP cases and 88 provider requests on loopback. The release stream-memory replay matched 59 HTTP cases and 55 provider requests per configuration on loopback, default HTTPS and custom HTTPS. Synthetic providers exercised temporal reminders, legacy metadata, mixed Anthropic text and task calls in both orders, and reuse of the latest user or assistant ID. PostgreSQL readback preserved the prior text. A separate database test verified rollback on conflicting or stale writes.
+
+Locked tests passed for the app (504 passed, 38 ignored), web (18), sandbox (34), mastra-om (115) and mastra-settings (28). The mastra-pg suite passed 58 with 105 ignored. The new ignored PostgreSQL test also passed when selected explicitly. Formatting and Clippy with warnings denied passed on these crates. The browser driver and web Wasm checks passed.
+
+Chromium reproduced a stale approval receipt before the fix. A new pending approval now clears it. The dependency-bearing publication lab also exposed host rustdoc 1.100.1 trying to read Rust 1.97.1 artifacts. Using the staged rustdoc fixed the failed documentation test. With a vendored registry crate, live local Qwen completed intake through Done. Separate browser runs fetched the pinned commit, applied a patch, ran locked tests and checked both publication outcomes after restart. The authenticated disposable HTTPS remote received exactly one push on approval and none on denial. Scripted tests also covered an existing branch, branch creation during publication, revocation, missing verification and failed-outcome isolation.
+
 ### Remaining failures
 
-- The language check exited 1 with 607 flagged files among 4,520 scanned. Of these, 469 are in rust/mastra-settings, including 238 vendored files. The original installation is still used for verification.
-- Code-agent temporal reminders and mixed text with Anthropic tool calls still need parity. Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer provider parity and production cutover remain open.
+- The source-language check exited 1 with 599 flagged files among 4,514 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
+- In a disposable copy, deleting both root capture scripts and their eight bindings invalidated all six existing attestations. The scripts and bindings remain in place.
+- Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer parity, hosted repository publication and migration of existing production data remain open. The host deployment is unchanged.
