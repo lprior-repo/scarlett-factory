@@ -274,7 +274,9 @@ fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element
         None => rsx! { p { role: "status", "Loading knowledge tree…" } },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         Some(Ok(first)) => {
-            let next = extra.cursor.clone().or_else(|| first.next_cursor.clone());
+            let next = extra
+                .next_cursor(first.next_cursor.as_deref())
+                .map(str::to_owned);
             let project_id = project_id.clone();
             rsx! {
                 if first.pages.is_empty() && extra.pages.is_empty() { p { class: "muted", "No pages at this level." } }
@@ -338,15 +340,58 @@ fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TreeMore {
     pages: Vec<Page>,
-    cursor: Option<String>,
+    cursor: TreeCursor,
     error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+enum TreeCursor {
+    #[default]
+    Initial,
+    Next(String),
+    Exhausted,
+}
+
 impl TreeMore {
+    fn next_cursor<'a>(&'a self, initial: Option<&'a str>) -> Option<&'a str> {
+        match &self.cursor {
+            TreeCursor::Initial => initial,
+            TreeCursor::Next(cursor) => Some(cursor),
+            TreeCursor::Exhausted => None,
+        }
+    }
+
     fn extend(&mut self, level: TreeLevel) {
         self.pages.extend(level.pages);
-        self.cursor = level.next_cursor;
+        self.cursor = level
+            .next_cursor
+            .map_or(TreeCursor::Exhausted, TreeCursor::Next);
         self.error = None;
+    }
+}
+
+#[cfg(test)]
+mod tree_pagination_tests {
+    use super::{TreeLevel, TreeMore};
+
+    #[test]
+    fn terminal_page_does_not_reuse_first_cursor() {
+        let mut more = TreeMore::default();
+        let initial = Some("page-2");
+        assert_eq!(more.next_cursor(initial), initial);
+        more.extend(TreeLevel {
+            pages: Vec::new(),
+            next_cursor: Some("page-3".into()),
+            truncated: false,
+        });
+        assert_eq!(more.next_cursor(initial), Some("page-3"));
+        more.extend(TreeLevel {
+            pages: Vec::new(),
+            next_cursor: None,
+            truncated: false,
+        });
+        assert_eq!(more.next_cursor(initial), None);
+        assert_eq!(TreeMore::default().next_cursor(initial), initial);
     }
 }
 
