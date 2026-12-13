@@ -69,6 +69,13 @@ COMMIT;
 SQL
 }
 reset_missing_target_project
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO factory_projects
+SELECT (jsonb_populate_record(NULL::factory_projects,
+    to_jsonb(p) || jsonb_build_object('id', 'a1000000-0000-4000-8000-000000000013',
+                                      'name', 'Missing Work target'))).*
+FROM factory_projects p WHERE p.id = 'a1000000-0000-4000-8000-000000000004';
+SQL
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
@@ -102,6 +109,9 @@ for suffix in 1 2 3 4; do
 done
 jq -e '[.boards[].id] == ["work"]' "$recording/seed-1.json"
 jq -e 'any(.boards[]; .id == "review")' "$recording/seed-2.json"
+curl -fsS --max-time 10 "$projects/a1000000-0000-4000-8000-000000000013/boards/work" \
+    > "$recording/seed-missing-work.json"
+jq -e '.board.key == "work"' "$recording/seed-missing-work.json"
 curl -fsS --max-time 10 -H 'Content-Type: application/json' \
     --data '{"key":"parity-custom","name":"Parity custom","description":null,"phases":[{"key":"intake","name":"Intake","kind":"resting","nextPhases":["build"]},{"key":"build","name":"Build","kind":"working","nextPhases":["check"],"runner":{"context":"work","skill":"parity-created-runner"},"autoStart":true,"autoStartWhen":{"operator":"AND","conditions":[{"operator":"OR","conditions":[{"field":"author.trusted","operator":"equals","value":true}]}]}},{"key":"check","name":"Check","kind":"working","nextPhases":["done"],"runner":{"context":"work"},"exitTool":{"id":"submit_fixture","autoApprove":true,"autoApproveWhen":{"operator":"AND","conditions":[{"field":"item.trusted","operator":"equals","value":true},{"field":"item.pullRequest","operator":"not_exists"}]}}},{"key":"done","name":"Done","kind":"terminal"}]}' \
     "$projects/${project_prefix}3/boards" | jq -e '.board.problems == [] and
@@ -125,34 +135,6 @@ DELETE FROM factory_boards WHERE org_id = 'local'
 UPDATE factory_board_phases SET next_phases = '["triage"]'::jsonb
 WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000001'
   AND board_key = 'work' AND phase_key = 'intake';
-INSERT INTO factory_projects
-SELECT (jsonb_populate_record(NULL::factory_projects,
-    to_jsonb(p) || jsonb_build_object('id', 'a1000000-0000-4000-8000-000000000013',
-                                      'name', 'Missing Work target'))).*
-FROM factory_projects p WHERE p.id = 'a1000000-0000-4000-8000-000000000001';
-INSERT INTO factory_board_definition_versions
-    (id, org_id, factory_project_id, version, updated_at, seeded_boards, applied_migrations)
-SELECT gen_random_uuid(), org_id, 'a1000000-0000-4000-8000-000000000013', version,
-       updated_at, seeded_boards, applied_migrations
-FROM factory_board_definition_versions WHERE org_id = 'local'
-  AND factory_project_id = 'a1000000-0000-4000-8000-000000000001';
-INSERT INTO factory_boards
-    (id, org_id, factory_project_id, board_key, name, description, position, revision,
-     created_by, created_at, updated_by, updated_at)
-SELECT gen_random_uuid(), org_id, 'a1000000-0000-4000-8000-000000000013', board_key, name,
-       description, position, revision, created_by, created_at, updated_by, updated_at
-FROM factory_boards WHERE org_id = 'local'
-  AND factory_project_id = 'a1000000-0000-4000-8000-000000000001';
-INSERT INTO factory_board_phases
-    (id, org_id, factory_project_id, board_key, phase_key, position, name, description,
-     kind, runner, next_phases, auto_start, auto_start_when, exit_tool, tools, outcomes)
-SELECT gen_random_uuid(), org_id, 'a1000000-0000-4000-8000-000000000013', board_key,
-       phase_key, position, name, description, kind, runner,
-       CASE WHEN phase_key = 'intake' AND board_key = 'work'
-            THEN '["missing"]'::jsonb ELSE next_phases END,
-       auto_start, auto_start_when, exit_tool, tools, outcomes
-FROM factory_board_phases WHERE org_id = 'local'
-  AND factory_project_id = 'a1000000-0000-4000-8000-000000000001';
 INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
 VALUES ('b3300000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-empty', 'Empty fixture', 1, 1,
         'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
@@ -197,13 +179,18 @@ VALUES ('b3300000-0000-4000-8000-000000000011', 'local', 'a1000000-0000-4000-800
        ('b3300000-0000-4000-8000-000000000049', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-agent-name', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL);
 COMMIT;
 SQL
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c \
+    "UPDATE factory_board_phases SET next_phases = '[\"missing\"]'::jsonb WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000013' AND board_key = 'work' AND phase_key = 'intake'"
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
     --inputs "$source_dir/board-reads-inputs.jsonl" --ready 'GET /health' \
     --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
-for case_name in board-detail-work-missing-target boards-list-work-missing-target; do
-    body="$recording/rust/app-cases/http/$case_name.body"
-    jq -c --arg name "$case_name" '{case:$name, status:200, body:(if .boards then {boards:[.boards[]|{id,source,problems,phaseIds:(.phases|map(.id))}],problems} else {board:{key:.board.key,source:.board.source,problems:.board.problems,phaseKeys:(.board.phases|map(.key))}} end)}' "$body"
-done
+missing_target_problem='Board '\''work'\'' could not be loaded: Phase "intake" targets undefined phase "missing".'
+jq -e --arg problem "$missing_target_problem" \
+    '.board.key == "work" and .board.source == "builtin" and .board.problems == [$problem]' \
+    "$recording/rust/app-cases/http/board-detail-work-missing-target.body"
+jq -e --arg problem "$missing_target_problem" \
+    '.boards == [] and .problems == [$problem]' \
+    "$recording/rust/app-cases/http/boards-list-work-missing-target.body"
 reset_unseeded_projects
 "$recorder" app replay "$recording"
 report=$recording/replay.json
