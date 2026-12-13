@@ -338,8 +338,10 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
     JOIN factory_boards b USING (org_id, factory_project_id, board_key) \
     JOIN factory_board_definition_versions v USING (org_id, factory_project_id) \
     WHERE p.org_id = $1 AND p.factory_project_id = $2 AND p.board_key = 'work' \
-      AND b.created_by IN ('factory', 'factory:new-project') \
-      AND b.updated_by IN ('factory', 'factory:new-project') \
+      AND (b.created_by IN ('factory', 'factory:new-project') \
+          OR b.created_by = 'factory:new-project:' || $1) \
+      AND (b.updated_by IN ('factory', 'factory:new-project', $1) \
+          OR b.updated_by = 'factory:new-project:' || $1) \
       AND v.seeded_boards::jsonb ? 'work' \
       AND (NOT $3::boolean OR v.applied_migrations::jsonb ?& ARRAY[ \
           'self-review-switch-v1', 'auto-run-switch-v1', \

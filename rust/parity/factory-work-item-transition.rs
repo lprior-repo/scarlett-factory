@@ -196,8 +196,7 @@ pub(super) async fn handle(
             };
             Some(runner)
         }
-        Some("resting") | None => None,
-        Some("terminal") if input.board == "work" => None,
+        Some("resting" | "terminal") | None => None,
         _ => return unavailable(),
     };
     let request = Move {

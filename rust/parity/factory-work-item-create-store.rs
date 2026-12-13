@@ -31,20 +31,27 @@ pub(super) enum Filing {
     Reused { item: Value, fields: Vec<String> },
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct BoardEntry<'a> {
+    pub(super) key: &'a str,
+    pub(super) initial: &'a str,
+}
+
 pub(super) async fn file_work_card(
     pool: &PgPool,
     window: &SplitWindow,
     org: &str,
     user: &str,
     project: &str,
+    entry: BoardEntry<'_>,
     mut input: Map<String, Value>,
 ) -> Result<Placement, Error> {
-    match file_once(pool, window, org, user, project, &mut input).await {
+    match file_once(pool, window, org, user, project, entry, &mut input).await {
         Err(Error::Database(ref error))
             if error.as_database_error().and_then(|db| db.constraint())
                 == Some(IDENTITY_CONSTRAINT) =>
         {
-            file_once(pool, window, org, user, project, &mut input).await
+            file_once(pool, window, org, user, project, entry, &mut input).await
         }
         result => result,
     }
@@ -56,10 +63,26 @@ async fn file_once(
     org: &str,
     user: &str,
     project: &str,
+    entry: BoardEntry<'_>,
     input: &mut Map<String, Value>,
 ) -> Result<Placement, Error> {
     let issue = input.get("externalSource").and_then(Issue::parse);
-    let numbered = if issue.is_none() {
+    let parent = input.get("parentWorkItemId").and_then(Value::as_str);
+    let (_guard, mut tx) = if issue.is_none() || parent.is_some() {
+        let (guard, tx) = factory_work_item_parent::begin(pool, org, project).await?;
+        (Some(guard), tx)
+    } else {
+        (None, pool.begin().await?)
+    };
+    if let Some(issue) = &issue
+        && let Some(placement) = issue.reuse(&mut tx, org, project, entry.key, input).await?
+    {
+        if matches!(placement, Placement::Written(_)) {
+            tx.commit().await?;
+        }
+        return Ok(placement);
+    }
+    let (id, number) = if issue.is_none() {
         let (id, highest): (String, f64) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, COALESCE(max(CASE WHEN jsonb_typeof(n.value) = 'number' \
              THEN (n.value #>> '{}')::double precision END), 0) \
@@ -73,7 +96,7 @@ async fn file_once(
     )
     .bind(org)
     .bind(project)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
         .await?;
         let number = highest.max(0.0) + 1.0;
         let number = if number.fract() == 0.0 && number <= 9_007_199_254_740_991.0 {
@@ -81,26 +104,6 @@ async fn file_once(
         } else {
             json!(number)
         };
-        Some((id, number))
-    } else {
-        None
-    };
-    let parent = input.get("parentWorkItemId").and_then(Value::as_str);
-    let (_guard, mut tx) = if parent.is_some() {
-        let (guard, tx) = factory_work_item_parent::begin(pool, org, project).await?;
-        (Some(guard), tx)
-    } else {
-        (None, pool.begin().await?)
-    };
-    if let Some(issue) = &issue
-        && let Some(placement) = issue.reuse(&mut tx, org, project, input).await?
-    {
-        if matches!(placement, Placement::Written(_)) {
-            tx.commit().await?;
-        }
-        return Ok(placement);
-    }
-    let (id, number) = if let Some((id, number)) = numbered {
         (id, Some(number))
     } else {
         (
@@ -175,15 +178,17 @@ async fn file_once(
         "INSERT INTO factory_board_items \
            (id, org_id, factory_project_id, work_item_id, board, parent_board_item_id, stages, \
             stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at) \
-         VALUES ($1::uuid, $2, $3, $4, 'work', $5, '[\"intake\"]', $6, $7, $8, 1, $9, $10, $10, \
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12, $12, \
             date_trunc('milliseconds', clock_timestamp()))",
     )
     .bind(&id)
     .bind(org)
     .bind(project)
     .bind(&work_id)
+    .bind(entry.key)
     .bind(input.get("parentWorkItemId").and_then(Value::as_str))
-    .bind(Json(card_update::initial_stage_history(&[json!("intake")], user, &now.to_rfc3339_opts(SecondsFormat::Millis, true))))
+    .bind(Json([entry.initial]))
+    .bind(Json(card_update::initial_stage_history(&[json!(entry.initial)], user, &now.to_rfc3339_opts(SecondsFormat::Millis, true))))
     .bind(Json(Value::Object(sessions)))
     .bind(board_metadata)
     .bind(user)
@@ -201,11 +206,12 @@ fn take_object(value: Option<Value>) -> Map<String, Value> {
     }
 }
 
-pub(super) async fn enter_work_intake(
+pub(super) async fn enter_work_item(
     pool: &PgPool,
     org: &str,
     project: &str,
     id: &str,
+    entry: BoardEntry<'_>,
 ) -> Result<Option<Value>, Error> {
     let rows: Option<(Value, Value, Json<Vec<Value>>)> = sqlx::query_as(
         "WITH card AS (\
@@ -217,13 +223,13 @@ pub(super) async fn enter_work_intake(
              FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id \
                  AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
              WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $4::uuid \
-                 AND b.board = 'work' AND b.stages::jsonb = '[\"intake\"]'::jsonb \
+                 AND b.board = $5 AND b.stages::jsonb = jsonb_build_array($6::text) \
              FOR UPDATE OF b\
          ), ingress AS (\
              INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at) \
              SELECT gen_random_uuid(), $1, $2, $3, jsonb_build_object(\
                  'status', 'accepted', 'transitionId', gen_random_uuid()::text, \
-                 'itemId', id::text, 'revision', revision, 'stage', 'intake', 'decisions', '[]'::jsonb), \
+                 'itemId', id::text, 'revision', revision, 'stage', $6, 'decisions', '[]'::jsonb), \
                  date_trunc('milliseconds', statement_timestamp()) FROM card RETURNING id, created_at\
          ), evaluated AS (\
              INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
@@ -234,6 +240,8 @@ pub(super) async fn enter_work_intake(
     .bind(project)
     .bind(format!("work-item:{id}:initial-entry"))
     .bind(id)
+    .bind(entry.key)
+    .bind(entry.initial)
     .fetch_optional(pool)
     .await?;
     rows.map(|(board, work, Json(sources))| card_wire(&board, &work, &sources))
@@ -299,6 +307,10 @@ mod tests {
             "local",
             "lewis",
             PROJECT,
+            BoardEntry {
+                key: "work",
+                initial: "intake",
+            },
             object(input)?,
         )
         .await?
@@ -315,6 +327,26 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn concurrent_manual_cards_get_distinct_numbers() -> Result<(), Box<dyn Error>> {
+        let Some((pool, admin, name)) = open("manual_numbers").await? else {
+            return Ok(());
+        };
+        tokio::try_join!(
+            filed_sessions(&pool, json!({"title":"One"})),
+            filed_sessions(&pool, json!({"title":"Two"})),
+            filed_sessions(&pool, json!({"title":"Three"})),
+        )?;
+        let numbers: Vec<i32> = sqlx::query_scalar(
+            "SELECT (metadata->>'cardNumber')::int FROM factory_board_items ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(numbers, [1, 2, 3]);
+        finish(pool, admin, name).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires fresh disposable PostgreSQL"]
     async fn sessions_absent_are_stored_as_an_empty_object() -> Result<(), Box<dyn Error>> {
         let Some((pool, admin, name)) = open("create_sessions_absent").await? else {
             return Ok(());
@@ -386,6 +418,10 @@ mod tests {
             "local",
             "lewis",
             PROJECT,
+            BoardEntry {
+                key: "work",
+                initial: "intake",
+            },
             object(json!({"title": "Fixture", "sessions": {"dev": "😀"}}))?,
         )
         .await;

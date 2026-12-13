@@ -60,8 +60,9 @@ VALUES ('$project','local','local','Move parity','isolated fixture','hybrid','lo
 INSERT INTO factory_boards (id,org_id,factory_project_id,board_key,name,position,revision,created_by,created_at,updated_by,updated_at)
 VALUES (gen_random_uuid(),'local','$project','triage-lab','Triage Lab',0,1,'local',now(),'local',now());
 INSERT INTO factory_board_phases (id,org_id,factory_project_id,board_key,phase_key,position,name,kind,next_phases,auto_start)
-VALUES (gen_random_uuid(),'local','$project','triage-lab','queued',0,'Queued','resting','["held"]',false),
-       (gen_random_uuid(),'local','$project','triage-lab','held',1,'Held','resting',NULL,false);
+VALUES (gen_random_uuid(),'local','$project','triage-lab','queued',0,'Queued','resting','["held","finish"]',false),
+       (gen_random_uuid(),'local','$project','triage-lab','held',1,'Held','resting',NULL,false),
+       (gen_random_uuid(),'local','$project','triage-lab','finish',2,'Finish','terminal',NULL,false);
 INSERT INTO factory_boards (id,org_id,factory_project_id,board_key,name,position,revision,created_by,created_at,updated_by,updated_at)
 VALUES (gen_random_uuid(),'local','$project','work','Work',1,1,'local',now(),'local',now());
 INSERT INTO factory_board_phases (id,org_id,factory_project_id,board_key,phase_key,position,name,kind,next_phases,auto_start)
@@ -357,6 +358,11 @@ SQL
     snapshot >"$root/$mode.legacy-snapshot.json"
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
     terminal_transition
+    custom_finish=$(body finish 5 d 'custom-terminal')
+    post custom-terminal 2 200 "$custom_finish"
+    post custom-terminal-replay 2 200 "$custom_finish"
+    diff -u <(jq -cS . "$root/$mode.custom-terminal.json") <(jq -cS . "$root/$mode.custom-terminal-replay.json")
+    [[ $(sql -c "SELECT stages::jsonb::text || ':' || revision::text FROM factory_board_items WHERE id='${ids}2'") == '["finish"]:6' ]]
     sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
     post ghost-stage 5 422 "$(body held 5 b 'ghost-stage')"
     absent_body="$(body held 9 0 'absent-card')"
@@ -390,7 +396,7 @@ SQL
     stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay terminal-stale terminal-accepted ghost-stage absent-card absent-card-replay disallowed disallowed-replay card-gone; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay terminal-stale terminal-accepted custom-terminal ghost-stage absent-card absent-card-replay disallowed disallowed-replay card-gone; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"

@@ -32,7 +32,7 @@ stop() {
 }
 trap stop EXIT
 native=$root/run-without-node
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=work-item-creation-parity-only\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
 
 fixture=a1000000-0000-4000-8000-000000000004
@@ -154,6 +154,15 @@ inspect() {
             elif type == "string" then ($ids[.] // (if startswith("work-item:") then (split(":") | "work-item:" + $ids[.[1]] + ":" + .[2]) else . end))
             else . end)' "$root/$mode.$part.json" > "$root/$mode.$part.normalized"
     done
+    curl -fsS --max-time 8 "$base$projects/$project/boards" > /dev/null
+    curl -fsS --max-time 8 "$base$projects/$project/intake-routes" > /dev/null
+    post "$mode" custom-board "$projects/$project/boards" 201 \
+        '{"key":"qa-board","name":"QA board","description":null,"phases":[{"key":"start","name":"Start","kind":"resting","nextPhases":["finish"]},{"key":"finish","name":"Finish","kind":"terminal","nextPhases":[]}]}'
+    post "$mode" custom-card "$url" 200 '{"title":"Custom board manual","board":"qa-board"}'
+    jq -e '.workItem.board == "qa-board" and .workItem.stages == ["start"] and
+        .workItem.stageHistory == [{stage:"start",enteredAt:.workItem.createdAt,by:"local"}] and
+        .workItem.revision == 1 and .workItem.externalSource == null' "$root/$mode.custom-card.json"
+    loose "$root/$mode.custom-card.json" > "$root/$mode.custom-card.normalized"
 }
 
 loose() {
@@ -214,6 +223,6 @@ for kind in integration type workspace external-id; do
     diff -u "$root/original.$kind-reuse.normalized" "$root/native.$kind-reuse.normalized"
     diff -u "$root/original.$kind.storage.normalized" "$root/native.$kind.storage.normalized"
 done
-for part in first second storage facts-card; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
+for part in first second storage facts-card custom-card; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
 [[ ! -s $root/native.journal ]]
 printf 'HTTP refusal, split-card, parent relation, entry receipt, audit, and immediate-read comparisons matched. Evidence: %s\n' "$root"

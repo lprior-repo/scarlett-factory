@@ -12,18 +12,20 @@ use sqlx::PgPool;
 use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
-use super::factory_decision_list::stored_projection_ready;
+use super::factory_decision_list::work_board_ready;
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_bootstrap::ensure as ensure_intake_routes;
 use super::factory_intake_order_compare::{
-    ArrivalBoard, PhaseKind, landing_phase, match_order, match_route_list, no_match_reason,
+    ArrivalBoard, PhaseKind, match_order, match_route_list, no_match_reason,
 };
 use super::factory_intake_order_routes::routes as intake_routes;
 use super::factory_intake_order_store::{read_order, uses_intake_order};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
-use super::factory_work_item_create_store::{Filing, Placement, enter_work_intake, file_work_card};
+use super::factory_work_item_create_store::{
+    BoardEntry, Filing, Placement, enter_work_item, file_work_card,
+};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, native_json};
@@ -94,13 +96,13 @@ pub(super) async fn handle(
         match resolve_implicit_board(&storage.pool, &project, &arrivals, &input).await {
             Ok(ImplicitBoard::Placed {
                 board,
-                phase,
                 route_id,
+                phase,
             }) => {
                 if input.get("stages").is_some() {
                     (board, None, None)
                 } else {
-                    (board, route_id, Some(phase))
+                    (board, route_id, phase)
                 }
             }
             Ok(ImplicitBoard::NotRouted(reason)) => {
@@ -124,16 +126,17 @@ pub(super) async fn handle(
         );
     };
     let initial = &board.arrival.initial_phase;
-    if route_phase
-        .as_deref()
-        .is_some_and(|phase| phase != initial.as_str())
-    {
+    if route_phase.as_deref().is_some_and(|phase| phase != initial) {
         return original::proxy(
             State(original),
             Request::from_parts(parts, Body::from(bytes)),
         )
         .await;
     }
+    let entry = BoardEntry {
+        key: &board_key,
+        initial,
+    };
     if let Some(stages) = input.get("stages").and_then(Value::as_array)
         && (stages.len() != 1 || stages[0] != *initial)
     {
@@ -146,12 +149,10 @@ pub(super) async fn handle(
         );
     }
     if !can_file
-        || board_key != "work"
-        || initial != "intake"
         || board.arrival.phase_kinds.get(initial) != Some(&PhaseKind::Resting)
-        || input
-            .get("externalSource")
-            .is_some_and(|source| !source.is_null() && Issue::parse(source).is_none())
+        || input.get("externalSource").is_some_and(|source| {
+            !source.is_null() && (board_key != "work" || Issue::parse(source).is_none())
+        })
     {
         return original::proxy(
             State(original),
@@ -161,7 +162,7 @@ pub(super) async fn handle(
     }
     let ready = async {
         let mut connection = storage.pool.acquire().await?;
-        stored_projection_ready(&mut connection, LOCAL, &project).await
+        work_board_ready(&mut connection, LOCAL, &project).await
     }
     .await;
     match ready {
@@ -181,6 +182,7 @@ pub(super) async fn handle(
         LOCAL,
         LOCAL,
         &project,
+        entry,
         input,
     )
     .await
@@ -226,7 +228,7 @@ pub(super) async fn handle(
             return native_json(StatusCode::OK, json!({"workItem":item}), headers);
         }
     };
-    let item = match enter_work_intake(&storage.pool, LOCAL, &project, &id).await {
+    let item = match enter_work_item(&storage.pool, LOCAL, &project, &id, entry).await {
         Ok(Some(item)) => item,
         Ok(None) => {
             return native_json(
@@ -252,8 +254,8 @@ pub(super) async fn handle(
 enum ImplicitBoard {
     Placed {
         board: String,
-        phase: String,
         route_id: Option<String>,
+        phase: Option<String>,
     },
     NotRouted(String),
 }
@@ -300,8 +302,8 @@ async fn resolve_implicit_board(
     {
         ImplicitBoard::Placed {
             board: board.id.clone(),
-            phase: board.initial_phase.clone(),
             route_id: None,
+            phase: None,
         }
     } else {
         ImplicitBoard::NotRouted("The project has no board to take it.".to_owned())
@@ -315,8 +317,8 @@ fn placed(
 ) -> ImplicitBoard {
     ImplicitBoard::Placed {
         board: board.id.clone(),
-        phase: landing_phase(board, route.target.phase_key.as_deref()).to_owned(),
         route_id: Some(route.id.clone()),
+        phase: route.target.phase_key.clone(),
     }
 }
 

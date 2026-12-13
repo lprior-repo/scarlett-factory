@@ -82,6 +82,7 @@ impl<'a> Issue<'a> {
         tx: &mut PgConnection,
         org: &str,
         project: &str,
+        board_key: &str,
         input: &Map<String, Value>,
     ) -> Result<Option<Placement>, Error> {
         let integration = self.provider.integration();
@@ -97,6 +98,9 @@ impl<'a> Issue<'a> {
         let Some((card, work, board)) = placed else {
             return Ok(None);
         };
+        if board["board"].as_str() != Some(board_key) {
+            return Ok(Some(Placement::OutsideContract));
+        }
         let (work_row, Json(mut sources)): (Value, Json<Vec<Value>>) = sqlx::query_as(
             "SELECT to_jsonb(w), COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.created_at,s.id)
               FROM factory_work_item_sources s WHERE s.org_id=$1 AND s.factory_project_id=$2
