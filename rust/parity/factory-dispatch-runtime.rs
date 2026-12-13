@@ -155,10 +155,12 @@ impl DecisionEffects for Effects {
                     message: "Factory provider run exhausted its retries".to_owned(),
                 });
             }
-            None => {
-                super::factory_decision_kickoff::kickoff(&self.storage, &self.feed, row).await?
+            None if !super::factory_decision_kickoff::enqueue(&self.storage, &self.feed, row)
+                .await? =>
+            {
+                return Ok(());
             }
-            Some(_) => {}
+            _ => {}
         }
         Err(AttemptError::Postponed {
             available_at_ms: Some(now.saturating_add(1000)),

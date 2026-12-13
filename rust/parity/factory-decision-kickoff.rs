@@ -42,13 +42,13 @@ pub(super) fn kickoff_key(row: &DeferredDecisionRow) -> String {
     format!("decision:{}:{}", row.id, row.delivery_generation)
 }
 
-pub(super) async fn kickoff(
+pub(super) async fn enqueue(
     storage: &ProjectReads,
     feed: &Arc<Feed>,
     row: &DeferredDecisionRow,
-) -> Result<(), AttemptError> {
+) -> Result<bool, AttemptError> {
     match row.decision.get("type").and_then(Value::as_str) {
-        Some("invokeSkill") => invoke_skill(storage, feed, row).await,
+        Some("invokeSkill") => invoke_skill(storage, feed, row).await.map(|()| true),
         Some("sendMessage") => send_message(storage, row).await,
         _ => Err(AttemptError::plain("unsupported Factory decision effect")),
     }
@@ -57,7 +57,7 @@ pub(super) async fn kickoff(
 async fn send_message(
     storage: &ProjectReads,
     row: &DeferredDecisionRow,
-) -> Result<(), AttemptError> {
+) -> Result<bool, AttemptError> {
     let item = row
         .work_item_id
         .as_deref()
@@ -76,26 +76,29 @@ async fn send_message(
         Some(Value::String(role)) if !role.trim().is_empty() => Some(role.as_str()),
         _ => return Err(AttemptError::plain("invalid sendMessage role")),
     };
-    let bindings: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM factory_run_bindings \
+    let mut tx = storage.pool.begin().await.map_err(failed)?;
+    let bindings: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT id::text, stop_requested_at IS NOT NULL FROM factory_run_bindings \
          WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
-           AND status = 'active' AND stop_requested_at IS NULL AND ($4::text IS NULL OR role = $4) \
-         ORDER BY created_at DESC, id DESC LIMIT 2",
+           AND status = 'active' AND ($4::text IS NULL OR role = $4) \
+         ORDER BY created_at DESC, id DESC LIMIT 2 FOR SHARE",
     )
     .bind(&row.org_id)
     .bind(&row.factory_project_id)
     .bind(item)
     .bind(role)
-    .fetch_all(&storage.pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(failed)?;
-    let [binding_id] = bindings.as_slice() else {
+    if bindings.is_empty() && row.decision["prepareBinding"] != true {
+        return Ok(false);
+    }
+    let [(binding_id, false)] = bindings.as_slice() else {
         return Err(AttemptError::plain(
             "sendMessage requires exactly one active Factory run binding",
         ));
     };
     let kickoff_key = kickoff_key(row);
-    let mut tx = storage.pool.begin().await.map_err(failed)?;
     let inserted = sqlx::query(
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, \
              kickoff_key, message, status, attempts, available_at, lease_owner, lease_expires_at, \
@@ -132,7 +135,7 @@ async fn send_message(
         }
     }
     tx.commit().await.map_err(failed)?;
-    Ok(())
+    Ok(true)
 }
 
 async fn resolve_skill(pool: &PgPool, project: &str, name: &str) -> Result<String, AttemptError> {

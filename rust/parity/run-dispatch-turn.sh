@@ -432,13 +432,22 @@ fi
 sql "INSERT INTO factory_deferred_decisions
   (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain,
    actor, decision, status, attempts, available_at, created_at, updated_at)
-  SELECT gen_random_uuid(),org_id,factory_project_id,evaluation_id,work_item_id,'failed-follow-up',causal_chain,
-    actor,jsonb_build_object('type','sendMessage','role','work','message','Follow up.'),'pending',0,now(),now(),now()
-  FROM factory_deferred_decisions WHERE id='$decision'"
+  SELECT gen_random_uuid(),org_id,factory_project_id,evaluation_id,work_item_id,fixture.key,causal_chain,
+    actor,jsonb_build_object('type','sendMessage','role',fixture.role,'message','Follow up.'),'pending',0,now(),now(),now()
+  FROM factory_deferred_decisions
+  CROSS JOIN (VALUES ('failed-follow-up','work'),('unbound-follow-up','review')) fixture(key,role)
+  WHERE id='$decision'"
+await_sql "SELECT status || ':' || attempts FROM factory_deferred_decisions WHERE idempotency_key='unbound-follow-up'" succeeded:1
 await_sql "SELECT status || ':' || failure_code FROM factory_deferred_decisions WHERE idempotency_key='failed-follow-up'" failed:run_failed
+[[ $(sql 'SELECT count(*) FROM factory_pending_starts') == 2 ]]
 [[ $(sql "SELECT attempts FROM factory_pending_starts WHERE status='failed'") == 5 ]]
 [[ $(sql "SELECT count(*) FROM factory_open_runs WHERE end_reason='error' AND closed_at IS NOT NULL") == 5 ]]
-sql "UPDATE factory_pending_starts SET kickoff_key='unrelated' WHERE status='sent'"
+[[ $(sql "DELETE FROM source_control_sessions WHERE org_id='local' AND factory_project_id='$project'
+  AND session_id='$session' RETURNING session_id") == "$session" ]]
+curl -fsS "$messages" >"$lab/binding-only.json"
+diff -u <(jq -S . "$lab/after.json") <(jq -S . "$lab/binding-only.json")
+sql "UPDATE factory_pending_starts SET kickoff_key='unrelated' WHERE status='sent'
+  AND org_id='local' AND factory_project_id='$project'"
 code=$(curl -sS --max-time 4 -o "$lab/unowned.json" -w '%{http_code}' "$base$controller/stream")
 [[ $code == 500 ]]
 jq -e '.error=="Factory session ownership is unavailable."' "$lab/unowned.json" >/dev/null
