@@ -22,23 +22,11 @@ fi
 lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-worker-service.XXXXXX")
 trap 'rm -rf "$lab"' EXIT
 mkdir -p "$lab/source" "$lab/homes" "$lab/work"
-oracle_rev=${PARITY_ORACLE_REV:-049d691^}
-stage_oracle() {
-  local path=$1 optional=${2:-}
-  if [[ -f $root/$path ]]; then
-    install -D "$root/$path" "$lab/source/$path"
-  elif git -C "$root" cat-file -e "$oracle_rev:$path" 2>/dev/null; then
-    mkdir -p "$(dirname -- "$lab/source/$path")"
-    git -C "$root" show "$oracle_rev:$path" > "$lab/source/$path"
-  elif [[ -z $optional ]]; then
-    printf 'Missing oracle source %s in the checkout and at %s\n' "$path" "$oracle_rev" >&2
-    exit 2
-  fi
-}
-stage_oracle scripts/velvet-merge.ts
-stage_oracle scripts/velvet-factory.ts
-stage_oracle src/mastra/work-models.ts optional
-stage_oracle scripts/review-approval/eligibility.ts
+source "$root/rust/parity/worker-source.sh"
+stage_worker_source scripts/velvet-merge.ts
+stage_worker_source scripts/velvet-factory.ts
+stage_worker_source src/mastra/work-models.ts optional
+stage_worker_source scripts/review-approval/eligibility.ts
 printf 'merge source sha256=%s\n' "$(sha256sum "$lab/source/scripts/velvet-merge.ts" | cut -d' ' -f1)"
 printf 'feeder source sha256=%s\n' "$(sha256sum "$lab/source/scripts/velvet-factory.ts" | cut -d' ' -f1)"
 printf 'merge binary sha256=%s\n' "$(sha256sum "$merge_bin" | cut -d' ' -f1)"

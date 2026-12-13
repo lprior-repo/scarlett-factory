@@ -29,16 +29,16 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-$worker-parity.XXXXXX")
 trap 'rm -rf -- "$lab"' EXIT
 recording="$lab/recording"
-mkdir -p "$recording" "$lab/tmp/home"
-for file in \
-  "scripts/$entry.ts" \
-  "rust/parity/$worker-worker-inputs.jsonl"; do
-  install -D "$root/$file" "$lab/source/$file"
-done
-if [ "$worker" = merge ]; then
-  file=scripts/review-approval/eligibility.ts
-  install -D "$root/$file" "$lab/source/$file"
+mkdir -p "$recording" "$lab/tmp/home" "$lab/source"
+source "$root/rust/parity/worker-source.sh"
+stage_worker_source "scripts/$entry.ts"
+if [[ $worker == merge ]]; then
+  stage_worker_source scripts/review-approval/eligibility.ts
+else
+  stage_worker_source src/mastra/work-models.ts optional
 fi
+inputs="rust/parity/$worker-worker-inputs.jsonl"
+install -D "$root/$inputs" "$lab/source/$inputs"
 bubblewrap=(
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64

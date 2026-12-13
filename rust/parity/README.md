@@ -48,6 +48,8 @@ Observed: 289/289 exact recorded matches, 50 fresh and 50 perturbed inputs match
 
 ## Merge worker
 
+Both worker runners read the reference sources from the checkout when present and retrieve missing sources from Git at `049d691^` by default. The checkout needs that history. Set `PARITY_ORACLE_REV` to select another reference commit. The replay inputs always come from the current checkout.
+
 Build the worker and replay driver, then point the runner at the real Node executable, the native Rust Anything executable from the npm package, and both binaries:
 
 ```sh
@@ -71,8 +73,7 @@ cargo build --locked --manifest-path rust/velvet-feeder-rs/Cargo.toml
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin feeder-worker-replay
 bash rust/parity/run-worker.sh feeder /path/to/node /path/to/rust-anything \
   rust/browser-parity/target/debug/feeder-worker-replay \
-  rust/velvet-feeder-rs/target/debug/velvet-feeder \
-  rust/parity-harness-rs/target/debug/worker-service-parity
+  rust/velvet-feeder-rs/target/debug/velvet-feeder
 ```
 
 Omit the final argument to replay only the original. The lab uses disposable loopback Factory endpoints, a fixture `bd`, and a fresh home. No real bead tracker, Dolt remote, or Factory project is accessed. The transcript records HTTP methods, paths, bodies and response statuses, the ordered bead commands, the resulting beads and the feeder's saved state. Transition IDs are compared as unique UUID v4 values rather than literal random strings; Rust Anything normalizes timestamps.
