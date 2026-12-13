@@ -369,6 +369,8 @@ pub(super) fn IntakePage(
     }
 }
 
+type Routes = Resource<Result<(String, Rc<RouteList>), ApiError>>;
+
 #[component]
 fn IntakeRules(
     project_id: String,
@@ -504,7 +506,7 @@ fn IntakeRules(
                         on_move,
                         notice,
                         on_deleted: move |name| deleted.set(Some(name)),
-                        refresh,
+                        routes,
                     }
                 }
             }
@@ -659,7 +661,7 @@ fn RouteRow(
     on_move: EventHandler<(&'static str, usize, usize)>,
     notice: Signal<Option<String>>,
     on_deleted: EventHandler<String>,
-    refresh: EventHandler<()>,
+    mut routes: Routes,
 ) -> Element {
     let mut busy = use_signal(|| false);
     let mut editing = use_signal(|| focused);
@@ -694,7 +696,7 @@ fn RouteRow(
                 let outcome = update_route(&project, &id, &patch).await;
                 busy.set(false);
                 notice.set(outcome.err().map(|failure| failure.to_string()));
-                refresh.call(());
+                routes.restart();
             });
         }
     };
@@ -726,7 +728,7 @@ fn RouteRow(
                 }
             }
             if editing() {
-                RouteEditor { project_id: project_id.clone(), route: route.clone(), refresh, busy,
+                RouteEditor { project_id: project_id.clone(), route: route.clone(), routes, busy,
                     notice, on_deleted, retest, on_done: move |()| editing.set(false) }
             }
         }
@@ -738,7 +740,7 @@ fn RouteEditor(
     project_id: String,
     route: IntakeRoute,
     retest: Option<retest::Subject>,
-    refresh: EventHandler<()>,
+    mut routes: Routes,
     mut busy: Signal<bool>,
     mut notice: Signal<Option<String>>,
     on_deleted: EventHandler<String>,
@@ -773,6 +775,29 @@ fn RouteEditor(
         .as_ref()
         .map(|test| (test.on_back, test.subject.clone()));
     let save_project = project_id.clone();
+    let reload = {
+        let project = project_id.clone();
+        move |_| {
+            let board = match &*routes.peek() {
+                Some(Ok((board, _))) => board.clone(),
+                _ => return,
+            };
+            let project = project.clone();
+            busy.set(true);
+            error.set(None);
+            spawn(async move {
+                let outcome = load_routes(project, board.clone()).await;
+                busy.set(false);
+                match outcome {
+                    Ok(list) => {
+                        routes.set(Some(Ok((board, list))));
+                        on_done.call(());
+                    }
+                    Err(failure) => error.set(Some(failure.to_string())),
+                }
+            });
+        }
+    };
     let discard = {
         let name = route.name.clone();
         move |_| {
@@ -785,7 +810,7 @@ fn RouteEditor(
     let delete = {
         let (project, id, name) = (project_id.clone(), route_id.clone(), route.name.clone());
         move |_| {
-            if busy() {
+            if busy() || conflict() {
                 return;
             }
             busy.set(true);
@@ -798,12 +823,12 @@ fn RouteEditor(
                     Ok(()) => {
                         on_deleted.call(name);
                         on_done.call(());
-                        refresh.call(());
+                        routes.restart();
                     }
                     Err(ApiError::Http { status: 404, .. }) => {
                         notice.set(Some("This rule no longer exists.".to_owned()));
                         on_done.call(());
-                        refresh.call(());
+                        routes.restart();
                     }
                     Err(failure) => {
                         if matches!(&failure, ApiError::Http { status: 409, .. }) {
@@ -820,7 +845,7 @@ fn RouteEditor(
         form { class: "intake-editor", "data-testid": "intake-route-editor",
             onsubmit: move |event: Event<FormData>| {
                 event.prevent_default();
-                if busy() {
+                if busy() || conflict() {
                     return;
                 }
                 let fields = RuleFields::read(&event, &events);
@@ -842,7 +867,7 @@ fn RouteEditor(
                     busy.set(false);
                     match outcome {
                         Ok(()) => {
-                            refresh.call(());
+                            routes.restart();
                             on_done.call(());
                         }
                         Err(failure) => {
@@ -898,10 +923,7 @@ fn RouteEditor(
                 p { class: "error", role: "alert", "data-testid": "intake-route-conflict",
                     "This rule changed elsewhere. Your draft is preserved. Reload the latest version to continue." }
                 button { r#type: "button", disabled: busy(), "data-testid": "intake-route-conflict-reload",
-                    onclick: move |_| {
-                        on_done.call(());
-                        refresh.call(());
-                    }, "Reload latest version" }
+                    onclick: reload, "Reload latest version" }
             }
             if let Some(message) = error() { ErrorNotice { message } }
         }

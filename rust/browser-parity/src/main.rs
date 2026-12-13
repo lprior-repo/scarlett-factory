@@ -880,6 +880,23 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
             "{editor}//button[normalize-space(.)='{action}' and @disabled]"
         ))?;
     }
+    let reload = "//*[@data-testid='intake-route-conflict-reload']";
+    let network = |cmd: &str, params: Value| {
+        s.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({"cmd":cmd,"params":params})),
+        )
+    };
+    network("Network.enable", json!({}))?;
+    network(
+        "Network.setBlockedURLs",
+        json!({"urls":["*/intake-routes?*"]}),
+    )?;
+    s.click(reload)?;
+    s.find(&format!("{editor}//*[@role='alert' and not(@data-testid)]"))?;
+    network("Network.setBlockedURLs", json!({"urls":[]}))?;
+    network("Network.disable", json!({}))?;
     let draft_input = s.find(&format!("{editor}//input[@name='name']"))?;
     let draft_name = s.cmd(
         Method::GET,
@@ -889,7 +906,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     if draft_name.as_str() != Some("Local stale intake draft") {
         return Err(format!("stale intake draft changed to {draft_name}").into());
     }
-    s.click("//*[@data-testid='intake-route-conflict-reload']")?;
+    s.click(reload)?;
     let renamed = format!("{rules}[strong='{external_name}']");
     s.find(&renamed)?;
     until("intake editor close after conflict reload", || {
