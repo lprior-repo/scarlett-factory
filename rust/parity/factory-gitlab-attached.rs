@@ -5,13 +5,14 @@ use factory_integration_core::pull_request_head::{HeadInput, WorkItemCard, head_
 use mastra_contracts::gitlab_rules_events::update_event_for;
 use mastra_contracts::gitlab_webhook_request::ParsedGitLabWebhook;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{PgConnection, types::Json};
 
 use super::super::{
     factory_work_item_patch_source::MetadataPatch, factory_work_item_wire::card_wire,
 };
 use super::{
-    Feed, OrderError, Source, authoring, bump_board_version, nonempty_string, record_evaluation,
+    Feed, OrderError, ProjectReads, Source, authoring, bump_board_version, nonempty_string,
+    record_evaluation,
 };
 
 #[derive(sqlx::FromRow)]
@@ -45,7 +46,7 @@ fn timestamp(value: &Value) -> Option<i64> {
     value.as_str().and_then(parse_js_date)
 }
 
-fn close_patch(card: &Value, iid: i64, at: Option<i64>) -> Option<Value> {
+fn close_patch(card: &Value, iid: i64, at: Option<i64>, merged: bool) -> Option<Value> {
     let metadata = &card["metadata"];
     let mut events = metadata["mergeRequestEvents"]
         .as_object()
@@ -66,6 +67,9 @@ fn close_patch(card: &Value, iid: i64, at: Option<i64>) -> Option<Value> {
     if metadata["openPullRequestNumber"] == iid {
         patch["openPullRequestNumber"] =
             json!(newest_owned_open_pull_request_number(card, Some(iid)));
+        if merged && metadata["reviewVerdict"].is_string() {
+            patch["reviewVerdict"] = Value::Null;
+        }
     }
     Some(patch)
 }
@@ -92,10 +96,10 @@ fn head_patch(card: &mut Value, row: &Card, org: &str, mr: &Value, iid: i64) -> 
 }
 
 pub(super) async fn apply(
-    pool: &PgPool,
+    storage: &ProjectReads,
     feed: &Feed,
     targets: &[(String, String)],
-    repo: (&str, &str),
+    (host, repository, username): (&str, &str, &str),
     identity: &str,
     name: &str,
     event: &ParsedGitLabWebhook,
@@ -104,7 +108,7 @@ pub(super) async fn apply(
         return Ok(true);
     };
     let scope = (org.as_str(), project.as_str());
-    let Some((key, branch)) = super::gitlab_mr_target(event, repo.0) else {
+    let Some((key, branch)) = super::gitlab_mr_target(event, host) else {
         return Ok(true);
     };
     let payload = &event.payload;
@@ -112,19 +116,28 @@ pub(super) async fn apply(
     let Some(iid) = mr["iid"].as_i64().filter(|iid| *iid > 0) else {
         return Ok(true);
     };
-    let closing = name == "mergeRequestClosed";
+    let merged = name == "mergeRequestMerged";
+    let closing = merged || name == "mergeRequestClosed";
     if !closing
         && update_event_for(&json!({"event":name,"item":{}}), payload.get("changes")).is_some()
     {
         return Ok(true);
     }
-    let mut tx = pool.begin().await?;
+    let trusted_merge = merged
+        && branch.is_some()
+        && mr["state"] == "merged"
+        && match storage.gitlab.as_ref() {
+            Some(client) if client.serves(host) => {
+                client.webhook_actor(host, repository, username).await == (true, false)
+            }
+            _ => false,
+        };
+    let mut tx = storage.pool.begin().await?;
     Source::new("gitlab-pr", &key)
         .lock(&mut tx, org, project)
         .await?;
     let mut rows = cards(&mut tx, scope, &key, None).await?;
     let attached = !rows.is_empty();
-    let merged = name == "mergeRequestMerged";
     if !attached {
         let changes = &payload["changes"];
         if (name == "mergeRequestUpdated"
@@ -134,7 +147,9 @@ pub(super) async fn apply(
             return Ok(true);
         }
         let owners = match branch {
-            Some(branch) => super::branch_owners(&mut tx, scope, repo, branch, &key).await?,
+            Some(branch) => {
+                super::branch_owners(&mut tx, scope, (host, repository), branch, &key).await?
+            }
             None => Vec::new(),
         };
         match owners.as_slice() {
@@ -154,7 +169,7 @@ pub(super) async fn apply(
                 tx.commit().await?;
                 return Ok(false);
             }
-            [owner] if !merged && owner.compatible => {
+            [owner] if (!merged || trusted_merge) && owner.compatible => {
                 rows = cards(&mut tx, scope, &key, Some(&owner.id)).await?
             }
             _ => return Ok(true),
@@ -163,7 +178,7 @@ pub(super) async fn apply(
     let [row] = rows.as_mut_slice() else {
         return Ok(true);
     };
-    if merged
+    if (merged && attached)
         || row.board["board"] != "work"
         || (attached
             && (row.source["role"] != "attached"
@@ -172,7 +187,7 @@ pub(super) async fn apply(
     {
         return Ok(true);
     }
-    let Some((board, _)) = authoring::work_board(&mut tx, org, project).await? else {
+    let Some((board, role)) = authoring::work_board(&mut tx, org, project).await? else {
         return Ok(true);
     };
     let Some(build) = board_flow(&board).build else {
@@ -213,7 +228,7 @@ pub(super) async fn apply(
                 .update_source(&mut tx, &mut row.source)
                 .await?;
         }
-        close_patch(&card, iid, timestamp(&mr["updated_at"]))
+        close_patch(&card, iid, timestamp(&mr["updated_at"]), merged)
     } else if attached {
         head_patch(&mut card, row, org, mr, iid)
     } else {
@@ -240,19 +255,50 @@ pub(super) async fn apply(
         bump_board_version(&mut *tx, org, project).await?;
     }
     let receipt = if closing { row.revision } else { revision };
-    record_evaluation(
+    let effect=merged.then(|| (
+        json!({"type":"gitlab","username":username,"trusted":true,"factoryAuthored":false}),
+        json!({"type":"sendMessage","role":role,
+            "idempotencyKey":format!("{identity}:assess-work-completion"),
+            "message":format!("GitLab merge request !{iid} merged. Assess whether the linked work item is complete. Do not move it to a finished phase solely because this merge request merged.")})
+    ));
+    let recorded = record_evaluation(
         &mut tx,
         org,
         project,
         identity,
-        None,
+        effect.as_ref().map(|(actor, decision)| (actor, decision)),
         Some((&row.id, receipt)),
         Utc::now().trunc_subsecs(3),
     )
     .await?;
+    let response = if let Some((_, decision)) = effect {
+        let Some(source_id) = recorded else {
+            return Ok(false);
+        };
+        let Some(branch) = branch else {
+            return Ok(true);
+        };
+        let Some(authoring::Target::Active(active)) =
+            authoring::target(&row.id, &mut tx, storage, org, project, branch, &role).await?
+        else {
+            return Ok(true);
+        };
+        let Some(content) = active
+            .deliver(&mut tx, board, &role, &decision, source_id)
+            .await?
+        else {
+            return Ok(true);
+        };
+        Some((active, content))
+    } else {
+        None
+    };
     tx.commit().await?;
     if changed {
         feed.touch(project);
+    }
+    if let Some((active, content)) = response {
+        active.respond(storage, &content).await?;
     }
     Ok(false)
 }

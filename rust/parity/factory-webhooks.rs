@@ -1074,10 +1074,10 @@ async fn gitlab_intake_requires_original(
         event_name(event)
     {
         return attached::apply(
-            pool,
+            storage,
             feed,
             &targets,
-            (&host, &repository),
+            (&host, &repository, username),
             &identity,
             name,
             event,

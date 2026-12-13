@@ -466,7 +466,7 @@ SQL
     else
       refresh_board_fixture
       mr_events unowned unowned-mr-branch update:04 close:06 merge:07
-      mr_events branch "$branch" update:04 close:06 close:06 close:05
+      mr_events branch "$branch" update:04 close:06 close:06 close:05 merge:07 merge:07
     fi
     {
       printf '== active-authoring-session-bootstrap status=%s\n' "$bootstrap_status"
@@ -522,6 +522,25 @@ SQL
         sleep .1
       done
       diff -u <(echo "$expected") <(echo "$actual")
+      if [[ $scenario == branch && $action == merge ]]; then
+        until [[ $(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'") == 8 ]]; do
+          ((SECONDS < deadline)) || return 1
+          sleep .1
+        done
+        [[ $(psql_q "SELECT count(*) FROM factory_deferred_decisions d JOIN mastra_notifications n
+            ON n.\"sourceId\"=d.id::text AND n.\"dedupeKey\"=d.idempotency_key
+            JOIN factory_board_items b ON b.id::text=d.work_item_id
+            JOIN mastra_messages m ON m.thread_id=n.\"threadId\" AND m.id=n.\"deliveredSignalId\"
+            WHERE d.org_id='local' AND d.factory_project_id='$project' AND b.id='$board_item'
+              AND b.stages='[\"execute\"]' AND d.status='succeeded' AND d.attempts=1
+              AND d.idempotency_key='gitlab:99:$delivery:assess-work-completion'
+              AND n.\"threadId\"='$session' AND n.status='delivered' AND n.priority='high'
+              AND m.type='notification' AND m.content::jsonb#>>'{parts,0,text}'=n.summary
+              AND (SELECT count(DISTINCT s.type) FROM mastra_messages s
+                   WHERE s.thread_id='$session' AND s.type IN ('factory-phase','factory-work-item')
+                     AND s.content::jsonb#>>'{metadata,signal,attributes,revision}'=b.revision::text)=2
+              AND n.kind='rule-message' AND n.summary=d.decision->>'message'") == 1 ]]
+      fi
       printf '== gitlab-%s-mr-%s status=%s\n' "$scenario" "$delivery" "$status" >>"$LAB/$kind.out"
       printf '%s\n' "$actual" >>"$LAB/$kind.out"
     done
