@@ -131,7 +131,7 @@ store_env=("${app_env[@]/PORT=4131/PORT=4132}")
 "${store_env[@]}" "$native_wrapper" >"$work/store-candidate.log" 2>&1 &
 candidate_pid=$!
 candidate_ready=false
-for ((attempt = 0; attempt < 150; attempt++)); do
+for ((attempt = 0; attempt < 600; attempt++)); do
     if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:4132/health >/dev/null 2>&1; then
         candidate_ready=true
         break
