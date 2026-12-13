@@ -24,7 +24,10 @@ pub enum Route {
     },
     PreDispatchError,
     GateStopped,
-    Dispatch { ack: bool, mark_new_channel: bool },
+    Dispatch {
+        ack: bool,
+        mark_new_channel: bool,
+    },
 }
 
 fn is_aside(text: &str) -> bool {

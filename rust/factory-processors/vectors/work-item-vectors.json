@@ -1,4 +1,5 @@
 {
+  "source": "@mastra/factory/dist/session/work-item-state-processor.js",
   "cases": [
     {
       "name": "no session address is silent",
