@@ -1,6 +1,24 @@
 # Rust Anything gate status
 
-## Scope and result
+## December 13, 2026 verification
+
+The release candidate at `b88dbe064` shares its executable sources with the isolated lift snapshot `8e7f045af`. Only the map and browser evidence changed between them.
+
+| Check | Observed result |
+| --- | --- |
+| `rust-anything obligations . --check` | Exit 0 with six attestations. The inventory still has partial and unknown categories. |
+| `rust-anything app lift . --json` | Exit 0, no blockers. All 148 cases passed with zero skips and zero fallbacks. The recorded command named no original path to hide. The independent build below checks Node isolation. |
+| Rust app | Locked tests passed 517, failed 0, ignored 38. Formatting and all-target Clippy with warnings denied passed. |
+| Full replay inventory | The initial sharded run passed 112 of 173 invocations. All 61 failures were retried. The latest result for every invocation passed across revisions. A clean full join at one revision is still outstanding. |
+| `bash rust/parity/check-source-languages.sh` | Failed on 585 of 4,555 files scanned. Of these, 464 are in the standalone `rust/mastra-settings` tree, including 238 under its protected vendor directory. The native service uses `mastra-settings-core`. |
+
+The isolated release build and tests ran without Node, npm or the JavaScript packages. On a disposable restore of existing Factory data, the installed binary (SHA-256 prefix `9f41d6065927`), prior binary (`0e3f1d3c6806`) and new binary again all passed readiness, health, UI and project identity checks. The three row counts stayed at 3, 45 and 7,186. Each process exited 0 on SIGTERM. Both Velvet workers matched the original on startup, short duplicate suppression, restart and shutdown. Full production cadence was outside that test.
+
+The live Qwen run fetched Scarlett at `b88dbe064`, completed sandboxed Cargo validation and board progression, then passed restart and duplicate-transition checks. The separately approved GitHub documentation publish created `codex/native-service-setup-880d61f2` at `efee411d5`, now an ancestor of main. [Chromium evidence](ui-native-only-gaps.md) covers 71 successful requests using Rust database initialization.
+
+The 61 paired webhook cases matched. An additional GitLab note against an authoring card returned 202 on the original and recorded a single accepted evaluation and a succeeded `sendMessage` decision. Repeating it added no rows. Native-only returned 501 twice with no writes. Delivery to the authoring session remains unverified. The source-language failure and open behavior gaps preclude production sign-off.
+
+## Historical scope and result
 
 Measured on local `main` `a4083ef8` — `463a87fb` (the locked-build-sandbox stack merge, the slice/02 full-path replay controller turn `aa925295`, and the slice/03 approved-tool fixture matching) plus the `gap/integrations` merge landing 37 commits of native integration routes: Jira platform status and direct routes, Platform connect-tools listings and setup responses, integration readiness with boot decrypt-all and a fail-closed 503 guard, GitHub PAT status/clear with `LocalFactoryAuth` request auth, the Slack inbound webhook, and incident.io/Vanta/audit-portal replay. Rust Anything 5.2.0, toolchain 1.97.1. The checked Rust Anything unit is `rust/review-approval-rs` (`scripts/review-approval/`); the native HTTP executable is `rust/app` (`dev`). No gate configuration was changed and the shipped app was not modified beyond the merged integration routes. Two environment facts govern the gate: (1) the `held-out` check loads the original `eligibility.ts` through Node's ESM loader, and Node 20.20.2 (the mise-provided `rust-anything` runtime) has no type-stripping, so it fails with `ERR_UNKNOWN_FILE_EXTENSION` — the 20/20 result requires Node 26 on `PATH` for the gate's children, invoked through the bundled native binary (see Exact commands); (2) the app replay must point `--ui-dist` at `node_modules/mastra/dist/factory` (the 6853-byte Studio `index.html`), because the 525-byte `scarlett-port-lab/web-public` stub fails the `factory-ui` case. `cargo clippy --offline --locked --manifest-path rust/app/Cargo.toml --all-targets -- -D warnings` is clean and `cargo test` for the same manifest reports 324 passed, 0 failed, 19 ignored, plus 9 passed in the second test binary, with 0 warnings.
 
