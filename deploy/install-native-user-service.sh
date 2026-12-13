@@ -17,6 +17,8 @@ fi
 cd "$repo_root"
 export CARGO_TARGET_DIR="$target_dir"
 cargo build --locked --release --manifest-path "$repo_root/rust/app/Cargo.toml"
+cargo build --locked --release --manifest-path "$repo_root/rust/velvet-feeder-rs/Cargo.toml"
+cargo build --locked --release --manifest-path "$repo_root/rust/velvet-merge-rs/Cargo.toml"
 ui=$(cd rust/web && dx build --platform web --release --locked --json-output |
   jq -Rer 'fromjson? | .json? | fromjson? | .BuildsFinished.client.path // empty')
 test -s "$ui/index.html"
@@ -24,8 +26,17 @@ root="$HOME/.local/lib/scarlett-native"
 mkdir -p "$root"
 release=$(mktemp -d "$root/release.XXXXXXXX")
 install -m 0755 "$target_dir/release/dev" "$release/scarlett-native"
+install -m 0755 "$target_dir/release/velvet-feeder" "$release/scarlett-velvet-feeder"
+install -m 0755 "$target_dir/release/velvet-merge" "$release/scarlett-velvet-merge"
 cp -R "$ui" "$release/ui"
+mkdir "$release/systemd"
+unit_dir="$HOME/.config/systemd/user"
+mkdir -p "$unit_dir"
+for source in "$repo_root"/deploy/systemd/scarlett-native*.service; do
+  unit=${source##*/}
+  install -m 0644 "$source" "$release/systemd/$unit"
+  install -m 0644 "$source" "$unit_dir/$unit"
+done
 ln -s "$release" "$release.next"
 mv -Tf "$release.next" "$root/current"
-install -D -m 0644 "$repo_root/deploy/systemd/scarlett-native.service" "$HOME/.config/systemd/user/scarlett-native.service"
-printf 'Installed Scarlett and the Dioxus UI in %s. Service state unchanged.\n' "$release"
+printf 'Installed Scarlett, the Dioxus UI and both Velvet workers in %s. Service state unchanged; Velvet worker units remain disabled until explicitly enabled.\n' "$release"

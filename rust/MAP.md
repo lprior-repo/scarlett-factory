@@ -1076,3 +1076,7 @@ The [board replacement comparison](parity/replay-board-replace.sh) matched the o
 ## Issue filing on 2026-12-13
 
 The [work-item creation comparison](parity/replay-factory-work-item-create.sh) now exercises Beads, Jira, Linear, incident.io and GitLab issues on the Work board. Both servers filed one card, then accepted a changed title and metadata for the same external ID. The comparison matched the original responses, source and board data, work item and audit history after normalization of generated identifiers and times. The native handler shares provider selection between filing and edits. Other source types and external issues on custom boards still delegate.
+
+## Native worker packaging on 2026-12-13
+
+The [installer](../deploy/install-native-user-service.sh) builds and packages both Rust workers with the server and Dioxus assets. The separately named user units target the native port. Installing twice in a temporary HOME preserved the environment file and previous release, switched the current symlink, and left the workers disabled. All three installed binaries and every UI asset matched the build. The server returned ready and served the staged UI with no executable search path. Systemd verified the three staged units. This packaging has no Node equivalent to record. No live unit was changed or started.

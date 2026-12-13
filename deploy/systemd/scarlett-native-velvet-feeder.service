@@ -1,0 +1,19 @@
+[Unit]
+Description=Scarlett native Velvet feeder worker
+After=network-online.target scarlett-native.service
+Requires=scarlett-native.service
+PartOf=scarlett-native.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+Environment=FACTORY_URL=http://127.0.0.1:4112
+Environment=PATH=%h/.local/share/mise/shims:%h/.cargo/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-feeder feed
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

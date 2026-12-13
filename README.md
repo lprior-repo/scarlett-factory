@@ -8,7 +8,7 @@ It runs a patched Mastra build: `vendor/*.tgz` are packed from the `factory-loca
 
 `scripts/velvet-feed` launches the native Rust feeder in `rust/velvet-feeder-rs`:
 
-- **Lanes** are Factory projects, one per model. A lane takes up to 2 cards in a run-starting phase (`planning`, `execute`, `review`, `pr-review`).
+- **Lanes** are Factory projects, one per model. The feeder limits each lane to three cards in Planning or Execute and eight active cards overall. Three parked cards pause new intake.
 - **Dispatch** picks ready, non-epic, open beads that are unassigned or assigned to Lewis, in priority order. It marks each bead in progress as `scarlett-factory` (`bd --actor scarlett-factory`), creates a card titled `[vb-id] title`, and moves it to Planning. Beads held by other agents are skipped.
 - **Settle:** a card whose pull request merged closes its bead. A canceled card releases the bead. A card that finished without a merge gets a comment asking a person to decide.
 - **Sync:** every pass that changes a bead pushes the beads database to DoltHub. A failed push is retried on the next pass.
@@ -122,7 +122,7 @@ chmod 600 ~/.config/scarlett/native.env
 
 Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](rust/parity/README.md#working-phases-and-repository-checkouts) for optional provider, sandbox and Git settings.
 
-Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12 and `jq`. The installer builds the server and Dioxus UI with their lockfiles, stages them together under `~/.local/lib/scarlett-native`, and switches the `current` link. It leaves previous releases in place and does not start the service.
+Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12 and `jq`. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
 ```bash
 deploy/install-native-user-service.sh
@@ -141,6 +141,18 @@ curl --fail --silent --show-error http://127.0.0.1:4112/web/config/models | jq -
 Stop and disable the candidate with `systemctl --user disable --now scarlett-native.service`. The existing installed `scarlett.service` is not changed by these commands.
 
 The sample environment starts the HTTP server with dispatch disabled. Follow the [provider, working phase and repository setup](rust/parity/README.md#working-phases-and-repository-checkouts) to enable queued work. The same guide describes the isolated intake-to-completion test.
+
+### Native Velvet workers
+
+The optional `scarlett-native-velvet-feeder.service` and `scarlett-native-velvet-merge.service` units start the native server as a dependency and target `http://127.0.0.1:4112`. Each runs a compiled binary directly. The worker PATH includes mise shims, Cargo and local binaries. Check availability of `bd`, Git, `gh`, JJ and the repository's build tools in the service account.
+
+The workers can modify tickets, publish changes and merge approved work. A separate database alone does not isolate them. Test under a separate account with a matching disposable `~/src/velvet-ballistics` checkout, fixture tickets, test remotes and no production credentials. Keep the legacy workers stopped for the same queue.
+
+```bash
+systemctl --user start scarlett-native-velvet-{feeder,merge}.service
+journalctl --user -u scarlett-native-velvet-feeder -u scarlett-native-velvet-merge
+systemctl --user stop scarlett-native-velvet-{feeder,merge}.service
+```
 
 ## Scripts
 
