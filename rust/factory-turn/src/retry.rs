@@ -253,4 +253,29 @@ mod tests {
             assert_eq!(http_date_epoch_ms(date), expected, "{date}");
         }
     }
+
+    #[test]
+    fn rfc850_year_pivot_matches_legacy_boundaries() {
+        for (year, expected) in [
+            ("49", 2_519_801_377_000.0),
+            ("50", -604_422_623_000.0),
+            ("69", -4_806_623_000.0),
+            ("70", 26_729_377_000.0),
+        ] {
+            let date = format!("Sunday, 06-Nov-{year} 08:49:37 GMT");
+            assert_eq!(http_date_epoch_ms(&date), Some(expected), "{year}");
+        }
+    }
+
+    #[test]
+    fn invalid_http_dates_remain_rejected() {
+        for date in [
+            "Sun, 06 Nov 1994 08:49:37 PST",
+            "Sun, 32 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Xxx 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-999999999999999999999 08:49:37 GMT",
+        ] {
+            assert_eq!(http_date_epoch_ms(date), None, "{date}");
+        }
+    }
 }
