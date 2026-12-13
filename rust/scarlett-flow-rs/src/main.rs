@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 use scarlett_flow_rs::{StoreError, Window, compute_flow, connect, load, render};
+use std::io::Write;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -65,13 +66,16 @@ async fn main() -> ExitCode {
     } = cli.command;
     match run(&org, &project, hours, json, &database_url).await {
         Ok(text) => {
-            println!("{}", text.trim_end());
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{}", text.trim_end());
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("{e}");
+            let mut err = std::io::stderr().lock();
+            let _ = writeln!(err, "{e}");
             match e {
                 StoreError::Unavailable { .. } => ExitCode::from(3),
+                StoreError::InvalidUrl => ExitCode::from(2),
                 StoreError::Query(_) => ExitCode::from(1),
             }
         }

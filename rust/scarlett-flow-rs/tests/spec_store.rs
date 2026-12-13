@@ -154,3 +154,44 @@ async fn spec_108_unreachable_database_hides_the_password() {
     );
     assert!(!format!("{err:?}").contains("sekrit"));
 }
+
+#[tokio::test]
+async fn spec_108_ambiguous_or_broken_urls_are_rejected_without_echo() {
+    for url in [
+        "postgres://factory:/sekrit@localhost:5432/factory",
+        "postgres://factory:12/sekrit@localhost:5432/factory",
+        "postgres://factory:12?sekrit@localhost/factory",
+        "not a url sekrit",
+    ] {
+        let err = connect(url).await.unwrap_err();
+        assert!(matches!(err, StoreError::InvalidUrl), "{url}");
+        assert!(!err.to_string().contains("sekrit") && !format!("{err:?}").contains("sekrit"));
+    }
+}
+
+#[tokio::test]
+async fn spec_108_host_case_and_ipv6_are_not_rejected() {
+    for url in [
+        "postgres://factory:sekrit@LocalHost:1/factory",
+        "postgres://factory:sekrit@[::1]:1/factory",
+    ] {
+        let err = connect(url).await.unwrap_err();
+        assert!(
+            matches!(err, StoreError::Unavailable { .. }),
+            "{url}: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn spec_107_connections_are_read_only() {
+    let pool = connect(&std::env::var("DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mode: String = sqlx::query_scalar("SHOW default_transaction_read_only")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mode, "on");
+}

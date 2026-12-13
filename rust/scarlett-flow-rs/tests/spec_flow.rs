@@ -138,6 +138,7 @@ fn spec_102_flow_time_starts_at_the_first_working_phase() {
     let b = &compute_flow(&[work()], &example(), win()).boards[0];
     assert_eq!(b.flow_time_p50_ms, Some(1800 * S));
     assert_eq!(b.flow_time_p85_ms, Some(1800 * S));
+    assert_eq!(b.flow_time_count, 1);
 }
 
 #[test]
@@ -169,6 +170,9 @@ fn spec_103_dwell_per_phase_and_the_constraint() {
     assert_eq!(phase(b, "execute").dwell_ms, 2790 * S);
     assert_eq!(phase(b, "pr-review").dwell_ms, 400 * S);
     assert_eq!(phase(b, "done").dwell_ms, 0);
+    assert_eq!(phase(b, "intake").flow_dwell_ms, 300 * S);
+    assert_eq!(phase(b, "execute").flow_dwell_ms, 2790 * S);
+    assert_eq!(phase(b, "triage").flow_dwell_ms, 60 * S);
     assert_eq!(b.constraint.as_deref(), Some("execute"));
     let keys: Vec<&str> = b.phases.iter().map(|p| p.key.as_str()).collect();
     assert_eq!(
@@ -254,6 +258,99 @@ fn spec_106_missing_exit_and_disorder_never_go_negative() {
     assert!((b.efficiency.unwrap() - 200.0 / 250.0).abs() < 1e-9);
 }
 
+#[test]
+fn spec_103_backlog_is_not_the_constraint() {
+    let mut cards: Vec<Card> = (0..5)
+        .map(|i| card(&format!("p{i}"), None, vec![stay("intake", 0, None)]))
+        .collect();
+    cards.push(card("w", None, vec![stay("execute", 0, None)]));
+    let b = &compute_flow(
+        &[work()],
+        &cards,
+        Window {
+            since_ms: 0,
+            until_ms: 1000 * S,
+        },
+    )
+    .boards[0];
+    assert_eq!(
+        (
+            phase(b, "intake").dwell_ms,
+            phase(b, "intake").flow_dwell_ms
+        ),
+        (5000 * S, 0)
+    );
+    assert_eq!(
+        (
+            phase(b, "execute").dwell_ms,
+            phase(b, "execute").flow_dwell_ms
+        ),
+        (1000 * S, 1000 * S)
+    );
+    assert_eq!(b.constraint.as_deref(), Some("execute"));
+}
+
+#[test]
+fn spec_104_load_needs_an_open_stay() {
+    let cards = vec![
+        card("left", None, vec![stay("execute", 0, Some(100))]),
+        card(
+            "both",
+            None,
+            vec![stay("intake", 0, None), stay("execute", 0, None)],
+        ),
+    ];
+    let b = &compute_flow(&[work()], &cards, win()).boards[0];
+    assert_eq!((phase(b, "intake").load, phase(b, "execute").load), (1, 1));
+    assert_eq!(phase(b, "intake").dwell_ms, 2000 * S);
+    assert_eq!(phase(b, "execute").dwell_ms, 2100 * S);
+}
+
+#[test]
+fn spec_106_same_instant_stays_keep_their_time() {
+    let cards = vec![card(
+        "a",
+        None,
+        vec![
+            stay("triage", 0, Some(100)),
+            stay("planning", 100, Some(100)),
+            stay("execute", 100, None),
+        ],
+    )];
+    let b = &compute_flow(&[work()], &cards, win()).boards[0];
+    assert_eq!(phase(b, "triage").dwell_ms, 100 * S);
+    assert_eq!(phase(b, "planning").dwell_ms, 0);
+    assert_eq!(phase(b, "execute").dwell_ms, 1900 * S);
+    assert_eq!(
+        (phase(b, "planning").load, phase(b, "execute").load),
+        (0, 1)
+    );
+    assert_eq!(b.constraint.as_deref(), Some("execute"));
+}
+
+#[test]
+fn spec_106_sample_size_and_unknown_stays_are_reported() {
+    let cards = vec![
+        card(
+            "x",
+            None,
+            vec![stay("execute", 0, Some(10)), stay("done", 10, None)],
+        ),
+        card(
+            "y",
+            None,
+            vec![
+                stay("intake", 0, Some(10)),
+                stay("done", 10, None),
+                stay("review", 5, Some(6)),
+            ],
+        ),
+    ];
+    let r = compute_flow(&[work()], &cards, win());
+    assert_eq!((r.boards[0].completed, r.boards[0].flow_time_count), (2, 1));
+    assert_eq!(r.unknown_phase_stays, 1);
+}
+
 fn arb_cards() -> impl Strategy<Value = Vec<Card>> {
     let stages = [
         "intake",
@@ -289,7 +386,8 @@ proptest! {
         prop_assert!(b.flow_time_p85_ms >= b.flow_time_p50_ms);
         prop_assert!(b.efficiency.is_none_or(|e| (0.0..=1.0).contains(&e)));
         prop_assert_eq!(b.completed_by_kind.values().sum::<u32>(), b.completed);
-        prop_assert!(b.phases.iter().map(|p| p.load).sum::<u32>() as usize <= cards.len());
+        prop_assert!(b.phases.iter().all(|p| p.load as usize <= cards.len()));
+        prop_assert!(b.phases.iter().all(|p| p.flow_dwell_ms >= 0 && p.flow_dwell_ms <= p.dwell_ms));
     }
 
     #[test]

@@ -76,6 +76,7 @@ pub struct PhaseFlow {
     pub kind: PhaseKind,
     pub load: u32,
     pub dwell_ms: i64,
+    pub flow_dwell_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -85,6 +86,7 @@ pub struct BoardFlow {
     pub completed_by_kind: BTreeMap<String, u32>,
     pub flow_time_p50_ms: Option<i64>,
     pub flow_time_p85_ms: Option<i64>,
+    pub flow_time_count: u32,
     pub efficiency: Option<f64>,
     pub phases: Vec<PhaseFlow>,
     pub constraint: Option<String>,
@@ -95,12 +97,14 @@ pub struct FlowReport {
     pub window: Window,
     pub boards: Vec<BoardFlow>,
     pub unknown_board_cards: u32,
+    pub unknown_phase_stays: u32,
 }
 
 struct Resolved {
     phase: usize,
     start: i64,
     end: i64,
+    open: bool,
 }
 
 fn resolve(board: &Board, card: &Card, until_ms: i64) -> Vec<Resolved> {
@@ -119,22 +123,23 @@ fn resolve(board: &Board, card: &Card, until_ms: i64) -> Vec<Resolved> {
     stays.sort_by(|a, b| {
         a.1.entered_ms
             .cmp(&b.1.entered_ms)
-            .then_with(|| a.1.stage.cmp(&b.1.stage))
+            .then_with(|| a.1.exited_ms.is_none().cmp(&b.1.exited_ms.is_none()))
             .then_with(|| a.1.exited_ms.cmp(&b.1.exited_ms))
+            .then_with(|| a.1.stage.cmp(&b.1.stage))
     });
     let starts: Vec<i64> = stays.iter().map(|(_, s)| s.entered_ms).collect();
     stays
         .iter()
-        .enumerate()
-        .map(|(n, (phase, s))| {
-            let end = s
-                .exited_ms
-                .or_else(|| starts.get(n + 1).copied())
-                .unwrap_or(until_ms);
+        .map(|(phase, s)| {
+            let end = s.exited_ms.unwrap_or_else(|| {
+                let next = starts.partition_point(|&t| t <= s.entered_ms);
+                starts.get(next).copied().unwrap_or(until_ms)
+            });
             Resolved {
                 phase: *phase,
                 start: s.entered_ms,
                 end: end.max(s.entered_ms),
+                open: s.exited_ms.is_none(),
             }
         })
         .collect()
@@ -163,6 +168,7 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
     ordered.sort_by(|a, b| a.id.cmp(&b.id));
 
     let mut dwell = vec![0i64; board.phases.len()];
+    let mut flow_dwell = vec![0i64; board.phases.len()];
     let mut load = vec![0u32; board.phases.len()];
     let mut completed = 0u32;
     let mut by_kind: BTreeMap<String, u32> = BTreeMap::new();
@@ -182,11 +188,35 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
             }
         }
 
-        if let Some(last) = stays.last()
-            && kind_of(last.phase) != Some(PhaseKind::Terminal)
-            && let Some(l) = load.get_mut(last.phase)
-        {
-            *l = l.saturating_add(1);
+        let mut sitting = vec![false; board.phases.len()];
+        for s in &stays {
+            if s.open
+                && s.end == window.until_ms
+                && kind_of(s.phase) != Some(PhaseKind::Terminal)
+                && let Some(flag) = sitting.get_mut(s.phase)
+            {
+                *flag = true;
+            }
+        }
+        for (l, flag) in load.iter_mut().zip(&sitting) {
+            if *flag {
+                *l = l.saturating_add(1);
+            }
+        }
+
+        let flow_start = stays
+            .iter()
+            .find(|s| kind_of(s.phase) == Some(PhaseKind::Working))
+            .map(|s| s.start);
+        if let Some(flow_start) = flow_start {
+            let from = window.since_ms.max(flow_start);
+            for s in &stays {
+                if kind_of(s.phase) != Some(PhaseKind::Terminal)
+                    && let Some(d) = flow_dwell.get_mut(s.phase)
+                {
+                    *d = d.saturating_add(overlap(s.start, s.end, from, window.until_ms));
+                }
+            }
         }
 
         let completed_at = completed_phase
@@ -203,10 +233,6 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
         let slot = by_kind.entry(label).or_insert(0);
         *slot = slot.saturating_add(1);
 
-        let flow_start = stays
-            .iter()
-            .find(|s| kind_of(s.phase) == Some(PhaseKind::Working))
-            .map(|s| s.start);
         let Some(flow_start) = flow_start else {
             continue;
         };
@@ -240,15 +266,16 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
             kind: p.kind,
             load: load.get(i).copied().unwrap_or(0),
             dwell_ms: dwell.get(i).copied().unwrap_or(0),
+            flow_dwell_ms: flow_dwell.get(i).copied().unwrap_or(0),
         })
         .collect();
 
     let mut constraint: Option<&PhaseFlow> = None;
     for p in &phases {
-        if p.kind == PhaseKind::Terminal || p.dwell_ms <= 0 {
+        if p.kind == PhaseKind::Terminal || p.flow_dwell_ms <= 0 {
             continue;
         }
-        if constraint.is_none_or(|c| p.dwell_ms > c.dwell_ms) {
+        if constraint.is_none_or(|c| p.flow_dwell_ms > c.flow_dwell_ms) {
             constraint = Some(p);
         }
     }
@@ -260,6 +287,7 @@ fn board_flow(board: &Board, cards: &[&Card], window: Window) -> BoardFlow {
         completed_by_kind: by_kind,
         flow_time_p50_ms: nearest_rank(&flow_times, 50),
         flow_time_p85_ms: nearest_rank(&flow_times, 85),
+        flow_time_count: u32::try_from(flow_times.len()).unwrap_or(u32::MAX),
         efficiency,
         phases,
         constraint,
@@ -271,6 +299,16 @@ pub fn compute_flow(boards: &[Board], cards: &[Card], window: Window) -> FlowRep
         .iter()
         .filter(|c| !boards.iter().any(|b| b.key == c.board))
         .count();
+    let unknown_stays = cards
+        .iter()
+        .filter_map(|c| boards.iter().find(|b| b.key == c.board).map(|b| (b, c)))
+        .map(|(b, c)| {
+            c.history
+                .iter()
+                .filter(|s| !b.phases.iter().any(|p| p.key == s.stage))
+                .count()
+        })
+        .fold(0usize, usize::saturating_add);
     let boards = boards
         .iter()
         .map(|b| {
@@ -282,5 +320,6 @@ pub fn compute_flow(boards: &[Board], cards: &[Card], window: Window) -> FlowRep
         window,
         boards,
         unknown_board_cards: u32::try_from(unknown).unwrap_or(u32::MAX),
+        unknown_phase_stays: u32::try_from(unknown_stays).unwrap_or(u32::MAX),
     }
 }

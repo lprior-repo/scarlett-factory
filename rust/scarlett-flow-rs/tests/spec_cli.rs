@@ -70,12 +70,13 @@ fn spec_103_text_report_matches_the_layout() {
         "Flow report  2026-12-12T23:00:00Z .. 2026-12-13T00:33:20Z",
         "board work",
         "completed    1  (feature 1)",
-        "flow time    p50 30m 0s  p85 30m 0s",
+        "flow time    p50 30m 0s  p85 30m 0s  (n=1)",
         "efficiency   83% (upper bound)",
-        "constraint   execute",
-        "intake      resting      1  39m 20s",
-        "execute     working      1  46m 30s",
-        "done        terminal     0  0s",
+        "constraint   execute (most time in flow)",
+        "phase       kind      load  dwell       in flow",
+        "intake      resting      1  39m 20s     5m 0s",
+        "execute     working      1  46m 30s     46m 30s",
+        "done        terminal     0  0s          0s",
     ] {
         assert!(
             text.lines().any(|l| l.trim_end() == line),
@@ -97,7 +98,10 @@ fn spec_106_empty_report_prints_na_and_lists_malformed() {
         },
     );
     let text = render(&empty, &["x1".to_owned(), "x2".to_owned()], false);
-    assert!(text.contains("flow time    p50 n/a  p85 n/a"), "{text}");
+    assert!(
+        text.contains("flow time    p50 n/a  p85 n/a  (n=0)"),
+        "{text}"
+    );
     assert!(
         text.contains("efficiency   n/a") && text.contains("constraint   n/a"),
         "{text}"
@@ -142,6 +146,50 @@ fn spec_108_missing_arguments_are_usage_errors() {
         .args(["report", "--database-url", "postgres://u@h/d"])
         .assert()
         .code(2);
+}
+
+#[test]
+fn spec_103_long_stays_print_hours_and_unknown_stays_are_listed() {
+    let cards = vec![Card {
+        id: "a".to_owned(),
+        board: "work".to_owned(),
+        kind: None,
+        history: vec![stay("execute", 0, None), stay("review", 0, None)],
+    }];
+    let report = compute_flow(
+        &[work_board()],
+        &cards,
+        Window {
+            since_ms: T0,
+            until_ms: T0 + 11_100 * S,
+        },
+    );
+    let text = render(&report, &[], false);
+    assert!(
+        text.lines()
+            .any(|l| l.trim_end() == "execute     working      1  3h 5m       3h 5m"),
+        "{text}"
+    );
+    assert!(text.contains("stays in unknown phases: 1"), "{text}");
+}
+
+#[test]
+fn spec_108_ambiguous_url_exits_2_without_the_password() {
+    let out = bin()
+        .args([
+            "report",
+            "--org",
+            "o",
+            "--project",
+            "p",
+            "--database-url",
+            "postgres://factory:/sekrit@localhost:5432/factory",
+        ])
+        .assert()
+        .code(2);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(stderr.contains("database url is not valid"), "{stderr}");
+    assert!(!stderr.contains("sekrit"));
 }
 
 #[sqlx::test(migrations = false)]

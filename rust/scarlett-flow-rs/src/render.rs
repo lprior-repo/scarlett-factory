@@ -55,21 +55,22 @@ fn board_block(board: &BoardFlow) -> String {
         "completed", board.completed, brackets
     ));
     out.push_str(&format!(
-        "{:<13}p50 {}  p85 {}\n",
+        "{:<13}p50 {}  p85 {}  (n={})\n",
         "flow time",
         opt_duration(board.flow_time_p50_ms),
-        opt_duration(board.flow_time_p85_ms)
+        opt_duration(board.flow_time_p85_ms),
+        board.flow_time_count
     ));
     let efficiency = board.efficiency.map_or_else(
         || "n/a".to_owned(),
         |e| format!("{}% (upper bound)", (e * 100.0).round() as i64),
     );
     out.push_str(&format!("{:<13}{}\n", "efficiency", efficiency));
-    out.push_str(&format!(
-        "{:<13}{}\n",
-        "constraint",
-        board.constraint.as_deref().unwrap_or("n/a")
-    ));
+    let constraint = board
+        .constraint
+        .as_deref()
+        .map_or_else(|| "n/a".to_owned(), |c| format!("{c} (most time in flow)"));
+    out.push_str(&format!("{:<13}{}\n", "constraint", constraint));
     out.push('\n');
     let width = board
         .phases
@@ -79,16 +80,17 @@ fn board_block(board: &BoardFlow) -> String {
         .unwrap_or(0)
         .max(12);
     out.push_str(&format!(
-        "{:<width$}{:<10}{:>4}  {}\n",
-        "phase", "kind", "load", "dwell"
+        "{:<width$}{:<10}{:>4}  {:<10}  {}\n",
+        "phase", "kind", "load", "dwell", "in flow"
     ));
     for p in &board.phases {
         out.push_str(&format!(
-            "{:<width$}{:<10}{:>4}  {}\n",
+            "{:<width$}{:<10}{:>4}  {:<10}  {}\n",
             p.key,
             kind_name(p.kind),
             p.load,
-            duration(p.dwell_ms)
+            duration(p.dwell_ms),
+            duration(p.flow_dwell_ms)
         ));
     }
     out
@@ -112,6 +114,12 @@ pub fn render(report: &FlowReport, malformed: &[String], json: bool) -> String {
         out.push_str(&format!(
             "\ncards on unknown boards: {}\n",
             report.unknown_board_cards
+        ));
+    }
+    if report.unknown_phase_stays > 0 {
+        out.push_str(&format!(
+            "stays in unknown phases: {}\n",
+            report.unknown_phase_stays
         ));
     }
     if !malformed.is_empty() {
