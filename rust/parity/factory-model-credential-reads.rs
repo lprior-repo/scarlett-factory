@@ -173,16 +173,40 @@ async fn read_initialized_credentials(
         .collect())
 }
 
-pub(super) fn personal_key<'a>(
-    credentials: &'a BTreeMap<String, Value>,
+pub(super) async fn provider_key(
+    storage: &super::ProjectReads,
+    org: &str,
+    owner: Option<&str>,
     provider: &str,
-    model: &str,
-) -> Result<&'a str, String> {
-    credentials.get(provider)
-        .filter(|secret| secret["type"] == "api_key")
-        .and_then(|secret| secret["key"].as_str())
-        .filter(|key| !key.trim().is_empty())
-        .ok_or_else(||format!("No usable {provider} credential is available for {provider}/{model}. This Factory uses personal credentials only, so organization credentials don't apply. Connect the provider, then try again."))
+) -> Result<Option<String>, CredentialReadError> {
+    let row = sqlx::query_scalar::<_,Json<Value>>(
+        "SELECT data FROM model_provider_credentials WHERE org_id=$1 AND user_id IS NOT DISTINCT FROM $2 AND provider=$3"
+    )
+    .bind(org).bind(owner).bind(provider).fetch_optional(&storage.pool).await?;
+    let Some(Json(data)) = row else {
+        return Ok(None);
+    };
+    let mut secret = read_secret(&storage.sandbox_env_key, data)
+        .map_err(CredentialReadError::Decryption)?
+        .value;
+    if secret["type"] == "api_key"
+        && let Value::String(key) = secret["key"].take()
+        && !key.trim_matches(is_whitespace).is_empty()
+    {
+        return Ok(Some(key));
+    }
+    Ok(None)
+}
+
+pub(super) fn missing_key(owner: Option<&str>, provider: &str, model: &str) -> String {
+    let advice = if owner.is_some() {
+        "personal credentials only, so organization credentials don't apply. Connect the provider, then try again."
+    } else {
+        "organization credentials only, so personal provider sign-ins don't apply. Add an organization credential, then try again."
+    };
+    format!(
+        "No usable {provider} credential is available for {provider}/{model}. This Factory uses {advice}"
+    )
 }
 
 pub(crate) async fn read_credential_snapshot(

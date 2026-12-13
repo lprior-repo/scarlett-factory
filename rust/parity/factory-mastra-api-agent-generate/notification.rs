@@ -4,8 +4,7 @@ use crate::units::{
     ProjectReads,
     factory_mastra_api_agent_controller::build_model,
     factory_mastra_task_state::to_llm_message,
-    factory_model_credential_reads::{personal_key, read_credential_snapshot},
-    factory_model_projection::CredentialScope,
+    factory_model_credential_reads::{missing_key, provider_key},
     factory_session_model_policy::{Address, resolve_for},
 };
 use chrono::{SecondsFormat, Utc};
@@ -17,6 +16,7 @@ use factory_turn::{
     step_observer::StepObserver,
     turn_wire::WireKind,
 };
+use mastra_contracts::model_selection::CredentialScope;
 use serde_json::{Value, json};
 
 pub(in crate::units) fn content(signal: &Value, record: &str, id: &str) -> Value {
@@ -97,14 +97,12 @@ async fn generate(
     let policy = resolve_for(pool, &scope.org_id, owner, address, &["gitlab"])
         .await
         .map_err(|_| failed())?
-        .filter(|policy| {
-            policy.owner() == owner
-                && matches!(
-                    policy.scope(),
-                    mastra_contracts::model_selection::CredentialScope::User
-                )
-        })
         .ok_or_else(failed)?;
+    let credential_owner = match policy.scope() {
+        CredentialScope::User if policy.owner() == owner => Some(owner.as_str()),
+        CredentialScope::Factory if policy.owner() == scope.org_id => None,
+        _ => return Err(failed()),
+    };
     observer::notification_pending_tokens(pool, &scope.thread_id, &scope.resource_id)
         .await
         .map_err(|_| failed())?;
@@ -120,17 +118,8 @@ async fn generate(
     .or_else(|| policy.default_model_id().map(str::to_owned))
     .unwrap_or_else(build_model);
     let (provider, model) = selected.split_once('/').ok_or_else(failed)?;
-    let credentials = read_credential_snapshot(
-        pool,
-        &scope.org_id,
-        owner,
-        &storage.sandbox_env_key,
-        CredentialScope::User,
-    )
-    .await
-    .map_err(|_| failed())?;
-    let key = personal_key(&credentials, provider, model)
-        .map_err(|message| json!({"name":"ProviderAuthRequiredError","message":message}))?;
+    let key=provider_key(storage,&scope.org_id,credential_owner,provider).await.map_err(|_|failed())?
+        .ok_or_else(|| json!({"name":"ProviderAuthRequiredError","message":missing_key(credential_owner,provider,model)}))?;
     let kind = match provider {
         "openai" => WireKind::OpenAi,
         "anthropic" => WireKind::Anthropic,
@@ -144,7 +133,7 @@ async fn generate(
         &[Turn::from_text("user", input)],
         true,
         &[],
-        key,
+        &key,
     )
     .map_err(|_| failed())?;
     let http = provider_http(kind, &mut wire)
@@ -166,7 +155,12 @@ async fn generate(
     if reply.text.is_empty() {
         return Err(failed());
     }
-    Ok(start.content(&reply, model, Some(owner), Utc::now().timestamp_millis()))
+    Ok(start.content(
+        &reply,
+        model,
+        credential_owner,
+        Utc::now().timestamp_millis(),
+    ))
 }
 
 #[derive(Default)]
@@ -186,9 +180,12 @@ impl StepObserver for MessageStart {
 impl MessageStart {
     fn content(self, reply: &Reply, model: &str, owner: Option<&str>, at: i64) -> Value {
         let mut content = assistant_content(reply, model, at, true);
-        content["metadata"]["credentialLabel"] = json!(credential_label(reply.provider, "api_key"));
-        if let Some(owner) = owner {
-            content["metadata"]["credentialOwnerId"] = json!(owner);
+        if reply.provider == "anthropic" {
+            content["metadata"]["credentialLabel"] =
+                json!(credential_label(reply.provider, "api_key"));
+            if let Some(owner) = owner {
+                content["metadata"]["credentialOwnerId"] = json!(owner);
+            }
         }
         if let Some(start) = self.0.into_inner()
             && let Some(parts) = content["parts"].as_array_mut()
@@ -209,25 +206,48 @@ impl MessageStart {
 }
 
 #[test]
-fn anthropic_notification_replays_stored_assistant() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture: Value = serde_json::from_str(include_str!(
+fn notification_replays_stored_assistants() -> Result<(), Box<dyn std::error::Error>> {
+    let personal: Value = serde_json::from_str(include_str!(
         "../../app/tests/fixtures/gitlab-anthropic-notification.json"
     ))?;
-    let kind = WireKind::Anthropic;
-    let start = MessageStart::default();
-    let mut stream = factory_turn::responses_stream::StreamReducer::for_provider(kind);
-    stream.push(
-        fixture["stream"]
-            .as_str()
-            .ok_or("missing stream")?
-            .as_bytes(),
-        &start,
-    )?;
-    let model = "claude-sonnet-4-5";
-    let reply = Reply::new(kind, model, &stream.finish(&start));
+    let factory: Value = serde_json::from_str(include_str!(
+        "../../app/tests/fixtures/gitlab-factory-notification.json"
+    ))?;
+    let error = json!({"name":"ProviderAuthRequiredError","message":missing_key(None,"openai","gpt-5.6-sol")});
     assert_eq!(
-        start.content(&reply, model, Some("user_oracle"), 1797180216591),
-        fixture["assistant"]
+        assistant_error_part(&error, 1797180357412),
+        factory["userOnly"]["parts"][0]
     );
+    for (fixture, kind, model, owner, created) in [
+        (
+            personal,
+            WireKind::Anthropic,
+            "claude-sonnet-4-5",
+            Some("user_oracle"),
+            1797180216591,
+        ),
+        (
+            factory,
+            WireKind::OpenAi,
+            "gpt-5.6-sol",
+            None,
+            1797180409563,
+        ),
+    ] {
+        let start = MessageStart::default();
+        let mut stream = factory_turn::responses_stream::StreamReducer::for_provider(kind);
+        stream.push(
+            fixture["stream"]
+                .as_str()
+                .ok_or("missing stream")?
+                .as_bytes(),
+            &start,
+        )?;
+        let reply = Reply::new(kind, model, &stream.finish(&start));
+        assert_eq!(
+            start.content(&reply, model, owner, created),
+            fixture["assistant"]
+        );
+    }
     Ok(())
 }

@@ -164,21 +164,19 @@ async fn generate(
             (!model.is_empty()).then_some((provider, model, kind))
         });
     let title = if let Some((provider, model, kind)) = personal {
-        let credentials = super::factory_model_credential_reads::read_credential_snapshot(
-            &storage.pool,
-            LOCAL,
-            LOCAL,
-            &storage.sandbox_env_key,
-            super::factory_model_projection::CredentialScope::User,
-        )
-        .await
-        .map_err(|_| unavailable())?;
-        let key =
-            super::factory_model_credential_reads::personal_key(&credentials, provider, model)
-                .map_err(|message| error(StatusCode::INTERNAL_SERVER_ERROR, &message))?;
+        use super::factory_model_credential_reads::{missing_key, provider_key};
+        let key = provider_key(storage, LOCAL, Some(LOCAL), provider)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(|| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &missing_key(Some(LOCAL), provider, model),
+                )
+            })?;
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            ControllerTitle::generate_personal(kind, model, key, &text),
+            ControllerTitle::generate_personal(kind, model, &key, &text),
         )
         .await
         .map_err(|_| failed())?
