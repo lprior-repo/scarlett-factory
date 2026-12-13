@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use factory_integration_core::Failure;
 use factory_integration_core::member_access::{
-    GitLabMemberAccess, GitLabSubscription, is_trusted_gitlab_sender,
+    AUTHOR_GATED_KINDS, GitLabMemberAccess, GitLabSubscription, is_trusted_gitlab_sender,
 };
 use factory_integration_core::session_resolve::{
     SessionController, SubscriptionBinding, resolve_subscription_session,
@@ -193,27 +193,23 @@ where
         &build_signal(notification, delivery_id, subscription),
         &user,
     )?;
-    retire_after_delivery(ports.store, notification, &subscription.id)?;
+    if let Some(status) = status_after_delivery(notification.kind) {
+        retire_merge_request_subscription(&subscription.id, status, ports.store)?;
+    }
     Ok(Step::Delivered)
 }
 
-fn retire_after_delivery<S: SubscriptionStore<Error = Failure>>(
-    store: &S,
-    notification: &GitLabNotification,
-    subscription_id: &str,
-) -> Result<(), Failure> {
-    if notification.terminal {
-        let status = if notification.kind == NotificationKind::PullRequestMerged {
-            "merged"
-        } else {
-            "closed"
-        };
-        retire_merge_request_subscription(subscription_id, status, store)
-    } else if notification.action == "reopen" {
-        retire_merge_request_subscription(subscription_id, "open", store)
-    } else {
-        Ok(())
+pub fn status_after_delivery(kind: NotificationKind) -> Option<&'static str> {
+    match kind {
+        NotificationKind::PullRequestMerged => Some("merged"),
+        NotificationKind::PullRequestClosed => Some("closed"),
+        NotificationKind::PullRequestReopened => Some("open"),
+        _ => None,
     }
+}
+
+pub fn requires_member(kind: NotificationKind) -> bool {
+    AUTHOR_GATED_KINDS.contains(&kind_wire(kind))
 }
 
 fn run_context_for<S, C>(
@@ -248,4 +244,30 @@ fn sender_authorized<S, C>(
             project_id: &project_id,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NotificationKind::*, requires_member, status_after_delivery};
+
+    #[test]
+    fn only_terminal_and_reopened_deliveries_change_subscription_status() {
+        assert_eq!(status_after_delivery(PullRequestMerged), Some("merged"));
+        assert_eq!(status_after_delivery(PullRequestClosed), Some("closed"));
+        assert_eq!(status_after_delivery(PullRequestReopened), Some("open"));
+        assert_eq!(status_after_delivery(PullRequestEdited), None);
+    }
+
+    #[test]
+    fn membership_policy_matches_shared_gated_kinds() {
+        for kind in [
+            IssueCommentCreated,
+            ReviewCommentCreated,
+            ReviewApproved,
+            ReviewDismissed,
+        ] {
+            assert!(requires_member(kind));
+        }
+        assert!(!requires_member(PullRequestEdited));
+    }
 }
