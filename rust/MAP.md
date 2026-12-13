@@ -1096,3 +1096,7 @@ Both release workers attempted a pass and stayed running with `--onec` in an iso
 ## Publication revocation on 2026-12-13
 
 The [dispatch lab](parity/run-dispatch-turn.sh) paused Git's branch discovery after approval, revoked the binding and released the request. The prior release created a branch on the disposable Git server. With the active binding and cancellation checks repeated before push, the run failed with `No active writable repository binding`, sent no receive-pack request and created no branch. A Rust test also checks that a denied launch never spawns and that revocation interrupts a running subprocess. This operator-configured publication tool has no original Node counterpart. The approval, denial, missing verification and branch conflict scenarios passed separately. Revocation cannot undo a push already accepted by the remote.
+
+## Work board diagnostics on 2026-12-13
+
+[Board reads](parity/replay-board-reads.sh) matched all 29 recorded responses with zero fallback after including a seeded Work board with restricted Intake transitions. The detail route now returns the stored configuration and validation problems for that board. In a disposable Chromium session, restricting Intake to Done exposed the warning on the settings screen at 320 pixels. Resetting to defaults cleared it and the reset survived a reload. The separate missing-target case requires a catalog check.

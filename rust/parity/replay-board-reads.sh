@@ -107,6 +107,9 @@ DELETE FROM factory_board_phases WHERE org_id = 'local'
   AND factory_project_id = 'a1000000-0000-4000-8000-000000000003' AND board_key LIKE 'parity-bad-%';
 DELETE FROM factory_boards WHERE org_id = 'local'
   AND factory_project_id = 'a1000000-0000-4000-8000-000000000003' AND board_key LIKE 'parity-bad-%';
+UPDATE factory_board_phases SET next_phases = '["triage"]'::jsonb
+WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000001'
+  AND board_key = 'work' AND phase_key = 'intake';
 INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
 VALUES ('b3300000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-empty', 'Empty fixture', 1, 1,
         'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
@@ -163,4 +166,8 @@ reset_unseeded_projects
     exit 1
 }
 cat -- "$report"
-jq -e '.passed == 28 and .total == 28 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
+jq -e '.passed == 29 and .total == 29 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
+jq -e '.board.key == "work" and .board.source == "builtin" and (.board.problems | length) > 0' \
+    "$recording/rust/app-cases/http/board-detail-work-with-problems.body"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c \
+    "UPDATE factory_board_phases SET next_phases = '[\"triage\",\"planning\",\"pr-review\",\"done\",\"canceled\"]'::jsonb WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000001' AND board_key = 'work' AND phase_key = 'intake'"

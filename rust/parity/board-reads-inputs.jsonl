@@ -6,7 +6,8 @@
 {"name":"boards-list-stored-custom-board","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards"}
 {"name":"boards-list-missing-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/boards"}
 {"name":"boards-list-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards"}
-{"name":"board-detail-work-seeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards/work"}
+{"name":"board-detail-work-seeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards/work"}
+{"name":"board-detail-work-with-problems","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards/work"}
 {"name":"board-detail-work-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards/work"}
 {"name":"board-detail-custom-native","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-custom"}
 {"name":"board-detail-custom-missing","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/absent"}
