@@ -65,8 +65,8 @@ pub(super) fn queue_time(iso: &str, now: &Date) -> String {
         return format!("{hours:.0}h");
     }
     let then = Date::new(&JsValue::from_f64(timestamp));
-    let offset = (then.get_timezone_offset() - now.get_timezone_offset()) * 60_000.0;
-    let days = ((elapsed + offset) / 86_400_000.0).floor();
+    let offset_minutes = then.get_timezone_offset() - now.get_timezone_offset();
+    let days = queue_day_count(elapsed, offset_minutes);
     if days < 7.0 {
         return format!("{days:.0}d");
     }
@@ -100,4 +100,31 @@ pub(super) fn updated_time(iso: &str, now: &Date) -> String {
     }
     let then = Date::new(&JsValue::from_f64(timestamp));
     calendar_date(&then, then.get_full_year() != now.get_full_year())
+}
+
+fn queue_day_count(elapsed_ms: f64, offset_minutes: f64) -> f64 {
+    // This display branch is reached only after at least 24 elapsed hours.
+    ((elapsed_ms + offset_minutes * 60_000.0) / 86_400_000.0)
+        .floor()
+        .max(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::queue_day_count;
+
+    #[test]
+    fn queue_age_after_a_day_never_shows_zero_days() {
+        let day = 86_400_000.0;
+        let hour = 3_600_000.0;
+        // America/Chicago: 2026-10-31 12:00 CDT to 2026-11-01 11:00 CST.
+        // That is 24 elapsed hours, but only 23 local hours.
+        assert_eq!(queue_day_count(day, -60.0), 1.0);
+        assert_eq!(queue_day_count(day + hour, -60.0), 1.0);
+        assert_eq!(queue_day_count(day, 60.0), 1.0);
+        assert_eq!(queue_day_count(day * 2.0, 0.0), 2.0);
+        assert_eq!(queue_day_count(day * 7.0, 0.0), 7.0);
+        assert_eq!(queue_day_count(day * 7.0, -60.0), 6.0);
+        assert_eq!(queue_day_count(day * 7.0 - hour, 60.0), 7.0);
+    }
 }
