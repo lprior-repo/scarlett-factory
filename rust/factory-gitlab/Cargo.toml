@@ -27,3 +27,4 @@ unwrap_used = "deny"
 
 [dev-dependencies]
 mastra-memory = { path = "../mastra-memory" }
+tokio = { version = "1", features = ["rt"] }

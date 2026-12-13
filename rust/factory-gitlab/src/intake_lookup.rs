@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::LazyLock;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -15,26 +16,30 @@ const NULL_ELEMENT_READ: &str = "Cannot read properties of null (reading 'userna
 const NOT_A_LIST: &str = "(intermediate value).map is not a function";
 const TRUST_LEVEL: f64 = 30.0;
 
-pub trait GitLabIntakePorts {
+pub trait GitLabIntakePorts: Sync {
     fn connections_with_repositories(
         &self,
         org_id: &str,
         factory_project_id: &str,
-    ) -> Result<Vec<Value>, Failure>;
-    fn resolve_connection(&self, external_id: &Value, host: &str) -> Result<String, Failure>;
+    ) -> impl Future<Output = Result<Vec<Value>, Failure>> + Send;
+    fn resolve_connection(
+        &self,
+        external_id: &Value,
+        host: &str,
+    ) -> impl Future<Output = Result<String, Failure>> + Send;
     fn read_work_item(
         &self,
         connection_id: &str,
         project_id: &Value,
         kind: &str,
         iid: f64,
-    ) -> Result<Option<Value>, Failure>;
+    ) -> impl Future<Output = Result<Option<Value>, Failure>> + Send;
     fn member_access_level(
         &self,
         connection_id: &str,
         project_id: &Value,
         username: &Value,
-    ) -> Result<Option<f64>, Failure>;
+    ) -> impl Future<Output = Result<Option<f64>, Failure>> + Send;
 }
 
 static ITEM_URL: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
@@ -60,7 +65,7 @@ struct Link {
     slug: String,
 }
 
-pub fn lookup_gitlab_intake(
+pub async fn lookup_gitlab_intake(
     ports: &impl GitLabIntakePorts,
     org_id: &str,
     factory_project_id: &str,
@@ -69,7 +74,7 @@ pub fn lookup_gitlab_intake(
     let Some(item) = parse_item_url(url)? else {
         return Ok(None);
     };
-    let Some(link) = find_link(ports, org_id, factory_project_id, &item)? else {
+    let Some(link) = find_link(ports, org_id, factory_project_id, &item).await? else {
         return Ok(Some(json!({ "status": "not_linked" })));
     };
     let kind = if item.merge_request {
@@ -77,15 +82,22 @@ pub fn lookup_gitlab_intake(
     } else {
         "issue"
     };
-    let connection_id = ports.resolve_connection(&link.installation_id, &item.host)?;
-    let work_item = match ports.read_work_item(&connection_id, &link.project_id, kind, item.iid) {
+    let connection_id = ports
+        .resolve_connection(&link.installation_id, &item.host)
+        .await?;
+    let work_item = match ports
+        .read_work_item(&connection_id, &link.project_id, kind, item.iid)
+        .await
+    {
         Ok(work_item) => work_item.filter(js_truthy),
         Err(_) => None,
     };
     let Some(work_item) = work_item else {
         return Ok(Some(json!({ "status": "not_found" })));
     };
-    found(ports, &connection_id, &item, &link, &work_item).map(Some)
+    found(ports, &connection_id, &item, &link, &work_item)
+        .await
+        .map(Some)
 }
 
 fn parse_item_url(url: &str) -> Result<Option<ItemUrl>, Failure> {
@@ -104,13 +116,15 @@ fn parse_item_url(url: &str) -> Result<Option<ItemUrl>, Failure> {
     }))
 }
 
-fn find_link(
+async fn find_link(
     ports: &impl GitLabIntakePorts,
     org_id: &str,
     factory_project_id: &str,
     item: &ItemUrl,
 ) -> Result<Option<Link>, Failure> {
-    let connections = ports.connections_with_repositories(org_id, factory_project_id)?;
+    let connections = ports
+        .connections_with_repositories(org_id, factory_project_id)
+        .await?;
     Ok(connections
         .iter()
         .filter(|connection| host_matches(connection, &item.host))
@@ -152,7 +166,7 @@ fn repositories(connection: &Value) -> impl Iterator<Item = &Value> {
         .filter(|repository| repository.is_object())
 }
 
-fn found(
+async fn found(
     ports: &impl GitLabIntakePorts,
     connection_id: &str,
     item: &ItemUrl,
@@ -160,7 +174,7 @@ fn found(
     work_item: &Value,
 ) -> Result<Value, Failure> {
     let merge_request = is_merge_request(work_item);
-    let metadata = metadata(ports, connection_id, item, link, work_item, merge_request)?;
+    let metadata = metadata(ports, connection_id, item, link, work_item, merge_request).await?;
     let source_key = source_key(item, link, merge_request)?;
     let url = work_item.get("web_url").cloned();
     let external_source = external_source_value(merge_request, &source_key, url.as_ref());
@@ -202,7 +216,7 @@ fn external_source_value(merge_request: bool, source_key: &str, url: Option<&Val
     Value::Object(source)
 }
 
-fn metadata(
+async fn metadata(
     ports: &impl GitLabIntakePorts,
     connection_id: &str,
     item: &ItemUrl,
@@ -210,7 +224,7 @@ fn metadata(
     work_item: &Value,
     merge_request: bool,
 ) -> Result<Map<String, Value>, Failure> {
-    let mut metadata = shared_metadata(ports, connection_id, item, link, work_item)?;
+    let mut metadata = shared_metadata(ports, connection_id, item, link, work_item).await?;
     if merge_request {
         merge_request_metadata(&mut metadata, item, work_item)?;
     } else {
@@ -234,7 +248,7 @@ fn is_merge_request(work_item: &Value) -> bool {
         .is_some_and(|fields| fields.contains_key("source_branch"))
 }
 
-fn shared_metadata(
+async fn shared_metadata(
     ports: &impl GitLabIntakePorts,
     connection_id: &str,
     item: &ItemUrl,
@@ -247,7 +261,10 @@ fn shared_metadata(
         .filter(|value| js_truthy(value));
     let trusted = match author {
         Some(name) => {
-            let level = match ports.member_access_level(connection_id, &link.project_id, name) {
+            let level = match ports
+                .member_access_level(connection_id, &link.project_id, name)
+                .await
+            {
                 Ok(Some(level)) => level,
                 Ok(None) | Err(_) => 0.0,
             };

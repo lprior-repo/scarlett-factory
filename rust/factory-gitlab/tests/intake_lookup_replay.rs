@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 use factory_gitlab::intake_lookup::{GitLabIntakePorts, lookup_gitlab_intake};
 use factory_integration_core::Failure;
@@ -14,7 +14,7 @@ fn whole(value: f64) -> Value {
 
 struct Fake<'a> {
     case: &'a Value,
-    calls: RefCell<Vec<Value>>,
+    calls: Mutex<Vec<Value>>,
 }
 
 impl Fake<'_> {
@@ -24,7 +24,8 @@ impl Fake<'_> {
 
     fn record(&self, op: &str, args: Value) {
         self.calls
-            .borrow_mut()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .push(json!({ "op": op, "args": args }));
     }
 
@@ -37,7 +38,7 @@ impl Fake<'_> {
 }
 
 impl GitLabIntakePorts for Fake<'_> {
-    fn connections_with_repositories(
+    async fn connections_with_repositories(
         &self,
         org_id: &str,
         factory_project_id: &str,
@@ -56,13 +57,13 @@ impl GitLabIntakePorts for Fake<'_> {
             .unwrap_or_default())
     }
 
-    fn resolve_connection(&self, external_id: &Value, host: &str) -> Result<String, Failure> {
+    async fn resolve_connection(&self, external_id: &Value, host: &str) -> Result<String, Failure> {
         self.record("resolveConnection", json!([external_id, host]));
         self.fail_if("resolveThrows", "resolve down")?;
         Ok("conn-1".to_owned())
     }
 
-    fn read_work_item(
+    async fn read_work_item(
         &self,
         connection_id: &str,
         project_id: &Value,
@@ -77,7 +78,7 @@ impl GitLabIntakePorts for Fake<'_> {
         Ok(self.case.get("item").filter(|v| !v.is_null()).cloned())
     }
 
-    fn member_access_level(
+    async fn member_access_level(
         &self,
         connection_id: &str,
         project_id: &Value,
@@ -92,10 +93,10 @@ impl GitLabIntakePorts for Fake<'_> {
     }
 }
 
-fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
+async fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
     let fake = Fake {
         case,
-        calls: RefCell::new(Vec::new()),
+        calls: Mutex::new(Vec::new()),
     };
     let scope = &case["scope"];
     let got = lookup_gitlab_intake(
@@ -104,33 +105,44 @@ fn replay(case: &Value) -> (Result<Option<Value>, String>, Vec<Value>) {
         scope["factoryProjectId"].as_str().unwrap_or_default(),
         case["url"].as_str().unwrap_or_default(),
     )
+    .await
     .map_err(|failure| failure.0);
-    (got, fake.calls.into_inner())
+    (
+        got,
+        fake.calls
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner),
+    )
 }
 
 #[test]
-fn intake_lookup_matches_captured_cases() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/intake_lookup.json")).unwrap_or_default();
-    assert_eq!(
-        fixture["source"],
-        "@mastra/factory/dist/integrations/gitlab/intake-lookup.js"
-    );
-    assert_eq!(fixture["runtime"], "Node v24.14.0");
-    let cases = fixture["cases"].as_array().cloned().unwrap_or_default();
-    assert_eq!(cases.len(), 42);
-    for case in &cases {
-        let name = case["name"].as_str().unwrap_or_default();
-        let (got, calls) = replay(case);
-        let want_calls = case["calls"].as_array().cloned().unwrap_or_default();
-        assert_eq!(calls, want_calls, "calls for case {name}");
-        let expected = &case["result"];
-        if expected["kind"] == "error" {
-            let message = expected["message"].as_str().unwrap_or_default();
-            assert_eq!(got.err().as_deref(), Some(message), "error for case {name}");
-        } else {
-            let want = (!expected["value"].is_null()).then(|| expected["value"].clone());
-            assert_eq!(got.ok().flatten(), want, "value for case {name}");
-        }
-    }
+fn intake_lookup_matches_captured_cases() -> Result<(), Box<dyn std::error::Error>> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(async {
+            let fixture: Value = serde_json::from_str(include_str!("fixtures/intake_lookup.json"))
+                .unwrap_or_default();
+            assert_eq!(
+                fixture["source"],
+                "@mastra/factory/dist/integrations/gitlab/intake-lookup.js"
+            );
+            assert_eq!(fixture["runtime"], "Node v24.14.0");
+            let cases = fixture["cases"].as_array().cloned().unwrap_or_default();
+            assert_eq!(cases.len(), 42);
+            for case in &cases {
+                let name = case["name"].as_str().unwrap_or_default();
+                let (got, calls) = replay(case).await;
+                let want_calls = case["calls"].as_array().cloned().unwrap_or_default();
+                assert_eq!(calls, want_calls, "calls for case {name}");
+                let expected = &case["result"];
+                if expected["kind"] == "error" {
+                    let message = expected["message"].as_str().unwrap_or_default();
+                    assert_eq!(got.err().as_deref(), Some(message), "error for case {name}");
+                } else {
+                    let want = (!expected["value"].is_null()).then(|| expected["value"].clone());
+                    assert_eq!(got.ok().flatten(), want, "value for case {name}");
+                }
+            }
+        });
+    Ok(())
 }
