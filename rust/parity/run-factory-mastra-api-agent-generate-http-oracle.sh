@@ -152,7 +152,7 @@ INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "c
 SELECT marker, :'thread', json_build_object('format',2,'content',marker,'parts',
     json_build_array(jsonb_build_object('type','text','text',marker) || CASE marker
         WHEN 'history-1' THEN '{"providerMetadata":{"mastra":{"createdAt":1700000000000}}}'::jsonb
-        WHEN 'history-2' THEN '{"providerMetadata":{"openai":{"itemId":"msg_cached"}}}'::jsonb
+        WHEN 'history-2' THEN '{"providerMetadata":{"openai":{"itemId":"fixture-item-id"}}}'::jsonb
         ELSE '{}'::jsonb END))::text, role, 'v2', at, at, 'local'
 FROM history;
 SQL
