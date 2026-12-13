@@ -24,13 +24,18 @@ use sqlx::PgPool;
 use tokio::runtime::Handle;
 use tokio::time::{Duration, timeout};
 
-use super::lifecycle::Registry;
+use super::lifecycle::{Registry, resume_session};
 use super::stream;
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
 use crate::units::factory_turn_repository::{self as repository, Repository};
 use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode_component};
 
-const LOCAL: &str = "local";
+struct Dispatch<'a> {
+    feed: &'a Arc<Feed>,
+    project: &'a str,
+    binding: &'a factory_run_start::session::RunBinding,
+}
+
 const MAX_STEPS: usize = 12;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -93,18 +98,30 @@ impl TurnRuntime {
         run_id: &str,
         text: &str,
     ) -> Result<(), String> {
-        self.start(registry, storage, Some(feed), binding, run_id, text)
-            .await
-            .map_err(|error| error.to_string())?
-            .await
+        let dispatch = Dispatch {
+            feed: feed.0,
+            project: feed.1,
+            binding,
+        };
+        self.start(
+            registry,
+            storage,
+            &binding.session_id,
+            Some(dispatch),
+            run_id,
+            text,
+        )
+        .await
+        .map_err(|error| error.to_string())?
+        .await
     }
 
     async fn start(
         &self,
         registry: &Registry,
         storage: &ProjectReads,
-        feed: Option<(&Arc<Feed>, &str)>,
-        binding: &factory_run_start::session::RunBinding,
+        session_id: &str,
+        dispatch: Option<Dispatch<'_>>,
         run_id: &str,
         text: &str,
     ) -> Result<impl Future<Output = Result<(), String>> + Send + 'static + use<>, TurnStartError>
@@ -114,38 +131,36 @@ impl TurnRuntime {
                 "controller provider is disabled".to_owned(),
             ));
         }
-        let session_id = binding.session_id.as_str();
-        let hub = registry
-            .session_hub(storage, session_id)
-            .await
-            .map_err(|error| {
-                TurnStartError::Failed(format!("controller turn storage failed: {error}"))
-            })?
-            .ok_or(TurnStartError::MissingSession)?;
-        let events = registry
-            .open_stream(storage, session_id)
-            .await
-            .map_err(|error| {
-                TurnStartError::Failed(format!("controller turn stream failed: {error}"))
-            })?
-            .ok_or(TurnStartError::MissingSession)?;
-        let resource = registry
-            .resource_for(session_id)
-            .await
-            .unwrap_or_else(|| LOCAL.to_owned());
-        let thread = registry
-            .thread_for(session_id)
-            .await
-            .unwrap_or_else(|| session_id.to_owned());
-        if thread != binding.thread_id || resource != binding.resource_id {
-            return Err(TurnStartError::Failed(
-                "controller session binding changed before dispatch".to_owned(),
-            ));
-        }
-        let reservation = self
-            .live_runs
-            .reserve(&thread)
-            .map_err(|blocking| TurnStartError::Conflict(blocking.run_id))?;
+        let (thread, resource, events, hub, reservation) = {
+            let mut sessions = registry.shard(session_id).lock().await;
+            let session = resume_session(&mut sessions, storage, session_id)
+                .await
+                .map_err(|error| TurnStartError::Failed(error.to_string()))?
+                .ok_or(TurnStartError::MissingSession)?;
+            if let Some(job) = &dispatch
+                && (session.thread != job.binding.thread_id
+                    || session.resource != job.binding.resource_id)
+            {
+                return Err(TurnStartError::Failed(
+                    "controller session binding changed before dispatch".to_owned(),
+                ));
+            }
+            let events = session
+                .events(&storage.pool)
+                .await
+                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+            let reservation = self
+                .live_runs
+                .reserve(&session.thread)
+                .map_err(|blocking| TurnStartError::Conflict(blocking.run_id))?;
+            (
+                session.thread.clone(),
+                session.resource.clone(),
+                events,
+                Arc::clone(&session.hub),
+                reservation,
+            )
+        };
         let run_guard = self.live_runs.begin_run(&thread, run_id, true);
         let history = load_thread_history(
             &self.pool,
@@ -158,25 +173,27 @@ impl TurnRuntime {
         .map_err(|error| {
             TurnStartError::Failed(format!("controller turn history failed: {error}"))
         })?;
-        let trusted = self.sandbox.as_ref().filter(|_| match feed {
-            Some(_) => binding.resource_id != binding.session_id,
+        let trusted = self.sandbox.as_ref().filter(|_| match &dispatch {
+            Some(_) => resource != session_id,
             None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
         });
-        let checkout = match (trusted, feed) {
-            (Some(roots), Some(_)) => factory_turn_checkout::provision(&self.pool, binding, roots)
-                .await
-                .map_err(TurnStartError::Failed)?,
+        let checkout = match (trusted, &dispatch) {
+            (Some(roots), Some(job)) => {
+                factory_turn_checkout::provision(&self.pool, job.binding, roots)
+                    .await
+                    .map_err(TurnStartError::Failed)?
+            }
             _ => None,
         };
         let roots = checkout
             .as_ref()
             .map(|checkout| &checkout.roots)
             .or(trusted);
-        let outcome = match feed {
-            Some((feed, _)) => factory_run_outcome::prepare(storage, binding, run_id)
+        let outcome = match &dispatch {
+            Some(job) => factory_run_outcome::prepare(storage, job.binding, run_id)
                 .await
                 .map_err(TurnStartError::Failed)?
-                .map(|tool| (tool, storage.clone(), feed.clone())),
+                .map(|tool| (tool, storage.clone(), job.feed.clone())),
             None => None,
         };
         let mut schemas = Vec::new();
@@ -238,7 +255,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
-        let feed = feed.map(|(feed, project)| (Arc::clone(feed), project.to_owned()));
+        let feed = dispatch.map(|job| (Arc::clone(job.feed), job.project.to_owned()));
         Ok(async move {
             let _reservation = reservation;
             let mut cancellation = CancelOnDrop::new(
@@ -381,22 +398,8 @@ pub(super) async fn handle_message(
         );
     };
     let run_id = uuid::Uuid::new_v4().to_string();
-    let resource_id = registry
-        .resource_for(&session_id)
-        .await
-        .unwrap_or_else(|| LOCAL.to_owned());
-    let thread_id = registry
-        .thread_for(&session_id)
-        .await
-        .unwrap_or_else(|| session_id.clone());
-    let binding = factory_run_start::session::RunBinding {
-        id: run_id.clone(),
-        thread_id,
-        session_id: session_id.clone(),
-        resource_id,
-    };
     match runtime
-        .start(registry, storage, None, &binding, &run_id, text)
+        .start(registry, storage, &session_id, None, &run_id, text)
         .await
     {
         Ok(task) => {

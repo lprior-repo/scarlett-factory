@@ -76,7 +76,9 @@ start_original() {
   wait_http "http://127.0.0.1:$original_port/health" "$pid" "$root/original.log"
 }
 start_native() {
-  setsid env PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=$native_port "$candidate" \
+  setsid env PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=$native_port \
+    SCARLETT_TURN_PROVIDER_URL="$PROVIDER_URL" SCARLETT_TURN_PROVIDER_KEY=oracle \
+    SCARLETT_TURN_MODEL=oracle-model "$candidate" \
     >"$root/native.log" 2>&1 &
   local pid=$!
   hold_track "$pid"

@@ -58,6 +58,20 @@ pub(super) struct Session {
     pub(super) hub: Arc<ApprovalHub>,
 }
 
+impl Session {
+    pub(super) async fn events(&mut self, pool: &PgPool) -> Result<Arc<Events>, CreateError> {
+        if let Some(events) = &self.stream {
+            return Ok(Arc::clone(events));
+        }
+        let snapshot = Snapshot::load(pool, &self.resource, &self.thread)
+            .await?
+            .ok_or(CreateError::Denied)?;
+        let events = stream::events(snapshot);
+        self.stream = Some(Arc::clone(&events));
+        Ok(events)
+    }
+}
+
 pub(super) struct CloneCtx {
     pub(super) resource: String,
     pub(super) bound_thread: Option<String>,
@@ -166,15 +180,7 @@ impl Registry {
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(None);
         };
-        if let Some(events) = &session.stream {
-            return Ok(Some(Arc::clone(events)));
-        }
-        let snapshot = Snapshot::load(&storage.pool, &session.resource, &session.thread)
-            .await?
-            .ok_or(CreateError::Denied)?;
-        let events = stream::events(snapshot);
-        session.stream = Some(Arc::clone(&events));
-        Ok(Some(events))
+        session.events(&storage.pool).await.map(Some)
     }
 
     pub(super) async fn session_hub(
