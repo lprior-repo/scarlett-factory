@@ -121,7 +121,16 @@ pub fn compute_state_signal<S: WorkItemStore + ?Sized>(
         return Ok(None);
     };
     let boards = store.boards(&binding)?;
-    if work_item_phase_semantics(&boards, &item).is_none() {
+    active_snapshot(&boards, &item, &binding, input)
+}
+
+pub fn active_snapshot(
+    boards: &HashMap<String, Board>,
+    item: &Value,
+    binding: &WorkItemRunBinding,
+    input: &WorkItemInput<'_>,
+) -> Result<Option<StateSnapshot>, Thrown> {
+    if !binding.active || work_item_phase_semantics(boards, item).is_none() {
         return Ok(None);
     }
     let verdict_recorded = recorded_verdict(input.steps);
@@ -148,9 +157,9 @@ pub fn compute_state_signal<S: WorkItemStore + ?Sized>(
     }
 
     let contents = render_work_item(&RenderInput {
-        item: &item,
-        binding: &binding,
-        boards: &boards,
+        item,
+        binding,
+        boards,
         public_origin: input.public_origin.as_deref(),
         verdict_recorded_this_run: verdict_recorded,
     })?;
@@ -160,7 +169,7 @@ pub fn compute_state_signal<S: WorkItemStore + ?Sized>(
         .cloned()
         .unwrap_or(Value::Null);
     let revision = item.get("revision").cloned().unwrap_or(Value::Null);
-    let board = board_for_work_item(&item);
+    let board = board_for_work_item(item);
     let mut attributes = serde_json::Map::new();
     attributes.insert("id".to_owned(), js_value(item.get("id")));
     attributes.insert("board".to_owned(), json!(board));
