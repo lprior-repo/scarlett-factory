@@ -1,35 +1,51 @@
 use axum::Extension;
+use axum::body::to_bytes;
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use mastra_contracts::js_json::write_js_value;
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::Response;
 use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use sqlx::types::Json;
 
-use super::ProjectReads;
-use super::factory_integration_settings_store::{self as settings, Scope};
+use super::factory_js_text::is_whitespace;
 use super::factory_request_auth::{self, RequestAuthError};
-use super::native_raw_json;
-use crate::original::{self, Original};
+use super::factory_sandbox_env_input::factory_secret_read::{ReadError, read_secret};
+use super::{ProjectReads, native_json as json_response};
+use crate::original::Original;
 
-const INTEGRATION_ID: &str = "github";
-const PAT_SETTINGS_USER_ID: &str = "__github_org_settings__";
 const DEFAULT_FIELD: &str = "pat";
 const REVIEWER_FIELD: &str = "reviewerPat";
 const KIND_ERROR: &str = "kind must be 'default' or 'reviewer'";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Default,
-    Reviewer,
+fn field(kind: Option<&str>) -> Result<&'static str, &'static str> {
+    match kind {
+        None | Some("default") => Ok(DEFAULT_FIELD),
+        Some("reviewer") => Ok(REVIEWER_FIELD),
+        _ => Err(KIND_ERROR),
+    }
 }
 
-impl Kind {
-    fn field(self) -> &'static str {
-        match self {
-            Self::Default => DEFAULT_FIELD,
-            Self::Reviewer => REVIEWER_FIELD,
-        }
+fn parse_token(body: &Value) -> Result<(&'static str, &str), &'static str> {
+    let kind = match body.get("kind") {
+        Some(Value::String(kind)) => Some(kind.as_str()),
+        Some(Value::Null) | None => None,
+        _ => return Err(KIND_ERROR),
+    };
+    let field = field(kind)?;
+    let token = body["token"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_matches(is_whitespace);
+    if token.is_empty() {
+        return Err("A token is required");
     }
+    if token.encode_utf16().count() > 500 {
+        return Err("Token too long (max 500 characters)");
+    }
+    if token.contains(is_whitespace) {
+        return Err("Token must not contain whitespace");
+    }
+    Ok((field, token))
 }
 
 pub(super) async fn handle(
@@ -37,61 +53,155 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    match *request.method() {
-        Method::GET => {
-            let org = resolve_org(&request);
-            let (parts, _) = request.into_parts();
-            status_route(&storage, org, parts.headers).await
-        }
-        Method::DELETE => {
-            let org = resolve_org(&request);
-            let kind = parse_kind(&request);
-            let (parts, _) = request.into_parts();
-            delete_route(&storage, org, kind, parts.headers).await
-        }
-        _ => original::proxy(State(original), request).await,
-    }
-}
-
-fn resolve_org(request: &Request) -> Result<String, RequestAuthError> {
-    factory_request_auth::resolve_request_auth(request).map(|auth| auth.org_id)
-}
-
-async fn status_route(
-    storage: &ProjectReads,
-    org: Result<String, RequestAuthError>,
-    headers: HeaderMap,
-) -> Response {
-    let org_id = match org {
-        Ok(org_id) => org_id,
-        Err(error) => return auth_failure(error, &headers),
+    let org = match factory_request_auth::resolve_request_auth(&request) {
+        Ok(auth) => auth.org_id,
+        Err(error) => return auth_failure(error, request.headers()),
     };
-    let (configured, reviewer_configured) = read_status(storage, &org_id).await;
-    respond_status(configured, reviewer_configured, &headers)
-}
-
-async fn delete_route(
-    storage: &ProjectReads,
-    org: Result<String, RequestAuthError>,
-    kind: Option<Kind>,
-    headers: HeaderMap,
-) -> Response {
-    let org_id = match org {
-        Ok(org_id) => org_id,
-        Err(error) => return auth_failure(error, &headers),
-    };
-    let Some(kind) = kind else {
-        return json_response(
+    let (parts, body) = request.into_parts();
+    let invalid = |message: &str| {
+        json_response(
             StatusCode::BAD_REQUEST,
-            json!({ "error": KIND_ERROR }),
-            &headers,
-        );
+            json!({"error":message}),
+            &parts.headers,
+        )
     };
-    if clear(storage, &org_id, kind).await.is_err() {
-        return internal_error();
+    let stored = match parts.method {
+        Method::GET | Method::HEAD => {
+            let mut conn = match storage.pool.acquire().await {
+                Ok(conn) => conn,
+                Err(_) => return respond_status(false, false, &parts.headers),
+            };
+            load(&mut conn, &storage, &org).await.unwrap_or_default()
+        }
+        Method::POST | Method::DELETE => {
+            let input;
+            let (key, token) = if parts.method == Method::POST {
+                let Some(value) = to_bytes(body, 1024 * 1024).await.ok().and_then(|bytes| {
+                    serde_json::from_slice::<Value>(
+                        bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+                    )
+                    .ok()
+                }) else {
+                    return invalid("Invalid JSON body");
+                };
+                if value.is_null() {
+                    return internal_error(
+                        &parts.headers,
+                        "Cannot read properties of null (reading 'kind')",
+                    );
+                }
+                input = value;
+                match parse_token(&input) {
+                    Ok((key, token)) => (key, Some(token)),
+                    Err(message) => return invalid(message),
+                }
+            } else {
+                let kind = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+                    .find_map(|(key, value)| (key == "kind").then_some(value));
+                match field(kind.as_deref()) {
+                    Ok(key) => (key, None),
+                    Err(message) => return invalid(message),
+                }
+            };
+            match update(&storage, &org, key, token).await {
+                Ok(stored) => stored,
+                Err(SettingsError::Secret(error)) => {
+                    return internal_error(&parts.headers, &error.message());
+                }
+                Err(SettingsError::Storage) => {
+                    return internal_error(&parts.headers, "Could not update GitHub settings");
+                }
+            }
+        }
+        _ => {
+            return super::factory_route_registry::fallback(
+                State(original),
+                Request::from_parts(parts, body),
+            )
+            .await;
+        }
+    };
+    let configured = |key: &str| {
+        stored
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    };
+    respond_status(
+        configured(DEFAULT_FIELD),
+        configured(REVIEWER_FIELD),
+        &parts.headers,
+    )
+}
+
+enum SettingsError {
+    Storage,
+    Secret(ReadError),
+}
+
+impl From<sqlx::Error> for SettingsError {
+    fn from(_: sqlx::Error) -> Self {
+        Self::Storage
     }
-    let (configured, reviewer_configured) = read_status(storage, &org_id).await;
-    respond_status(configured, reviewer_configured, &headers)
+}
+
+async fn load(
+    conn: &mut PgConnection,
+    storage: &ProjectReads,
+    org: &str,
+) -> Result<Map<String, Value>, SettingsError> {
+    let stored = sqlx::query_scalar::<_, Json<Value>>(
+        "SELECT config FROM integration_settings
+         WHERE integration_id='github' AND org_id=$1 AND user_id='__github_org_settings__'",
+    )
+    .bind(org)
+    .fetch_optional(conn)
+    .await?;
+    let Some(Json(config)) = stored else {
+        return Ok(Map::new());
+    };
+    let value = read_secret(&storage.sandbox_env_key, config)
+        .map_err(SettingsError::Secret)?
+        .value;
+    Ok(match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    })
+}
+
+async fn update(
+    storage: &ProjectReads,
+    org: &str,
+    field: &str,
+    token: Option<&str>,
+) -> Result<Map<String, Value>, SettingsError> {
+    let mut tx = storage.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('github-pat:' || $1::text, 0))")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    let mut stored = load(&mut tx, storage, org).await?;
+    if let Some(value) = token {
+        stored.insert(field.to_owned(), Value::String(value.to_owned()));
+    } else if stored.get(field).is_some_and(is_truthy) {
+        stored.remove(field);
+    } else {
+        return Ok(stored);
+    }
+    let encrypted = storage
+        .sandbox_env_key
+        .encrypt(&stored)
+        .map_err(|_| SettingsError::Storage)?;
+    sqlx::query("INSERT INTO integration_settings
+        (id,integration_id,org_id,user_id,config,created_at,updated_at)
+        VALUES (gen_random_uuid(),'github',$1,'__github_org_settings__',$2,now(),now())
+        ON CONFLICT(integration_id,org_id,user_id) DO UPDATE SET config=EXCLUDED.config,updated_at=EXCLUDED.updated_at")
+        .bind(org)
+        .bind(Json(encrypted))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(stored)
 }
 
 fn auth_failure(error: RequestAuthError, headers: &HeaderMap) -> Response {
@@ -112,63 +222,6 @@ fn auth_failure(error: RequestAuthError, headers: &HeaderMap) -> Response {
     }
 }
 
-fn parse_kind(request: &Request) -> Option<Kind> {
-    let query = request.uri().query().unwrap_or_default().as_bytes();
-    let value = form_urlencoded::parse(query)
-        .find(|(key, _)| key == "kind")
-        .map(|(_, value)| value.into_owned());
-    match value.as_deref() {
-        None | Some("default") => Some(Kind::Default),
-        Some("reviewer") => Some(Kind::Reviewer),
-        Some(_) => None,
-    }
-}
-
-fn scope(org_id: &str) -> Scope<'_> {
-    Scope {
-        integration_id: INTEGRATION_ID,
-        org_id,
-        user_id: PAT_SETTINGS_USER_ID,
-    }
-}
-
-async fn read_status(storage: &ProjectReads, org_id: &str) -> (bool, bool) {
-    match settings::get(&storage.pool, &storage.sandbox_env_key, scope(org_id)).await {
-        Ok(Some(Value::Object(stored))) => (
-            non_empty_token(&stored, DEFAULT_FIELD),
-            non_empty_token(&stored, REVIEWER_FIELD),
-        ),
-        Ok(Some(_) | None) | Err(_) => (false, false),
-    }
-}
-
-fn non_empty_token(stored: &Map<String, Value>, field: &str) -> bool {
-    matches!(stored.get(field), Some(Value::String(token)) if !token.is_empty())
-}
-
-async fn clear(
-    storage: &ProjectReads,
-    org_id: &str,
-    kind: Kind,
-) -> Result<(), settings::SettingsError> {
-    let existing = settings::get(&storage.pool, &storage.sandbox_env_key, scope(org_id)).await?;
-    let Some(Value::Object(mut stored)) = existing else {
-        return Ok(());
-    };
-    let field = kind.field();
-    if !stored.get(field).is_some_and(is_truthy) {
-        return Ok(());
-    }
-    stored.remove(field);
-    settings::save(
-        &storage.pool,
-        &storage.sandbox_env_key,
-        scope(org_id),
-        &stored,
-    )
-    .await
-}
-
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -187,17 +240,35 @@ fn respond_status(configured: bool, reviewer_configured: bool, headers: &HeaderM
     )
 }
 
-fn json_response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
-    let mut text = String::new();
-    write_js_value(&body, &mut text);
-    native_raw_json(status, text, headers)
+fn internal_error(headers: &HeaderMap, message: &str) -> Response {
+    json_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"internal_error","message":message}),
+        headers,
+    )
 }
 
-fn internal_error() -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
-        "Internal Server Error",
-    )
-        .into_response()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_validation_matches_javascript_whitespace_and_utf16_length() {
+        let max = "💡".repeat(250);
+        let valid = json!({"kind":"reviewer","token":format!("\u{feff}{max}\u{a0}")});
+        assert_eq!(parse_token(&valid), Ok((REVIEWER_FIELD, max.as_str())));
+        assert_eq!(
+            parse_token(&json!({"token":format!("{max}x")})),
+            Err("Token too long (max 500 characters)")
+        );
+        assert_eq!(
+            parse_token(&json!({"token":"a\u{2003}b"})),
+            Err("Token must not contain whitespace")
+        );
+        assert_eq!(
+            parse_token(&json!({"kind":null,"token":" test "})),
+            Ok((DEFAULT_FIELD, "test"))
+        );
+        assert_eq!(parse_token(&json!({"kind":false})), Err(KIND_ERROR));
+    }
 }

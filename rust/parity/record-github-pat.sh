@@ -17,7 +17,7 @@ while IFS=: read -r interface _; do
     exit 2
   fi
 done </proc/net/dev
-for tool in ss curl jq realpath npm psql; do
+for tool in ss curl jq realpath npm psql setsid; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 2; }
 done
 lab=$(realpath -e -- "$1")
@@ -82,33 +82,106 @@ seed_sql() {
   esac
 }
 
+post_out="$out/post-cases"
+mkdir -p -- "$post_out/home" "$post_out/tmp"
+clean=(env -i "PATH=$PATH" "HOME=$post_out/home" "TMPDIR=$post_out/tmp" LANG=C.UTF-8 TZ=UTC
+  "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+  MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token FACTORY_STATE_SECRET=github-pat-private-oracle PORT=4203 HOST=127.0.0.1)
+setsid "${clean[@]}" npm --prefix "$lab" run dev >"$post_out/original.log" 2>&1 &
+server_pid=$!
+stop_post_server() {
+  kill -TERM -- "-$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+}
+trap stop_post_server EXIT
+base=http://127.0.0.1:4203
+ready=false
+for ((attempt = 0; attempt < 240; attempt++)); do
+  if curl --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then ready=true; break; fi
+  kill -0 "$server_pid" 2>/dev/null || break
+  sleep .25
+done
+if [[ $ready != true ]]; then cat "$post_out/original.log" >&2; exit 1; fi
+record_request() {
+  local name=$1 seed=$2 method=$3 path=$4 body=${5:-} dir="$out/$1"
+  mkdir -p -- "$dir"
+  seed_sql "$seed" >"$dir/seed.sql"
+  psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$dir/seed.sql"
+  printf '%s\n' "$method $path" >"$dir/request"
+  printf '%s' "$body" >"$dir/request.body"
+  if [[ -n $body ]]; then
+    curl --noproxy '*' -sS --max-time 15 -X "$method" -H 'content-type: application/json' --data-binary "$body" \
+      -o "$dir/response.body" -w '%{http_code}' "$base$path" >"$dir/status"
+  else
+    curl --noproxy '*' -sS --max-time 15 -X "$method" -o "$dir/response.body" -w '%{http_code}' "$base$path" >"$dir/status"
+  fi
+  printf 'RECORDED %s status=%s\n' "$name" "$(cat "$dir/status")"
+}
 for entry in "${cases[@]}"; do
   IFS='|' read -r name seed method path <<<"$entry"
-  sql_file="$out/$name.seed.sql"
-  seed_sql "$seed" >"$sql_file"
-  input="$out/$name-inputs.jsonl"
-  jq -nc --arg name "$name" --arg method "$method" --arg path "$path" \
-    '{name:$name,method:$method,path:$path}' >"$input"
-  recording="$out/$name"
-  mkdir -p -- "$recording"
-  reset="psql '$expected_db' -Xq -v ON_ERROR_STOP=1 -f '$sql_file'"
-  clean=(env -i "PATH=$PATH" "HOME=$out/home" "TMPDIR=$out/tmp" LANG=C.UTF-8 TZ=UTC
-    "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-    MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-    GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token FACTORY_STATE_SECRET=github-pat-private-oracle PORT=4203 HOST=127.0.0.1)
-  "${clean[@]}" "$recorder" app record "$recording" --name "$name" --http --no-traps \
-    --port 4203 --inputs "$input" --ready 'GET /health' --timeout 180 --db-reset "$reset" --json \
-    -- npm --prefix "$lab" run dev >"$recording/$name.record.json" || {
-      cat "$recording/$name.record.json" >&2
-      exit 1
-    }
-  jq -e '.cases == 1 and (.recorded | length == 1)' "$recording/$name.record.json" >/dev/null || {
-    cat "$recording/$name.record.json" >&2
-    echo "Recorder did not preserve the single original response for $name." >&2
-    exit 1
-  }
-  dir=$(jq -er '.dir' "$recording/$name.record.json")
-  status=$(awk '/^status = / {print $3}' "$dir/$name.toml")
-  printf 'RECORDED %s status=%s\n' "$name" "$status"
+  record_request "$name" "$seed" "$method" "$path"
 done
-printf 'PASS: %s original GitHub PAT recordings; recording %s\n' "${#cases[@]}" "$out"
+long_token=$(printf '%0501d' 0 | tr '0' x)
+post_cases=(
+  'null-body|null'
+  'invalid-json|{"token":'
+  'invalid-kind|{"kind":"bogus","token":"synthetic-invalid-kind"}'
+  'whitespace|{"token":"synthetic whitespace"}'
+  "too-long|$(jq -cn --arg token "$long_token" '{token:$token}')"
+  'missing-token|{"kind":"default"}'
+  'null-kind|{"kind":null,"token":"synthetic-null-kind"}'
+  'trim-whitespace|{"token":"  synthetic-trim-token  "}'
+)
+record_post() {
+  local case_name=$1 method=$2 path=$3 body=$4 reset=${5:-yes} dir="$post_out/$1"
+  mkdir -p -- "$dir"
+  if [[ $reset == yes ]]; then
+    printf '%s\n' 'DELETE FROM integration_settings;' >"$dir/seed.sql"
+    psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$dir/seed.sql"
+  fi
+  printf '%s\n' "$method $path" >"$dir/request"
+  printf '%s' "$body" >"$dir/request.body"
+  if [[ -n $body ]]; then
+    curl --noproxy '*' -sS --max-time 15 -X "$method" -H 'content-type: application/json' --data-binary "$body" \
+      -o "$dir/response.body" -w '%{http_code}' "$base$path" >"$dir/status"
+  else
+    curl --noproxy '*' -sS --max-time 15 -X "$method" -o "$dir/response.body" -w '%{http_code}' "$base$path" >"$dir/status"
+  fi
+  local secret config
+  secret=$(jq -r 'try (.token // "") catch ""' <<<"$body" 2>/dev/null || true)
+  secret=${secret#"${secret%%[![:space:]]*}"}
+  secret=${secret%"${secret##*[![:space:]]}"}
+  config=$(psql "$expected_db" -XqAt -v ON_ERROR_STOP=1 -c \
+    "SELECT COALESCE((SELECT config FROM integration_settings WHERE integration_id='github' AND org_id='local' AND user_id='__github_org_settings__' ORDER BY created_at DESC LIMIT 1), '{}'::jsonb)::text;")
+  jq -cn --argjson config "$config" --arg secret "$secret" '
+    {encrypted:(($config|type) == "string" and ($config|startswith("mastra:factory-secret:v1:"))),
+     plaintextAbsent:($secret == "" or (($config|tojson|contains($secret))|not))}' \
+    >"$dir/storage.json"
+  jq -e --arg code "$(cat "$dir/status")" --arg method "$method" '.plaintextAbsent and ($method != "POST" or $code != "200" or .encrypted)' "$dir/storage.json" >/dev/null
+  [[ -z $secret || $(cat "$dir/response.body") != *"$secret"* ]] || { echo "Plaintext GitHub token leaked in $case_name." >&2; return 1; }
+}
+for entry in "${post_cases[@]}"; do
+  IFS='|' read -r name body <<<"$entry"
+  record_post "$name" POST /web/github/pat "$body"
+  record_post "$name-followup" GET /web/github/pat '' no
+done
+psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -c 'DELETE FROM integration_settings;'
+record_post default-lifecycle-create POST /web/github/pat '{"token":"synthetic-default-created"}'
+record_post default-lifecycle-read GET /web/github/pat '' no
+record_post default-lifecycle-update POST /web/github/pat '{"kind":"default","token":"synthetic-default-updated"}' no
+record_post default-lifecycle-read-updated GET /web/github/pat '' no
+record_post default-lifecycle-clear DELETE /web/github/pat '' no
+record_post default-lifecycle-read-cleared GET /web/github/pat '' no
+mkdir -p -- "$post_out/reviewer-lifecycle-create"
+seed_sql pat >"$post_out/reviewer-lifecycle-create/seed.sql"
+psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$post_out/reviewer-lifecycle-create/seed.sql"
+record_post reviewer-lifecycle-create POST /web/github/pat '{"kind":"reviewer","token":"synthetic-reviewer-created"}' no
+record_post reviewer-lifecycle-read GET /web/github/pat '' no
+record_post reviewer-lifecycle-update POST /web/github/pat '{"kind":"reviewer","token":"synthetic-reviewer-updated"}' no
+record_post reviewer-lifecycle-read-updated GET /web/github/pat '' no
+record_post reviewer-lifecycle-clear DELETE '/web/github/pat?kind=reviewer' '' no
+record_post reviewer-lifecycle-read-cleared GET /web/github/pat '' no
+stop_post_server
+trap - EXIT
+printf 'PASS: %s original GitHub PAT recordings; POST captures %s; recording %s\n' "${#cases[@]}" "$post_out" "$out"

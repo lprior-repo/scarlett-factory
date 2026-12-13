@@ -184,8 +184,6 @@ mod factory_intake_test_item;
 mod factory_intake_test_move;
 #[path = "factory-integration-readiness.rs"]
 mod factory_integration_readiness;
-#[path = "factory-integration-settings-store.rs"]
-mod factory_integration_settings_store;
 #[path = "factory-js-fault.rs"]
 mod factory_js_fault;
 #[path = "factory-js-text.rs"]
