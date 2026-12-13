@@ -39,16 +39,24 @@ fn spec(worktree: &Path, temp: &Path, request: JobRequest) -> Result<JobSpec, Bo
 fn fixture_crate(worktree: &Path) -> TestResult {
     std::fs::write(
         worktree.join("Cargo.toml"),
-        "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nhelper = { path = \"helper\" }\n",
     )?;
     std::fs::write(
         worktree.join("Cargo.lock"),
-        "version = 4\n\n[[package]]\nname = \"tiny\"\nversion = \"0.1.0\"\n",
+        "version = 4\n\n[[package]]\nname = \"tiny\"\nversion = \"0.1.0\"\ndependencies = [\"helper\"]\n\n[[package]]\nname = \"helper\"\nversion = \"0.1.0\"\n",
     )?;
+    std::fs::create_dir_all(worktree.join("helper/src"))?;
+    std::fs::write(
+        worktree.join("helper/Cargo.toml"),
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )?;
+    std::fs::write(worktree.join("helper/src/lib.rs"), "pub struct Marker;")?;
     std::fs::create_dir_all(worktree.join("src"))?;
     std::fs::write(
         worktree.join("src/lib.rs"),
-        r#"#[test]
+        r#"pub use helper::Marker;
+
+#[test]
 fn source_is_read_only() {
     let failure = std::fs::write("src/lib.rs", "modified").unwrap_err();
     assert_eq!(failure.kind(), std::io::ErrorKind::ReadOnlyFilesystem);

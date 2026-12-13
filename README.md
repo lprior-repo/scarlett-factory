@@ -175,7 +175,7 @@ The sample environment starts the HTTP server with dispatch disabled. A successf
 
 ### Optional local dispatch and repository profile
 
-For repository work, create a dedicated worktree and use the absolute paths returned by `rustup which cargo` and `rustup which rustc`. Omit the provider key if the local provider accepts anonymous requests.
+For repository work, create a dedicated worktree and use the absolute paths returned by `rustup which cargo` and `rustup which rustc`. Keep `rustdoc` beside those executables. For crates.io dependencies, configure [offline dependency staging](rust/parity/README.md#working-phases-and-repository-checkouts) with `SCARLETT_CARGO_VENDOR`. Omit the provider key if the local provider accepts anonymous requests.
 
 ```ini
 SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1

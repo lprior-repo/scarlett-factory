@@ -187,7 +187,13 @@ Two scripted variants cover other outcomes. `--handoff` reports `advance` and ch
 
 Set `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL` to enable dispatch and direct turns. Set `SCARLETT_TURN_PROVIDER_KEY` for an authenticated provider. Enable this only for a database whose pending local work you intend to execute. The provider receives the prompt and conversation history.
 
-For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure a dedicated `SCARLETT_SANDBOX_WORKTREE`. The native systemd service supplies a private `SCARLETT_SANDBOX_TEMP` under the user runtime directory. Systemd removes it when the service stops. For manual launches or an override in `native.env`, supply and clean up your own dedicated scratch directory. To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.
+For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure a dedicated `SCARLETT_SANDBOX_WORKTREE`. The native systemd service supplies a private `SCARLETT_SANDBOX_TEMP` under the user runtime directory. Systemd removes it when the service stops. For manual launches or an override in `native.env`, supply and clean up your own dedicated scratch directory. The sandbox requires `/usr/bin/bwrap`, `/usr/bin/prlimit`, and a toolchain containing Cargo, rustc and rustdoc in the same bin directory. Repository operations also need `/usr/bin/timeout` and Git.
+
+The sandbox runs offline with a private Cargo home. For a checkout with crates.io dependencies, run `cargo vendor --locked --versioned-dirs /absolute/path/to/vendor` in a trusted copy of the pinned revision. Set `SCARLETT_CARGO_VENDOR` in `native.env` to that directory outside the worktree and scratch directory. Keep the tree in sync with the lockfile. This setup covers registry crates. Git dependencies need separate handling.
+
+Set `SCARLETT_REPLAY_VENDOR=yes` on the dispatch lab to add a locked dependency and generate a disposable vendor tree offline. The host Cargo cache must contain `itoa 1.0.19`. Run this with `--publish` to exercise the locked test and documentation tests before approval.
+
+To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.
 
 ```json
 [{

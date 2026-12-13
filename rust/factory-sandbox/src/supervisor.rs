@@ -443,10 +443,7 @@ fn stage_toolchain(toolchain: &Toolchain, temp: &Path) -> Result<(), SandboxErro
     ensure_source(&toolchain.cargo)?;
     ensure_source(&toolchain.rustc)?;
     let root = toolchain_root(&toolchain.rustc)?;
-    let bin_cargo = root.join("bin").join("cargo");
-    let bin_rustc = root.join("bin").join("rustc");
-    ensure_file(&bin_cargo)?;
-    ensure_file(&bin_rustc)?;
+    let bin = root.join("bin");
     let driver_libs = matching_libs(&root, |name| {
         name.starts_with("librustc_driver-") && name.ends_with(".so")
     })?;
@@ -461,20 +458,17 @@ fn stage_toolchain(toolchain: &Toolchain, temp: &Path) -> Result<(), SandboxErro
     create_dir_all(&staged_bin)?;
     create_dir_all(&staged_lib)?;
     let mut budget = StageBudget::new(TOOLCHAIN_STAGE_LIMIT_BYTES);
-    copy_entry(
-        &bin_cargo,
-        &staged_bin.join("cargo"),
-        Symlinks::Recreate,
-        &mut budget,
-        0,
-    )?;
-    copy_entry(
-        &bin_rustc,
-        &staged_bin.join("rustc"),
-        Symlinks::Recreate,
-        &mut budget,
-        0,
-    )?;
+    for name in ["cargo", "rustc", "rustdoc"] {
+        let source = bin.join(name);
+        ensure_file(&source)?;
+        copy_entry(
+            &source,
+            &staged_bin.join(name),
+            Symlinks::Recreate,
+            &mut budget,
+            0,
+        )?;
+    }
     driver_libs
         .into_iter()
         .chain(llvm_libs)

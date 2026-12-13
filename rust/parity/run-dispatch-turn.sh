@@ -28,6 +28,15 @@ fn harmless_fixture_passes() {
     assert_eq!(SOURCE_REVISION, "pinned-mirror");
 }
 EOF
+  if [[ ${SCARLETT_REPLAY_VENDOR:-} == yes ]]; then
+    printf '\n[dependencies]\nitoa = "=1.0.19"\n' >>"$lab/worktree/approved-tool-fixture/Cargo.toml"
+    printf '\npub use itoa::Buffer;\n' >>"$lab/worktree/approved-tool-fixture/src/lib.rs"
+    (
+      cd "$lab/worktree"
+      "$SCARLETT_CARGO" generate-lockfile --offline
+      "$SCARLETT_CARGO" vendor --locked --offline --versioned-dirs "$lab/vendor" >/dev/null
+    )
+  fi
   git -C "$lab/worktree" add Cargo.toml Cargo.lock approved-tool-fixture
   git -C "$lab/worktree" commit -q -m "trusted fixture revision"
   mirror_revision=$(git -C "$lab/worktree" rev-parse HEAD)
@@ -101,6 +110,9 @@ if [[ -n ${SCARLETT_TURN_PROVIDER_URL:-} ]]; then
 else
   slice_lab_start_loopback "$fixtures"
   slice_lab_native_env
+fi
+if [[ ${SCARLETT_REPLAY_VENDOR:-} == yes ]]; then
+  native_env+=("SCARLETT_CARGO_VENDOR=$lab/vendor")
 fi
 native_env+=("SCARLETT_LOCAL_REPOSITORY_MAP=$lab/repositories.json" "SCARLETT_GIT=$(type -P git)")
 if [[ $publish == yes ]]; then
