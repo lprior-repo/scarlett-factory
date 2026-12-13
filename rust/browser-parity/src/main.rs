@@ -822,6 +822,53 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     if s.count(&old_rule)? != 0 {
         return Err("saved rule left the old name visible".into());
     }
+    s.click(&format!("{renamed}/button[normalize-space(.)='Edit']"))?;
+    s.fill(
+        &format!("{editor}//input[@name='name']"),
+        "Local stale intake draft",
+    )?;
+    let external_name = "External intake rename";
+    let external_update = fixture_db()
+        .args([
+            "-At",
+            "-c",
+            &format!(
+                "UPDATE factory_intake_routes SET name='{external_name}', revision=revision+1, updated_at=now() WHERE org_id='local' AND factory_project_id='{project}' AND name='Renamed browser intake' RETURNING name"
+            ),
+        ])
+        .output()?;
+    if !external_update.status.success()
+        || String::from_utf8_lossy(&external_update.stdout).trim() != external_name
+    {
+        return Err(format!(
+            "guarded concurrent intake rename failed: {} {}",
+            external_update.status,
+            String::from_utf8_lossy(&external_update.stdout)
+        )
+        .into());
+    }
+    s.click(&button("Save rule"))?;
+    s.find("//*[@data-testid='intake-route-conflict' and @role='alert']")?;
+    for action in ["Save rule", "Delete rule"] {
+        s.find(&format!(
+            "{editor}//button[normalize-space(.)='{action}' and @disabled]"
+        ))?;
+    }
+    let draft_input = s.find(&format!("{editor}//input[@name='name']"))?;
+    let draft_name = s.cmd(
+        Method::GET,
+        &format!("/element/{draft_input}/property/value"),
+        None,
+    )?;
+    if draft_name.as_str() != Some("Local stale intake draft") {
+        return Err(format!("stale intake draft changed to {draft_name}").into());
+    }
+    s.click("//*[@data-testid='intake-route-conflict-reload']")?;
+    let renamed = format!("{rules}[strong='{external_name}']");
+    s.find(&renamed)?;
+    until("intake editor close after conflict reload", || {
+        Ok((s.count(editor)? == 0).then_some(()))
+    })?;
     s.click(&format!(
         "{renamed}//input[@data-testid='intake-route-enabled']"
     ))?;

@@ -743,6 +743,8 @@ fn RouteEditor(
     on_done: EventHandler<()>,
 ) -> Element {
     let mut error = use_signal(|| None::<String>);
+    let mut conflict = use_signal(|| false);
+    let baseline_revision = use_signal(|| route.revision);
     let events: Vec<&'static str> = STATUS_EVENTS
         .into_iter()
         .chain(
@@ -777,7 +779,7 @@ fn RouteEditor(
             error.set(None);
         }
     };
-    let (route_id, revision) = (route.id.clone(), route.revision);
+    let (route_id, revision) = (route.id.clone(), baseline_revision());
     let delete = {
         let (project, id, name) = (project_id.clone(), route_id.clone(), route.name.clone());
         move |_| {
@@ -802,8 +804,11 @@ fn RouteEditor(
                         refresh.call(());
                     }
                     Err(failure) => {
-                        notice.set(Some(failure.to_string()));
-                        refresh.call(());
+                        if matches!(&failure, ApiError::Http { status: 409, .. }) {
+                            conflict.set(true);
+                        } else {
+                            notice.set(Some(failure.to_string()));
+                        }
                     }
                 }
             });
@@ -839,8 +844,11 @@ fn RouteEditor(
                             on_done.call(());
                         }
                         Err(failure) => {
-                            error.set(Some(failure.to_string()));
-                            refresh.call(());
+                            if matches!(&failure, ApiError::Http { status: 409, .. }) {
+                                conflict.set(true);
+                            } else {
+                                error.set(Some(failure.to_string()));
+                            }
                         }
                     }
                 });
@@ -877,11 +885,20 @@ fn RouteEditor(
                     retest::Comparison { project_id, subject: test, on: checked }
                 }
             }
-            button { r#type: "submit", disabled: busy(), "Save rule" }
+            button { r#type: "submit", disabled: busy() || conflict(), "Save rule" }
             if changed {
                 button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
             }
-            button { r#type: "button", disabled: busy(), onclick: delete, "Delete rule" }
+            button { r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
+            if conflict() {
+                p { class: "error", role: "alert", "data-testid": "intake-route-conflict",
+                    "This rule changed elsewhere. Your draft is preserved. Reload the latest version to continue." }
+                button { r#type: "button", disabled: busy(), "data-testid": "intake-route-conflict-reload",
+                    onclick: move |_| {
+                        on_done.call(());
+                        refresh.call(());
+                    }, "Reload latest version" }
+            }
             if let Some(message) = error() { ErrorNotice { message } }
         }
     }
