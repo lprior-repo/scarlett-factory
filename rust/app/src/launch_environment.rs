@@ -48,7 +48,6 @@ fn read_files(root: &Path) -> io::Result<HashMap<String, String>> {
 
 fn parse_into(values: &mut HashMap<String, String>, source: &str) {
     let text = source.replace("\r\n", "\n").replace('\r', "\n");
-    let bytes = text.as_bytes();
     let mut line = Some(0);
     while let Some(start) = line {
         let next = match match_at(&text, start) {
@@ -58,7 +57,7 @@ fn parse_into(values: &mut HashMap<String, String>, source: &str) {
             }
             None => start + 1,
         };
-        line = next_line_start(bytes, next);
+        line = next_line_start(&text, next);
     }
 }
 
@@ -68,8 +67,17 @@ struct Entry {
     end: usize,
 }
 
-fn next_line_start(bytes: &[u8], from: usize) -> Option<usize> {
-    (from..=bytes.len()).find(|&position| position == 0 || bytes[position - 1] == b'\n')
+fn next_line_start(text: &str, from: usize) -> Option<usize> {
+    let mut start = from;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if start == 0 || text.get(..start)?.ends_with(is_dotenv_line_break) {
+        return Some(start);
+    }
+    let suffix = text.get(start..)?;
+    let offset = suffix.find(is_dotenv_line_break)?;
+    Some(start + offset + suffix[offset..].chars().next()?.len_utf8())
 }
 
 fn match_at(text: &str, start: usize) -> Option<Entry> {
@@ -123,10 +131,10 @@ fn quoted_value(text: &str, value_start: usize) -> Option<(&str, usize)> {
     }
     let (close, body_end) = closing_quote(bytes, open, quote)?;
     let rest = skip_inline_whitespace(text, close + 1);
-    if !matches!(bytes.get(rest), None | Some(b'\n') | Some(b'#')) {
+    if !text[rest..].starts_with(|ch| ch == '#' || is_dotenv_line_break(ch)) && rest != text.len() {
         return None;
     }
-    Some((&text[open..=body_end], line_end(bytes, close + 1)))
+    Some((&text[open..=body_end], line_end(text, close + 1)))
 }
 
 fn closing_quote(bytes: &[u8], open: usize, quote: u8) -> Option<(usize, usize)> {
@@ -157,7 +165,7 @@ fn unquoted_value(text: &str, value_start: usize) -> (&str, usize) {
     } else {
         &text[value_start..stop]
     };
-    (raw, line_end(bytes, stop))
+    (raw, line_end(text, stop))
 }
 
 fn finish_value(raw: &str) -> String {
@@ -176,11 +184,14 @@ fn finish_value(raw: &str) -> String {
     }
 }
 
-fn line_end(bytes: &[u8], from: usize) -> usize {
-    bytes[from.min(bytes.len())..]
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .map_or(bytes.len(), |offset| from + offset)
+fn line_end(text: &str, from: usize) -> usize {
+    text[from..]
+        .find(is_dotenv_line_break)
+        .map_or(text.len(), |offset| from + offset)
+}
+
+fn is_dotenv_line_break(character: char) -> bool {
+    matches!(character, '\n' | '\u{2028}' | '\u{2029}')
 }
 
 fn key_end(bytes: &[u8], from: usize) -> usize {
@@ -264,5 +275,32 @@ mod tests {
             ("SEP".into(), "three".into()),
         ]);
         assert_eq!(values, expected);
+    }
+
+    #[test]
+    fn dotenv_line_separators_match_quoted_and_comment_boundaries() {
+        for separator in ['\u{2028}', '\u{2029}'] {
+            for quote in ['"', '\'', '`'] {
+                let fixture = format!(
+                    "COLOR={quote}x#y{separator}z{quote}{separator}COUNT=3 # note{separator}END=4"
+                );
+                let mut values = HashMap::new();
+                parse_into(&mut values, &fixture);
+                assert_eq!(
+                    values,
+                    HashMap::from([
+                        ("COLOR".into(), format!("x#y{separator}z")),
+                        ("COUNT".into(), "3".into()),
+                        ("END".into(), "4".into()),
+                    ])
+                );
+            }
+            let mut values = HashMap::new();
+            parse_into(&mut values, &format!("COLOR=value{separator}COUNT=3"));
+            assert_eq!(
+                values,
+                HashMap::from([("COLOR".into(), format!("value{separator}COUNT=3"))])
+            );
+        }
     }
 }
