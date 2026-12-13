@@ -9,6 +9,7 @@ BEGIN
      OR to_regclass('source_control_sessions') IS NULL
      OR to_regclass('source_control_installations') IS NULL
      OR to_regclass('source_control_repositories') IS NULL
+     OR to_regclass('factory_work_item_sources') IS NULL
      OR to_regclass('factory_project_source_control_connections') IS NULL
      OR to_regclass('factory_project_repositories') IS NULL
      OR to_regclass('factory_work_items') IS NULL
@@ -25,11 +26,16 @@ DELETE FROM source_control_sessions WHERE id IN (
   '76100000-0000-4000-8000-000000000007', '76100000-0000-4000-8000-000000000008',
   '76100000-0000-4000-8000-000000000011', '76100000-0000-4000-8000-000000000012',
   '76100000-0000-4000-8000-000000000013', '76100000-0000-4000-8000-000000000014',
-  '76100000-0000-4000-8000-000000000016',
+  '76100000-0000-4000-8000-000000000016', '76100000-0000-4000-8000-000000000017',
   '76100000-0000-4000-8000-000000000021', '76100000-0000-4000-8000-000000000022',
   '76100000-0000-4000-8000-000000000023');
-DELETE FROM factory_board_items WHERE id = '72100000-0000-4000-8000-000000000001';
-DELETE FROM factory_work_items WHERE id = '71100000-0000-4000-8000-000000000001';
+DELETE FROM factory_board_items WHERE id IN (
+  '72100000-0000-4000-8000-000000000001', '72100000-0000-4000-8000-000000000002');
+DELETE FROM factory_work_item_sources WHERE id IN (
+  '73100000-0000-4000-8000-000000000011', '73100000-0000-4000-8000-000000000012',
+  '73100000-0000-4000-8000-000000000013');
+DELETE FROM factory_work_items WHERE id IN (
+  '71100000-0000-4000-8000-000000000001', '71100000-0000-4000-8000-000000000002');
 DELETE FROM factory_project_repositories WHERE id IN (
   'e1000000-0000-4000-8000-000000000011', 'e1000000-0000-4000-8000-000000000012',
   'e1000000-0000-4000-8000-000000000013', 'e1000000-0000-4000-8000-000000000014');
@@ -166,6 +172,46 @@ INSERT INTO source_control_sessions (
   ('76100000-0000-4000-8000-000000000023', 'scarlett-rows-card-user',
    'e1000000-0000-4000-8000-000000000014', 'a1000000-0000-4000-8000-000000000012', 'local', 'local',
    'user/q-notes', 'main', 'Card user notes', 'org', '2026-03-04 08:00:00+00', '2026-03-04 08:00:00+00');
+
+\if :{?SESSION_ROWS_PR}
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+VALUES ('71100000-0000-4000-8000-000000000002', 'local', 'a1000000-0000-4000-8000-000000000012',
+  'Standalone pull request', '2026-03-08T00:00:00Z', '2026-03-09T00:00:00Z');
+
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+  stage_history, sessions, created_by, created_at, updated_at)
+VALUES ('72100000-0000-4000-8000-000000000002', 'local', 'a1000000-0000-4000-8000-000000000012',
+  '71100000-0000-4000-8000-000000000002', 'work', '["planning"]',
+  '[{"stage":"planning","enteredAt":"2026-03-08T00:00:00Z","by":"local"}]',
+  '{"planning":{"sessionId":"scarlett-rows-pr-standalone","threadId":"scarlett-rows-pr-standalone"}}',
+  'local', '2026-03-08T00:00:00Z', '2026-03-09T00:00:00Z');
+
+INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id,
+  provider, integration_id, source_type, workspace_id, external_id, source_key, url, key,
+  state, labels, role, metadata, created_at, updated_at)
+VALUES
+  ('73100000-0000-4000-8000-000000000011', 'local', 'a1000000-0000-4000-8000-000000000012',
+   '71100000-0000-4000-8000-000000000002', 'github', 'github', 'pull-request', 'rows/alpha',
+   'pull-request:rows/alpha#41', 'rows/alpha#41', 'https://github.com/rows/alpha/pull/41', '#41',
+   'open', '[]', 'origin', '{"githubPullRequestNumber":41,"draft":true}', '2026-03-08T00:00:00Z', '2026-03-09T00:00:00Z'),
+  ('73100000-0000-4000-8000-000000000012', 'local', 'a1000000-0000-4000-8000-000000000012',
+   '71100000-0000-4000-8000-000000000001', 'github', 'github', 'issue', 'rows/alpha',
+   'rows/alpha#42', 'rows/alpha#42', 'https://github.com/rows/alpha/issues/42', '#42',
+   'open', '[]', 'origin', NULL, '2026-03-02T00:00:00Z', '2026-03-06T00:00:00Z'),
+  ('73100000-0000-4000-8000-000000000013', 'local', 'a1000000-0000-4000-8000-000000000012',
+   '71100000-0000-4000-8000-000000000001', 'github', 'github', 'pull-request', 'rows/alpha',
+   'pull-request:rows/alpha#42', 'rows/alpha#42', 'https://github.com/rows/alpha/pull/42', '#42',
+   'merged', '[]', 'attached', '{"githubPullRequestNumber":42}', '2026-03-02T00:01:00Z', '2026-03-06T00:01:00Z');
+
+INSERT INTO source_control_sessions (
+  id, session_id, project_repository_id, factory_project_id, org_id, user_id,
+  branch, base_branch, title, visibility, created_at, updated_at
+) VALUES
+  ('76100000-0000-4000-8000-000000000017', 'scarlett-rows-pr-standalone',
+   'e1000000-0000-4000-8000-000000000014', 'a1000000-0000-4000-8000-000000000012', 'local',
+   'factory-project:a1000000-0000-4000-8000-000000000012', 'factory/pr-41', 'main',
+   'Standalone pull request', 'org', '2026-03-08T00:00:00Z', '2026-03-09T00:00:00Z');
+\endif
 
 UPDATE source_control_sessions
 SET resources_migrated_at = created_at, visibility_checked_at = created_at

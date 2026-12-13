@@ -111,12 +111,28 @@ verify_native_only_case() {
     [[ $status == "$expected_status" ]]
     cmp -- "$cases/$name.body" "$prefix.body"
 }
+verify_pull_request_rows() {
+    local prefix=$recording/$1
+    curl -fsS --max-time 10 "$base$attached?source=board%3Awork&groupBy=board" > "$prefix.pr.json"
+    jq -e 'any(.groups[].rows[]; .session.sessionId == "scarlett-rows-pr-standalone" and
+        .itemId == "72100000-0000-4000-8000-000000000002" and
+        .card.id == "72100000-0000-4000-8000-000000000002" and
+        .pullRequest == {provider:"github",number:41,status:"draft",draft:true,url:"https://github.com/rows/alpha/pull/41"})' "$prefix.pr.json"
+    curl -fsS --max-time 10 "$base$attached?children=true&source=board%3Awork" > "$prefix.attached-pr.json"
+    jq -e 'any(.groups[].rows[]; .itemId == "72100000-0000-4000-8000-000000000001" and
+        .status == "done" and
+        .pullRequest == {provider:"github",number:42,status:"merged",draft:false,url:"https://github.com/rows/alpha/pull/42"} and
+        .cardStatus == "done" and
+        ([.session.sessionId, .childRows[].session.sessionId] | sort) == ["scarlett-rows-card-exec", "scarlett-rows-card-plan"])' \
+        "$prefix.attached-pr.json"
+}
 
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -v SESSION_ROWS_PR=1 -f "$source_dir/session-rows-fixtures.sql"
 start_server original 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
 verify_snapshot original 8
 curl -fsS --max-time 10 "$base$attached" |
     jq -e 'any(.groups[].rows[]; (.cardSessionIds // []) | sort == ["scarlett-rows-card-exec", "scarlett-rows-card-plan"])'
+verify_pull_request_rows original
 stop_server
 
 "$recorder" app record "$recording" --name session-rows --http --no-traps \
@@ -131,7 +147,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 42 and .total == 42 and (.fallback.names | length) == 0' "$report" || {
+jq -e '.passed == 44 and .total == 44 and (.fallback.names | length) == 0' "$report" || {
     cat -- "$report"
     cat -- "$recording"/replay*.log 2>/dev/null || true
     exit 1
@@ -141,6 +157,7 @@ start_server native 4128 "$candidate"
 verify_snapshot native 8
 cmp -- "$recording/original.json" "$recording/native.json"
 cmp -- "$recording/original.etag" "$recording/native.etag"
+verify_pull_request_rows native
 [[ ! -s $recording/native.journal ]]
 stop_server
 start_server native-only 4128 env -u SCARLETT_PARITY_COLD_SESSIONS \
@@ -148,6 +165,7 @@ start_server native-only 4128 env -u SCARLETT_PARITY_COLD_SESSIONS \
 verify_snapshot native-only 8
 cmp -- "$recording/original.json" "$recording/native-only.json"
 cmp -- "$recording/original.etag" "$recording/native-only.etag"
+verify_pull_request_rows native-only
 verify_native_only_case rows-empty-project \
     /web/factory/projects/a1000000-0000-4000-8000-000000000003/session-rows 200
 verify_native_only_case rows-default-no-query "$cold" 200

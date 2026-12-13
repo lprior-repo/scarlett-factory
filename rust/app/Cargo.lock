@@ -607,6 +607,7 @@ dependencies = [
  "factory-dispatcher",
  "factory-feed",
  "factory-github",
+ "factory-integration-core",
  "factory-live-sessions",
  "factory-rig",
  "factory-run-start",

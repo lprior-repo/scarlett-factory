@@ -40,3 +40,5 @@
 {"name":"rows-pin-duplicate-children-and-deep-open","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000011/session-rows?children=true&window=all%3A2&pin=scarlett-rows-user-main&pin=scarlett-rows-user-main&open=scarlett-rows-factory-second"}
 {"name":"rows-children-owner-mine-keeps-card-with-child","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-rows?children=true&owner=mine"}
 {"name":"rows-children-owner-lead-keeps-card-with-child","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-rows?children=true&owner=owner%3Afactory-project%3Aa1000000-0000-4000-8000-000000000012"}
+{"name":"rows-standalone-pull-request","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-rows?source=board%3Awork&groupBy=board"}
+{"name":"rows-attached-pull-request","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-rows?children=true&source=board%3Awork"}

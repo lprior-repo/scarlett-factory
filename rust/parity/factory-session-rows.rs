@@ -2,6 +2,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike as _, SecondsFormat, Utc};
+use factory_integration_core::pull_request_contract::{
+    CardView, is_open_pull_request_source, is_settled, nullish, pull_request_source_number,
+    pull_request_sources, reported_status,
+};
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -507,7 +511,7 @@ fn null_session_error(cards: &[Value]) -> Option<&'static str> {
         if has_null_session_ref(card) {
             return Some(NULL_REF_STARTED_BY);
         }
-        if has_change_request(card) {
+        if change_request_of(card).is_some() {
             continue;
         }
         for related in relations.related_cards(&[position], usize::MAX).0 {
@@ -570,6 +574,7 @@ impl Session {
             pinned,
             updated_at: iso(self.updated_at),
             card: None,
+            pull_request: None,
             item_id: None,
             thread_id: None,
             card_session_ids: None,
@@ -622,6 +627,8 @@ struct Row<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     card: Option<CardWire<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pull_request: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     item_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread_id: Option<&'a str>,
@@ -644,7 +651,7 @@ struct CardWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     work_item_url: Option<Option<&'a str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    external_source: Option<&'a Value>,
+    external_source: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -738,6 +745,7 @@ struct CardLink<'a> {
     lead: bool,
     rank: i64,
     phase_label: Option<String>,
+    pull_request: Option<Value>,
 }
 
 struct Entry<'a> {
@@ -764,8 +772,17 @@ impl<'a> Entry<'a> {
                 id: link.id,
                 title: card.pointer("/workItem/title").and_then(Value::as_str),
                 work_item_url: card.pointer("/workItem/url").map(Value::as_str),
-                external_source: card.get("externalSource"),
+                external_source: card.get("externalSource").map(|source| {
+                    if source.is_null() {
+                        return Value::Null;
+                    }
+                    ["integrationId", "type", "externalId", "workspaceId", "url"]
+                        .into_iter()
+                        .filter_map(|key| Some((key.to_owned(), source.get(key)?.clone())))
+                        .collect()
+                }),
             });
+            row.pull_request = link.pull_request.clone();
             row.item_id = Some(link.id);
             row.thread_id = Some(link.thread_id);
         }
@@ -787,18 +804,104 @@ fn settled(card: &Value) -> bool {
         })
 }
 
-fn has_change_request(card: &Value) -> bool {
-    card.get("source")
-        .and_then(Value::as_str)
-        .is_some_and(|source| matches!(source, "github-pr" | "gitlab-pr"))
-        || card
-            .pointer("/workItem/sources")
-            .and_then(Value::as_array)
-            .is_some_and(|sources| {
-                sources.iter().any(|source| {
-                    source.get("sourceType").and_then(Value::as_str) == Some("pull-request")
-                })
+fn change_request_of(card: &Value) -> Option<Value> {
+    let view = CardView {
+        metadata: &card["metadata"],
+        work_item: &card["workItem"],
+    };
+    let sources = pull_request_sources(&view);
+    let own = is_pull_request(card);
+    let source = if own {
+        sources.first()
+    } else {
+        view.metadata["openPullRequestNumber"]
+            .as_f64()
+            .and_then(|number| {
+                sources
+                    .iter()
+                    .find(|s| pull_request_source_number(s).map(|n| n as f64) == Some(number))
             })
+            .or_else(|| sources.iter().rfind(|s| is_open_pull_request_source(s)))
+            .or_else(|| sources.last())
+    };
+    let (gitlab, url, metadata, state, number, synced) = if let Some(source) = source {
+        (
+            source["provider"] == "gitlab",
+            source.get("url"),
+            &source["metadata"],
+            source.get("state"),
+            pull_request_source_number(source),
+            source["syncedAt"].as_str(),
+        )
+    } else if own {
+        let item = view.work_item;
+        let metadata = if item.is_object() && item["provider"] != "factory" {
+            &item["metadata"]
+        } else {
+            view.metadata
+        };
+        let gitlab = card["externalSource"]["integrationId"] == "gitlab";
+        let number = if gitlab {
+            metadata["gitlabMergeRequestIid"]
+                .as_f64()
+                .filter(|n| *n <= 9_007_199_254_740_991.0)
+        } else {
+            nullish(metadata.get("githubPullRequestNumber"))
+                .or_else(|| metadata.get("number"))
+                .and_then(Value::as_f64)
+        }
+        .filter(|n| n.fract() == 0.0 && *n > 0.0)
+        .map(|n| n as i64);
+        (
+            gitlab,
+            nullish(item.get("url")).or_else(|| card.pointer("/externalSource/url")),
+            metadata,
+            item.get("state"),
+            number,
+            None,
+        )
+    } else {
+        return None;
+    };
+    let mut change = Value::Object(Map::new());
+    if let Some(url) = nullish(url) {
+        change["url"] = url.clone();
+    }
+    change["provider"] = if gitlab { "gitlab" } else { "github" }.into();
+    if let Some(number) = number {
+        change["number"] = number.into();
+    }
+    if let Some(status) = reported_status(state, metadata) {
+        change["status"] = status.into();
+    }
+    change["draft"] = (metadata["draft"] == true).into();
+    if let Some(time) = synced.and_then(|s| DateTime::parse_from_rfc3339(s).ok()) {
+        change["syncedAt"] = time.timestamp_millis().into();
+    }
+    Some(change)
+}
+
+fn pull_request_for_card(
+    cards: &[Value],
+    position: usize,
+    relations: &RelationIndex<'_>,
+) -> Option<Value> {
+    change_request_of(&cards[position]).or_else(|| {
+        relations
+            .related_cards(&[position], usize::MAX)
+            .0
+            .into_iter()
+            .map(|i| &cards[i])
+            .filter(|card| is_pull_request(card))
+            .filter_map(|card| {
+                Some((
+                    card,
+                    DateTime::parse_from_rfc3339(card["updatedAt"].as_str()?).ok()?,
+                ))
+            })
+            .min_by_key(|(_, time)| std::cmp::Reverse(*time))
+            .and_then(|(card, _)| change_request_of(card))
+    })
 }
 
 fn card_lead<'a>(
@@ -851,18 +954,13 @@ fn session_entries<'a>(
     running: &HashSet<String>,
     parked: &HashSet<&str>,
 ) -> Option<Vec<Entry<'a>>> {
-    if cards.iter().any(has_change_request) {
-        return None;
-    }
     let placements = card_session_index(cards)?;
-    let by_id: HashMap<&str, &Value> = cards
+    let relations = RelationIndex::new(cards, false);
+    let lanes = cards
         .iter()
-        .map(|card| Some((card.get("id")?.as_str()?, card)))
-        .collect::<Option<_>>()?;
-    let lanes: HashMap<&str, Option<Lane<'a>>> = cards
-        .iter()
-        .map(|card| Some((card.get("id")?.as_str()?, card_lane(card))))
-        .collect::<Option<_>>()?;
+        .enumerate()
+        .map(|(position, card)| Some((card.get("id")?.as_str()?, (position, card_lane(card)))))
+        .collect::<Option<HashMap<_, _>>>()?;
     let mut entries = Vec::with_capacity(sessions.len());
     for session in sessions {
         let placed = (session.source() == "board:work")
@@ -881,8 +979,10 @@ fn session_entries<'a>(
             });
             continue;
         };
-        let value = *by_id.get(id)?;
-        let lane = lanes.get(id)?.as_ref()?;
+        let (position, lane) = lanes.get(id)?;
+        let value = &cards[*position];
+        let pull_request = pull_request_for_card(cards, *position, &relations);
+        let lane = lane.as_ref()?;
         let lead = session.session_id.as_str() == lane.lead;
         let (rank, phase_label) = match lane.contexts.get(session.session_id.as_str()) {
             Some((pos, label)) if !lead => (*pos as i64, Some(label.clone())),
@@ -893,7 +993,8 @@ fn session_entries<'a>(
             running.contains(&session.session_id) || running.contains(thread_id),
             parked.contains(session.session_id.as_str()) || parked.contains(thread_id),
             awaiting.contains(id),
-            settled(value),
+            settled(value)
+                || is_settled(pull_request.as_ref().and_then(|pr| pr["status"].as_str())),
         );
         entries.push(Entry {
             session,
@@ -905,6 +1006,7 @@ fn session_entries<'a>(
                 lead,
                 rank,
                 phase_label,
+                pull_request,
             }),
         });
     }
@@ -1336,6 +1438,22 @@ mod card_session_tests {
 
     use super::*;
 
+    fn session() -> Session {
+        let at = DateTime::from_timestamp(0, 0).expect("timestamp");
+        Session {
+            id: "row".to_owned(),
+            session_id: "session".to_owned(),
+            project_repository_id: "link".to_owned(),
+            user_id: LOCAL.to_owned(),
+            branch: "factory/work-1".to_owned(),
+            title: None,
+            private: false,
+            created_at: at,
+            updated_at: at,
+            ready: true,
+        }
+    }
+
     #[test]
     fn legacy_plan_session_serves_the_work_context() {
         let card = json!({
@@ -1406,7 +1524,13 @@ mod card_session_tests {
     fn sessionless_cards_do_not_delegate() {
         let cards = [
             json!({"id": "c1", "stages": ["intake"], "sessions": {}}),
-            json!({"id": "c2", "stages": ["canceled"], "sessions": {}}),
+            json!({
+                "id": "c2",
+                "stages": ["canceled"],
+                "externalSource": {"integrationId":"github", "type":"pull-request"},
+                "workItem": {"sources": []},
+                "sessions": {}
+            }),
         ];
         let entries = session_entries(
             &[],
@@ -1417,6 +1541,108 @@ mod card_session_tests {
         )
         .expect("entries");
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn attached_pull_request_is_in_the_session_row_and_settles_it() {
+        let session = session();
+        let cards = [json!({
+            "id": "work-1",
+            "stages": ["pr-review"],
+            "stageHistory": [],
+            "updatedAt": "2026-12-01T00:00:00.000Z",
+            "metadata": {"openPullRequestNumber": 42},
+            "externalSource": {
+                "integrationId": "github",
+                "type": "issue",
+                "url": "https://github.com/acme/app/issues/7"
+            },
+            "workItem": {
+                "title": "Review change",
+                "url": "https://github.com/acme/app/issues/7",
+                "sources": [{
+                    "sourceType": "pull-request",
+                    "provider": "github",
+                    "externalId": "pull-request:42",
+                    "url": "https://github.com/acme/app/pull/42",
+                    "state": "merged",
+                    "metadata": {"githubPullRequestNumber": 42, "merged": true, "draft": true},
+                    "syncedAt": "2026-12-01T01:02:03.000Z"
+                }]
+            },
+            "sessions": {"work": {"sessionId": "session", "threadId": "thread"}}
+        })];
+        let entries = session_entries(
+            std::slice::from_ref(&session),
+            &cards,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+        )
+        .expect("entries");
+        assert_eq!(entries[0].status, "done");
+        let row = serde_json::to_value(entries[0].wire(false)).expect("row JSON");
+        assert_eq!(
+            row["pullRequest"],
+            json!({
+                "url": "https://github.com/acme/app/pull/42",
+                "provider": "github",
+                "number": 42,
+                "status": "merged",
+                "draft": true,
+                "syncedAt": 1_796_086_923_000i64
+            })
+        );
+    }
+
+    #[test]
+    fn related_pull_request_is_shown_on_the_work_card() {
+        let session = session();
+        let cards = [
+            json!({
+                "id": "work-1",
+                "stages": ["building"],
+                "stageHistory": [],
+                "updatedAt": "2026-12-01T00:00:00.000Z",
+                "externalSource": {"integrationId":"github", "type":"issue"},
+                "workItem": {"sources": []},
+                "sessions": {"work": {
+                    "sessionId": "session",
+                    "threadId": "thread",
+                    "branch": "feature/change"
+                }}
+            }),
+            json!({
+                "id": "pr-1",
+                "stages": ["pr-review"],
+                "stageHistory": [],
+                "updatedAt": "2026-12-02T00:00:00.000Z",
+                "externalSource": {"integrationId":"github", "type":"pull-request"},
+                "workItem": {
+                    "metadata": {"headBranch":"feature/change"},
+                    "sources": [{
+                        "sourceType":"pull-request",
+                        "provider":"github",
+                        "externalId":"pull-request:42",
+                        "url":"https://github.com/acme/app/pull/42",
+                        "state":"open",
+                        "metadata":{"githubPullRequestNumber":42}
+                    }]
+                },
+                "sessions": {}
+            }),
+        ];
+        let entries = session_entries(
+            std::slice::from_ref(&session),
+            &cards,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+        )
+        .expect("entries");
+        let row = serde_json::to_value(entries[0].wire(false)).expect("row JSON");
+        assert_eq!(row["pullRequest"]["number"], json!(42));
+        assert_eq!(row["pullRequest"]["status"], json!("open"));
     }
 }
 
