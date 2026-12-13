@@ -1,19 +1,11 @@
-use std::{
-    error::Error,
-    future::Future,
-    str::FromStr,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{SystemTime, UNIX_EPOCH},
-};
+mod support;
 
+use std::{error::Error, sync::Arc};
+
+use mastra_pg::mastra_memory::{MemoryError, NewMessage, append_turn_in, ensure_thread};
 use mastra_pg::notifications::{Receipt, receive};
 use serde_json::{Value, json};
-use sqlx::{
-    Connection, PgConnection, PgPool, Row, postgres::PgConnectOptions, postgres::PgPoolOptions,
-};
+use sqlx::{PgPool, Row};
 use tokio::sync::Barrier;
 
 const SCHEMA: &str = include_str!("../../parity/whole-schema-mastra.sql");
@@ -21,53 +13,6 @@ const THREAD: &str = "notification-thread";
 const RESOURCE: &str = "notification-resource";
 const AGENT: &str = "notification-agent";
 const KIND: &str = "pull-request-updated";
-static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
-
-fn admin_url() -> Result<String, Box<dyn Error>> {
-    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
-    let options = PgConnectOptions::from_str(&url)?;
-    let host = options.get_host();
-    if !["127.0.0.1", "localhost", "::1"].contains(&host) {
-        return Err(format!("SCARLETT_PG_TEST_URL must be local, got {host}").into());
-    }
-    Ok(url)
-}
-
-async fn with_database<F, Fut>(body: F) -> Result<(), Box<dyn Error>>
-where
-    F: FnOnce(PgPool) -> Fut,
-    Fut: Future<Output = Result<(), Box<dyn Error>>>,
-{
-    let admin_url = admin_url()?;
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let database = format!(
-        "notification_receipt_{}_{}_{}",
-        std::process::id(),
-        nanos,
-        NEXT_DATABASE.fetch_add(1, Ordering::Relaxed)
-    );
-    let mut admin = PgConnection::connect(&admin_url).await?;
-    sqlx::query(&format!("CREATE DATABASE \"{database}\""))
-        .execute(&mut admin)
-        .await?;
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .connect_with(PgConnectOptions::from_str(&admin_url)?.database(&database))
-        .await?;
-    let outcome: Result<(), Box<dyn Error>> = async {
-        sqlx::raw_sql(SCHEMA).execute(&pool).await?;
-        body(pool.clone()).await
-    }
-    .await;
-    pool.close().await;
-    sqlx::query(&format!(
-        "DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"
-    ))
-    .execute(&mut admin)
-    .await?;
-    admin.close().await?;
-    outcome
-}
 
 fn signal(suffix: &str, kind: &str, dedupe_key: Option<&str>, coalesce_key: Option<&str>) -> Value {
     json!({
@@ -124,7 +69,7 @@ async fn row_for(
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn receive_creates_pending_receipt_with_exact_identity_and_keys() -> Result<(), Box<dyn Error>>
 {
-    with_database(|pool| async move {
+    support::with_scratch_database(SCHEMA, |pool| async move {
         let input = signal("first", KIND, Some("delivery-1"), Some("target-1"));
         let receipt = receive_once(&pool, THREAD, RESOURCE, AGENT, &input).await?;
 
@@ -165,7 +110,7 @@ async fn receive_creates_pending_receipt_with_exact_identity_and_keys() -> Resul
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn receive_coalesces_pending_dedupe_key_and_refreshes_summary_and_payload()
 -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
+    support::with_scratch_database(SCHEMA, |pool| async move {
         let first = signal("first", KIND, Some("same-delivery"), Some("old-target"));
         let initial = receive_once(&pool, THREAD, RESOURCE, AGENT, &first).await?;
         let next = signal("second", KIND, Some("same-delivery"), Some("new-target"));
@@ -202,7 +147,7 @@ async fn receive_coalesces_pending_dedupe_key_and_refreshes_summary_and_payload(
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn receive_coalesces_pending_coalesce_key_when_dedupe_key_differs()
 -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
+    support::with_scratch_database(SCHEMA, |pool| async move {
         let first = signal("first", KIND, Some("old-delivery"), Some("same-target"));
         let initial = receive_once(&pool, THREAD, RESOURCE, AGENT, &first).await?;
         let next = signal("second", KIND, Some("new-delivery"), Some("same-target"));
@@ -230,7 +175,7 @@ async fn receive_coalesces_pending_coalesce_key_when_dedupe_key_differs()
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn receive_keeps_dedupe_scope_isolated_by_thread_resource_agent_kind_and_source()
 -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
+    support::with_scratch_database(SCHEMA, |pool| async move {
         let first = signal("first", KIND, Some("shared-key"), Some("shared-target"));
         let initial = receive_once(&pool, THREAD, RESOURCE, AGENT, &first).await?;
         let cases = [
@@ -270,7 +215,7 @@ async fn receive_keeps_dedupe_scope_isolated_by_thread_resource_agent_kind_and_s
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn receive_starts_fresh_records_after_pending_rows_become_delivered_or_failed()
 -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
+    support::with_scratch_database(SCHEMA, |pool| async move {
         for (index, terminal_status) in ["delivered", "failed"].into_iter().enumerate() {
             let key = format!("terminal-key-{index}");
             let input = signal(&format!("terminal-{index}"), KIND, Some(&key), None);
@@ -301,7 +246,7 @@ async fn receive_starts_fresh_records_after_pending_rows_become_delivered_or_fai
 #[ignore = "requires the in-process disposable PostgreSQL lab"]
 async fn receive_coalesces_simultaneous_transactions_into_one_pending_row()
 -> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
+    support::with_scratch_database(SCHEMA, |pool| async move {
         let barrier = Arc::new(Barrier::new(3));
         let input = signal(
             "concurrent",
@@ -332,6 +277,72 @@ async fn receive_coalesces_simultaneous_transactions_into_one_pending_row()
         let row = row_for(&pool, THREAD, &first.id).await?;
         assert_eq!(row.try_get::<String, _>("status")?, "pending");
         assert_eq!(row.try_get::<i32, _>("coalescedCount")?, 2);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires the in-process disposable PostgreSQL lab"]
+async fn transaction_rollback_discards_notification_when_signal_append_scope_mismatches()
+-> Result<(), Box<dyn Error>> {
+    support::with_scratch_database(SCHEMA, |pool| async move {
+        ensure_thread(&pool, THREAD, RESOURCE).await?;
+        sqlx::query(
+            r#"UPDATE mastra_threads SET "updatedAt" = '2000-01-01 00:00:00',
+                     "updatedAtZ" = '2000-01-01 00:00:00+00'
+               WHERE id = $1 AND "resourceId" = $2"#,
+        )
+        .bind(THREAD)
+        .bind(RESOURCE)
+        .execute(&pool)
+        .await?;
+        let before: String = sqlx::query_scalar(
+            r#"SELECT to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')
+               FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+        )
+        .bind(THREAD)
+        .bind(RESOURCE)
+        .fetch_one(&pool)
+        .await?;
+
+        let mut transaction = pool.begin().await?;
+        let input = signal("rollback", KIND, Some("rollback-key"), None);
+        receive(&mut transaction, THREAD, RESOURCE, AGENT, &input).await?;
+        let message = NewMessage {
+            id: "signal-1",
+            thread_id: THREAD,
+            resource_id: RESOURCE,
+            role: "signal",
+            content: r#"{"format":2,"parts":[],"metadata":{"signal":{"id":"signal-1"}}}"#,
+            created_at: Some("2026-12-13T12:00:00Z"),
+        };
+        let prior = json!({
+            "id": "signal-1",
+            "role": "assistant",
+            "threadId": "different-thread",
+            "resourceId": RESOURCE,
+            "content": {"text": "prior"}
+        });
+        let result = append_turn_in(&mut transaction, &[message], Some(&prior)).await;
+        assert!(matches!(result, Err(MemoryError::MessageScope)));
+        transaction.rollback().await?;
+
+        assert_eq!(notification_count(&pool).await?, 0);
+        let message_count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM mastra_messages WHERE id = 'signal-1'")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(message_count, 0);
+        let after: String = sqlx::query_scalar(
+            r#"SELECT to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')
+               FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+        )
+        .bind(THREAD)
+        .bind(RESOURCE)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(after, before);
         Ok(())
     })
     .await

@@ -72,7 +72,8 @@ pub async fn receive(
              NULLIF($4->'attributes','null'), NULLIF($4->'metadata','null'),
              COALESCE(($4->>'createdAt')::timestamptz, now()), COALESCE(($4->>'createdAt')::timestamptz, now()),
              now(), now(), $4->>'deliveryReason', 0, ($4->>'deliverAt')::timestamptz,
-             ($4->>'deliverAt')::timestamptz, ($4->>'summaryAt')::timestamptz, ($4->>'summaryAt')::timestamptz
+             COALESCE(($4->>'deliverAt')::timestamptz,now()), ($4->>'summaryAt')::timestamptz,
+             COALESCE(($4->>'summaryAt')::timestamptz,now())
            ) RETURNING id"#,
     ).bind(thread).bind(resource).bind(agent).bind(signal).fetch_one(&mut **tx).await?;
     Ok(Receipt {
