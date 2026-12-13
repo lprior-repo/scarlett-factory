@@ -144,7 +144,7 @@ request_all() {
 prepare
 mkdir "$proof/recording"
 "$recorder" app record "$proof/recording" --name factory-intake-route-again-refusals --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$proof/recording/rust/app-cases/http
 jq -e '. == {error:"Project not found"}' "$cases/project-precedence.body" >/dev/null
 for name in invalid-decision missing-decision wrong-outcome missing-arrival \

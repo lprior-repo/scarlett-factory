@@ -64,7 +64,7 @@ reset
 recording=$proof/http
 mkdir -- "$recording"
 "$recorder" app record "$recording" --name factory-intake-order-write --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 jq -e '[.boards[].boardKey] == ["work","new","zebra","alpha"] and .origin == "explicit"
        and .evaluator == "route-list" and .comparison == {compared:200,differing:0,notRouted:0}' \

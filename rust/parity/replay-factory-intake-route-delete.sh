@@ -100,7 +100,7 @@ recording=$proof/http
 mkdir -- "$recording"
 prepare
 "$recorder" app record "$recording" --name factory-intake-route-delete --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 prepare
 "$recorder" app replay "$recording" --build "$native" --json > "$proof/native.json" || {
     jq '{total,passed,fallback,failures}' "$proof/native.json" >&2

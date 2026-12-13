@@ -16,6 +16,7 @@ while IFS=: read -r interface _; do
 done </proc/net/dev
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$source_dir/lib/wait-ready.sh"
 lab=$(realpath -e -- "$1")
 candidate=$(realpath -e -- "$2")
 root=$(mktemp -d "${TMPDIR:-/tmp}/work-item-delete-replay.XXXXXX")
@@ -56,11 +57,7 @@ start() {
         setsid env PORT=43764 SCARLETT_PARITY_NATIVE_ONLY=yes PATH=/nonexistent "$candidate" >"$root/$1.log" 2>&1 &
     fi
     pid=$!
-    for ((i = 0; i < 150; i++)); do
-        if curl -fsS --max-time 1 "$url/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$pid" 2>/dev/null || break
-        sleep .2
-    done
+    if wait_ready "$url/health" "$pid" --max-time 1; then return; fi
     cat "$root/$1.log" >&2
     return 1
 }

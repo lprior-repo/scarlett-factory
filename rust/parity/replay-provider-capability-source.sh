@@ -5,7 +5,8 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
 fi
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-source_file=/tmp/scarlett-rust-anything.DigTexDv/node_modules/@mastra/core/dist/provider-registry-B9YvVrng.js
+lab_node_modules=${LAB:-$source_dir/../..}
+source_file=$lab_node_modules/node_modules/@mastra/core/dist/provider-registry-B9YvVrng.js
 inputs=$source_dir/provider-capability-inputs.jsonl
 [[ -r $source_file && -r $inputs ]] || { printf 'pinned capability source or fixture inputs are unavailable\n' >&2; exit 2; }
 
