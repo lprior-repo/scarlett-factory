@@ -8,6 +8,7 @@ use factory_gitlab::webhook_classify::{GitLabNotification, Priority};
 use factory_gitlab::webhook_dispatch::{requires_member, status_after_delivery};
 use factory_gitlab::webhook_signal::build_signal;
 use mastra_pg::mastra_memory::{self, NewMessage};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
@@ -30,7 +31,7 @@ pub(super) async fn dispatch(
         &project,
         &js_number_string(meta.merge_request_iid),
     );
-    let subscriptions = sqlx::query_as::<_, (Json<Subscription>, String)>(
+    let subscriptions = sqlx::query_as::<_, (Value, String)>(
         "SELECT jsonb_build_object('id', id, 'orgId', org_id, 'targetKey', target_key,
           'sessionId', session_id, 'resourceId', resource_id, 'threadId', thread_id,
           'status', status, 'data', data), xmin::text
@@ -53,7 +54,14 @@ pub(super) async fn dispatch(
             return Ok(());
         }
     }
-    for (Json(subscription), version) in subscriptions {
+    for (row, version) in subscriptions {
+        let subscription = match Subscription::deserialize(&row) {
+            Ok(subscription) => subscription,
+            Err(_) => {
+                tracing::warn!(subscription = ?row["id"], "Invalid GitLab subscription");
+                continue;
+            }
+        };
         let data = &subscription.fields.data;
         if (gated && data.installation_external_id != "direct")
             || data.project_id.to_string() != project
@@ -62,7 +70,15 @@ pub(super) async fn dispatch(
         {
             continue;
         }
-        receive(storage, &subscription, &version, &note, &event.delivery_id).await?;
+        if let Err(error) =
+            receive(storage, &subscription, &version, &note, &event.delivery_id).await
+        {
+            tracing::warn!(
+                subscription = %subscription.id,
+                sqlstate = ?error.as_database_error().and_then(|db| db.code()),
+                "GitLab notification delivery failed"
+            );
+        }
     }
     Ok(())
 }

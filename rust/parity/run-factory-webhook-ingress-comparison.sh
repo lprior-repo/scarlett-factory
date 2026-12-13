@@ -47,6 +47,34 @@ INSERT INTO integration_subscriptions(id,integration_id,org_id,target_key,sessio
 VALUES(gen_random_uuid(),'gitlab','org_gl_oracle','change-request:gitlab:gitlab.example:99:7','gl-sess','gl-sess','gl-sess','open','{"host":"gitlab.example","projectId":"99","projectPath":"octo/repo","projectRepositoryId":"e8000000-0000-4000-8000-000000000001","installationExternalId":"direct","changeRequestId":"7","ownerId":"user_oracle","source":"gitlab","subscribedByUserId":"user_oracle"}',now(),now());
 SQL
   }
+  seed_failing_subscriber() {
+    psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL'
+INSERT INTO source_control_sessions(id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,title,visibility,created_at,updated_at)
+SELECT gen_random_uuid(),'gl-fault',project_repository_id,factory_project_id,org_id,user_id,'feature/fault',base_branch,title,visibility,now(),now()
+FROM source_control_sessions WHERE session_id='gl-sess';
+INSERT INTO mastra_threads(id,"resourceId",title,metadata,"createdAt","updatedAt")
+VALUES('gl-fault','gl-fault','Fault','{"factorySessionId":"gl-fault"}',now(),now());
+INSERT INTO integration_subscriptions(id,integration_id,org_id,target_key,session_id,resource_id,thread_id,status,data,created_at,updated_at)
+SELECT gen_random_uuid(),integration_id,org_id,target_key,'gl-fault','gl-fault','gl-fault',status,data,created_at-interval '1 minute',updated_at
+FROM integration_subscriptions WHERE integration_id='gitlab' AND session_id='gl-sess';
+CREATE SEQUENCE failed_target_attempt;
+ALTER TABLE mastra_notifications ADD CONSTRAINT reject_fault_target CHECK (
+  CASE WHEN "threadId"='gl-fault' THEN nextval('failed_target_attempt') < 0 ELSE true END);
+SQL
+  }
+  assert_failed_subscriber() {
+    local state
+    state=$(psql_q "SELECT is_called AND
+      (SELECT status='open' FROM integration_subscriptions WHERE session_id='gl-fault') AND
+      NOT EXISTS (SELECT FROM mastra_notifications WHERE \"threadId\"='gl-fault') AND
+      NOT EXISTS (SELECT FROM mastra_messages WHERE thread_id='gl-fault')
+      FROM failed_target_attempt")
+    [[ $state == t ]] || { echo "$kind failed subscriber was skipped or partially delivered" >&2; return 1; }
+    psql_q "DELETE FROM integration_subscriptions WHERE session_id='gl-fault';
+      ALTER TABLE mastra_notifications DROP CONSTRAINT reject_fault_target;
+      DROP SEQUENCE failed_target_attempt" >/dev/null
+    echo '== gitlab-failed-subscriber isolated' >>"$LAB/$kind.out"
+  }
   gitlab_session_state() {
     psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL'
 SELECT jsonb_build_object(
@@ -560,7 +588,8 @@ SQL
       diff -u <(echo "$expected") <(echo "$actual")
       if [[ $scenario == attached && $action == merge ]]; then
         local effects
-        effects=$(psql_q "SELECT jsonb_build_object(
+        while :; do
+          effects=$(psql_q "SELECT jsonb_build_object(
  'history',(SELECT jsonb_agg(entry - 'enteredAt') FROM jsonb_array_elements(b.stage_history) AS entry),
  'stages',b.stages,'binding',r.status,'revoked',r.revoked_at IS NOT NULL,
  'messages',(SELECT count(*) FROM mastra_messages WHERE thread_id=r.thread_id),
@@ -574,6 +603,10 @@ SQL
    WHERE d.org_id=b.org_id AND d.factory_project_id=b.factory_project_id AND d.work_item_id=b.id::text AND d.idempotency_key LIKE 'gitlab:99:probe-attached-merge-07:%'))
  FROM factory_board_items b JOIN factory_run_bindings r ON r.work_item_id=b.id::text AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
  WHERE b.id='$board_item';" | jq -cS .)
+          jq -e '.effects | length == 2 and all(.[]; .status == "succeeded")' <<<"$effects" >/dev/null && break
+          (( SECONDS < deadline )) || break
+          sleep .1
+        done
         diff -u "$(dirname "$SCRIPT")/../app/tests/fixtures/gitlab-attached-merge.json" <(echo "$effects")
       elif [[ $scenario == branch && $action == merge ]]; then
         until [[ $(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'") == 8 ]]; do
@@ -690,9 +723,11 @@ SQL
       { printf '== %s status=%s\n' "$gname" "$gstatus"; cat "$LAB/$kind.$gname.body"; printf '\n'; diff "$gbefore" "$gafter" || true; } >>"$LAB/$kind.out"
     done <"$GITLAB_CASES"
     seed_gitlab_session
+    seed_failing_subscriber
     session_body=$(gitlab_body mr-close alice '' close)
     post_gitlab_session_event close "$session_body"
     assert_gitlab_session_state close closed 1 1 close pull-request-closed 'alice closed the merge request on octo/repo!7'
+    assert_failed_subscriber
     duplicate_body=${session_body/2026-01-02T00:00:00Z/2026-01-03T00:00:00Z}
     post_gitlab_session_event duplicate-closed "$duplicate_body"
     assert_gitlab_session_state duplicate-closed closed 1 1 suppressed '' ''
