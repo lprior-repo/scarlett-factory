@@ -44,7 +44,7 @@ const MISSING_WORK: &str = "SELECT b.id::text, b.work_item_id \
     ORDER BY CASE WHEN $3 IS NOT NULL THEN b.changed_at END ASC, \
         b.created_at DESC, b.id DESC LIMIT 1";
 
-const CARD_COLUMNS: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
+const CARD_COLUMNS: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, b.created_at AS sort_created_at, \
     (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
         FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources";
 const CARD_TABLES: &str = " FROM factory_board_items b \
@@ -627,7 +627,11 @@ async fn refresh(
     let review_in_use = review_in_use(tx, scope, &rows).await?;
     let mut cards = Vec::with_capacity(rows.len());
     for row in rows {
-        cards.push(Arc::new(Card::new(wire_row(&row, review_in_use)?)?));
+        let created_at: DateTime<Utc> = row.try_get("sort_created_at")?;
+        cards.push(Arc::new(Card::new(
+            wire_row(&row, review_in_use)?,
+            Some(created_at.timestamp_micros()),
+        )?));
     }
     if let Some(previous) = previous {
         cards = previous.merge(cards, &removed);
@@ -650,7 +654,7 @@ async fn legacy_refresh(
     let cards = project_cards(tx, org_id, project_id)
         .await?
         .into_iter()
-        .map(|wire| Card::new(wire).map(Arc::new))
+        .map(|wire| Card::new(wire, None).map(Arc::new))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Arc::new(Board::new(
         version,
