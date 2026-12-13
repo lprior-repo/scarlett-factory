@@ -880,6 +880,8 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
         "Connections",
     ))?;
     let input = "//input[@id='github-pat-token' and @type='password']";
+    let url = format!("{base}/web/github/pat");
+    let status = || -> Res<Value> { Ok(http.get(&url).send()?.error_for_status()?.json()?) };
     let check = |default: bool, reviewer: bool| -> Res<()> {
         for (kind, configured) in [("default", default), ("reviewer", reviewer)] {
             if configured {
@@ -888,12 +890,7 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
                 s.wait_text(&format!("No {kind} GitHub token is stored."))?;
             }
         }
-        let flags: Value = http
-            .get(format!("{base}/web/github/pat"))
-            .send()?
-            .error_for_status()?
-            .json()?;
-        if flags != json!({"configured": default, "reviewerConfigured": reviewer}) {
+        if status()? != json!({"configured": default, "reviewerConfigured": reviewer}) {
             return Err("unexpected token status response".into());
         }
         let id = s.find(input)?;
@@ -908,40 +905,68 @@ fn verify_connections(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
         Ok(())
     };
     check(false, false)?;
-    for service in ["GitHub", "GitLab", "Jira", "Slack", "Linear"] {
-        s.find(&format!(
-            "//section[@data-connection='{service}']//*[@data-connection-guidance]"
-        ))?;
-    }
-    s.fill(input, "   ")?;
-    s.find("//button[@data-pat-save and @disabled]")?;
-    for value in ["embedded space", &"a".repeat(501)] {
-        s.fill(input, value)?;
-        s.find("//input[@id='github-pat-token' and @aria-invalid='true']")?;
+    let mut attempted = Vec::new();
+    let result = (|| -> Res<()> {
+        for service in ["GitHub", "GitLab", "Jira", "Slack", "Linear"] {
+            s.find(&format!(
+                "//section[@data-connection='{service}']//*[@data-connection-guidance]"
+            ))?;
+        }
+        s.fill(input, "   ")?;
         s.find("//button[@data-pat-save and @disabled]")?;
+        for value in ["embedded space", &"a".repeat(501)] {
+            s.fill(input, value)?;
+            s.find("//input[@id='github-pat-token' and @aria-invalid='true']")?;
+            s.find("//button[@data-pat-save and @disabled]")?;
+        }
+        for (kind, flag) in [
+            ("default", "configured"),
+            ("reviewer", "reviewerConfigured"),
+        ] {
+            s.click(&format!(
+                "//select[@id='github-pat-kind']/option[@value='{kind}']"
+            ))?;
+            s.fill(input, &format!("synthetic-browser-pat-{kind}"))?;
+            attempted.push((kind, flag));
+            s.click("//button[@data-pat-save and not(@disabled)]")?;
+            check(true, kind == "reviewer")?;
+        }
+        s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+        check(true, true)?;
+        s.click("//button[@data-pat-remove='default']")?;
+        s.click("//*[@data-pat-confirm='default']/button[.='Cancel']")?;
+        check(true, true)?;
+        for kind in ["default", "reviewer"] {
+            s.click(&format!(
+                "//button[@data-pat-remove='{kind}' and not(@disabled)]"
+            ))?;
+            s.click(&button("Confirm removal"))?;
+            check(false, kind == "default")?;
+        }
+        s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+        check(false, false)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let cleanup = || -> Res<()> {
+            let flags = status()?;
+            for (kind, flag) in attempted {
+                if flags[flag] == true {
+                    http.delete(format!("{url}?kind={kind}"))
+                        .send()?
+                        .error_for_status()?;
+                }
+            }
+            if status()? != json!({"configured": false, "reviewerConfigured": false}) {
+                return Err("synthetic GitHub token cleanup did not restore empty status".into());
+            }
+            Ok(())
+        };
+        if let Err(failure) = cleanup() {
+            return Err(format!("{error}. GitHub token cleanup failed: {failure}").into());
+        }
+        return Err(error);
     }
-    for kind in ["default", "reviewer"] {
-        s.click(&format!(
-            "//select[@id='github-pat-kind']/option[@value='{kind}']"
-        ))?;
-        s.fill(input, &format!("synthetic-browser-pat-{kind}"))?;
-        s.click("//button[@data-pat-save and not(@disabled)]")?;
-        check(true, kind == "reviewer")?;
-    }
-    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    check(true, true)?;
-    s.click("//button[@data-pat-remove='default']")?;
-    s.click("//*[@data-pat-confirm='default']/button[.='Cancel']")?;
-    check(true, true)?;
-    for kind in ["default", "reviewer"] {
-        s.click(&format!(
-            "//button[@data-pat-remove='{kind}' and not(@disabled)]"
-        ))?;
-        s.click(&button("Confirm removal"))?;
-        check(false, kind == "default")?;
-    }
-    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-    check(false, false)?;
     println!("PASS: connection setup, independent GitHub tokens, masked entry, reload, canceled and confirmed removal");
     Ok(())
 }
