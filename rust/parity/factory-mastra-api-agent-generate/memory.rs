@@ -472,11 +472,10 @@ struct Reply {
     item_id: Option<String>,
     usage: Value,
     provider_meta: Value,
-    warnings: Value,
 }
 
 impl Reply {
-    fn new(provider: WireKind, model_id: &str, response: &Value) -> Self {
+    fn new(provider: WireKind, response: &Value) -> Self {
         match provider {
             WireKind::OpenAi => Self {
                 provider: "openai",
@@ -489,7 +488,6 @@ impl Reply {
                 ),
                 usage: usage(response),
                 provider_meta: json!({"openai":{"responseId":response["id"].as_str().unwrap_or_default()}}),
-                warnings: json!([]),
             },
             WireKind::Anthropic => Self {
                 provider: "anthropic",
@@ -497,7 +495,6 @@ impl Reply {
                 item_id: None,
                 usage: anthropic_usage(response),
                 provider_meta: anthropic_provider_metadata(response),
-                warnings: anthropic_warnings(model_id),
             },
         }
     }
@@ -1192,8 +1189,13 @@ pub(super) async fn complete(
     provider_response: &Value,
     response_headers: &HeaderMap,
     headers: &HeaderMap,
+    cache_warnings: Vec<Value>,
 ) -> Response {
-    let reply = Reply::new(run.provider, &run.model_id, provider_response);
+    let reply = Reply::new(run.provider, provider_response);
+    let warnings = match run.provider {
+        WireKind::Anthropic => anthropic_warnings(&run.model_id, cache_warnings),
+        WireKind::OpenAi => Vec::new(),
+    };
     let model_id = run.model_id.as_str();
     let text = reply.text.as_str();
     let item_id = reply.item_id.as_deref();
@@ -1268,14 +1270,14 @@ pub(super) async fn complete(
         "dynamicToolCalls":[],"dynamicToolResults":[],"files":[],"finishReason":"stop",
         "providerMetadata":reply.provider_meta.clone(),"reasoning":[],"reasoningText":"","sources":[],
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
-        "usage":reply.usage.clone(),"warnings":[],"request":request_data,"response":step_response
+        "usage":reply.usage.clone(),"warnings":warnings,"request":request_data,"response":step_response
     });
     let body = json!({
         "files":[],"finishReason":"stop","messages":stored,
         "providerMetadata":reply.provider_meta,"reasoning":[],"rememberedMessages":run.history,
         "request":request_data,"response":final_response,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":reply.usage.clone(),
-        "usedFallbackValue":false,"usage":reply.usage,"warnings":reply.warnings
+        "usedFallbackValue":false,"usage":reply.usage,"warnings":warnings
     });
     native_json(StatusCode::OK, body, headers)
 }

@@ -279,7 +279,7 @@ pub(super) async fn handle(
             );
         }
     };
-    let instructions: Vec<&str> = system.iter().map(AsRef::as_ref).collect();
+    let instructions: Vec<&str> = system.iter().map(|entry| entry.text.as_ref()).collect();
     let is_stream = action == "stream";
     let task_stream = is_stream
         && agent_id == "code-agent"
@@ -374,6 +374,7 @@ pub(super) async fn handle(
             }
             None => None,
         };
+        request::apply_cache(provider, &system, &mut wire.body);
         if task_stream {
             task_wire::attach(&mut wire, &tools, provider);
         }
@@ -395,6 +396,7 @@ pub(super) async fn handle(
         })
         .await;
     }
+    let warnings = request::apply_cache(provider, &system, &mut wire.body);
     let response = match http.send_raw(&wire).await {
         Ok(response) if (200..300).contains(&response.status) => response,
         Ok(response) => return provider_status_error(response.status, &headers),
@@ -439,6 +441,7 @@ pub(super) async fn handle(
             &provider_response,
             &provider_headers,
             &headers,
+            warnings,
         )
         .await;
     }
@@ -458,6 +461,7 @@ pub(super) async fn handle(
                 &turns,
                 &provider_response,
                 &provider_headers,
+                warnings,
             );
             if let Some((thread, resource)) = ephemeral {
                 body = memory::attach_ids(body, &thread, &resource);

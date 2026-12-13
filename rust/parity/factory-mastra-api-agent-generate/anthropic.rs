@@ -25,13 +25,14 @@ pub(super) fn anthropic_generate_body(
     turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
+    cache_warnings: Vec<Value>,
 ) -> Value {
     let text = anthropic_text(provider_response);
     let response_id = provider_response["id"].as_str().unwrap_or_default();
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = anthropic_usage(provider_response);
-    let warnings = anthropic_warnings(model_id);
+    let warnings = anthropic_warnings(model_id, cache_warnings);
     let model_meta = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
     let provider_meta = anthropic_provider_metadata(provider_response);
     let request_data = json!({"body":request});
@@ -104,18 +105,19 @@ pub(super) fn anthropic_generate_body(
     })
 }
 
-pub(super) fn anthropic_warnings(model_id: &str) -> Value {
+pub(super) fn anthropic_warnings(model_id: &str, mut warnings: Vec<Value>) -> Vec<Value> {
     if factory_turn::rig_boundary::anthropic_max_output_tokens(model_id).is_some() {
-        return json!([]);
+        return warnings;
     }
     let limit = factory_turn::complete_text::anthropic_output_cap(model_id);
-    json!([{
+    warnings.insert(0, json!({
         "type":"compatibility",
         "feature":"maxOutputTokens",
         "details":format!(
             "The model \"{model_id}\" is unknown. The max output tokens have been limited to {limit}. Set maxOutputTokens explicitly to override this limit."
         )
-    }])
+    }));
+    warnings
 }
 
 pub(super) fn anthropic_stream_payload(

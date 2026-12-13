@@ -207,7 +207,7 @@ async fn generate(
     if !(200..300).contains(&response.status) {
         return Err(failed());
     }
-    let reply = Reply::new(kind, model, &response.body);
+    let reply = Reply::new(kind, &response.body);
     if reply.text.is_empty() {
         return Err(failed());
     }
@@ -315,7 +315,7 @@ fn notification_replays_stored_assistants() -> Result<(), Box<dyn std::error::Er
                 .as_bytes(),
             &start,
         )?;
-        let reply = Reply::new(kind, model, &stream.finish(&start));
+        let reply = Reply::new(kind, &stream.finish(&start));
         assert_eq!(
             start.content(&reply, model, owner, created),
             fixture["assistant"]

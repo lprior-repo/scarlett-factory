@@ -202,15 +202,64 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
     Ok(merged)
 }
 
+pub(super) struct Instruction<'a> {
+    pub(super) text: Cow<'a, str>,
+    options: &'a Value,
+}
+
+pub(super) fn apply_cache(
+    provider: WireKind,
+    system: &[Instruction<'_>],
+    body: &mut Value,
+) -> Vec<Value> {
+    let mut warnings = Vec::new();
+    let mut count = 0;
+    let blocks = match provider {
+        WireKind::OpenAi => body.get_mut("input"),
+        WireKind::Anthropic => body.get_mut("system"),
+    };
+    let Some(blocks) = blocks.and_then(Value::as_array_mut) else {
+        return warnings;
+    };
+    for (block, instruction) in blocks.iter_mut().zip(system) {
+        let options = instruction.options;
+        match provider {
+            WireKind::OpenAi => {
+                if let Some(content) = block.get_mut("content") {
+                    factory_turn::responses_continuation::set_system_breakpoint(content, options);
+                }
+            }
+            WireKind::Anthropic => {
+                let provider = &options["anthropic"];
+                let cache = provider
+                    .get("cacheControl")
+                    .filter(|v| !v.is_null())
+                    .or_else(|| provider.get("cache_control"));
+                let Some(cache) = cache.filter(|v| truthy(Some(v))) else {
+                    continue;
+                };
+                count += 1;
+                if count <= 4 {
+                    block["cache_control"] = cache.clone();
+                } else {
+                    warnings.push(json!({"type":"unsupported","feature":"cacheControl breakpoint limit",
+                        "details":format!("Maximum 4 cache breakpoints exceeded (found {count}). This breakpoint will be ignored.")}));
+                }
+            }
+        }
+    }
+    warnings
+}
+
 pub(super) fn instructions<'a>(
     input: &'a Value,
     agent: &'a Value,
-) -> Result<Vec<Cow<'a, str>>, String> {
+) -> Result<Vec<Instruction<'a>>, String> {
     let source = input
         .get("instructions")
         .filter(|v| truthy(Some(v)))
         .unwrap_or(&agent["instructions"]);
-    let mut kept = Vec::new();
+    let mut kept: Vec<Instruction<'a>> = Vec::new();
     for item in messages(source).iter().flat_map(messages) {
         let text = match item {
             Value::Null => return Err("Cannot read properties of null (reading 'content')".into()),
@@ -224,8 +273,12 @@ pub(super) fn instructions<'a>(
                 ));
             }
         };
-        if !text.is_empty() && !kept.contains(&text) {
-            kept.push(text);
+        if !text.is_empty() && !kept.iter().any(|prior| prior.text == text) {
+            let options = item
+                .get("providerOptions")
+                .or_else(|| item.get("experimental_providerMetadata"))
+                .unwrap_or(&item["content"]["providerMetadata"]);
+            kept.push(Instruction { text, options });
         }
     }
     Ok(kept)

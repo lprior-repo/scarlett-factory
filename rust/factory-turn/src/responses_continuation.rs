@@ -394,6 +394,12 @@ fn unsupported_part(role: &str, part: &Value) -> FactoryError {
     ))
 }
 
+pub fn set_system_breakpoint(content: &mut Value, provider_options: &Value) {
+    if let Some(mark) = breakpoint(provider_options) {
+        *content = json!([{"type":"input_text","text":content,"prompt_cache_breakpoint":mark}]);
+    }
+}
+
 fn breakpoint(provider_options: &Value) -> Option<&Value> {
     let breakpoint = &provider_options["openai"]["promptCacheBreakpoint"];
     (!breakpoint.is_null()).then_some(breakpoint)
