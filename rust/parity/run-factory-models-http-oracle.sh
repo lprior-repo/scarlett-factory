@@ -14,11 +14,11 @@ run_inner() {
   trap cleanup EXIT
   if [[ $MODE == --custom-provider-readiness ]]; then
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_custom_provider_readiness
-    local fixture="$LAB/readiness-v1"
+    local fixture="$LAB/factory-custom-provider-readiness-v1-fixture.txt"
     cp "$ROOT/factory-custom-provider-readiness-v1-fixture.txt" "$fixture"
-    SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness \
-      SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
-      "$PROBE" --exact units::factory_custom_provider_readiness::tests::pg_schemas_commit_and_org_rows_survive_corrupt_user_retry --ignored
+    (cd "$LAB" && \
+      SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness \
+        "$PROBE" --exact units::factory_custom_provider_readiness::tests::pg_schemas_commit_and_org_rows_survive_corrupt_user_retry --ignored)
     return
   fi
 
@@ -156,20 +156,19 @@ run_inner() {
     return
   fi
 
+  seed_models() {
+    start_app models-bootstrap
+    stop_app
+    psql "$database_url" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-models-http-seed.sql"
+  }
+
   if [[ $MODE == --models-http ]]; then
     local inputs="$LAB/models-http-inputs.jsonl" server_kind user_project org_project
     reset_db() {
       dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
       createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     }
-    seed_models() {
-      start_app models-bootstrap
-      stop_app
-      SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
-        FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-        psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-models-http-seed.sql"
-    }
-        echo '{"user":"00000000-0000-4000-8000-000000000068","org":"00000000-0000-4000-8000-000000000067"}' > "$LAB/model-project-ids.json"
+    echo '{"user":"00000000-0000-4000-8000-000000000068","org":"00000000-0000-4000-8000-000000000067"}' > "$LAB/model-project-ids.json"
     check_receipt_hash() {
       local file=$1 name=$2 canonical actual expected actual_length expected_length
       canonical=$(jq -s -cS --arg name "$name" \
@@ -253,7 +252,7 @@ run_inner() {
   fi
 
   if [[ $MODE == --authenticated ]]; then
-    start_app authenticated
+    seed_models
     if [[ -n $PROBE ]]; then
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
         "$PROBE" --exact units::factory_catalog_custom_reads::tests::matches_original_custom_provider_settings \

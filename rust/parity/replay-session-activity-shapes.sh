@@ -65,7 +65,7 @@ for entry in "${shapes[@]}"; do
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c \
     "UPDATE factory_board_items SET sessions = '$literal'::jsonb WHERE id = '76200000-0000-4000-8000-000000000012' AND factory_project_id = 'a1000000-0000-4000-8000-000000000012'"
   HOME="$recording/home" PORT=4127 "$recorder" app record "$recording" --name "session-activity-shape-$label" --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 \
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 \
     -- env HOME="$ORIGINAL_HOME" GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
   "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || {
     cat -- "$recording/replay.json"

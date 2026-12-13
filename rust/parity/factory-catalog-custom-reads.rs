@@ -421,6 +421,18 @@ mod tests {
             .await
             .expect("connect to disposable catalog PostgreSQL");
         let key = SecretKey::from_config(KEY).expect("32-byte synthetic key");
+        use crate::units::factory_custom_provider_readiness::{
+            FactorySecretCrypto, ReadinessOwner, init,
+        };
+        let owner = ReadinessOwner::default();
+        init(
+            &owner,
+            &pool,
+            std::sync::Arc::new(FactorySecretCrypto::new(key.clone())),
+        )
+        .await
+        .expect("initialize seeded credentials");
+        owner.drain().await.expect("finish provider migrations");
         let expected = include_str!("factory-catalog-authenticated-original.jsonl")
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).expect("valid original response"))
