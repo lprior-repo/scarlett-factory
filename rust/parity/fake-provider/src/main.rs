@@ -1,7 +1,8 @@
 use axum::{
+    Json,
     extract::{Request, State},
     http::StatusCode,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{Router, get},
 };
 use serde_json::{Value, json};
@@ -396,29 +397,19 @@ fn gemini_object(text: &str) -> Value {
 }
 
 fn json_response(status: StatusCode, body: Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
-        .body(body.to_string().into())
-        .unwrap_or_else(|_| {
-            let mut response = Response::new(Value::Null.to_string().into());
-            *response.status_mut() = status;
-            response
-        })
+    (status, Json(body)).into_response()
 }
 
 fn sse_response(events: String) -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "text/event-stream")
-        .header("cache-control", "no-cache")
-        .header("connection", "keep-alive")
-        .body(events.clone().into())
-        .unwrap_or_else(|_| {
-            let mut response = Response::new(events.into());
-            *response.status_mut() = StatusCode::OK;
-            response
-        })
+    (
+        [
+            ("content-type", "text/event-stream"),
+            ("cache-control", "no-cache"),
+            ("connection", "keep-alive"),
+        ],
+        events,
+    )
+        .into_response()
 }
 
 fn sse_event(events: &mut String, name: &str, data: &Value) {
@@ -426,11 +417,13 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
 }
 
 fn messages_stream(
-    mut message: Value,
+    request: &Value,
+    request_id: &str,
     text: &str,
     call: Option<&Value>,
     tool_first: bool,
-) -> String {
+) -> Response {
+    let mut message = message_object(request, request_id, text);
     message["content"] = json!([]);
     message["stop_reason"] = Value::Null;
     message["usage"]["output_tokens"] = json!(0);
@@ -494,7 +487,7 @@ fn messages_stream(
         &json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},"usage":{"output_tokens":2}}),
     );
     sse_event(&mut events, "message_stop", &json!({"type":"message_stop"}));
-    events
+    sse_response(events)
 }
 
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
@@ -853,7 +846,9 @@ async fn respond(
             })
             .and_then(|message| message["content"].as_array())
             .and_then(|parts| parts.iter().rev().find_map(|part| part["text"].as_str()));
-        if body["stream"] == true && canonical_json(body).contains("[anthropic-task-tool]") {
+        if body["stream"] == true && state.script.is_some() {
+            messages_stream(body, request_id, &text, call.as_ref(), false)
+        } else if body["stream"] == true && canonical_json(body).contains("[anthropic-task-tool]") {
             let mut call = tool_call(body, request_id, latest.unwrap_or_default());
             if let Some(call) = &mut call {
                 call["id"] = json!(format!("toolu_{request_id}"));
@@ -863,22 +858,18 @@ async fn respond(
             } else {
                 "oracle:Task update recorded."
             };
-            sse_response(messages_stream(
-                message_object(body, request_id, answer),
+            messages_stream(
+                body,
+                request_id,
                 answer,
                 call.as_ref(),
                 latest.is_some_and(anthropic_tool_first),
-            ))
+            )
         } else if body["stream"] == true
             && let Some(prompt) = latest.filter(|text| text.contains("[anthropic-sse]"))
         {
             let answer = format!("oracle:{prompt}");
-            sse_response(messages_stream(
-                message_object(body, request_id, &answer),
-                &answer,
-                None,
-                false,
-            ))
+            messages_stream(body, request_id, &answer, None, false)
         } else {
             json_response(StatusCode::OK, message_object(body, request_id, &text))
         }

@@ -53,7 +53,7 @@ run_inner() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
     setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
-      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" "$FAKE_PROVIDER_SERVER" \
+      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" ${FAKE_PROVIDER_SCRIPT:+"FAKE_PROVIDER_SCRIPT=$FAKE_PROVIDER_SCRIPT"} "$FAKE_PROVIDER_SERVER" \
       >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
@@ -110,8 +110,8 @@ run_inner() {
       local -a args=(-sS --max-time 30 -N -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
-      [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      [[ -z $body ]] || args+=(--data-binary @-)
+      status=$(printf '%s' "$body" | curl "${args[@]}" "http://127.0.0.1:4127$path")
       if grep -q '"key":"part-error:' "$LAB/body"; then
         node "$ROOT/factory-oracle-normalize-sse.mjs" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
         mv -- "$LAB/verified-body" "$LAB/body"
@@ -249,6 +249,11 @@ else
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/app"
+  if [[ -n ${ORACLE_FASTEMBED_MODEL:-} ]]; then
+    cache="$LAB/home/.cache/mastra/fastembed-models/fast-bge-small-en-v1.5"
+    mkdir -p "$cache"
+    cp --reflink=auto "$ORACLE_FASTEMBED_MODEL"/{config.json,model_optimized.onnx,special_tokens_map.json,tokenizer.json,tokenizer_config.json} "$cache/"
+  fi
   mkdir -p "$LAB/bin"
   for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
     if path=$(type -P "$name"); then printf '#!/bin/sh\nexec %s "$@"\n' "$(realpath -e -- "$path")" >"$LAB/bin/$name" && chmod 755 "$LAB/bin/$name"; fi
@@ -287,9 +292,9 @@ else
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     "${tls_sandbox[@]}" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc "${sandbox_devices[@]}" \
-    --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
+    --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv TMPDIR "$LAB" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
-    --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
+    --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" --setenv FAKE_PROVIDER_SCRIPT "${FAKE_PROVIDER_SCRIPT:-}" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \

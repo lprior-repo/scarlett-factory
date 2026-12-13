@@ -838,6 +838,24 @@ STREAM_MEMORY_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/memory" bash "$oracle" "$APP"
 
 The cancellation check holds back the terminal provider event and disconnects the client after a text delta. Compare the before, in-flight, disconnected and control counts in each `*.cancel.jsonl`. Rust must close the upstream connection, preserve the seed messages and token count through the disconnect, and save the next completed turn. The reference service can continue producing after a disconnect, so the check records that behavior separately. The memory check compares completed HTTP exchanges and provider requests.
 
+## Observational memory above the blocking threshold
+
+Run this separately in the same isolated lab. Supply `ORACLE_FASTEMBED_MODEL` as the absolute path to the cached `fast-bge-small-en-v1.5` directory. The reference indexes observations locally. Without a populated cache it attempts a network download. Build the current fake provider before entering the lab.
+
+```bash
+set -euo pipefail
+probe=$(mktemp -d "$TMPDIR/observer.XXXXXX")
+head -4 rust/parity/factory-mastra-api-agent-stream-memory-inputs.jsonl |
+  jq -c 'if .body then .body |= (fromjson | .model="anthropic/claude-sonnet-4-5" | tojson) else . end |
+    if .name=="stream-memory-openai-first" then .body |= (fromjson | .messages[0].content=("the " * 85000) | tojson) else . end' >"$probe/inputs.jsonl"
+jq -nc '[range(3) | {kind:"text",text:"<observations>\n- The project tracks a single test card.\n</observations>\n<current-task>Track the test card.</current-task>"}]' >"$probe/script.json"
+ORACLE_INPUTS="$probe/inputs.jsonl" FAKE_PROVIDER_SCRIPT="$probe/script.json" \
+  ORACLE_FASTEMBED_MODEL="${ORACLE_FASTEMBED_MODEL:?}" ORACLE_ARTIFACT_DIR="$probe" \
+  bash rust/parity/run-factory-mastra-api-agent-stream-memory-http-oracle.sh "$APP" "$candidate"
+```
+
+Inspect the provider requests as well as the thread and message reads. The reference emits observation start and end events before the first status, stores the current task and cursor, and excludes the observed text from the next turn. The original 59 cases do not cross this threshold.
+
 ## Stateful Factory lifecycle
 
 The stateful scenario is separate from the one-request-at-a-time HTTP recording. It follows the project's and card's server-assigned IDs and advances the revision rather than comparing generated UUIDs. On a fresh reset in the same isolated lab, start the selected server on a free local port:
