@@ -906,7 +906,7 @@ fn spec_108_ambiguous_url_exits_2_without_the_password() {
 }
 ```
 
-Expected totals after the fix task: the gate shows 25 passed and 5 ignored; with the database, 30 passed.
+Expected totals after the fix task: the gate shows 24 passed and 5 ignored; with the database, 29 passed.
 
 ### D. Left as they are, on purpose
 
