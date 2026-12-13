@@ -26,6 +26,24 @@ SELECT COALESCE(json_agg(json_build_object('id',id,'metadata',metadata) ORDER BY
 FROM mastra_threads WHERE id LIKE 'perm-view-glm-%';
 SQL
   }
+  capture_phase() {
+    local phase=$1 requests=$2 output=$3
+    CAPTURE_HTTP_TIMEOUT=10 bash "$root/capture-controller-http.sh" "$root/$requests" >"$LAB/$output-http.json"
+    jq -n --arg phase "$phase" --slurpfile requests "$root/$requests" \
+      --slurpfile response "$LAB/$output-http.json" '
+      def js_keys:
+        if type == "object" then keys_unsorted
+        elif type == "array" then [range(0; length) | tostring]
+        else null
+        end;
+      $requests as $spec | ($response[0]) as $rows |
+      {phase:$phase,rows:[
+        range(0; ($rows | length)) as $i |
+        $rows[$i] as $row | $spec[$i] as $request |
+        {name:$request.name,method:$request.method,path:$request.path,status:$row.status,
+         keys:($row.body | js_keys),body:$row.body}
+      ]}' >"$LAB/$output.json"
+  }
   wait_ready() {
     local log=$1 deadline=$((SECONDS + 90))
     while (( SECONDS < deadline )); do
@@ -48,10 +66,10 @@ SQL
   start_original first
   "$root/sql/factory-controller-perm-view-glm-fixtures.sh" "$db"
   dump seeded
-  node "$root/capture-controller-perm-view-glm.mjs" first >"$LAB/first.json"
+  capture_phase first capture-controller-perm-view-glm.jsonl first
   stop_app
   start_original restarted
-  node "$root/capture-controller-perm-view-glm.mjs" restarted >"$LAB/restarted.json"
+  capture_phase restarted capture-controller-perm-view-glm-restarted.jsonl restarted
   stop_app
   dump persisted
   if [[ -n ${BINARY:-} ]]; then
@@ -64,7 +82,7 @@ SQL
       "$BINARY" >"$log" 2>&1 &
     server=$!
     wait_ready "$log"
-    node "$root/capture-controller-perm-view-glm.mjs" first >"$LAB/native.json"
+    capture_phase first capture-controller-perm-view-glm.jsonl native
     stop_app
   fi
   jq -n --slurpfile first "$LAB/first.json" --slurpfile restarted "$LAB/restarted.json" \

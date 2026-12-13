@@ -1,0 +1,3 @@
+{"name":"restarted_project_scope","method":"GET","path":"/api/agent-controller/code/sessions/perm-view-glm-project/permissions"}
+{"name":"restarted_project_partial","method":"GET","path":"/api/agent-controller/code/sessions/perm-view-glm-project-partial/permissions"}
+{"name":"restarted_local","method":"GET","path":"/api/agent-controller/code/sessions/perm-view-glm-custom/permissions"}
