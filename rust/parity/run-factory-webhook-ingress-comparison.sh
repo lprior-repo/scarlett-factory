@@ -134,6 +134,41 @@ SQL
     printf 'GitLab session parity check failed at %s: %s\n' "$name" "$observed" >&2
     return 1
   }
+  verify_idle_summary() {
+    local body observed deadline
+    psql_q "UPDATE integration_subscriptions SET status='open'
+      WHERE integration_id='gitlab' AND org_id='org_gl_oracle' AND thread_id='gl-sess'" >/dev/null
+    body=$(gitlab_body mr-reopen alice '' update)
+    while (( 10#$(date +%S) >= 55 )); do sleep 1; done
+    post_gitlab_session_event edit "$body"
+    post_gitlab_session_event repeated-edit "$body"
+    deadline=$((SECONDS+75))
+    until [[ $(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='gl-sess' AND type='notification-summary'") == 1 &&
+             $(psql_q "SELECT count(*) FROM mastra_schedules WHERE id='__mastra_notification_dispatch'") == 0 ]]; do
+      ((SECONDS < deadline)) || { echo "$kind idle summary did not settle" >&2; return 1; }
+      sleep 1
+    done
+    observed=$(psql -XqAt -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL'
+SELECT jsonb_build_object(
+  'status',n.status,'priority',n.priority,'reason',n."deliveryReason",'count',n."coalescedCount",
+  'attempts',n."deliveryAttempts",'due',n."summaryAt" IS NOT NULL OR n."deliverAt" IS NOT NULL,
+  'delivered',n."deliveredSignalId" IS NOT NULL,'text',m.content::jsonb#>>'{parts,0,text}',
+  'attributes',m.content::jsonb#>'{metadata,signal,attributes}',
+  'linked',m.id=m.content::jsonb#>>'{metadata,signal,id}'
+    AND m.content::jsonb#>'{metadata,signal,metadata,notificationIds}'=jsonb_build_array(n.id)
+    AND m.content::jsonb#>'{metadata,signal,metadata,notification,notificationIds}'=jsonb_build_array(n.id)
+    AND m.content::jsonb#>'{metadata,signal,metadata,notificationSummary,notificationIds}'=jsonb_build_array(n.id),
+  'replies',(SELECT count(*) FROM mastra_messages WHERE thread_id=n."threadId" AND role='assistant'))
+FROM mastra_notifications n JOIN mastra_messages m ON m.id=n."summarySignalId" AND m.thread_id=n."threadId"
+WHERE n."threadId"='gl-sess' AND n.kind='pull-request-edited' AND m.type='notification-summary';
+SQL
+    )
+    jq -es 'length==1 and .[0]=={"status":"pending","priority":"low","reason":"idle-low-summary",
+      "count":2,"attempts":0,"due":false,"delivered":false,"text":"gitlab: 1","linked":true,
+      "attributes":{"pending":1,"priority":"low"},"replies":3}' <<<"$observed" >/dev/null ||
+      { echo "$kind unexpected idle summary: $observed" >&2; return 1; }
+    printf '== gitlab-session repeated-edit status=202\n%s\n' "$observed" >>"$LAB/$kind.out"
+  }
   snapshot() {
     psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL' | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g; s/"(enteredAt|exitedAt)": "[^"]*"/"\1": "TS"/g' | sort
 SELECT format('SELECT %L || ''|'' || row_to_json(x)::text FROM %I.%I x', tablename, schemaname, tablename)
@@ -277,6 +312,7 @@ SQL
     session_body=$(gitlab_body mr-merge alice '' merge)
     post_gitlab_session_event merge "$session_body"
     assert_gitlab_session_state merge merged 3 3 merge pull-request-merged 'alice merged the merge request on octo/repo!7'
+    verify_idle_summary
     if [[ -n $gitlab_fixture ]]; then
       kill "$gitlab_fixture"
       wait "$gitlab_fixture" || true
@@ -296,7 +332,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
     run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 LAB=$(mktemp -d /tmp/wh.XXXXXX); chmod 700 "$LAB"
-mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+mkdir -p "$LAB/home" "$LAB/mc" "$LAB/pgsock" "$LAB/mastra"
 CARGO_TARGET_DIR="$LAB/driver" cargo build --quiet --locked --manifest-path "$(dirname "$SCRIPT")/../parity-harness-rs/Cargo.toml" --bin github_api_fixture
 rustc --edition=2024 "$(dirname "$SCRIPT")/gitlab-issue-read-fixture.rs" -o "$LAB/gitlab-api"
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
@@ -342,7 +378,7 @@ pg_ctl status -D "$LAB/pgdata" >/dev/null || { cat "$LAB/pg.log" >&2; exit 1; }
 
 mkdir -p "$LAB/tmp"
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --uid 0 --gid 0 --cap-add ALL \
-  --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
+  --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mc" /tmp/mc --bind "$LAB/mastra" "$APP/.mastra" \
   --proc /proc --dev /dev \
   --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf \
   --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" \

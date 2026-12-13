@@ -12,6 +12,10 @@ use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
+#[path = "factory-gitlab-summary.rs"]
+mod summary;
+pub(crate) use summary::run;
+
 pub(super) async fn dispatch(
     storage: &ProjectReads,
     event: &ParsedGitLabWebhook,
@@ -77,7 +81,11 @@ async fn receive(
            FROM integration_subscriptions i JOIN mastra_threads t
              ON t.id=i.thread_id AND t."resourceId"=i.resource_id
            WHERE i.id::text=$1 AND i.xmin::text=$2 FOR UPDATE OF i,t"#,
-    ).bind(&sub.id).bind(version).fetch_optional(&mut *tx).await?;
+    )
+    .bind(&sub.id)
+    .bind(version)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some(active) = active else { return Ok(()) };
     let mut signal = build_signal(note, delivery_id, sub);
     let reason = match (note.priority, active) {
@@ -104,43 +112,15 @@ async fn receive(
         &signal,
     )
     .await?;
-    let mut wake = None;
-    if !summary && owner(&mut tx, scope).await? {
-        let id = Uuid::new_v4().to_string();
-        let content = notification::content(&signal, &receipt.id, &id);
-        append(&mut tx, scope, &id, "signal", &content).await?;
-        sqlx::query(
-            r#"UPDATE mastra_notifications SET status='delivered', "deliveredSignalId"=$3,
-             "deliveredAt"=now(), "deliveredAtZ"=now(), "deliveryReason"=$4
-             WHERE "threadId"=$1 AND id=$2"#,
-        )
-        .bind(&scope.thread_id)
-        .bind(&receipt.id)
-        .bind(id)
-        .bind(reason)
-        .execute(&mut *tx)
-        .await?;
-        wake = Some(content);
+    let wake = if !summary && owner(&mut tx, scope).await? {
+        Some(deliver(&mut tx, scope, &signal, &receipt.id, Some(reason)).await?)
     } else {
         if !summary {
-            let error = format!(
-                "Factory session {} can't be woken as its owner: no Factory session row names its owner.",
-                scope.thread_id
-            );
-            sqlx::query(
-                r#"UPDATE mastra_notifications SET "lastDeliveryError"=$3,
-               "lastDeliveryAttemptAt"=now(), "lastDeliveryAttemptAtZ"=now(),
-               "deliveryAttempts"="deliveryAttempts"+1, "deliverAt"=now(), "deliverAtZ"=now()
-               WHERE "threadId"=$1 AND id=$2"#,
-            )
-            .bind(&scope.thread_id)
-            .bind(&receipt.id)
-            .bind(error)
-            .execute(&mut *tx)
-            .await?;
+            failed(&mut tx, &scope.thread_id, &receipt.id).await?;
         }
         schedule(&mut tx).await?;
-    }
+        None
+    };
     if let Some(status) = status_after_delivery(note.kind) {
         sqlx::query(
             "UPDATE integration_subscriptions SET status=$2,updated_at=now() WHERE id::text=$1",
@@ -152,20 +132,83 @@ async fn receive(
     }
     tx.commit().await?;
     if let Some(content) = wake {
-        let answer = notification::respond(storage, scope, &content).await;
-        let mut tx = storage.pool.begin().await?;
-        if owner(&mut tx, scope).await? {
-            append(
-                &mut tx,
-                scope,
-                &Uuid::new_v4().to_string(),
-                "assistant",
-                &answer,
-            )
-            .await?;
-            tx.commit().await?;
-        }
+        respond(storage, scope, &content).await?;
     }
+    Ok(())
+}
+
+async fn deliver(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &SubscriptionFields,
+    signal: &Value,
+    receipt: &str,
+    reason: Option<&str>,
+) -> sqlx::Result<Value> {
+    let id = Uuid::new_v4().to_string();
+    let content = notification::content(signal, receipt, &id);
+    append(tx, scope, &id, "signal", &content).await?;
+    sqlx::query(
+        r#"UPDATE mastra_notifications SET status='delivered', "deliveredSignalId"=$3,
+             "deliveredAt"=now(), "deliveredAtZ"=now(), "deliveryReason"=COALESCE($4,"deliveryReason"),
+             "lastDeliveryAttemptAt"=CASE WHEN $4 IS NULL THEN now() ELSE "lastDeliveryAttemptAt" END,
+             "lastDeliveryAttemptAtZ"=CASE WHEN $4 IS NULL THEN now() ELSE "lastDeliveryAttemptAtZ" END,
+             "updatedAt"=now(), "updatedAtZ"=now()
+           WHERE "threadId"=$1 AND id=$2"#,
+    )
+    .bind(&scope.thread_id)
+    .bind(receipt)
+    .bind(id)
+    .bind(reason)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(content)
+}
+
+async fn failed(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    receipt: &str,
+) -> sqlx::Result<()> {
+    let error = format!(
+        "Factory session {} can't be woken as its owner: no Factory session row names its owner.",
+        thread
+    );
+    sqlx::query(
+        r#"UPDATE mastra_notifications SET "lastDeliveryError"=$3, "updatedAt"=now(),"updatedAtZ"=now(),
+       "lastDeliveryAttemptAt"=now(), "lastDeliveryAttemptAtZ"=now(),
+       status=CASE WHEN "deliveryAttempts">=4 THEN 'failed' ELSE 'pending' END,
+       "deliveryAttempts"="deliveryAttempts"+1, "deliverAt"=now(), "deliverAtZ"=now()
+       WHERE "threadId"=$1 AND id=$2"#,
+    )
+    .bind(thread)
+    .bind(receipt)
+    .bind(error)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(())
+}
+
+async fn respond(
+    storage: &ProjectReads,
+    scope: &SubscriptionFields,
+    content: &Value,
+) -> sqlx::Result<()> {
+    let answer = notification::respond(storage, scope, content).await;
+    let mut tx = storage.pool.begin().await?;
+    if owner(&mut tx, scope).await? {
+        append(
+            &mut tx,
+            scope,
+            &Uuid::new_v4().to_string(),
+            "assistant",
+            &answer,
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 
@@ -219,10 +262,14 @@ async fn append(
 }
 
 async fn schedule(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
-    sqlx::query(r#"INSERT INTO mastra_schedules (id, target, cron, status, next_fire_at, created_at, updated_at, metadata)
+    sqlx::query(
+        r#"INSERT INTO mastra_schedules (id, target, cron, status, next_fire_at, created_at, updated_at, metadata)
        VALUES ('__mastra_notification_dispatch','{"type":"workflow","inputData":{"limit":100},"workflowId":"__mastra_notification_dispatcher"}',
           '*/1 * * * *','active',($1::bigint/60000+1)*60000,$1,$1,'{"feature":"notifications","internal":true}')
-       ON CONFLICT (id) DO UPDATE SET updated_at=EXCLUDED.updated_at"#)
-      .bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
+       ON CONFLICT (id) DO UPDATE SET updated_at=EXCLUDED.updated_at"#,
+    )
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }

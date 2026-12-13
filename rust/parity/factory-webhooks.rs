@@ -932,6 +932,7 @@ async fn gitlab_intake_requires_original(
 
 #[path = "factory-gitlab-delivery.rs"]
 mod delivery;
+pub(crate) use delivery::run as run_notifications;
 
 fn normalize_github_webhook_metadata(
     event: &str,

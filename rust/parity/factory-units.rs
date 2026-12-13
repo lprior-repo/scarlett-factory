@@ -443,6 +443,7 @@ mod factory_web_provider_key;
 mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
+pub(crate) use factory_webhooks::run_notifications;
 #[path = "factory-work-item-card-update.rs"]
 mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]

@@ -20,8 +20,6 @@ use rig_core::wire::Mode;
 use serde_json::{Value, json};
 
 pub(in crate::units) fn content(signal: &Value, record: &str, id: &str) -> Value {
-    let now = Utc::now();
-    let timestamp = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let mut attributes = json!({"source":signal["source"],"kind":signal["kind"],"priority":signal["priority"],"status":"delivered"});
     let mut metadata = signal["metadata"].clone();
     let mut notification = attributes.clone();
@@ -30,12 +28,29 @@ pub(in crate::units) fn content(signal: &Value, record: &str, id: &str) -> Value
     notification["recordId"] = json!(record);
     metadata["notification"] = notification;
     attributes["type"] = signal["kind"].clone();
-    let summary = signal["summary"].as_str().unwrap_or_default();
+    signal_content(
+        id,
+        "notification",
+        signal["summary"].as_str().unwrap_or_default(),
+        attributes,
+        metadata,
+    )
+}
+
+pub(in crate::units) fn signal_content(
+    id: &str,
+    tag: &str,
+    summary: &str,
+    attributes: Value,
+    metadata: Value,
+) -> Value {
+    let now = Utc::now();
+    let timestamp = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     json!({
         "format": 2,
         "parts": [assistant_text_part(summary, None, now.timestamp_millis(), true)],
         "metadata": {"signal": {
-            "id":id, "type":"notification", "tagName":"notification",
+            "id":id, "type":"notification", "tagName":tag,
             "createdAt":timestamp, "acceptedAt":timestamp,
             "attributes":attributes, "metadata":metadata
         }}

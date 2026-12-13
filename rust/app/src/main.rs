@@ -485,6 +485,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         run_slots: dispatch_ledger,
         dispatch_limits,
     };
+    let notifications = (dispatch_enabled && projects.gitlab.is_some())
+        .then(|| tokio::spawn(units::run_notifications(projects.clone(), stop.subscribe())));
     let dispatcher = dispatch_enabled.then(|| {
         tokio::spawn(
             runtime
@@ -524,9 +526,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
     };
     stop.send_replace(true);
-    let (stage_result, intake_result, custom_provider_result, dispatch_result) = tokio::join!(
+    let (stage_result, intake_result, notification_result, custom_provider_result, dispatch_result) = tokio::join!(
         drain_dispatch_worker("stage-message", stage_messages),
         drain_dispatch_worker("route-again", route_again),
+        drain_dispatch_worker("notification", notifications),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
         drain_dispatch_worker("dispatch", dispatcher),
     );
@@ -536,6 +539,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     result?;
     stage_result?;
     intake_result?;
+    notification_result?;
     custom_provider_result??;
     dispatch_result?;
     Ok(())
