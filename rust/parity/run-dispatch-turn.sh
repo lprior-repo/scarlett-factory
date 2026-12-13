@@ -227,11 +227,17 @@ verify_session
 controller="/api/agent-controller/code/sessions/$session"
 await_tool() {
   for ((i=0; i<$1; i++)); do
-    sed -n 's/^data: *//p' "$lab/events" | jq -Rc --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-null}" 'fromjson? | select(.type=="tool_approval_required" and .toolName==$name and
+    jq -Rsc --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-null}" '
+      split("\n") | map(ltrimstr("data: ") | fromjson?) |
+      (.[] | select(.type=="tool_approval_required" and .toolName==$name and
       (if $name=="factory_report_outcome" then .args.outcome==$outcome and (.args.reason|length)>0
        elif $name=="factory_apply_patch" then (.args | .patch |= rtrimstr("\n"))==$expected
        else .args==($expected // {package:"approved_tool_fixture"}) end)) |
-       {toolCallId,toolName,args,thread:.threadId}' >"$lab/expected.json"
+       {toolCallId,toolName,args,thread:.threadId}) //
+      (last(.[] | select(.type=="agent_end")) as $end |
+       (last(.[] | select(.type=="tool_end") | .result.status) // "none") as $status |
+       error("Agent ended (\($end.reason)) before \($name) approval. Last tool status was \($status)."))' \
+       "$lab/events" >"$lab/expected.json" || return 1
     call=$(jq -r '.toolCallId' "$lab/expected.json")
     if [[ -n $call ]]; then return; fi
     kill -0 "$stream" 2>/dev/null || break
