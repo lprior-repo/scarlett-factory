@@ -6,7 +6,7 @@ pub(super) async fn compare_experiments(
     request: Request,
     dataset_id: &str,
 ) -> Response {
-    let (headers, body) = match parse_body(request).await {
+    let (headers, body) = match parse_body_with_empty_issue(request, "Invalid input").await {
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
@@ -406,6 +406,9 @@ pub(super) async fn generate_dataset_items(
             );
         }
     };
+    if bytes.is_empty() {
+        return empty_body_error(&headers);
+    }
     let value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(value) if value.is_object() => value,
         _ => {
@@ -513,6 +516,9 @@ pub(super) async fn cluster_failures(request: Request) -> Response {
             );
         }
     };
+    if bytes.is_empty() {
+        return empty_body_error(&headers);
+    }
     let value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(value) if value.is_object() => value,
         _ => {

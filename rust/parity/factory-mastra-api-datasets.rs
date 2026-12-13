@@ -36,7 +36,22 @@ fn json_field(value: &Value, name: &str) -> Option<String> {
         .and_then(|field| serde_json::to_string(field).ok())
 }
 
+fn empty_body_error(headers: &HeaderMap) -> Response {
+    factory_mastra_api_stored_agents::invalid_body(headers)
+}
+
 async fn parse_body(request: Request) -> Result<(HeaderMap, Value), Response> {
+    parse_body_with_empty_issue(
+        request,
+        "Invalid input: expected object, received undefined",
+    )
+    .await
+}
+
+async fn parse_body_with_empty_issue(
+    request: Request,
+    issue: &'static str,
+) -> Result<(HeaderMap, Value), Response> {
     let headers = request.headers().clone();
     let bytes = axum::body::to_bytes(request.into_body(), BODY_LIMIT)
         .await
@@ -47,6 +62,13 @@ async fn parse_body(request: Request) -> Result<(HeaderMap, Value), Response> {
                 &headers,
             )
         })?;
+    if bytes.is_empty() {
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[{"field":"root","message":issue}]}),
+            &headers,
+        ));
+    }
     let value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
         Err(error) => {
@@ -228,6 +250,44 @@ pub(super) async fn handle(
         .split('/')
         .filter(|segment| !segment.is_empty())
         .collect();
+    let dataset_parent_precedes_body = matches!(
+        (method.as_str(), segments.as_slice()),
+        ("PATCH", [_])
+            | ("POST", [_, "experiments"])
+            | ("PATCH", [_, "experiments", _])
+            | ("DELETE", [_, "experiments", _])
+            | ("GET", [_, "experiments", _])
+            | ("GET", [_, "experiments", _, "results"])
+            | ("GET", [_, "items", _])
+            | ("PATCH", [_, "items", _])
+            | ("POST", [_, "experiments", _, "finalize"])
+            | ("DELETE", [_, "items", _, "purge"])
+    ) || matches!((method.as_str(), segments.as_slice()), ("DELETE", [_, "items", item]) if *item != "batch");
+    if dataset_parent_precedes_body && let Some(id) = segments.first() {
+        match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM mastra_datasets WHERE id=$1)",
+        )
+        .bind(id)
+        .fetch_one(&storage.pool)
+        .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Dataset not found"}),
+                    request.headers(),
+                );
+            }
+            Err(_) => {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Datasets storage unavailable"}),
+                    request.headers(),
+                );
+            }
+        }
+    }
     match (method, segments.as_slice()) {
         (Method::GET, []) => list_datasets(&storage.pool, request.headers(), &query).await,
         (Method::GET, [id]) => dataset(&storage.pool, request.headers(), id).await,
@@ -577,7 +637,7 @@ async fn list_versions(
     ) {
         return native_json(
             StatusCode::NOT_FOUND,
-            json!({"error":format!("Dataset not found: {dataset_id}")}),
+            json!({"error":"Dataset not found"}),
             headers,
         );
     }
@@ -610,7 +670,7 @@ async fn item_history(
     if !matches!(exists, Ok(true)) {
         return native_json(
             StatusCode::NOT_FOUND,
-            json!({"error":format!("Dataset not found: {dataset_id}")}),
+            json!({"error":"Dataset not found"}),
             headers,
         );
     }
@@ -630,7 +690,7 @@ async fn item_version(
     let Ok(version) = version.parse::<i32>() else {
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid dataset version"}),
+            json!({"error":"Invalid path parameters","issues":[{"field":"datasetVersion","message":"Invalid input: expected number, received NaN"}]}),
             headers,
         );
     };

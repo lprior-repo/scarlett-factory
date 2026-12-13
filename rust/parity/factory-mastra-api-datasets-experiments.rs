@@ -18,6 +18,9 @@ pub(super) async fn create_experiment(
             );
         }
     };
+    if bytes.is_empty() {
+        return empty_body_error(&headers);
+    }
     let value = match serde_json::from_slice::<Value>(&bytes) {
         Ok(value) => value,
         Err(_) => {
@@ -447,7 +450,7 @@ pub(super) async fn list_experiments(
     {
         return native_json(
             StatusCode::NOT_FOUND,
-            json!({"error":format!("Dataset not found: {dataset_id}")}),
+            json!({"error":"Dataset not found"}),
             headers,
         );
     }
@@ -802,6 +805,30 @@ pub(super) async fn update_experiment_result(
     experiment_id: &str,
     result_id: &str,
 ) -> Response {
+    let target_type = match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT \"targetType\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
+    )
+    .bind(experiment_id)
+    .bind(dataset_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(target_type)) => target_type,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Experiment not found: {experiment_id}")}),
+                request.headers(),
+            );
+        }
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error updating experiment result"}),
+                request.headers(),
+            );
+        }
+    };
     let (headers, patch) = match parse_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
@@ -825,30 +852,6 @@ pub(super) async fn update_experiment_result(
             &headers,
         );
     }
-    let target_type = match sqlx::query_scalar::<_, Option<String>>(
-        "SELECT \"targetType\" FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2",
-    )
-    .bind(experiment_id)
-    .bind(dataset_id)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(Some(target_type)) => target_type,
-        Ok(None) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":format!("Experiment not found: {experiment_id}")}),
-                &headers,
-            );
-        }
-        Err(_) => {
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Error updating experiment result"}),
-                &headers,
-            );
-        }
-    };
     let result = sqlx::query_scalar::<_, Value>("UPDATE mastra_experiment_results r SET status=CASE WHEN $4 THEN $5 ELSE r.status END,tags=CASE WHEN $6 THEN $7::jsonb ELSE r.tags END,comment=CASE WHEN $8 THEN $9 ELSE r.comment END WHERE r.id=$1 AND r.\"experimentId\"=$2 AND EXISTS(SELECT 1 FROM mastra_experiments e WHERE e.id=$2 AND e.\"datasetId\"=$3) RETURNING (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',$10)")
         .bind(result_id)
         .bind(experiment_id)
