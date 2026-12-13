@@ -535,6 +535,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
 
     verify_project_controls(http, s, base, &project)?;
     verify_board_removal(http, s, base, &project)?;
+    verify_work_repair(s, base, &project)?;
     verify_transcript(s, base, &project)?;
 
     let errors = s.browser_errors()?;
@@ -1043,23 +1044,45 @@ fn intake_rule_names(s: &Session<'_>) -> Res<Vec<String>> {
     Ok(serde_json::from_value(names)?)
 }
 
-fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+fn load_fixture(sql: &str) -> Res<()> {
     let status = Command::new("psql")
-        .args([
-            DATABASE,
-            "-X",
-            "-q",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-c",
-            TRANSCRIPTS,
-        ])
+        .args([DATABASE, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql])
         .env("PGCONNECT_TIMEOUT", "3")
         .env("PGOPTIONS", "-c statement_timeout=5000")
         .status()?;
     if !status.success() {
-        return Err(format!("loading transcript fixtures failed: {status}").into());
+        return Err(format!("loading browser fixtures failed: {status}").into());
     }
+    Ok(())
+}
+
+fn verify_work_repair(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    if !project.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("invalid fixture project".into());
+    }
+    load_fixture(&format!(
+        r#"UPDATE factory_board_phases SET next_phases='["missing"]'::jsonb
+        WHERE org_id='local' AND factory_project_id='{project}' AND board_key='work' AND phase_key='intake'"#
+    ))?;
+    let home = format!("{base}/factories/{project}");
+    s.navigate(&home)?;
+    let repair = link("//aside", "Repair Work");
+    s.find(&repair)?;
+    s.find("//p[@class='warning' and contains(., 'targets undefined phase')]")?;
+    s.check_narrow_layout()?;
+    s.click(&button("Reset to default"))?;
+    s.click(&button("Reset"))?;
+    s.find(&link("//aside", "Work"))?;
+    s.navigate(&home)?;
+    s.find(INTAKE)?;
+    if s.count(&repair)? != 0 {
+        return Err("repair action remained after resetting Work".into());
+    }
+    Ok(())
+}
+
+fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    load_fixture(TRANSCRIPTS)?;
     let wait_page = |first: u32| {
         let expected: Vec<_> = (first..=102)
             .map(|n| format!("Transcript fixture {n:03}"))

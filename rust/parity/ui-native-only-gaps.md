@@ -43,3 +43,7 @@ Ten parallel manual creates in a fresh project initially returned success with j
 The lifecycle scenario passed at 1200, 768, 390 and 320 CSS pixels in disposable Chromium sessions. The three smaller widths used a temporary Chrome DevTools viewport override. The checked-in scenario now measures the document width at 320 × 640 on the two-phase creation form and Work board settings. It fails on horizontal overflow. The scenario passed again with these assertions and no fallback.
 
 Separate runs passed for linked repository inventory and Factory switching, model pack editing, and custom endpoints. The repository fixture needs both GitHub and GitLab enabled. The model pack scenario needs the personal preferences cleared by the catalog replay. With synthetic credentials the provider fixture logged eight requests covering model discovery, a chat reply, edits and diagnostic failures. The browser also checked secret retention, scoped deletion and picker refresh. Each run reported zero fallback calls.
+
+### Recovery from a missing phase
+
+The original returns an empty catalog and a load problem for a Work board whose Intake phase points to a missing target. Previously the shell showed HTTP 501. The [Chromium regression](../browser-parity/src/main.rs) writes that configuration in its disposable project. It opens the Factory home page, checks the Repair Work link and the warning in settings at 320 pixels, resets Work, then reloads the home page. The Intake column must return and the repair link must disappear. The release run passed with no fallback calls.

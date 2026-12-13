@@ -182,6 +182,16 @@ pub(super) async fn create_project(name: &str) -> Result<Project, ApiError> {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct BoardCatalog {
     pub boards: Vec<BoardLink>,
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+impl BoardCatalog {
+    pub fn work_needs_repair(&self) -> bool {
+        self.problems
+            .iter()
+            .any(|problem| problem.starts_with("Board 'work' could not be loaded:"))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

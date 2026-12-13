@@ -438,6 +438,9 @@ fn FactoryIndex(project_id: String) -> Element {
     match &*shell.read() {
         Some(Ok((_, catalog))) => match catalog.boards.first() {
             Some(board) => rsx! { Redirect { to: board_route(&project_id, &board.id, None) } },
+            None if catalog.work_needs_repair() => rsx! {
+                Redirect { to: Route::BoardSettings { project_id: project_id.clone(), board_id: "work".into(), phase_key: None } }
+            },
             None => rsx! {
                 main { class: "center",
                     ui::EmptyState {
@@ -836,6 +839,9 @@ fn Sidebar(active: String) -> Element {
             h2 { "{project.name}" }
             factory_switcher::FactorySwitcher { project_id: project.id.clone(), project_name: project.name.clone() }
             nav { aria_label: "Boards",
+                if catalog.work_needs_repair() {
+                    Link { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None }, "Repair Work" }
+                }
                 for board in &catalog.boards {
                     Link {
                         key: "{board.id}",
