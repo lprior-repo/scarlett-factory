@@ -11,10 +11,10 @@ use factory_board_engine::phase_automation::{
     Decision as PhaseDecision, StageEntry, WorkItem, starts_in_auto_phase,
 };
 use factory_board_engine::rule_group::JsRuleEvaluator;
-use factory_dispatcher::Dispatcher;
 use factory_dispatcher::effects::SystemClock;
 use factory_dispatcher::pending_store::PgPendingStartStore;
 use factory_dispatcher::serve::{PendingHandler, Serve, serve};
+use factory_dispatcher::{Dispatcher, LEASE_MS};
 use factory_feed::memory_broker::MemoryBroker;
 use factory_live_sessions::live_runs::LiveRunRegistry;
 use factory_run_start::StartError;
@@ -25,7 +25,9 @@ use mastra_contracts::factory_dispatch_settle::AttemptError;
 use mastra_pg::factory_dispatch_admission::{
     Actor, AdmissionGate, GateDecision, ItemGate, admission,
 };
-use mastra_pg::factory_dispatch_leases::DeferredDecisionRow;
+use mastra_pg::factory_dispatch_leases::{
+    DeferredDecisionRow, LeaseIdentity, propose_deferred_decision,
+};
 use mastra_pg::factory_dispatch_settle::Admission;
 use mastra_pg::factory_dispatch_settle::DecisionEffects;
 use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun};
@@ -315,8 +317,9 @@ const CANDIDATES: &str = "SELECT id::text, xmin::text AS version, org_id, factor
         OR (decision->>'type' = 'sendMessage' AND decision->'untrustedPullRequestEvent' = 'true'::jsonb))
     ORDER BY id LIMIT 32";
 
-const PROPOSE: &str = "UPDATE factory_deferred_decisions
-    SET status = 'proposed', attempts = 0, lease_owner = NULL, lease_expires_at = NULL,
+const CLAIM_APPROVAL: &str = "UPDATE factory_deferred_decisions
+    SET status = 'leased', attempts = attempts + 1, lease_owner = $5,
+        lease_expires_at = now() + $6::bigint * interval '1 millisecond',
         last_error = NULL, failure_code = NULL, updated_at = date_trunc('milliseconds', now())
     WHERE id = $1::uuid AND xmin::text = $2 AND approved_at IS NULL
       AND org_id = $3 AND factory_project_id = $4";
@@ -375,17 +378,34 @@ async fn poll(
                 continue;
             }
         }
-        let changed = sqlx::query(PROPOSE)
+        let owner = uuid::Uuid::new_v4().to_string();
+        let mut tx = pool.begin().await?;
+        let claimed = sqlx::query(CLAIM_APPROVAL)
             .bind(&row.id)
             .bind(&row.version)
             .bind(&row.org_id)
             .bind(&row.factory_project_id)
-            .execute(pool)
+            .bind(&owner)
+            .bind(LEASE_MS)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
-        if changed > 0 {
+        if claimed == 0 {
+            continue;
+        }
+        let lease = LeaseIdentity {
+            id: &row.id,
+            org_id: &row.org_id,
+            factory_project_id: &row.factory_project_id,
+            owner_id: &owner,
+        };
+        if propose_deferred_decision(&mut *tx, lease, SystemClock::now_ms())
+            .await?
+            .is_some()
+        {
+            tx.commit().await?;
             feed.touch(&row.factory_project_id);
-            count += changed;
+            count += 1;
         }
     }
     Ok(count)
@@ -617,8 +637,17 @@ mod tests {
             SELECT gen_random_uuid(), 'local', 'project', 'evaluation', name, '[]',
                 jsonb_build_object('type', 'sendMessage', 'untrustedPullRequestEvent', name <> 'ordinary'),
                 'pending', 0, now(), CASE WHEN name = 'approved' THEN now() END, now(), now()
-            FROM (VALUES ('ordinary'), ('untrusted'), ('approved')) cases(name)"#)
+            FROM (VALUES ('ordinary'), ('untrusted'), ('approved'), ('held')) cases(name)"#)
             .execute(&pool).await?;
+        sqlx::raw_sql(
+            "CREATE FUNCTION hold_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RETURN NULL; END $$;
+             CREATE TRIGGER hold_claim BEFORE UPDATE ON factory_deferred_decisions
+             FOR EACH ROW WHEN (OLD.idempotency_key = 'held' AND NEW.status = 'leased')
+             EXECUTE FUNCTION hold_claim()",
+        )
+        .execute(&pool)
+        .await?;
         let feed = Feed::default();
         assert_eq!(poll(&pool, &feed, &mut None, false).await?, 1);
         assert_eq!(poll(&pool, &feed, &mut None, false).await?, 0);
@@ -629,6 +658,7 @@ mod tests {
             rows,
             [
                 ("approved".into(), "pending".into(), 0),
+                ("held".into(), "pending".into(), 0),
                 ("ordinary".into(), "pending".into(), 0),
                 ("untrusted".into(), "proposed".into(), 0),
             ]

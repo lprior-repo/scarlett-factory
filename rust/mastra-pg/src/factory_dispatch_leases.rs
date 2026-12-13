@@ -376,7 +376,7 @@ pub async fn postpone_deferred_decision(
 }
 
 pub async fn propose_deferred_decision(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     identity: LeaseIdentity<'_>,
     now_ms: i64,
 ) -> Result<Option<DeferredDecisionRow>, sqlx::Error> {
@@ -394,7 +394,7 @@ pub async fn propose_deferred_decision(
         .bind(identity.factory_project_id)
         .bind(identity.owner_id)
         .bind(now_ms as f64)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?
         .as_ref()
         .map(decision_from_row)
