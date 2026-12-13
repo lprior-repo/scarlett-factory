@@ -778,3 +778,23 @@ Local Qwen completed intake through Done with a pinned checkout, locked Cargo ch
 The 1,231-case method comparison failed with 45 differences and one known UI difference. Of the 45, 13 differed in HTTP status, 19 more differed in the body with matching status, and 13 differed only in headers. Remaining areas include unsupported methods, agents, editor, MCP, tools, project sessions and intake. The comparison started with 82 differences. No dataset cases remained in that list.
 
 The language check still reported 623 offenders among 4,530 files. Of those, 473 are under `rust/mastra-settings`. The original app remains necessary for comparison runs. Active GitLab deliveries needing downstream actions still require implementation. The production service was left unchanged.
+
+## 2026-12-13 local release and packaging through `2175af345`
+
+The Rust sources and Dioxus client in this release passed `rust-anything app lift . --json` in a disposable checkout. The report had no blockers, 148 of 148 replayed cases, zero skips and zero fallback. The final packaging changes were exercised separately. `rust-anything obligations . --check` exited 0 with six attestations and incomplete enumeration. No waivers were added.
+
+Locked Cargo tests passed for the app (494 passed, 38 ignored), factory-turn (230), web (18) and mastra-settings (28). The browser driver has no unit tests. All five packages passed formatting and Clippy with warnings denied. Web also passed Wasm checks and Clippy for all targets.
+
+The method comparison matched 1,230 of 1,231 requests. The root document remains different because the native application serves Dioxus. Both servers received the same synthetic GitHub credential. A second Rust run with an empty PATH matched the first after accounting for the expected binary inventory in the agent prompt. The long-lived task stream had to return HTTP 200 and an event-stream content type. The earlier 45 unexpected differences were resolved.
+
+The session title replay matched 16 manual updates and 10 generated-title requests across two personal credential profiles. Chromium exercised lookup retry, cancellation, a blank title, a failed generation followed by manual recovery, successful generation, navigation and ownership. The provider capture includes the actual two-message order. While the model was held, concurrent generators shared one request and a queued rename won. In a separate run an external rename caused a 409 and the generated result was discarded.
+
+The release passed Chromium on desktop and at 320, 390 and 768 pixels wide. The standalone package passed first install, upgrade, rejection of a wrong-mode binary and browser startup without a UI override. An isolated user-service installation ran with the checkout's node_modules hidden and an empty executable search path. After a browser workflow, SIGTERM, PostgreSQL dump and restore and restart, it returned the same project response and retained one project and three board items. Health and readiness passed. The model catalog returned an empty array in this unconfigured profile using the static registry. Both worker binaries passed the bounded service replay. Full worker cadence and production traffic remain unverified.
+
+A live local Qwen run reached Done after intake, planning, pinned checkout and a locked Cargo check. Separate browser runs approved and denied publishing through an authenticated disposable HTTPS Git server and verified the result after restart. These tests did not publish to a hosted customer repository or activate host services.
+
+### Remaining failures
+
+- The 34-case agent stream-memory replay had 13 different responses. Nine task operations returned 501, and four associated list or readback results differed. The regular 181-case generation and streaming replay passed separately, including both HTTPS profiles with 88 synthetic provider requests apiece.
+- The language check exited 1 with 617 flagged files among 4,527 scanned. Of these, 469 are in rust/mastra-settings, including 238 vendored files. The original installation is still used for verification.
+- Active GitLab deliveries requiring subscription actions, non-OpenAI observer provider parity and production cutover remain open.
