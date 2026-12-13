@@ -24,7 +24,7 @@ Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its
 
 The Velvet feeder runs as a systemd user service and reads `~/.config/scarlett/env`, which holds `PATH` entries for tools such as `bd`, `jj`, `gh`, and `cargo`. Its unit is in `deploy/systemd/scarlett-velvet-feeder.service`.
 
-The repository's native Rust server unit is `scarlett-native.service`. It listens on `127.0.0.1:4112`, reads a dedicated `~/.config/scarlett/native.env`, and is installed without being enabled or started by `deploy/install-native-user-service.sh`. The existing installed `scarlett.service` is left untouched while evaluating the native candidate. The feeder unit starts independently and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`); end-to-end feeder compatibility with the native candidate is still unverified.
+The repository's native Rust server unit is `scarlett-native.service`. It listens on `127.0.0.1:4112`, reads a dedicated `~/.config/scarlett/native.env`, and is installed without being enabled or started by `deploy/install-native-user-service.sh`. The existing installed `scarlett.service` is left untouched while evaluating the native candidate. The feeder unit starts independently and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`). Both native worker loops have been tested against the Rust server with disposable data and simulated external tools.
 
 ```bash
 systemctl --user status scarlett scarlett-velvet-feeder
@@ -122,7 +122,7 @@ chmod 600 ~/.config/scarlett/native.env
 
 Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](rust/parity/README.md#working-phases-and-repository-checkouts) for optional provider, sandbox and Git settings.
 
-Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12 and `jq`. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
+Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq` and `curl`. Keep port 4112 reserved for the service. The unit waits for `/ready` before starting dependent workers. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
 ```bash
 deploy/install-native-user-service.sh

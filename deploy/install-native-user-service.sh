@@ -39,4 +39,4 @@ for source in "$repo_root"/deploy/systemd/scarlett-native*.service; do
 done
 ln -s "$release" "$release.next"
 mv -Tf "$release.next" "$root/current"
-printf 'Installed Scarlett, the Dioxus UI and both Velvet workers in %s. Service state unchanged; Velvet worker units remain disabled until explicitly enabled.\n' "$release"
+printf 'Installed Scarlett, the Dioxus UI and both Velvet workers in %s. Service state is unchanged. Run systemctl --user daemon-reload before starting or restarting the native service.\n' "$release"

@@ -3,8 +3,11 @@ Description=Scarlett native Rust server on 127.0.0.1:4112
 After=network-online.target
 
 [Service]
-Type=simple
+Type=exec
 WorkingDirectory=%h/.local/lib/scarlett-native/current
+RuntimeDirectory=scarlett-native
+RuntimeDirectoryMode=0700
+Environment=SCARLETT_SANDBOX_TEMP=%t/scarlett-native
 EnvironmentFile=%h/.config/scarlett/native.env
 Environment=MASTRA_SKIP_DOTENV=true
 Environment=MASTRA_AUTO_REFRESH_PROVIDERS=false
@@ -12,6 +15,8 @@ Environment=PORT=4112
 Environment=MASTRACODE_UI_DIST=ui
 UMask=0077
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native
+ExecStartPost=/usr/bin/curl --disable --noproxy * --fail --silent --retry 120 --retry-connrefused --retry-delay 1 --retry-max-time 120 --max-time 4 --output /dev/null http://127.0.0.1:4112/ready
+TimeoutStartSec=130
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60

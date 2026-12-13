@@ -187,7 +187,7 @@ Two scripted variants cover other outcomes. `--handoff` reports `advance` and ch
 
 Set `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL` to enable dispatch and direct turns. Set `SCARLETT_TURN_PROVIDER_KEY` for an authenticated provider. Enable this only for a database whose pending local work you intend to execute. The provider receives the prompt and conversation history.
 
-For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure `SCARLETT_SANDBOX_WORKTREE` and `SCARLETT_SANDBOX_TEMP` as dedicated directories. To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.
+For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure a dedicated `SCARLETT_SANDBOX_WORKTREE`. The native systemd service supplies a private `SCARLETT_SANDBOX_TEMP` under the user runtime directory. Systemd removes it when the service stops. For manual launches or an override in `native.env`, supply and clean up your own dedicated scratch directory. To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.
 
 ```json
 [{
