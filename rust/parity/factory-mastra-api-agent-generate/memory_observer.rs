@@ -20,7 +20,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Run, user_content};
+use super::Run;
 
 static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
     LazyLock::new(|| serde_json::from_str(include_str!("memory-observer-config.json")));
@@ -132,15 +132,12 @@ pub(super) async fn prepare(
         .iter()
         .map(history_message)
         .collect::<Result<Vec<_>, _>>()?;
-    messages.extend(run.inputs.iter().enumerate().map(|(index, (role, text))| {
-        let ms = now.timestamp_millis() + index as i64;
-        OmMessage {
-            id: String::new(),
-            role: role.clone(),
-            message_type: None,
-            created_at_ms: Some(ms),
-            content: user_content(text, ms),
-        }
+    messages.extend(run.input_rows(now).map(|(input, at, content)| OmMessage {
+        id: input.id.clone(),
+        role: input.role.clone(),
+        message_type: None,
+        created_at_ms: Some(at.timestamp_millis()),
+        content,
     }));
     let pending_tokens = pending_tokens(&messages, &record)?;
     let status = status_input(config, &record, pending_tokens)?;

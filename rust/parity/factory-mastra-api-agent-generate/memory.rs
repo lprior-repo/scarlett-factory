@@ -58,12 +58,18 @@ pub(super) struct Run {
     model_id: String,
     thread: String,
     resource: String,
-    inputs: Vec<(String, String)>,
+    inputs: Vec<InputMessage>,
     history: Vec<Value>,
     active_observations: bool,
     estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
+}
+
+struct InputMessage {
+    id: String,
+    role: String,
+    text: String,
 }
 
 struct TaskStep {
@@ -197,7 +203,13 @@ pub(super) async fn prepare(
             inputs: turns
                 .iter()
                 .filter(|turn| turn.role != "system")
-                .map(|turn| (turn.role.to_owned(), turn.text().into_owned()))
+                .map(|turn| InputMessage {
+                    id: incoming
+                        .as_ref()
+                        .map_or_else(|| Uuid::new_v4().to_string(), |input| input.id.clone()),
+                    role: turn.role.to_owned(),
+                    text: turn.text().into_owned(),
+                })
                 .collect(),
             history,
             active_observations: !context.is_empty(),
@@ -503,16 +515,18 @@ struct Row {
 }
 
 impl Run {
-    fn input_rows(&self, base_ms: i64) -> impl Iterator<Item = (&str, Value)> + '_ {
-        self.inputs
-            .iter()
-            .enumerate()
-            .map(move |(index, (role, text))| {
-                (
-                    role.as_str(),
-                    self.input_content(text, base_ms + index as i64),
-                )
-            })
+    fn input_rows(
+        &self,
+        started_at: DateTime<Utc>,
+    ) -> impl Iterator<Item = (&InputMessage, DateTime<Utc>, Value)> {
+        self.inputs.iter().enumerate().map(move |(index, input)| {
+            let at = started_at + chrono::Duration::milliseconds(index as i64);
+            (
+                input,
+                at,
+                self.input_content(&input.text, at.timestamp_millis()),
+            )
+        })
     }
 
     fn recalled(&self, role: &str) -> Option<&Value> {
@@ -629,11 +643,11 @@ impl Run {
     }
 
     fn trailing_assistant(&self, user_at: DateTime<Utc>) -> Option<(&str, i64)> {
-        let (role, text) = self.inputs.last()?;
-        (role == "assistant").then(|| {
+        let input = self.inputs.last()?;
+        (input.role == "assistant").then(|| {
             let index = self.inputs.len() - 1;
             let (ms, _) = stamp(user_at + chrono::Duration::milliseconds(index as i64));
-            (text.as_str(), ms)
+            (input.text.as_str(), ms)
         })
     }
 
@@ -647,7 +661,7 @@ impl Run {
             && self
                 .inputs
                 .last()
-                .is_some_and(|(role, _)| role == "assistant");
+                .is_some_and(|input| input.role == "assistant");
         let plain = self.inputs.len() - usize::from(merge);
         let mut rows = Vec::with_capacity(
             plain + usize::from(!self.task_steps.is_empty()) + self.task_steps.len() + 1,
@@ -660,16 +674,12 @@ impl Run {
                 created_at: marker["createdAt"].as_str().unwrap_or_default().to_owned(),
             });
         }
-        for (index, (role, text)) in self.inputs[..plain].iter().enumerate() {
-            let (ms, iso) = stamp(user_at + chrono::Duration::milliseconds(index as i64));
+        for (input, at, content) in self.input_rows(user_at).take(plain) {
             rows.push(Row {
-                id: self
-                    .incoming
-                    .as_ref()
-                    .map_or_else(|| Uuid::new_v4().to_string(), |i| i.id.clone()),
-                role: role.clone(),
-                content: self.input_content(text, ms).to_string(),
-                created_at: iso,
+                id: input.id.clone(),
+                role: input.role.clone(),
+                content: content.to_string(),
+                created_at: stamp(at).1,
             });
         }
         if let Some(tools) = self.tool_content() {
@@ -710,7 +720,7 @@ impl Run {
             if merge {
                 let (ms, _) = stamp(user_at + chrono::Duration::milliseconds(plain as i64));
                 let mut parts =
-                    vec![json!({"type":"text","text":self.inputs[plain].1,"createdAt":ms})];
+                    vec![json!({"type":"text","text":self.inputs[plain].text,"createdAt":ms})];
                 parts.extend(content["parts"].as_array().cloned().unwrap_or_default());
                 content["parts"] = Value::Array(parts);
             }
@@ -792,7 +802,7 @@ pub(super) enum StreamOutcome<'a> {
 }
 
 impl Run {
-    fn stream_messages(&self, timestamp: i64) -> (Vec<Value>, Vec<Value>) {
+    fn stream_messages(&self, started_at: DateTime<Utc>) -> (Vec<Value>, Vec<Value>) {
         let mut history = self
             .history
             .iter()
@@ -814,8 +824,8 @@ impl Run {
             return (history, input);
         }
         let input = self
-            .input_rows(timestamp)
-            .map(|(role, content)| stream_message(role, &content))
+            .input_rows(started_at)
+            .map(|(input, _, content)| stream_message(&input.role, &content))
             .collect();
         (history, input)
     }
@@ -964,7 +974,7 @@ impl StreamTurn {
     }
 
     pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
-        let (history, input) = self.run.stream_messages(self.started_at.timestamp_millis());
+        let (history, input) = self.run.stream_messages(self.started_at);
         (history, input, self.observation.status.take())
     }
     pub(super) async fn save(
