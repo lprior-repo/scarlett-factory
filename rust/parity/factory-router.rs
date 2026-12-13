@@ -12,7 +12,6 @@ use axum::{
     routing::{any, get, post},
 };
 use factory_dispatcher::slots::RunSlots;
-use factory_live_sessions::live_runs::LiveRunRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -906,7 +905,7 @@ pub fn router(
     feed: Arc<Feed>,
     stage_wake: Arc<Notify>,
     original: Original,
-    shutdown: tokio::sync::watch::Receiver<bool>,
+    runtime: super::DispatchRuntime,
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
@@ -1914,13 +1913,9 @@ pub fn router(
             factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
-        .layer(Extension(Arc::new(
-            factory_mastra_api_agent_controller::Registry::new(shutdown),
-        )))
-        .layer(Extension(Arc::new(
-            factory_mastra_api_agent_controller::TurnRuntime::from_env(projects.pool.clone()),
-        )))
-        .layer(Extension(Arc::new(LiveRunRegistry::default())))
+        .layer(Extension(runtime.registry))
+        .layer(Extension(runtime.turns))
+        .layer(Extension(runtime.live_runs))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))

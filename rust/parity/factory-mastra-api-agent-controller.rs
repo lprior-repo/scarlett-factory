@@ -1,7 +1,7 @@
 #[path = "factory-mastra-api-agent-controller-lifecycle.rs"]
 mod lifecycle;
 
-pub(super) use lifecycle::Registry;
+pub(super) use lifecycle::{Registry, ensure_thread};
 
 #[path = "factory-mastra-api-agent-controller-threads.rs"]
 mod threads;
@@ -72,7 +72,7 @@ use std::sync::Arc;
 use axum::{
     body::{Body, to_bytes},
     extract::{Extension, Request, State},
-    http::{Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, header},
     response::Response,
 };
 use serde_json::{Value, json};
@@ -90,6 +90,34 @@ use super::{
 };
 
 const BODY_LIMIT: usize = 4_718_592;
+async fn malformed_json_body(body: Body, headers: &HeaderMap) -> Option<Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if !content_type.contains("application/json") {
+        return None;
+    }
+    let bytes = to_bytes(body, BODY_LIMIT).await.ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    if text.trim().is_empty() {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&bytes).err().map(|error| {
+        let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{
+                    "field": "body",
+                    "message": message
+                }]
+            }),
+            headers,
+        )
+    })
+}
 
 #[derive(Clone, Copy)]
 enum BodyContract {

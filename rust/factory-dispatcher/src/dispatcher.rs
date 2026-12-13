@@ -4,7 +4,8 @@ pub use mastra_contracts::factory_dispatch_policy::LEASE_MS;
 use mastra_contracts::factory_dispatch_policy::SlotsInUse;
 use mastra_contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use mastra_pg::factory_dispatch_cycle::{
-    CycleClaims, CycleLease, claim_cycle_with_limits, cycle_delay_ms,
+    CycleClaims, CycleLease, claim_cycle_with_limits, claim_supported_cycle_with_limits,
+    cycle_delay_ms,
 };
 use sqlx::PgPool;
 
@@ -17,6 +18,7 @@ pub struct Dispatcher {
     limits: DispatchLimits,
     ledger: SlotsLedger,
     loop_state: DispatchLoop,
+    supported_org: Option<String>,
 }
 
 impl Dispatcher {
@@ -40,11 +42,21 @@ impl Dispatcher {
             limits,
             ledger,
             loop_state: DispatchLoop::default(),
+            supported_org: None,
         }
     }
 
     pub fn owner(&self) -> &str {
         &self.owner
+    }
+
+    pub fn supported_claims_enabled(&self) -> bool {
+        self.supported_org.is_some()
+    }
+
+    pub fn with_supported_claims(mut self, org_id: impl Into<String>) -> Self {
+        self.supported_org = Some(org_id.into());
+        self
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -84,14 +96,25 @@ impl Dispatcher {
     }
 
     pub async fn run_cycle(&mut self, now_ms: i64) -> Result<CycleClaims, sqlx::Error> {
-        let claims = claim_cycle_with_limits(
-            &self.pool,
-            self.cycle_lease(now_ms),
-            self.ledger.snapshot(),
-            self.limits,
-        )
-        .await?;
-        self.ledger.adopt(claims.slots);
+        let in_use = self.ledger.snapshot();
+        let claims = if let Some(org_id) = &self.supported_org {
+            claim_supported_cycle_with_limits(
+                &self.pool,
+                self.cycle_lease(now_ms),
+                in_use,
+                self.limits,
+                org_id,
+            )
+            .await?
+        } else {
+            claim_cycle_with_limits(&self.pool, self.cycle_lease(now_ms), in_use, self.limits)
+                .await?
+        };
+        self.ledger.add_claims(SlotsInUse {
+            run: claims.slots.run.saturating_sub(in_use.run),
+            interactive: claims.slots.interactive.saturating_sub(in_use.interactive),
+            bookkeeping: claims.slots.bookkeeping.saturating_sub(in_use.bookkeeping),
+        });
         Ok(claims)
     }
 

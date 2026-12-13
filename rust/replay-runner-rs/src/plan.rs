@@ -136,8 +136,8 @@ mod tests {
     const ROW_CONTAINS_PLAN: &str = r#"{"base_url":"http://127.0.0.1:1","db_url":"postgres://x","server_command":["true"],"workdir":"/tmp","result_sql":"SELECT 1","readiness_path":"/health","intake_path":"/web/intake","intake_body":{},"tool_call_event":"tool_call","approval_event":"approval_decision","ready_timeout_ms":30000,"ready_poll_ms":250,"stream_timeout_ms":60000,"row_wait_ms":10000,"row_contains":["test result: ok"]}"#;
 
     #[test]
-    fn row_contains_defaults_to_empty_and_parses_when_present() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn row_contains_defaults_to_empty_and_parses_when_present()
+    -> Result<(), Box<dyn std::error::Error>> {
         let legacy: ReplayPlan = serde_json::from_str(LEGACY_PLAN)?;
         assert!(legacy.row_contains.is_empty());
         let with_rows: ReplayPlan = serde_json::from_str(ROW_CONTAINS_PLAN)?;

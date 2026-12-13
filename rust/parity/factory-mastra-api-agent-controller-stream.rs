@@ -21,38 +21,59 @@ mod display;
 
 pub(super) use display::Snapshot;
 
-type Bootstrap = Arc<Snapshot>;
+type Bootstrap = (Arc<Snapshot>, Option<SseFrame>);
+
+pub(super) enum Update {
+    Rebind(Arc<Snapshot>),
+    Approval(Option<SseFrame>),
+    Other,
+}
+
 pub(super) type Events = SessionSseFanout<
-    Option<Bootstrap>,
+    Update,
     Bootstrap,
-    fn(&mut Bootstrap, &Option<Bootstrap>),
+    fn(&mut Bootstrap, &Update),
     fn(&Bootstrap, SseView) -> Vec<SseMessage>,
 >;
 
 pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
     Arc::new(Events::new(
-        Arc::new(snapshot),
-        |current, next| {
-            if let Some(next) = next {
-                Arc::clone_from(current, next);
-            }
+        (Arc::new(snapshot), None),
+        |current, next| match next {
+            Update::Rebind(snapshot) => *current = (snapshot.clone(), None),
+            Update::Approval(frame) => current.1.clone_from(frame),
+            Update::Other => {}
         },
-        |snapshot, view| snapshot.bootstrap(view),
+        |(snapshot, approval), view| {
+            let mut messages = snapshot.bootstrap(view);
+            messages.extend(approval.clone().map(SseMessage::raw));
+            messages
+        },
     ))
 }
 
 pub(super) fn rebind(events: &Events, snapshot: Snapshot) {
     let frames = EventFrames::with_views(snapshot.full(), None);
-    if let Err(error) = events.publish(&Some(Arc::new(snapshot)), &frames, Instant::now()) {
+    if let Err(error) = events.publish(&Update::Rebind(Arc::new(snapshot)), &frames, Instant::now())
+    {
         tracing::debug!(%error, "controller stream thread rebind not delivered");
     }
 }
 
 pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value; N]) {
-    let raw = raw.map(|event| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))));
+    let mut update = Update::Other;
+    let raw = raw.map(|event| {
+        let frame = SseFrame::new(format!("data: {event}\n\n"));
+        match event["type"].as_str() {
+            Some("tool_approval_required") => update = Update::Approval(Some(frame.clone())),
+            Some("tool_end" | "agent_end" | "error") => update = Update::Approval(None),
+            _ => {}
+        }
+        EventFrames::shared(frame)
+    });
     if let Err(error) = events.publish_with(
-        &None,
-        |snapshot| {
+        &update,
+        |(snapshot, _)| {
             raw.into_iter()
                 .flat_map(|event| [event, EventFrames::with_views(snapshot.full(), None)])
                 .collect::<Vec<_>>()

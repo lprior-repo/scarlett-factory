@@ -9,12 +9,10 @@ use super::{
     session_not_started,
 };
 use crate::units::hono_decode_component;
-use factory_stream::session_sse::{EventFrames, SseFrame};
 use factory_turn::approval_park::{ApprovalHub, Response as ApprovalResponse};
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 use sqlx::Row;
 use std::sync::Arc;
-use std::time::Instant;
 
 #[derive(Clone)]
 struct Parsed {
@@ -444,19 +442,12 @@ async fn emit_resume_error(
             "message": message
         }
     });
-    let frame = EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")));
     let hub = Arc::clone(hub);
     let tool_call_id = parsed.tool_call_id.clone();
     let run_id = parsed.run_id.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        if let Err(error) = events.publish_with(
-            &None,
-            |snapshot| vec![frame, EventFrames::with_views(snapshot.full(), None)],
-            Instant::now(),
-        ) {
-            tracing::debug!(%error, "controller resume error not delivered");
-        }
+        super::stream::publish_model_events(&events, [event]);
         let _ = hub.with_state(|state| {
             state.release_suspension_claim(Some(tool_call_id.as_str()), run_id.as_deref())
         });

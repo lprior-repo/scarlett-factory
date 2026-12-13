@@ -186,8 +186,8 @@ async fn authority<'a>(
         [id] => Some(id.as_str()),
         _ => return Ok(Err(PolicyDenial::AmbiguousBinding)),
     };
-    let selected_id = match source.as_ref() {
-        Some(source) => {
+    let selected_id = match (source.as_ref(), binding) {
+        (Some(source), _) => {
             if source.org_id != principal
                 || (source.visibility.as_deref() == Some("private") && source.user_id != principal)
             {
@@ -198,12 +198,40 @@ async fn authority<'a>(
             };
             binding.unwrap_or(project_id)
         }
-        None if binding.is_some() => return Ok(Err(PolicyDenial::OwnershipUnavailable)),
-        None if address.resource == principal || address.resource.starts_with("channel:") => {
+        (None, Some(project)) => {
+            if address.session != address.thread
+                || (address.resource != project && address.resource != address.session)
+                || !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM factory_run_bindings b
+                       JOIN factory_pending_starts p ON p.binding_id=b.id::text
+                         AND p.org_id=b.org_id AND p.factory_project_id=b.factory_project_id
+                       JOIN factory_deferred_decisions d ON d.org_id=b.org_id
+                         AND d.factory_project_id=b.factory_project_id AND d.work_item_id=b.work_item_id
+                         AND p.kickoff_key LIKE 'decision:' || d.id::text || ':%'
+                       WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.session_id=$3
+                         AND b.thread_id=$3 AND b.resource_id=$4 AND d.decision->>'type'='invokeSkill'
+                         AND NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id=$3)
+                     )",
+                )
+                .bind(principal)
+                .bind(project)
+                .bind(address.session)
+                .bind(address.resource)
+                .fetch_one(pool)
+                .await?
+            {
+                return Ok(Err(PolicyDenial::OwnershipUnavailable));
+            }
+            project
+        }
+        (None, None)
+            if address.resource == principal || address.resource.starts_with("channel:") =>
+        {
             return Ok(Ok(Authority::Personal(principal.into())));
         }
-        None if address.resource == address.session => address.resource,
-        None => return Ok(Err(PolicyDenial::OwnershipUnavailable)),
+        (None, None) if address.resource == address.session => address.resource,
+        (None, None) => return Ok(Err(PolicyDenial::OwnershipUnavailable)),
     };
     if !is_uuid(selected_id) {
         return Ok(Err(PolicyDenial::OwnershipUnavailable));

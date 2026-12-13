@@ -5,16 +5,18 @@ pub mod write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mastra_contracts::provider_registry_port::{Registry, merge, models_dev, netlify};
+use mastra_contracts::provider_registry::{Registry, merge, models_dev, netlify};
 
 use fetch::{fetch_gateway, fetch_mastra};
 use load::load_registry;
 use write::write_registry_files;
 
-pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
-pub const NETLIFY_URL: &str = "https://api.netlify.com/api/v1/ai-gateway/providers";
-pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
-const MAX_DATE_MS: u128 = 8_640_000_000_000_000;
+use mastra_contracts::registry_refresh::{self, StampRead};
+pub use mastra_contracts::registry_refresh::{
+    MODELS_DEV_CATALOG_URL as MODELS_DEV_URL, NETLIFY_PROVIDERS_URL as NETLIFY_URL,
+};
+pub const REFRESH_INTERVAL: Duration =
+    Duration::from_millis(registry_refresh::REFRESH_INTERVAL_MS as u64);
 
 pub struct MastraConfig {
     pub key: String,
@@ -145,7 +147,11 @@ pub enum StoredRefresh {
 
 pub async fn read_refresh_time(path: &Path) -> StoredRefresh {
     match tokio::fs::read_to_string(path).await {
-        Ok(text) => parse_js_int(text.trim()).map_or(StoredRefresh::Invalid, StoredRefresh::At),
+        Ok(text) => match registry_refresh::parse_stamp(&text) {
+            StampRead::At(time) => StoredRefresh::At(time),
+            StampRead::Missing => StoredRefresh::Missing,
+            StampRead::Unparseable => StoredRefresh::Invalid,
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredRefresh::Missing,
         Err(_) => StoredRefresh::ReadFailed,
     }
@@ -156,24 +162,6 @@ pub async fn save_refresh_time(path: &Path, millis: i64) -> std::io::Result<()> 
         tokio::fs::create_dir_all(dir).await?;
     }
     tokio::fs::write(path, millis.to_string()).await
-}
-
-fn parse_js_int(text: &str) -> Option<i64> {
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let len = digits.bytes().take_while(u8::is_ascii_digit).count();
-    if len == 0 {
-        return None;
-    }
-    let magnitude: u128 = digits[..len].parse().ok()?;
-    if magnitude > MAX_DATE_MS {
-        return None;
-    }
-    let value = i64::try_from(magnitude).ok()?;
-    Some(if negative { -value } else { value })
 }
 
 fn now_millis() -> i64 {
@@ -214,9 +202,7 @@ pub fn auto_refresh_enabled(
     auto_refresh: Option<&str>,
     dev: Option<&str>,
 ) -> bool {
-    let offline = matches!(offline, Some("true" | "1"));
-    let dev = matches!(dev, Some("true" | "1"));
-    !offline && dev && auto_refresh != Some("false")
+    registry_refresh::should_autostart(dev, offline, auto_refresh)
 }
 
 pub async fn run_auto_refresh(

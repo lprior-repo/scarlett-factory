@@ -168,11 +168,11 @@ async fn settle(
     if !is_uuid(&path.decision_id) {
         return Ok(Err(Refusal::InvalidDecision));
     }
-    if !stored_projection_ready(&mut tx, LOCAL, &path.id).await? {
-        return Ok(Err(Refusal::NeedsMigration));
-    }
     let decision = match action {
         Action::Approve | Action::Dismiss => {
+            if !stored_projection_ready(&mut tx, LOCAL, &path.id).await? {
+                return Ok(Err(Refusal::NeedsMigration));
+            }
             let statement = if matches!(action, Action::Approve) {
                 &*APPROVE
             } else {

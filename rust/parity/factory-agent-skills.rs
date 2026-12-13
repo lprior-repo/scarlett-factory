@@ -152,7 +152,7 @@ fn parse_body(input: &Value) -> Option<&str> {
     Some(session_id)
 }
 
-fn is_skill_name(name: &str) -> bool {
+pub(super) fn is_skill_name(name: &str) -> bool {
     let mut previous_hyphen = true;
     name.bytes().all(|byte| {
         if byte.is_ascii_lowercase() || byte.is_ascii_digit() {

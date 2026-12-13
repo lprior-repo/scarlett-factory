@@ -297,6 +297,9 @@ pub(super) struct RunRepository {
 
 impl RunRepository {
     pub(super) fn instruction(&self) -> String {
+        if self.slug.is_empty() && self.own_slug.is_empty() {
+            return "No repository is linked to this card. Work only in the local sandbox and do not use source-control tools.".to_owned();
+        }
         let own = &self.own_slug;
         if let Some(repositories) = &self.unnamed {
             return format!(
@@ -316,6 +319,76 @@ impl RunRepository {
             "Target repository: {slug}. Before editing files or creating a pull request, verify this session's checkout matches the target repository.{elsewhere}"
         )
     }
+}
+
+async fn load_run_card(
+    conn: &mut PgConnection,
+    window: &SplitWindow,
+    item: &str,
+) -> Result<Option<Card>, sqlx::Error> {
+    let lookup = || {
+        sqlx::query_as::<_, Card>(CARD)
+            .bind(LOCAL)
+            .bind(None::<&str>)
+            .bind(item)
+    };
+    let card = lookup().fetch_optional(&mut *conn).await?;
+    if card.is_some() || !needs_legacy_card(conn, LOCAL, item).await? {
+        return Ok(card);
+    }
+    copy_legacy_card_owned(conn, window, LOCAL, item).await?;
+    lookup().fetch_optional(conn).await
+}
+
+fn ready(card: Card, repository: RunRepository) -> RunTarget {
+    RunTarget::Ready(RunCard {
+        stored: card.stored_project.map(|project| StoredRunCard {
+            project,
+            board: card.board,
+            stage: card.stage,
+            primary_pull_request: card.primary_pull_request,
+            has_pull_request: card.has_pull_request,
+            externally_authored: card.external_author && !card.trusted_author,
+            metadata: card.merged_metadata,
+        }),
+        repository,
+    })
+}
+
+pub(super) async fn local_run_target(
+    conn: &mut PgConnection,
+    window: &SplitWindow,
+    project: &str,
+    item: &str,
+) -> Result<RunTarget, sqlx::Error> {
+    let card = load_run_card(conn, window, item).await?;
+    let Some(card) =
+        card.filter(|card| card.joined && card.stored_project.as_deref() == Some(project))
+    else {
+        return Ok(RunTarget::Orphan);
+    };
+    if card
+        .repository
+        .as_ref()
+        .is_some_and(|value| !value.is_null())
+        || card
+            .repository_choice
+            .as_ref()
+            .is_some_and(|value| !value.is_null())
+    {
+        return Ok(RunTarget::Conflict(RunRejection {
+            code: "repository_unlinked",
+            message: "This work item names a repository, but the Factory project has no linked repository.".into(),
+        }));
+    }
+    Ok(ready(
+        card,
+        RunRepository {
+            slug: String::new(),
+            own_slug: String::new(),
+            unnamed: None,
+        },
+    ))
 }
 
 pub(super) struct StoredRunCard {
@@ -342,21 +415,7 @@ pub(super) async fn run_target(
     bound_link: &str,
     seed: CardSeed<'_>,
 ) -> Result<RunTarget, sqlx::Error> {
-    let mut card = sqlx::query_as::<_, Card>(CARD)
-        .bind(LOCAL)
-        .bind(None::<&str>)
-        .bind(seed.id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    if card.is_none() && needs_legacy_card(conn, LOCAL, seed.id).await? {
-        copy_legacy_card_owned(conn, window, LOCAL, seed.id).await?;
-        card = sqlx::query_as::<_, Card>(CARD)
-            .bind(LOCAL)
-            .bind(None::<&str>)
-            .bind(seed.id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    }
+    let card = load_run_card(conn, window, seed.id).await?;
     let card = match card {
         Some(card) if card.joined => card,
         Some(_) => return Ok(RunTarget::Orphan),
@@ -426,18 +485,7 @@ pub(super) async fn run_target(
             }
         }
     };
-    Ok(RunTarget::Ready(RunCard {
-        stored: card.stored_project.map(|project| StoredRunCard {
-            project,
-            board: card.board,
-            stage: card.stage,
-            primary_pull_request: card.primary_pull_request,
-            has_pull_request: card.has_pull_request,
-            externally_authored: card.external_author && !card.trusted_author,
-            metadata: card.merged_metadata,
-        }),
-        repository,
-    }))
+    Ok(ready(card, repository))
 }
 
 fn environment_slugs(links: &[Link], integration: &str) -> Vec<String> {

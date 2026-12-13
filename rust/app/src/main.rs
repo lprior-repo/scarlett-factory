@@ -343,7 +343,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
-    let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
     let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
@@ -403,7 +402,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .await
         });
     }
-    let dispatch_enabled = native_only
+    let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
+    let dispatch_enabled = (native_only || runtime.enabled())
         && native_features
         && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");
     let dispatch_ledger = factory_dispatcher::slots::SlotsLedger::new();
@@ -416,88 +416,82 @@ async fn main() -> Result<(), Box<dyn Error>> {
             units::run_stage_messages(&pool, &feed, &wake, worker_shutdown).await
         })
     });
-    let dispatcher = dispatch_enabled.then(|| {
-        let (pool, ledger) = (pool.clone(), dispatch_ledger.clone());
-        let worker_shutdown = worker_shutdown.clone();
-        tokio::spawn(async move {
-            units::run_dispatch_worker(pool, ledger, dispatch_limits, worker_shutdown).await
-        })
-    });
     let route_again = dispatch_enabled.then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), route_again_wake.clone());
         tokio::spawn(
             async move { units::run_route_again(&pool, &feed, &wake, worker_shutdown).await },
         )
     });
-    let app = units::router(
-        units::ProjectReads {
-            pool,
-            split_window,
-            integrations,
-            session_repository_registered: session_repository_registered(&source_control_config),
-            version_control_configured: source_control_config.github.is_some()
-                || source_control_config.gitlab.is_some(),
-            native_features,
-            mcp_configuration: mcp_configuration.clone(),
-            absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
-                .as_deref()
-                == Ok("yes"),
-            cold_session_integrations,
-            cold_run_queue: native_only
-                && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
-            sandbox_env_key,
-            integrations_readiness: integration_readiness,
-            sessions: Arc::new(dev::session_runtime::SessionRegistry::new(sandboxes)),
-            cold_model_catalog: native_features
-                && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
-                && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
-                && launch_environment::var("MASTRA_GATEWAY_API_KEY").is_none()
-                && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
-            catalog_state,
-            gitlab,
-            github_webhook_secret: match &source_control_config.github {
-                Some(environment::GithubAuth::App { webhook_secret, .. }) => {
-                    webhook_secret.clone().unwrap_or_default()
-                }
-                _ => String::new(),
-            },
-            github_app: match &source_control_config.github {
-                Some(environment::GithubAuth::App {
-                    app_id,
-                    private_key,
-                    slug,
-                    ..
-                }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::new(
-                    app_id.clone(),
-                    private_key.clone(),
-                    slug.clone(),
-                    github_test_root()?,
-                )?)),
-                _ => None,
-            },
-            gitlab_webhook_secret: source_control_config
-                .gitlab
-                .as_ref()
-                .and_then(|gitlab| gitlab.webhook_secret.clone())
-                .unwrap_or_default(),
-            provider_check_client: reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .build()?,
-            local_factory_settings: launch_environment::var("MASTRA_DEPLOYMENT_ID")
-                .is_none_or(|id| id.is_empty()),
-            run_slots: dispatch_ledger,
-            dispatch_limits,
+    let projects = units::ProjectReads {
+        pool,
+        split_window,
+        integrations,
+        session_repository_registered: session_repository_registered(&source_control_config),
+        version_control_configured: source_control_config.github.is_some()
+            || source_control_config.gitlab.is_some(),
+        native_features,
+        mcp_configuration: mcp_configuration.clone(),
+        absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
+            .as_deref()
+            == Ok("yes"),
+        cold_session_integrations,
+        cold_run_queue: native_only
+            && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
+        sandbox_env_key,
+        integrations_readiness: integration_readiness,
+        sessions: Arc::new(dev::session_runtime::SessionRegistry::new(sandboxes)),
+        cold_model_catalog: native_features
+            && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
+            && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
+            && launch_environment::var("MASTRA_GATEWAY_API_KEY").is_none()
+            && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
+        catalog_state,
+        gitlab,
+        github_webhook_secret: match &source_control_config.github {
+            Some(environment::GithubAuth::App { webhook_secret, .. }) => {
+                webhook_secret.clone().unwrap_or_default()
+            }
+            _ => String::new(),
         },
-        feed,
-        stage_wake,
-        original.clone(),
-        stop.subscribe(),
-    )
-    .layer(axum::Extension(route_again_wake))
-    .layer(axum::Extension(live_runs))
-    .layer(axum::Extension(Arc::clone(&custom_providers)));
+        github_app: match &source_control_config.github {
+            Some(environment::GithubAuth::App {
+                app_id,
+                private_key,
+                slug,
+                ..
+            }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::new(
+                app_id.clone(),
+                private_key.clone(),
+                slug.clone(),
+                github_test_root()?,
+            )?)),
+            _ => None,
+        },
+        gitlab_webhook_secret: source_control_config
+            .gitlab
+            .as_ref()
+            .and_then(|gitlab| gitlab.webhook_secret.clone())
+            .unwrap_or_default(),
+        provider_check_client: reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()?,
+        local_factory_settings: launch_environment::var("MASTRA_DEPLOYMENT_ID")
+            .is_none_or(|id| id.is_empty()),
+        run_slots: dispatch_ledger,
+        dispatch_limits,
+    };
+    let dispatcher = dispatch_enabled.then(|| {
+        tokio::spawn(
+            runtime
+                .clone()
+                .run(projects.clone(), feed.clone(), stop.subscribe()),
+        )
+    });
+    let app = units::router(projects, feed, stage_wake, original.clone(), runtime)
+        .layer(axum::Extension(route_again_wake))
+        .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());

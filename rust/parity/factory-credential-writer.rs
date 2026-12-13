@@ -156,8 +156,6 @@ mod tests {
 
     use super::*;
 
-    const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_credential_writer";
-
     fn key() -> SecretKey {
         SecretKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
             .expect("synthetic key")
@@ -265,15 +263,15 @@ mod tests {
 
     #[tokio::test]
     async fn writes_are_scoped_and_notify_after_each_change() {
+        let tools = replay_db_rs::ToolPaths::from_path().expect("PostgreSQL test tools");
+        let database = replay_db_rs::ReplayDb::start(tools)
+            .await
+            .expect("start disposable PostgreSQL");
         let pool = PgPoolOptions::new()
             .max_connections(2)
-            .connect(DATABASE)
+            .connect(&database.url())
             .await
             .expect("connect to isolated PostgreSQL");
-        sqlx::query("DROP TABLE IF EXISTS model_provider_credentials CASCADE")
-            .execute(&pool)
-            .await
-            .expect("reset table");
         sqlx::query(
             "CREATE TABLE model_provider_credentials (
                 id UUID PRIMARY KEY, org_id TEXT, user_id TEXT, provider TEXT, type TEXT,

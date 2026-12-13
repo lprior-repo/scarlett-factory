@@ -2,8 +2,10 @@ use factory_run_start::pending_start::{
     ActiveBinding, PendingFailure, PendingStart, PendingStartStore,
 };
 use factory_run_start::session::RunBinding;
+use mastra_contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure, retry_at_ms};
 use mastra_pg::factory_dispatch_leases::{
     LeaseIdentity, PendingStartFailure, complete_pending_start, fail_pending_start,
+    renew_pending_start,
 };
 use sqlx::PgPool;
 
@@ -13,6 +15,44 @@ use crate::effects::SystemClock;
 pub struct PgPendingStartStore {
     pub pool: PgPool,
     pub owner_id: String,
+}
+
+impl PgPendingStartStore {
+    pub async fn renew(&self, record: &PendingStart, until_ms: i64) -> Result<bool, sqlx::Error> {
+        renew_pending_start(
+            &self.pool,
+            identity(self, record),
+            until_ms,
+            SystemClock::now_ms(),
+        )
+        .await
+    }
+
+    pub async fn settle_failure(
+        &self,
+        record: &PendingStart,
+        error: &factory_run_start::StartError,
+        now_ms: i64,
+    ) -> Result<bool, factory_run_start::StartError> {
+        let code = match error {
+            factory_run_start::StartError::Failed { code, .. } => *code,
+            factory_run_start::StartError::Unknown(_) => FailureCode::Unknown,
+            factory_run_start::StartError::Stopped => return Ok(false),
+        };
+        let failed = fail_pending_start(
+            &self.pool,
+            identity(self, record),
+            PendingStartFailure {
+                terminal: is_terminal_failure(record.attempts, code),
+                available_at_ms: retry_at_ms(now_ms, record.attempts),
+                now_ms: SystemClock::now_ms(),
+            },
+        )
+        .await
+        .map_err(|error| factory_run_start::StartError::unknown(error.to_string()))?
+        .is_some();
+        Ok(failed)
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -68,20 +108,28 @@ impl PendingStartStore for PgPendingStartStore {
              FROM factory_board_items b \
              LEFT JOIN factory_work_items w \
                  ON w.id::text = b.work_item_id AND w.org_id = b.org_id \
-             WHERE b.work_item_id = $1 AND b.org_id = $2 \
+                    AND w.factory_project_id = b.factory_project_id \
+             WHERE b.id::text = $1 AND b.org_id = $2 AND b.factory_project_id = $3 \
              LIMIT 1",
         )
         .bind(&binding.work_item_id)
         .bind(&binding.org_id)
+        .bind(&binding.factory_project_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| factory_run_start::StartError::unknown(error.to_string()))?;
         let (title, started_by) = match card {
             Some(card) => {
-                let started_by = card
-                    .sessions
-                    .get(&binding.role)
-                    .and_then(|session| session.get("startedBy"))
+                let Some(session) = card.sessions.get(&binding.role) else {
+                    return Ok(None);
+                };
+                if session.get("sessionId").and_then(serde_json::Value::as_str)
+                    != Some(binding.session_id.as_str())
+                {
+                    return Ok(None);
+                }
+                let started_by = session
+                    .get("startedBy")
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned);
                 (card.title, started_by)

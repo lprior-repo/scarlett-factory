@@ -11,8 +11,8 @@ pub const MAX_FETCH_ATTEMPTS: u32 = 3;
 
 const NETLIFY_DOC_URL: &str = "https://docs.netlify.com/build/ai-gateway/overview/";
 const MASTRA_DOC_URL: &str = "https://mastra.ai/docs/gateway";
-const MODELS_DEV_CATALOG_URL: &str = "https://models.dev/api.json";
-const NETLIFY_PROVIDERS_URL: &str = "https://api.netlify.com/api/v1/ai-gateway/providers";
+pub const MODELS_DEV_CATALOG_URL: &str = "https://models.dev/api.json";
+pub const NETLIFY_PROVIDERS_URL: &str = "https://api.netlify.com/api/v1/ai-gateway/providers";
 
 fn is_true_flag(value: Option<&str>) -> bool {
     matches!(value, Some("true" | "1"))

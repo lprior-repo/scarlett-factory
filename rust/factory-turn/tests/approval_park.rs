@@ -646,6 +646,42 @@ fn closed_hub_releases_awaiting_turn() -> TestResult {
 }
 
 #[test]
+fn scoped_cancellation_releases_only_the_matching_approval_gate() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let cancelled = spawn_decide_on(&hub, "thread-a", "call-a", "run-a");
+    let retained = spawn_decide_on(&hub, "thread-b", "call-b", "run-b");
+    if !matches!(hub.wait_for_parked_within(2, WAIT)?, ParkWait::Parked) {
+        return Err("both approval gates did not park".into());
+    }
+    hub.cancel(&GateScope {
+        thread: Field::Is("thread-a"),
+        run: Field::Is("run-a"),
+        ..GateScope::default()
+    })?;
+    match cancelled.recv_timeout(WAIT) {
+        Ok(Ok(ApprovalDecision::Denied { .. })) => {}
+        Ok(result) => return Err(format!("scoped cancellation returned {result:?}").into()),
+        Err(error) => {
+            return Err(format!("scoped cancellation did not release its gate: {error}").into());
+        }
+    }
+    if retained.recv_timeout(Duration::from_millis(100)).is_ok() {
+        return Err("scoped cancellation released a different run's gate".into());
+    }
+    hub.respond_to_approval(Response {
+        decision: Some("approve"),
+        call: Some("call-b"),
+        thread: Some("thread-b"),
+        run: Some("run-b"),
+        decline_reason: None,
+    })?;
+    if recv(&retained)? != ApprovalDecision::Approved {
+        return Err("the unrelated approval did not remain usable".into());
+    }
+    Ok(())
+}
+
+#[test]
 fn parked_waiter_wakes_when_gate_arms() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
     let waiter = {

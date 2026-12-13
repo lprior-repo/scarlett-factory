@@ -425,6 +425,7 @@ mod tests {
             read_path: None,
             stream_end_type: String::from("agent_end"),
             approval_request_type: String::from("tool_approval_required"),
+            row_contains: Vec::new(),
         }
     }
 

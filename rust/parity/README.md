@@ -145,20 +145,31 @@ The front door serves `GET` and `OPTIONS /health`; selected loopback reads for p
 
 ### Full path turn replay
 
-With `SCARLETT_PARITY_NATIVE_ONLY=yes` and `SCARLETT_TURN_PROVIDER_URL` set to an OpenAI-chat endpoint, the Rust front door answers `POST /api/agent-controller/code/sessions/:session/messages` and `POST .../tool-approval` itself. The turn loads thread history, streams through Rig (`SCARLETT_TURN_MODEL`, default `loopback-replay`), parks tool approvals, and writes the same typed message rows the transcript API reads. Sandbox tools appear only when `SCARLETT_SANDBOX_WORKTREE` and `SCARLETT_SANDBOX_TEMP` are both set. Without the provider variable the original proxy path is unchanged.
-
-Build the native app and the loopback fixture server, then run the lab against an isolated PostgreSQL and a loopback model:
+The native controller accepts a message, streams model events, waits for tool approval, and writes a transcript to PostgreSQL. The two local replays use a scripted OpenAI-compatible endpoint and a synthetic key. They run the server with an empty home directory, dotenv loading disabled, and only `kill` on its executable search path. They require PostgreSQL tools and jq. The approved case also requires Bubblewrap, Rustup, and the pinned Rust toolchain.
 
 ```bash
-CARGO_TARGET_DIR=$PWD/.target cargo +1.97.1 build --offline --manifest-path rust/app/Cargo.toml
-CARGO_TARGET_DIR=$PWD/.target cargo +1.97.1 build --offline --manifest-path rust/replay-runner-rs/Cargo.toml
-CARGO_TARGET_DIR=$PWD/.target cargo +1.97.1 build --offline --manifest-path rust/loopback-model-rs/Cargo.toml --example serve
-CARGO_TARGET_DIR=$PWD/.target bash rust/parity/run-slice-02-replay.sh
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --locked --manifest-path rust/app/Cargo.toml
+cargo build --locked --manifest-path rust/replay-runner-rs/Cargo.toml
+cargo build --locked --manifest-path rust/loopback-model-rs/Cargo.toml --example serve
+bash rust/parity/run-slice-02-replay.sh
+bash rust/parity/run-slice-03-approved-tool.sh
 ```
 
-The lab creates its own disposable database, starts the native server, prepares a session, posts one message, refuses the scripted tool call, reads to `agent_end`, restarts the process, and compares durable rows and the transcript payload before and after. `KEEP=1` leaves the restarted server running for a browser check; the Dioxus build output goes in `MASTRACODE_UI_DIST`. See [the slice record](slices/02-full-path-replay.md).
+Slice 02 refuses the tool call. Slice 03 approves it, runs a Cargo test inside a temporary sandbox, and checks for both the test result and the follow-up answer. Both scripts compare durable rows and the transcript API after restarting the app. Each prints a path to its JSON report. Use `SCARLETT_NATIVE_BINARY` to test a release binary, or set `KEEP=1` and `MASTRACODE_UI_DIST` for a browser check.
 
-The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_SCARLETT_HEALTH=original` in comparison mode to send those methods to the original again. `HEAD` and other methods still use the original regardless of the switch.
+### Queued Factory turn
+
+After building the binaries above, run `bash rust/parity/run-dispatch-turn.sh`. The script creates a disposable database, project and Work card, submits an automation request twice with the same request ID, and checks that one decision leads to one pending start. It approves the proposal, waits for the exact fixture tool call on the controller stream, approves the locked Cargo test, and compares the persisted transcript before and after a server restart. The decision stays pending while the provider runs. A final follow-up uses an unavailable endpoint on the disposable server and checks that all five failed attempts close and that the decision records `run_failed`. The script then removes the link to the originating kickoff and checks that the stream denies access.
+
+To replace the scripted responses with real local inference, supply the URL of an OpenAI-compatible loopback server and the name of a loaded tool-capable model. The script uses a synthetic key and a temporary Cargo workspace.
+
+```bash
+SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1 \
+SCARLETT_TURN_MODEL=qwen4-35b-a3b bash rust/parity/run-dispatch-turn.sh
+```
+
+In the app, setting both variables enables local workflow dispatch and direct controller turns. Supply `SCARLETT_TURN_PROVIDER_KEY` if the server needs authentication. Only enable the worker against a database whose pending local work you intend to execute. The provider receives the prompt and conversation history. The tool requires explicit approval and both `SCARLETT_SANDBOX_WORKTREE` and `SCARLETT_SANDBOX_TEMP`. Each server uses one configured workspace. There is no per-project checkout provisioning in this path.
 
 ### Direct GitLab reads and registration
 
@@ -405,9 +416,12 @@ With the same disposable database and the shipped app stopped, run inside the is
 
 ```bash
 bash rust/parity/replay-factory-decision-actions.sh "$lab" /path/to/native-rust-anything "$candidate"
+bash rust/parity/replay-factory-stored-board-decisions.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only replay compares 11 refusals, including attempts to retry stale or missing cards. Live requests compare linked and unlinked approvals, card arming, valid retries, a same-evaluation transition that keeps a retry eligible, and rollback if a receipt or card write fails. A fixture blocks dispatcher claims: the replay covers the HTTP and persisted decision changes, not execution of an approved run.
+The native-only replay compares 11 refusals, including attempts to retry stale or missing cards. Live requests compare linked and unlinked approvals, card arming, valid retries, a same-evaluation transition that keeps a retry eligible, and rollback if a receipt or card write fails. The fixture blocks background leases and consent proposals on its own retry rows so each snapshot measures only the HTTP action. Execution of an approved run remains outside this replay.
+
+The stored-board script resets a QA project before each server starts. It runs both list queries before issuing three retries in order. It checks the successful retry's timestamp against PostgreSQL before comparing response bodies.
 
 ### Manual run preflight
 

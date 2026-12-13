@@ -1,21 +1,8 @@
-use std::sync::Arc;
-use std::time::Duration;
-
-use mastra_contracts::factory_dispatch_errors::FailureCode;
-use mastra_contracts::factory_dispatch_policy::DispatchLimits;
-use mastra_contracts::factory_dispatch_settle::AttemptError;
-use mastra_pg::factory_dispatch_admission::{
-    Actor, AdmissionGate, GateDecision, ItemGate, admission,
-};
-use mastra_pg::factory_dispatch_leases::DeferredDecisionRow;
-use mastra_pg::factory_dispatch_settle::{Admission, DecisionEffects};
-use mastra_pg::factory_open_runs::{FactoryOpenRun, end as end_open_run, open as open_run};
-use serde_json::{Map, Value};
-use sqlx::PgPool;
-use sqlx::Row;
-use tokio::sync::watch;
-use uuid::Uuid;
-
+use super::Feed;
+use super::ProjectReads;
+use super::factory_intake_registry::registry_snapshot;
+use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
+use super::factory_mastra_api_agent_controller::{Registry, TurnRuntime};
 use factory_board_engine::attach_linked::pull_request_review_phase;
 use factory_board_engine::board::{Board, Boards};
 use factory_board_engine::card_facts::card_rule_facts;
@@ -24,245 +11,414 @@ use factory_board_engine::phase_automation::{
     Decision as PhaseDecision, StageEntry, WorkItem, starts_in_auto_phase,
 };
 use factory_board_engine::rule_group::JsRuleEvaluator;
-use factory_dispatcher::dispatcher::Dispatcher;
+use factory_dispatcher::Dispatcher;
 use factory_dispatcher::effects::SystemClock;
-use factory_dispatcher::serve::{Serve, serve};
-use factory_dispatcher::slots::SlotsLedger;
-use factory_feed::feed::touch_feed;
+use factory_dispatcher::pending_store::PgPendingStartStore;
+use factory_dispatcher::serve::{PendingHandler, Serve, serve};
 use factory_feed::memory_broker::MemoryBroker;
-use factory_feed::topic::Scope;
+use factory_live_sessions::live_runs::LiveRunRegistry;
 use factory_run_start::StartError;
-use factory_run_start::pending_start::{RunEffects, RunEndFailure, RunStart};
-use factory_run_start::session::{
-    AutoApproving, KickoffSignal, Owner, RunBinding, RunHost, SendError, SessionContext,
-    SessionSource, SignalAccepted, WatchEvent,
+use factory_run_start::kickoff::kickoff_run_id;
+use factory_run_start::pending_start::{PendingStart, PendingStartStore};
+use mastra_contracts::factory_dispatch_errors::FailureCode;
+use mastra_contracts::factory_dispatch_settle::AttemptError;
+use mastra_pg::factory_dispatch_admission::{
+    Actor, AdmissionGate, GateDecision, ItemGate, admission,
 };
+use mastra_pg::factory_dispatch_leases::DeferredDecisionRow;
+use mastra_pg::factory_dispatch_settle::Admission;
+use mastra_pg::factory_dispatch_settle::DecisionEffects;
+use mastra_pg::factory_open_runs::{self as runs, FactoryOpenRun};
+use serde_json::{Map, Value};
+use sqlx::PgPool;
+use sqlx::Row;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
 
-use super::factory_intake_registry::registry_snapshot;
-use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
-
-const PENDING_TIMEOUT_MS: u64 = 21_600_000;
-
-pub(crate) async fn run(
-    pool: PgPool,
-    ledger: SlotsLedger,
-    limits: DispatchLimits,
-    mut shutdown: watch::Receiver<bool>,
-) -> u64 {
-    let owner = format!("factory-dispatcher:{}", Uuid::new_v4());
-    let mut dispatcher = Dispatcher::with_ledger(owner.clone(), pool.clone(), limits, ledger);
-    let broker = Arc::new(MemoryBroker::new());
-    let wake = Arc::new(tokio::sync::Notify::new());
-    let mut decision_effects = PgDecisionEffects {
-        pool: pool.clone(),
-        broker: Arc::clone(&broker),
-    };
-    let mut pending_effects = PgRunEffects { pool: pool.clone() };
-    let mut pending_sessions = AppSessionSource;
-    let context = Serve {
-        dispatcher: &mut dispatcher,
-        broker: &*broker,
-        origin: &owner,
-        wake,
-        shutdown: &mut shutdown,
-        decision_effects: &mut decision_effects,
-        pending_effects: &mut pending_effects,
-        pending_sessions: &mut pending_sessions,
-        pending_store_owner: owner.clone(),
-        pending_timeout_ms: PENDING_TIMEOUT_MS,
-    };
-    serve(context).await
-}
-
+type DispatchError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Clone)]
-struct PgDecisionEffects {
-    pool: PgPool,
-    broker: Arc<MemoryBroker>,
+pub(crate) struct Runtime {
+    pub(super) registry: Arc<Registry>,
+    pub(super) turns: Arc<TurnRuntime>,
+    pub(super) live_runs: Arc<LiveRunRegistry>,
 }
 
-impl DecisionEffects for PgDecisionEffects {
-    async fn admit(&self, row: &DeferredDecisionRow) -> Result<Admission, AttemptError> {
-        let boards = decision_boards(&self.pool, row).await?;
-        let decision = gate_decision(row);
-        let actor = gate_actor(row);
-        let target_phase_kind = target_phase_kind(&boards, decision);
-        let item = match &row.work_item_id {
-            Some(work_item_id) => {
-                let card = decision_card(&self.pool, row, work_item_id).await?;
-                let facts = card_rule_facts(&card)
-                    .map_err(|error| AttemptError::plain(error.to_string()))?;
-                let work_item = work_item_of(&card);
-                Some(item_gate(&boards, &card, &work_item, &facts, decision))
-            }
-            None => None,
-        };
-        let gate = AdmissionGate {
-            decision,
-            actor,
-            target_phase_kind,
-            item,
-        };
-        Ok(admission(&gate))
+impl Runtime {
+    pub(crate) fn new(pool: PgPool, shutdown: watch::Receiver<bool>) -> Self {
+        let live_runs = Arc::new(LiveRunRegistry::default());
+        Self {
+            registry: Arc::new(Registry::new(shutdown)),
+            turns: Arc::new(TurnRuntime::from_env(pool, live_runs.clone())),
+            live_runs,
+        }
     }
 
-    async fn prepare(&self, _row: &DeferredDecisionRow) -> Result<(), AttemptError> {
-        Ok(())
+    pub(crate) fn enabled(&self) -> bool {
+        self.turns.enabled()
     }
 
-    async fn execute(
-        &self,
-        row: &DeferredDecisionRow,
-        _cycle_now_ms: i64,
-    ) -> Result<(), AttemptError> {
-        let scope = Scope {
-            org_id: row.org_id.clone(),
-            factory_project_id: row.factory_project_id.clone(),
+    pub(crate) async fn run(
+        self,
+        storage: ProjectReads,
+        feed: Arc<Feed>,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> u64 {
+        let approvals = run_approvals(
+            storage.pool.clone(),
+            feed.clone(),
+            shutdown.clone(),
+            self.enabled(),
+        );
+        if !self.enabled() {
+            return approvals.await;
+        }
+        let owner = format!("factory:{}", uuid::Uuid::new_v4());
+        let mut dispatcher = Dispatcher::with_ledger(
+            owner.clone(),
+            storage.pool.clone(),
+            storage.dispatch_limits,
+            storage.run_slots.clone(),
+        )
+        .with_supported_claims("local");
+        let effects = Effects {
+            runtime: self,
+            storage,
+            feed,
+            owner: owner.clone(),
         };
-        let _ = touch_feed(&*self.broker, &scope);
-        Ok(())
-    }
-}
-
-#[derive(Clone)]
-struct PgRunEffects {
-    pool: PgPool,
-}
-
-impl RunEffects for PgRunEffects {
-    async fn record_run_start<H: RunHost>(
-        &mut self,
-        _host: &mut H,
-        start: &RunStart<'_>,
-    ) -> Result<(), StartError> {
-        let binding = start.binding;
-        let branch = binding_branch(&self.pool, &binding.run.id, &binding.run.resource_id).await;
-        let run = FactoryOpenRun {
-            kickoff_id: start.kickoff_id.clone(),
-            binding_id: binding.run.id.clone(),
-            role: binding.role.clone(),
-            started_by: start.started_by.to_owned(),
-            org_id: binding.org_id.clone(),
-            factory_project_id: binding.factory_project_id.clone(),
-            work_item_id: binding.work_item_id.clone(),
-            work_item_name: binding.title.clone(),
-            session_id: binding.run.session_id.clone(),
-            thread_id: binding.run.thread_id.clone(),
-            branch,
-            owner_id: None,
-            heartbeat_at: None,
-            started_at: Some(SystemClock::now_ms()),
-        };
-        let now_ms = SystemClock::now_ms();
-        open_run(&self.pool, &run, now_ms)
-            .await
-            .map(|_| ())
-            .map_err(|error| StartError::unknown(error.to_string()))
-    }
-
-    fn report_run_end(&mut self, failure: RunEndFailure) {
-        let pool = self.pool.clone();
-        let binding_id = failure.binding.run.id.clone();
-        let reason = failure.reason;
-        let ended_at = failure.since_ms;
-        tokio::spawn(async move {
-            let kickoff_id: Option<String> = sqlx::query_scalar(
-                "SELECT \"kickoff_id\" FROM \"factory_open_runs\" \
-                 WHERE \"binding_id\" = $1 AND \"ended_at\" IS NULL \
-                 ORDER BY created_at DESC LIMIT 1",
-            )
-            .bind(&binding_id)
-            .fetch_optional(&pool)
-            .await
-            .ok()
-            .flatten();
-            if let Some(kickoff_id) = kickoff_id {
-                let _ = end_open_run(&pool, &kickoff_id, &reason, ended_at).await;
-            }
+        let broker = MemoryBroker::new();
+        let worker = serve(Serve {
+            dispatcher: &mut dispatcher,
+            broker: &broker,
+            origin: &owner,
+            wake: Arc::new(tokio::sync::Notify::new()),
+            shutdown: &mut shutdown,
+            decision_effects: &effects,
+            pending_handler: &effects,
         });
+        let (proposed, settled) = tokio::join!(approvals, worker);
+        proposed + settled
     }
 }
 
 #[derive(Clone)]
-struct AppSessionSource;
+struct Effects {
+    runtime: Runtime,
+    storage: ProjectReads,
+    feed: Arc<Feed>,
+    owner: String,
+}
 
-impl SessionSource for AppSessionSource {
-    type Session = LiveRunHost;
+impl DecisionEffects for Effects {
+    async fn admit(&self, row: &DeferredDecisionRow) -> Result<Admission, AttemptError> {
+        admit(
+            &self.storage.pool,
+            &row.org_id,
+            &row.factory_project_id,
+            row.work_item_id.as_deref(),
+            row.actor.as_ref(),
+            &row.decision,
+        )
+        .await
+        .map_err(|e| AttemptError::plain(e.to_string()))
+    }
 
-    async fn prime_credentials(&mut self, _owner: &Owner) -> Result<(), StartError> {
+    async fn prepare(&self, row: &DeferredDecisionRow) -> Result<(), AttemptError> {
+        if row.org_id != "local" {
+            return Err(AttemptError::plain(
+                "Cannot dispatch another tenant's decision",
+            ));
+        }
         Ok(())
     }
 
-    async fn require_session(
-        &mut self,
-        _binding: &RunBinding,
-        _owner: &Owner,
-    ) -> Result<LiveRunHost, StartError> {
-        Err(StartError::failed(
-            FailureCode::SessionUnavailable,
-            "no live Factory session is registered for this binding",
-        ))
+    async fn execute(&self, row: &DeferredDecisionRow, now: i64) -> Result<(), AttemptError> {
+        let status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM factory_pending_starts
+             WHERE org_id=$1 AND factory_project_id=$2 AND kickoff_key=$3",
+        )
+        .bind(&row.org_id)
+        .bind(&row.factory_project_id)
+        .bind(super::factory_decision_kickoff::kickoff_key(row))
+        .fetch_optional(&self.storage.pool)
+        .await
+        .map_err(|e| AttemptError::plain(e.to_string()))?;
+        match status.as_deref() {
+            Some("sent") => return Ok(()),
+            Some("failed") => {
+                return Err(AttemptError::Failed {
+                    code: FailureCode::RunFailed,
+                    rule_rejected_settled: true,
+                    message: "Factory provider run exhausted its retries".to_owned(),
+                });
+            }
+            None => {
+                super::factory_decision_kickoff::kickoff(&self.storage, &self.feed, row).await?
+            }
+            Some(_) => {}
+        }
+        Err(AttemptError::Postponed {
+            available_at_ms: Some(now.saturating_add(1000)),
+        })
     }
 }
 
-#[derive(Clone)]
-struct LiveRunHost;
+fn storage_error(error: impl std::fmt::Display) -> StartError {
+    StartError::unknown(error.to_string())
+}
 
-impl RunHost for LiveRunHost {
-    fn now_ms(&self) -> i64 {
-        SystemClock::now_ms()
+impl PendingHandler for Effects {
+    fn changed(&self, project: &str) {
+        self.feed.touch(project);
     }
 
-    fn session_context(&self) -> SessionContext {
-        SessionContext::default()
-    }
-
-    async fn next_event(&mut self, within_ms: u64) -> Option<WatchEvent> {
-        tokio::time::sleep(Duration::from_millis(within_ms.min(1_000))).await;
-        None
-    }
-
-    fn run_still_active(&self) -> bool {
-        false
-    }
-
-    async fn clear_stop_request(&mut self) -> Result<(), StartError> {
-        Ok(())
-    }
-
-    async fn send_notification(
-        &mut self,
-        _signal: &KickoffSignal,
-    ) -> Result<Option<SignalAccepted>, SendError> {
-        Ok(None)
-    }
-
-    async fn consume_wake_output(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    async fn stop_requested(&mut self) -> bool {
-        false
-    }
-
-    async fn respond_approved(
-        &mut self,
-        _tool_call_id: &str,
-        _request_context: &Value,
-    ) -> Result<(), StartError> {
-        Ok(())
-    }
-
-    fn auto_approving(&mut self, _change: AutoApproving) {}
-
-    fn abort(&mut self) {}
-
-    async fn sleep_ms(&mut self, ms: u64) {
-        tokio::time::sleep(Duration::from_millis(ms)).await;
+    async fn run(&self, record: PendingStart) -> Result<(), StartError> {
+        let pool = &self.storage.pool;
+        let message = record
+            .message
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| {
+                StartError::failed(
+                    FailureCode::NotificationDeliveryFailed,
+                    "Empty kickoff message",
+                )
+            })?;
+        let mut store = PgPendingStartStore {
+            pool: pool.clone(),
+            owner_id: self.owner.clone(),
+        };
+        let active = store.active_binding(&record).await?.ok_or_else(|| {
+            StartError::failed(
+                FailureCode::SessionUnavailable,
+                "Binding unavailable or revoked",
+            )
+        })?;
+        if active.org_id != "local" || active.started_by.as_deref() != Some("local") {
+            return Err(StartError::failed(
+                FailureCode::RunUserUnauthenticated,
+                "Invalid session owner",
+            ));
+        }
+        let binding = &active.run;
+        let branch: String = sqlx::query_scalar(
+            "SELECT branch FROM factory_run_bindings WHERE id=$1::uuid AND status='active' AND org_id=$2 AND factory_project_id=$3 AND stop_requested_at IS NULL"
+        ).bind(&binding.id).bind(&record.org_id).bind(&record.factory_project_id)
+            .fetch_one(pool).await.map_err(storage_error)?;
+        let now = SystemClock::now_ms();
+        let run = FactoryOpenRun {
+            kickoff_id: kickoff_run_id(&record.id, record.attempts),
+            binding_id: binding.id.clone(),
+            role: active.role,
+            started_by: "local".into(),
+            org_id: active.org_id,
+            factory_project_id: active.factory_project_id,
+            work_item_id: active.work_item_id,
+            work_item_name: active.title,
+            session_id: binding.session_id.clone(),
+            thread_id: binding.thread_id.clone(),
+            branch,
+            owner_id: Some(self.owner.clone()),
+            heartbeat_at: Some(now),
+            started_at: Some(now),
+        };
+        if record.attempts > 1 {
+            let prior = kickoff_run_id(&record.id, record.attempts - 1);
+            if let Some(view) = runs::get(pool, &prior).await.map_err(storage_error)? {
+                if view
+                    .end
+                    .as_ref()
+                    .is_some_and(|end| end.reason == "complete")
+                {
+                    return Ok(());
+                }
+                if view.end.is_none() {
+                    runs::end(pool, &prior, "interrupted", now)
+                        .await
+                        .map_err(storage_error)?;
+                    runs::close(pool, &view.run, now)
+                        .await
+                        .map_err(storage_error)?;
+                }
+            }
+        }
+        if !runs::open(pool, &run, now).await.map_err(storage_error)? {
+            return Err(StartError::unknown("Duplicate kickoff attempt"));
+        }
+        self.changed(&record.factory_project_id);
+        let turn = self.runtime.turns.dispatch(
+            &self.runtime.registry,
+            &self.storage,
+            binding,
+            &run.kickoff_id,
+            message,
+        );
+        tokio::pin!(turn);
+        let result = loop {
+            tokio::select! {
+                result = &mut turn => break result,
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {
+                    if !runs::heartbeat(pool, &run.kickoff_id, &self.owner, SystemClock::now_ms()).await.map_err(storage_error)? {
+                        return Err(StartError::unknown("Kickoff run ownership lost"));
+                    }
+                }
+            }
+        };
+        let ended = SystemClock::now_ms();
+        let reason = if result.is_ok() {
+            "complete"
+        } else {
+            tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn failed");
+            "error"
+        };
+        if !runs::end(pool, &run.kickoff_id, reason, ended)
+            .await
+            .map_err(storage_error)?
+        {
+            return Err(StartError::unknown("Kickoff run ownership lost"));
+        }
+        runs::close(pool, &run, ended)
+            .await
+            .map_err(storage_error)?;
+        result.map_err(|error| StartError::failed(FailureCode::RunFailed, error))
     }
 }
 
-fn gate_decision(row: &DeferredDecisionRow) -> GateDecision<'_> {
-    let decision = &row.decision;
+#[derive(sqlx::FromRow)]
+struct Candidate {
+    id: String,
+    version: String,
+    org_id: String,
+    factory_project_id: String,
+    work_item_id: Option<String>,
+    actor: Option<Value>,
+    decision: Value,
+}
+
+const CANDIDATES: &str = "SELECT id::text, xmin::text AS version, org_id, factory_project_id,
+    work_item_id, actor, decision FROM factory_deferred_decisions
+    WHERE org_id = 'local' AND (NOT $2 OR decision->>'type' = 'transition') AND approved_at IS NULL AND ($1::uuid IS NULL OR id > $1::uuid)
+      AND ((status IN ('pending', 'retry') AND available_at <= now())
+        OR (status = 'leased' AND lease_expires_at <= now()))
+      AND (decision->>'type' = 'invokeSkill'
+        OR (decision->>'type' = 'transition' AND actor->>'type' NOT IN ('human','agent','system'))
+        OR (decision->>'type' = 'sendMessage' AND decision->'untrustedPullRequestEvent' = 'true'::jsonb))
+    ORDER BY id LIMIT 32";
+
+const PROPOSE: &str = "UPDATE factory_deferred_decisions
+    SET status = 'proposed', attempts = 0, lease_owner = NULL, lease_expires_at = NULL,
+        last_error = NULL, failure_code = NULL, updated_at = date_trunc('milliseconds', now())
+    WHERE id = $1::uuid AND xmin::text = $2 AND approved_at IS NULL
+      AND org_id = $3 AND factory_project_id = $4";
+
+async fn run_approvals(
+    pool: PgPool,
+    feed: std::sync::Arc<Feed>,
+    mut stop: watch::Receiver<bool>,
+    live: bool,
+) -> u64 {
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut cursor = None;
+    let mut proposed = 0;
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|stopped| *stopped) => return proposed,
+            _ = tick.tick() => {}
+        }
+        match poll(&pool, &feed, &mut cursor, live).await {
+            Ok(count) => proposed += count,
+            Err(error) => tracing::error!(%error, "Factory approval check failed"),
+        }
+    }
+}
+
+async fn poll(
+    pool: &PgPool,
+    feed: &Feed,
+    cursor: &mut Option<String>,
+    live: bool,
+) -> Result<u64, sqlx::Error> {
+    let rows = sqlx::query_as::<_, Candidate>(CANDIDATES)
+        .bind(cursor.as_deref())
+        .bind(live)
+        .fetch_all(pool)
+        .await?;
+    *cursor = rows.last().map(|row| row.id.clone());
+    let mut count = 0;
+    for row in rows {
+        match admit(
+            pool,
+            &row.org_id,
+            &row.factory_project_id,
+            row.work_item_id.as_deref(),
+            row.actor.as_ref(),
+            &row.decision,
+        )
+        .await
+        {
+            Ok(Admission::Execute) => continue,
+            Ok(Admission::NeedsApproval) => {}
+            Err(error) => {
+                tracing::error!(%error, id = %row.id, "Factory decision admission failed");
+                continue;
+            }
+        }
+        let changed = sqlx::query(PROPOSE)
+            .bind(&row.id)
+            .bind(&row.version)
+            .bind(&row.org_id)
+            .bind(&row.factory_project_id)
+            .execute(pool)
+            .await?
+            .rows_affected();
+        if changed > 0 {
+            feed.touch(&row.factory_project_id);
+            count += changed;
+        }
+    }
+    Ok(count)
+}
+
+async fn admit(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    item: Option<&str>,
+    actor: Option<&Value>,
+    raw: &Value,
+) -> Result<Admission, DispatchError> {
+    let decision = gate_decision(raw);
+    if matches!(
+        decision,
+        GateDecision::InvokeSkill { .. } | GateDecision::SendMessage
+    ) && raw.get("untrustedPullRequestEvent") == Some(&Value::Bool(true))
+    {
+        return Ok(Admission::NeedsApproval);
+    }
+    let boards = decision_boards(pool, org, project).await?;
+    let actor = gate_actor(actor);
+    let target_phase_kind = target_phase_kind(&boards, decision);
+    let item = match item {
+        Some(work_item_id) => {
+            let card = decision_card(pool, org, project, work_item_id).await?;
+            let facts = card_rule_facts(&card)?;
+            let work_item = work_item_of(&card);
+            Some(item_gate(&boards, &card, &work_item, &facts, decision))
+        }
+        None => None,
+    };
+    let gate = AdmissionGate {
+        decision,
+        actor,
+        target_phase_kind,
+        item,
+    };
+    Ok(admission(&gate))
+}
+fn gate_decision(decision: &Value) -> GateDecision<'_> {
     match decision.get("type").and_then(Value::as_str) {
         Some("transition") => GateDecision::Transition {
             board: decision
@@ -285,10 +441,8 @@ fn gate_decision(row: &DeferredDecisionRow) -> GateDecision<'_> {
     }
 }
 
-fn gate_actor(row: &DeferredDecisionRow) -> Actor<'_> {
-    match row
-        .actor
-        .as_ref()
+fn gate_actor(actor: Option<&Value>) -> Actor<'_> {
+    match actor
         .and_then(|actor| actor.get("type"))
         .and_then(Value::as_str)
     {
@@ -355,10 +509,8 @@ fn item_gate<'a>(
     }
 }
 
-async fn decision_boards(pool: &PgPool, row: &DeferredDecisionRow) -> Result<Boards, AttemptError> {
-    let snapshot = registry_snapshot(pool, &row.org_id, &row.factory_project_id)
-        .await
-        .map_err(|error| AttemptError::plain(error.to_string()))?;
+async fn decision_boards(pool: &PgPool, org: &str, project: &str) -> Result<Boards, DispatchError> {
+    let snapshot = registry_snapshot(pool, org, project).await?;
     let mut boards = Boards::new();
     for stored in snapshot.work.iter().chain(snapshot.stored.iter()) {
         boards.insert(stored.key.clone(), board_of(&stored.definition));
@@ -380,31 +532,24 @@ fn board_of(definition: &Value) -> Board {
 
 async fn decision_card(
     pool: &PgPool,
-    row: &DeferredDecisionRow,
+    org: &str,
+    project: &str,
     work_item_id: &str,
-) -> Result<Value, AttemptError> {
+) -> Result<Value, DispatchError> {
     let record = sqlx::query(CARD_SQL)
-        .bind(&row.org_id)
-        .bind(&row.factory_project_id)
+        .bind(org)
+        .bind(project)
         .bind(work_item_id)
         .fetch_optional(pool)
-        .await
-        .map_err(|error| AttemptError::plain(error.to_string()))?;
+        .await?;
     let Some(record) = record else {
-        return Err(AttemptError::plain("work item card is missing"));
+        return Err("work item card is missing".into());
     };
-    let board: Value = record
-        .try_get("board")
-        .map_err(|error| AttemptError::plain(error.to_string()))?;
-    let work: Value = record
-        .try_get("work")
-        .map_err(|error| AttemptError::plain(error.to_string()))?;
-    let sources: Value = record
-        .try_get("sources")
-        .map_err(|error| AttemptError::plain(error.to_string()))?;
-    let sources = sources.as_array().cloned().unwrap_or_default();
-    card_wire_for_facts(&board, &work, &sources)
-        .map_err(|error| AttemptError::plain(error.to_string()))
+    let board: Value = record.try_get("board")?;
+    let work: Value = record.try_get("work")?;
+    let sources: Value = record.try_get("sources")?;
+    let sources = sources.as_array().ok_or("invalid card sources")?;
+    card_wire_for_facts(&board, &work, sources).map_err(Into::into)
 }
 
 fn work_item_of(card: &Value) -> WorkItem {
@@ -447,12 +592,38 @@ fn work_item_of(card: &Value) -> WorkItem {
     }
 }
 
-async fn binding_branch(pool: &PgPool, binding_id: &str, resource_id: &str) -> String {
-    sqlx::query_scalar::<_, String>("SELECT branch FROM factory_run_bindings WHERE id = $1::uuid")
-        .bind(binding_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| resource_id.to_owned())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_unapproved_decisions_requiring_consent_are_proposed() -> Result<(), DispatchError>
+    {
+        let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&database.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        sqlx::query(r#"INSERT INTO factory_deferred_decisions
+            (id, org_id, factory_project_id, evaluation_id, idempotency_key, causal_chain,
+            decision, status, attempts, available_at, approved_at, created_at, updated_at)
+            SELECT gen_random_uuid(), 'local', 'project', 'evaluation', name, '[]',
+                jsonb_build_object('type', 'sendMessage', 'untrustedPullRequestEvent', name <> 'ordinary'),
+                'pending', 0, now(), CASE WHEN name = 'approved' THEN now() END, now(), now()
+            FROM (VALUES ('ordinary'), ('untrusted'), ('approved')) cases(name)"#)
+            .execute(&pool).await?;
+        let feed = Feed::default();
+        assert_eq!(poll(&pool, &feed, &mut None, false).await?, 1);
+        assert_eq!(poll(&pool, &feed, &mut None, false).await?, 0);
+        let rows: Vec<(String, String, i32)> = sqlx::query_as(
+            "SELECT idempotency_key, status, attempts FROM factory_deferred_decisions ORDER BY idempotency_key",
+        ).fetch_all(&pool).await?;
+        assert_eq!(
+            rows,
+            [
+                ("approved".into(), "pending".into(), 0),
+                ("ordinary".into(), "pending".into(), 0),
+                ("untrusted".into(), "proposed".into(), 0),
+            ]
+        );
+        Ok(())
+    }
 }

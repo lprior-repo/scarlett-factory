@@ -197,6 +197,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv DATABASE_URL "$database_url" \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes \
   --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
+  --setenv MASTRA_SKIP_DOTENV 1 \
   "${ui_env[@]}" \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
   --setenv FACTORY_STATE_SECRET scarlett-isolated-recording \

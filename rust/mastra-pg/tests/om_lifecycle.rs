@@ -4,7 +4,7 @@ use std::{
     io,
     str::FromStr,
     sync::atomic::{AtomicI64, AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use mastra_memory::om::record::ObservationalMemoryRecord;
@@ -745,7 +745,10 @@ async fn reflection_takes_its_clock_reading_after_the_lookup_lock() -> Result<()
         let mut holder = PgConnection::connect_with(&pool.connect_options()).await?;
         let mut held = holder.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(lookup_key(Some(THREAD), RESOURCE))
+            .bind(format!(
+                r#""public"."mastra_observational_memory":{}"#,
+                lookup_key(snapshot.thread_id.as_deref(), &snapshot.resource_id)
+            ))
             .execute(&mut *held)
             .await?;
         let reflection = create_reflection_generation(
@@ -759,8 +762,22 @@ async fn reflection_takes_its_clock_reading_after_the_lookup_lock() -> Result<()
             clock_ref,
         );
         let release = async move {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory'
+                     AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+                )
+                .fetch_one(&mut *held)
+                .await?
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Ok::<_, sqlx::Error>(())
+            })
+            .await??;
             clock_ref.0.store(9000, Ordering::SeqCst);
-            held.commit().await
+            held.commit().await?;
+            Ok::<_, Box<dyn Error>>(())
         };
         let (record, released) = tokio::join!(reflection, release);
         released?;

@@ -185,6 +185,7 @@ pub(super) struct StartRequest<'a> {
     pub(super) expected_binding: Option<&'a str>,
     pub(super) role: &'a str,
     pub(super) input: &'a Map<String, Value>,
+    pub(super) message: Option<&'a str>,
 }
 
 pub(super) struct SourceSession {
@@ -254,6 +255,10 @@ pub(super) async fn start(
         None => request.session.to_owned(),
     };
 
+    if request.message.is_some() {
+        super::factory_mastra_api_agent_controller::ensure_thread(pool, request.session, &resource)
+            .await?;
+    }
     let existing_instructions = controller
         .create_session(&CreateSession {
             owner: LOCAL,
@@ -335,13 +340,11 @@ pub(super) async fn start(
     controller
         .set_thread_setting(request.session, "factoryWorkItemId", &json!(prepared.item))
         .await?;
-    sqlx::query(
-        "UPDATE factory_pending_starts SET status = 'sent', \
-         updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE binding_id = $1",
-    )
-    .bind(&prepared.binding)
-    .execute(pool)
-    .await?;
+    let kickoff_status = if request.message.is_some() {
+        "pending"
+    } else {
+        "sent"
+    };
     Ok(Started::Prepared(json!({"prepared": {
         "workItemId": prepared.item,
         "bindingId": prepared.binding,
@@ -350,7 +353,7 @@ pub(super) async fn start(
         "sessionId": request.session,
         "branch": source.branch,
         "revision": prepared.revision,
-        "kickoffStatus": "sent",
+        "kickoffStatus": kickoff_status,
         "replayed": prepared.replayed,
     }})))
 }
@@ -720,7 +723,7 @@ async fn prepare(
     .bind(request.role)
     .bind(request.session)
     .bind(resource)
-    .bind(source.branch.as_deref())
+    .bind(source.branch.as_deref().unwrap_or_default())
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
@@ -728,12 +731,14 @@ async fn prepare(
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, \
              kickoff_key, message, status, attempts, available_at, lease_owner, lease_expires_at, \
              created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, NULL, 'pending', 0, $5, NULL, NULL, $5, $5)",
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::text, \
+             CASE WHEN $5 IS NULL THEN 'sent' ELSE 'pending' END, 0, $6, NULL, NULL, $6, $6)",
     )
     .bind(LOCAL)
     .bind(project)
     .bind(&binding)
     .bind(request.kickoff_key)
+    .bind(request.message)
     .bind(now)
     .execute(&mut *tx)
     .await?;

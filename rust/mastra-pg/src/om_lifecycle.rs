@@ -6,7 +6,8 @@ use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 use thiserror::Error;
 
 use crate::om_record::{
-    GENERATION_ORDER, OM_TABLE, OmRecordError, SELECT_RECORD, lookup_key, record_from_row,
+    GENERATION_ORDER, OM_TABLE, OmRecordError, SELECT_RECORD, lock_lookup_key, lookup_key,
+    record_from_row,
 };
 
 const MAX_HEAD_HOPS: usize = 3;
@@ -121,14 +122,6 @@ pub(crate) fn zoned_ts(param: usize) -> String {
     format!(
         "('1970-01-01 00:00:00+00'::timestamptz + (${param}::bigint * interval '1 millisecond'))"
     )
-}
-
-async fn lock_lookup_key(conn: &mut PgConnection, key: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("{OM_TABLE}:{key}"))
-        .execute(conn)
-        .await?;
-    Ok(())
 }
 
 pub(crate) async fn lock_row(
@@ -326,7 +319,7 @@ pub async fn create_reflection_generation(
     let current = input.current_record;
     let key = lookup_key(current.thread_id.as_deref(), &current.resource_id);
     let mut tx = pool.begin().await?;
-    lock_lookup_key(&mut tx, &key).await?;
+    lock_lookup_key(&mut *tx, &key).await?;
     let Some(row) = lock_row(&mut tx, &current.id).await? else {
         return Ok(current.clone());
     };

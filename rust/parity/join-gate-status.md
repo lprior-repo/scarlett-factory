@@ -65,3 +65,13 @@ Re-run per script against a rebuilt debug binary:
 - Still red: replay-resting-transitions (recovery step). The in-tree dispatch worker (`factory-dispatch-runtime.rs`) claims every `sendMessage` decision and its `execute` is a feed touch only, so a decision for a card with an active run binding is marked `succeeded` where the original leaves it `pending`. This is a route-slice gap, not a harness problem.
 - Still red, unchanged: intake-mutations (native 400 `invalid_binding` vs original 404 html for some binding and config paths), the mcp, observability and request-gate oracles (first curl never returns on the debug build), webhook-ingress (GitLab note and merge-request hooks), provider-capability-source (pinned source unavailable), method-fallthrough (83 of 1231 cases differ, down from 85; the rest are Mastra API validation bodies and intake routes the original lab does not serve).
 - `units::factory_credential_writer` needs an isolated PostgreSQL and fails without one; unrelated to these changes.
+
+## Focused rerun on 2026-12-12
+
+The debug candidate passed the run queue (9 cases), resting transitions, seeded thread messages (30 cases), and agent controller discovery (62 cases) against the disposable original. The resting replay now checks an active binding with a distinct request ID so the earlier refusal cannot be replayed for another card. Recovery kept that binding's message pending with zero attempts. Rollback, feed, expired-lease recovery and shutdown drain passed. The credential writer test now starts its own PostgreSQL cluster.
+
+The decision list matched all 16 recorded cases after the board compiler began using the working phase's runner context for the decision role. The default role is `work`. The same lookup determines whether stage history still permits retrying a failed decision. The thread create, delete, rename and cold list checks also passed.
+
+The release candidate passed the five ordered QA-board requests and the decision action replay, including all 11 refusal cases and the database snapshot comparison. The fixtures block dispatcher claims and retry-to-proposal writes on their own rows to keep background work separate from the HTTP checks.
+
+These results cover selected scripts. The last complete join gate above remains red.

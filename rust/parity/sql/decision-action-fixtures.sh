@@ -52,17 +52,12 @@ VALUES
  ('78400000-0000-4000-8000-000000000005','local','a1000000-0000-4000-8000-000000000001','local','automation-proposed','78100000-0000-4000-8000-000000000006',0,'read','2026-01-01','2026-01-01','2026-01-01'),
  ('78400000-0000-4000-8000-000000000006','local','a1000000-0000-4000-8000-000000000001','local','automation-proposed','78100000-0000-4000-8000-000000000001',1,'read','2026-01-01','2026-01-01','2026-01-01');
 
--- Original startup enables a dispatcher. Refuse only its claim transition for this namespace,
--- so route writes can be observed but no fixture action is executed. Any claim attempt aborts.
 CREATE FUNCTION parity_hold_decision_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF OLD.id::text LIKE '78100000-0000-4000-8000-%' AND NEW.status = 'leased' THEN
-    RAISE EXCEPTION 'decision-action parity fixture blocks dispatcher claims';
-  END IF;
-  RETURN NEW;
-END $$;
+BEGIN RAISE EXCEPTION 'decision-action fixture blocks background dispatch'; END $$;
 CREATE TRIGGER parity_hold_decision_dispatch BEFORE UPDATE ON factory_deferred_decisions
-  FOR EACH ROW EXECUTE FUNCTION parity_hold_decision_dispatch();
+  FOR EACH ROW WHEN (OLD.id::text LIKE '78100000-0000-4000-8000-%'
+    AND (NEW.status = 'leased' OR (OLD.status = 'retry' AND NEW.status = 'proposed')))
+  EXECUTE FUNCTION parity_hold_decision_dispatch();
 COMMIT;
 SQL
 }

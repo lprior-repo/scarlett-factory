@@ -104,7 +104,7 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
     let roles = ordered
         .iter()
         .filter(|phase| phase.kind == "working")
-        .map(|phase| (phase.key.clone(), phase.kind.to_owned()))
+        .map(|phase| (phase.key.clone(), phase.context.clone()))
         .collect();
     Some(CompiledBoard {
         initial_phase,
@@ -573,4 +573,24 @@ pub(super) fn identifier_of_max(value: &str, maximum: usize) -> bool {
     valid_first
         && value.encode_utf16().count() <= maximum
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+#[test]
+fn working_phases_use_the_runner_context_as_the_decision_role() {
+    let board = compile(&serde_json::json!({
+        "key": "work", "name": "Work",
+        "phases": [
+            {"key": "intake", "name": "Intake", "kind": "resting"},
+            {"key": "planning", "name": "Planning", "kind": "working"},
+            {"key": "review", "name": "Review", "kind": "working", "runner": {"context": "review"}}
+        ]
+    }))
+    .expect("valid board");
+    assert_eq!(
+        board.roles,
+        [
+            ("planning".into(), "work".into()),
+            ("review".into(), "review".into()),
+        ]
+    );
 }

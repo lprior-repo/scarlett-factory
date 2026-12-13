@@ -77,6 +77,8 @@ mod factory_decision_actions;
 mod factory_decision_attention;
 #[path = "factory-decision-attention-sql.rs"]
 mod factory_decision_attention_sql;
+#[path = "factory-decision-kickoff.rs"]
+mod factory_decision_kickoff;
 #[path = "factory-decision-list.rs"]
 mod factory_decision_list;
 #[path = "factory-decision-query.rs"]
@@ -579,7 +581,7 @@ pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum
     request
 }
 
-pub(crate) use factory_dispatch_runtime::run as run_dispatch_worker;
+pub(crate) use factory_dispatch_runtime::Runtime as DispatchRuntime;
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;

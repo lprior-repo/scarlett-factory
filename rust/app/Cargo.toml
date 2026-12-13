@@ -34,7 +34,6 @@ factory-sandbox = { path = "../factory-sandbox" }
 factory-stream = { path = "../factory-stream" }
 factory-turn-pg = { path = "../factory-turn-pg" }
 mastra-agent = { path = "../mastra-agent" }
-mastra-auth = { path = "../mastra-auth" }
 mastra-harness = { path = "../mastra-harness" }
 mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }
@@ -61,7 +60,6 @@ saphyr-parser = "=0.0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
 sha2 = "0.10"
-subtle = "2.6"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -73,6 +71,7 @@ scarlett-health-rs = { path = "../scarlett-health-rs" }
 tracing = { version = "0.1", features = ["attributes"] }
 
 [dev-dependencies]
+replay-db-rs = { path = "../replay-db-rs" }
 tempfile = "3"
 
 [workspace]

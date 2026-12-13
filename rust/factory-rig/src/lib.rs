@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::panic))]
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use rig_core::completion::CompletionRequest;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 
 use factory_sandbox::AllowedRoots;
 use factory_turn::FactoryError;
+use factory_turn::controller_chat::CancelFlag;
 use factory_turn::controller_turn::ToolRunner;
 use factory_turn::sandbox_tool_runner::{RUN_CARGO_TEST, SandboxToolRunner};
 
@@ -170,7 +172,7 @@ pub async fn smoke(
 use std::collections::HashMap;
 use std::collections::VecDeque;
 
-use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
+use factory_turn::controller_chat::{ChatProvider, ChatReply};
 use rig_core::completion::ToolDefinition;
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName,
@@ -200,7 +202,7 @@ impl ChatProvider for RigChatProvider {
     fn stream(
         &self,
         body: &serde_json::Value,
-        _cancel: &CancelFlag,
+        cancel: &CancelFlag,
     ) -> Result<ChatReply, FactoryError> {
         let request = rig_request(body)?;
         let client = OpenAIConfig::new(self.api_key.clone())
@@ -223,6 +225,8 @@ impl ChatProvider for RigChatProvider {
             streamed,
             pending: VecDeque::new(),
             parts: HashMap::new(),
+            cancel: Arc::clone(cancel),
+            cancelled: false,
         })))
     }
 }
@@ -232,6 +236,8 @@ struct RigChatStream {
     streamed: rig_core::streaming::CompletionStream,
     pending: VecDeque<serde_json::Value>,
     parts: HashMap<usize, (Option<String>, String)>,
+    cancel: CancelFlag,
+    cancelled: bool,
 }
 
 impl Iterator for RigChatStream {
@@ -239,19 +245,32 @@ impl Iterator for RigChatStream {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
+            if self.cancelled {
+                return None;
+            }
+            if self.cancel.load(Ordering::Relaxed) {
+                self.cancelled = true;
+                return Some(Err(FactoryError::new("chat stream cancelled".to_owned())));
+            }
             if let Some(chunk) = self.pending.pop_front() {
                 return Some(Ok(chunk));
             }
-            let next = self
-                .runtime
-                .block_on(futures::StreamExt::next(&mut self.streamed));
+            let next = self.runtime.block_on(async {
+                tokio::select! {
+                    next = futures::StreamExt::next(&mut self.streamed) => Some(next),
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => None,
+                }
+            });
             match next {
-                None => return None,
-                Some(Err(error)) => {
+                None => continue,
+                Some(None) => return None,
+                Some(Some(Err(error))) => {
                     return Some(Err(FactoryError::new(error.to_string())));
                 }
-                Some(Ok(Item::Event(event))) => absorb(&mut self.parts, &mut self.pending, event),
-                Some(Ok(Item::Unknown(_))) => {}
+                Some(Some(Ok(Item::Event(event)))) => {
+                    absorb(&mut self.parts, &mut self.pending, event)
+                }
+                Some(Some(Ok(Item::Unknown(_)))) => {}
             }
         }
     }

@@ -63,13 +63,16 @@ impl std::fmt::Display for UriMalformed {
 impl std::error::Error for UriMalformed {}
 
 pub fn encode_uri_component(text: &str) -> Result<String, UriMalformed> {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     if contains_lone_surrogate(text) {
         return Err(UriMalformed);
     }
-    let decoded = lone_surrogates_as_replacement(text);
-    let mut out = String::with_capacity(decoded.len());
-    for byte in decoded.bytes() {
+    Ok(encode_bytes(&lone_surrogates_as_replacement(text)))
+}
+
+pub(super) fn encode_bytes(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
             out.push(char::from(byte));
         } else {
@@ -78,7 +81,7 @@ pub fn encode_uri_component(text: &str) -> Result<String, UriMalformed> {
             out.push(char::from(HEX[usize::from(byte & 0xf)]));
         }
     }
-    Ok(out)
+    out
 }
 
 fn write_pretty(value: &Value, depth: usize, out: &mut String) {

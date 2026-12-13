@@ -7,7 +7,7 @@ use mastra_contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, POLL_MS, SlotsI
 use mastra_pg::factory_dispatch_cycle::{ClaimedDecision, CycleLease, claim_cycle, cycle_delay_ms};
 use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
-    PendingStartFailure, claim_deferred_decisions, claim_pending_starts,
+    PendingStartFailure, claim_deferred_decisions, claim_pending_starts, claim_supported_decisions,
     complete_deferred_decision, complete_pending_start, fail_deferred_decision, fail_pending_start,
     next_claimable_at_ms, postpone_deferred_decision, propose_deferred_decision,
     renew_deferred_decision, supersede_leased_decision,
@@ -798,6 +798,59 @@ async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
         }
     );
     assert!(claims.busy);
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn supported_claims_are_scoped_and_exclude_other_workers() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("supported-scope").await? else {
+        return Ok(());
+    };
+    for (n, decision) in [
+        (1, json!({"type": "invokeSkill"})),
+        (2, json!({"type": "invokeSkill"})),
+        (3, json!({"type": "sendMessage"})),
+        (4, json!({"type": "sendMessage"})),
+        (5, json!({"type": "signalActivity"})),
+        (6, json!({"type": "sendMessage"})),
+        (7, json!({"type": "invokeSkill"})),
+    ] {
+        seed_decision(
+            &pool,
+            Seed {
+                n,
+                decision,
+                causal_chain: json!([]),
+                actor: None,
+                status: if n == 7 { "retry" } else { "pending" },
+                available_ms: T0,
+            },
+        )
+        .await?;
+    }
+    sqlx::query("UPDATE factory_deferred_decisions SET work_item_id = 'item' WHERE id IN ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid)")
+        .bind(uuid(1)).bind(uuid(3)).bind(uuid(4)).bind(uuid(6)).bind(uuid(7)).execute(&pool).await?;
+    sqlx::query("UPDATE factory_deferred_decisions SET approved_at = to_timestamp($2::float8 / 1000::float8) WHERE id = $1::uuid")
+        .bind(uuid(6)).bind(T0 as f64).execute(&pool).await?;
+    sqlx::query("UPDATE factory_deferred_decisions SET idempotency_key = 'factory-stage:test' WHERE id = $1::uuid")
+        .bind(uuid(3)).execute(&pool).await?;
+    sqlx::query("UPDATE factory_deferred_decisions SET idempotency_key = 'intake-route-again:test' WHERE id = $1::uuid")
+        .bind(uuid(4)).execute(&pool).await?;
+    sqlx::query("UPDATE factory_deferred_decisions SET org_id = 'other-org' WHERE id = $1::uuid")
+        .bind(uuid(5))
+        .execute(&pool)
+        .await?;
+    let rows = claim_supported_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-a", T0, 10),
+            lane: None,
+        },
+        ORG,
+    )
+    .await?;
+    assert_eq!(ids(&rows), vec![uuid(1), uuid(6), uuid(7)]);
     drop_schema(pool, &schema).await
 }
 

@@ -48,6 +48,17 @@ pub fn lookup_key(thread_id: Option<&str>, resource_id: &str) -> String {
     }
 }
 
+pub(crate) async fn lock_lookup_key<'e, E: PgExecutor<'e>>(
+    executor: E,
+    key: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{OM_TABLE}:{key}"))
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 pub async fn get_observational_memory(
     pool: &PgPool,
     thread_id: Option<&str>,
@@ -69,10 +80,7 @@ pub async fn initialize_observational_memory(
 ) -> Result<ObservationalMemoryRecord, OmRecordError> {
     let key = lookup_key(input.thread_id, input.resource_id);
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("{OM_TABLE}:{key}"))
-        .execute(&mut *tx)
-        .await?;
+    lock_lookup_key(&mut *tx, &key).await?;
     let existing = sqlx::query(&format!(
         "{SELECT_RECORD} WHERE \"lookupKey\" = $1 ORDER BY {GENERATION_ORDER} LIMIT 1"
     ))

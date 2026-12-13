@@ -917,11 +917,11 @@ mod tests {
             let record = report.step(kind).ok_or("row record")?;
             assert_eq!(record.outcome, StepOutcome::Failed, "{kind}");
             let error = record.error.as_ref().ok_or("row error")?;
+            assert!(error.to_string().contains("test result: ok"), "{error:?}");
             assert!(
-                error.to_string().contains("test result: ok"),
+                matches!(error, ReplayError::RowContainsMissing { .. }),
                 "{error:?}"
             );
-            assert!(matches!(error, ReplayError::RowContainsMissing { .. }), "{error:?}");
         }
         stub.shutdown();
         Ok(())

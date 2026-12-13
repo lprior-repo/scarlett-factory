@@ -587,6 +587,9 @@ impl Turn<'_, '_> {
         call: &ReadyCall,
         now: &str,
     ) -> Result<Option<CallDone>, FactoryError> {
+        if self.cancelled() {
+            return Err(FactoryError::new("controller turn cancelled"));
+        }
         (self.emit)(json!({
             "type": "tool_start",
             "threadId": thread,
@@ -611,6 +614,9 @@ impl Turn<'_, '_> {
             .approval
             .decide(&call.id, &call.name, &call.args)?
         {
+            ApprovalDecision::Approved if self.cancelled() => {
+                Err(FactoryError::new("controller turn cancelled"))
+            }
             ApprovalDecision::Approved => self
                 .run_approved(thread, mid, index, call, now, true)
                 .map(Some),

@@ -1,39 +1,53 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
-ORIGINAL_HOME=$(original_home)
-if (($# != 3)); then
-    printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
-    exit 2
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
-if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
-    printf 'Run against the disposable Scarlett database.\n' >&2
-    exit 2
-fi
-while IFS=: read -r interface _; do
-    [[ $interface != *'|'* ]] || continue
-    if [[ ${interface//[[:space:]]/} != lo ]]; then
-        printf 'Run the decision replay in a network namespace with only loopback.\n' >&2
-        exit 2
-    fi
-done </proc/net/dev
-
-source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-lab=$(realpath -e -- "$1")
-recorder=$(realpath -e -- "$2")
-candidate=$(realpath -e -- "$3")
-recording=$(mktemp -d "$lab/factory-stored-board-decisions-replay.XXXXXX")
-printf 'Decision list replay: %s\n' "$recording"
-export TZ=UTC
+source "$(dirname -- "${BASH_SOURCE[0]}")/decision-replay-lab.sh"
 cleanup() {
-    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
-        -c "DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-stored-board-decisions-%'"
+    if [[ $? != 0 && -s ${body:-} ]]; then
+        printf '%s %s returned %s\n' "$mode" "$name" "${status:-no status}" >&2
+        cat "$body" >&2
+    fi
+    stop
+    sql -c "DROP TRIGGER IF EXISTS parity_hold_stored_claim ON factory_deferred_decisions;
+            DROP FUNCTION IF EXISTS parity_hold_stored_claim();
+            DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-stored-board-decisions-%'"
 }
 trap cleanup EXIT
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-stored-board-decisions-fixtures.sql"
-inputs=$source_dir/factory-stored-board-decisions-inputs.jsonl
-"$recorder" app record "$recording" --name factory-stored-board-decisions --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
-cases=$recording/rust/app-cases/http
-cat "$cases/stored-board-decisions-list.body"
+sql <<'SQL'
+CREATE FUNCTION parity_hold_stored_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'stored board fixture blocks dispatch'; END $$;
+CREATE TRIGGER parity_hold_stored_claim BEFORE UPDATE ON factory_deferred_decisions
+    FOR EACH ROW WHEN (OLD.idempotency_key LIKE 'parity-stored-board-decisions-%'
+        AND (NEW.status='leased' OR (OLD.status='retry' AND NEW.status='proposed')))
+    EXECUTE FUNCTION parity_hold_stored_claim();
+SQL
+jq -r '[.name,.method,.path] | @tsv' "$source_dir/factory-stored-board-decisions-inputs.jsonl" > "$root/requests"
+[[ $(wc -l < "$root/requests") == 5 ]]
+for mode in original native; do
+    sql -c "DELETE FROM factory_board_definition_versions WHERE factory_project_id = 'b2000000-0000-4000-8000-000000000001'"
+    sql -f "$source_dir/factory-stored-board-decisions-fixtures.sql"
+    start "$mode"
+    while IFS=$'\t' read -r name method path; do
+        body="$root/$mode.$name"
+        status=$(curl -sS --max-time 10 -X "$method" -H 'Accept: application/json' \
+            -o "$body" -w '%{http_code}' "http://127.0.0.1:$port$path")
+        case "$name" in
+            stored-board-decisions-*)
+                [[ $status == 200 ]]
+                jq -ceS 'select([.decisions[] | [.role,.canRetry]] == [["qa",true],["qa",false]])' "$body" ;;
+            *-requeued)
+                [[ $status == 200 ]]
+                stamp=$(now_stamp b2300000-0000-4000-8000-000000000002)
+                [[ -n $stamp ]]
+                jq -ceS --arg stamp "$stamp" 'select(.decision.updatedAt == $stamp and .decision.status == "retry")
+                    | .decision.updatedAt = "retry-time"' "$body" ;;
+            *)
+                [[ $status == 409 ]]
+                jq -ceS 'select(. == {"error":"decision_not_retryable"})' "$body" ;;
+        esac
+    done < "$root/requests" > "$root/$mode.responses"
+    stop
+done
+cmp "$root/original.responses" "$root/native.responses"

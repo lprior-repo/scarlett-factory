@@ -48,33 +48,43 @@ export type ModelForProvider<P extends Provider> = ProviderModelsMap[P][number];
 "#;
 
 pub fn types_content(models: &Map<String, Value>) -> String {
-    let lines: Vec<String> = ordered_entries(models)
-        .into_iter()
-        .map(|(provider, list)| provider_line(provider, list))
-        .collect();
-    let mut out = String::with_capacity(HEAD.len() + TAIL.len() + lines.len() * 64);
-    out.push_str(HEAD);
-    out.push_str(&lines.join("\n"));
-    out.push('\n');
-    out.push_str(TAIL);
+    let out = render(ordered_entries(models).into_iter().map(|(provider, list)| {
+        let models = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        provider_line(provider, models, js_utf16_len)
+    }));
     lone_surrogates_as_replacement(&out).into_owned()
 }
 
-fn provider_line(provider: &str, list: &Value) -> String {
-    let models: Vec<&str> = list
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
+pub fn generate_types_content(models: &[(String, Vec<String>)]) -> String {
+    render(models.iter().map(|(provider, list)| {
+        provider_line(provider, list.iter().map(String::as_str), |s| {
+            s.encode_utf16().count()
+        })
+    }))
+}
+
+fn render(lines: impl Iterator<Item = String>) -> String {
+    let lines = lines.collect::<Vec<_>>().join("\n");
+    format!("{HEAD}{lines}\n{TAIL}")
+}
+
+fn provider_line<'a>(
+    provider: &str,
+    models: impl Iterator<Item = &'a str>,
+    length: fn(&str) -> usize,
+) -> String {
     let key = if is_identifier(provider) {
         provider.to_owned()
     } else {
         format!("'{provider}'")
     };
-    let quoted: Vec<String> = models.iter().map(|model| format!("'{model}'")).collect();
+    let quoted: Vec<String> = models.map(|model| format!("'{model}'")).collect();
     let single = format!("  readonly {key}: readonly [{}];", quoted.join(", "));
-    if js_utf16_len(&single) > 120 {
+    if length(&single) > 120 {
         let lines: Vec<String> = quoted.iter().map(|model| format!("    {model},")).collect();
         format!("  readonly {key}: readonly [\n{}\n  ];", lines.join("\n"))
     } else {

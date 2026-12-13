@@ -478,7 +478,9 @@ pub(super) async fn retry_phase_overtaken(
     row: &Decision,
 ) -> Result<Option<bool>, ReadError> {
     let Some((work_item_id, role)) = row.skill_card() else {
-        return Ok(Some(false));
+        return Ok(stored_projection_ready(connection, org, project)
+            .await?
+            .then_some(false));
     };
     let card = sqlx::query_as::<_, Card>(&RETRY_CARD)
         .bind(org)
@@ -489,7 +491,7 @@ pub(super) async fn retry_phase_overtaken(
     let Some(card) = card else {
         return Ok(Some(true));
     };
-    if !card.has_work {
+    if !card.has_work || review_board_in_use(&mut *connection, org, project).await? {
         return Ok(None);
     }
     let Some(registry) = ready_registry_snapshot(connection, org, project).await? else {

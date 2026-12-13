@@ -1,16 +1,12 @@
 use std::future::Future;
-use std::time::Duration;
 
 use mastra_contracts::gateway_catalog::{
     CatalogConfig, CatalogSource, GatewayModelsGet, catalog_source, decode_v2_catalog_response,
 };
-use mastra_contracts::provider_registry_port::Gateway;
-use mastra_contracts::provider_registry_port::TransformError;
-use mastra_contracts::provider_registry_port::mastra;
+use mastra_contracts::provider_registry::{Gateway, TransformError, mastra};
+use mastra_contracts::registry_refresh::{MAX_FETCH_ATTEMPTS, retry_delay};
 
 use super::MastraConfig;
-
-const MAX_ATTEMPTS: u32 = 3;
 
 pub type Transform = fn(&serde_json::Value) -> Result<Gateway, TransformError>;
 
@@ -19,12 +15,12 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Option<T>>,
 {
-    for n in 1..=MAX_ATTEMPTS {
+    for n in 1..=MAX_FETCH_ATTEMPTS {
         if let Some(value) = attempt().await {
             return Some(value);
         }
-        if n < MAX_ATTEMPTS {
-            tokio::time::sleep(Duration::from_millis((1000u64 << (n - 1)).min(5000))).await;
+        if let Some(delay) = retry_delay(n) {
+            tokio::time::sleep(delay).await;
         }
     }
     None

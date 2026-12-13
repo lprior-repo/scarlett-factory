@@ -1,128 +1,11 @@
 use serde_json::{Map, Value, json};
 
-const TYPES_HEADER: &str = "/**
- * THIS FILE IS AUTO-GENERATED - DO NOT EDIT
- * Generated from model gateway providers
- */
-
-/**
- * Provider models mapping type
- * This is derived from the JSON data and provides type-safe access
- */
-export type ProviderModelsMap = {
-";
-
-const TYPES_FOOTER: &str = "
-};
-
-/**
- * Union type of all registered provider IDs
- */
-export type Provider = keyof ProviderModelsMap;
-
-/**
- * Provider models mapping interface
- */
-export interface ProviderModels {
-  [key: string]: string[];
-}
-
-/**
- * OpenAI-compatible model ID type
- * Dynamically derived from ProviderModelsMap
- * Full provider/model paths (e.g., \"openai/gpt-4o\", \"anthropic/claude-3-5-sonnet-20241022\")
- */
-export type ModelRouterModelId =
-  | {
-      [P in Provider]: `${P}/${ProviderModelsMap[P][number]}`;
-    }[Provider]
-  | `mastra/${ProviderModelsMap['openrouter'][number]}`
-  | (string & {});
-
-/**
- * Extract the model part from a ModelRouterModelId for a specific provider
- * Dynamically derived from ProviderModelsMap
- * Example: ModelForProvider<'openai'> = 'gpt-4o' | 'gpt-4-turbo' | ...
- */
-export type ModelForProvider<P extends Provider> = ProviderModelsMap[P][number];
-";
-
-const SINGLE_LINE_LIMIT: usize = 120;
 const CAPABILITY_KEYS: [&str; 4] = ["attachment", "temperature", "structuredOutput", "reasoning"];
 
 pub fn capability_file_name(provider: &str) -> String {
-    let mut name = String::with_capacity(provider.len() + 5);
-    for byte in provider.bytes() {
-        match byte {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => name.push(char::from(byte)),
-            _ => {
-                name.push('%');
-                name.push(hex_digit(byte >> 4));
-                name.push(hex_digit(byte & 0x0f));
-            }
-        }
-    }
+    let mut name = super::render::encode_bytes(provider);
     name.push_str(".json");
     name
-}
-
-fn hex_digit(nibble: u8) -> char {
-    match nibble {
-        0..=9 => char::from(b'0' + nibble),
-        _ => char::from(b'A' + nibble - 10),
-    }
-}
-
-fn is_plain_identifier(provider: &str) -> bool {
-    let mut chars = provider.chars();
-    let starts_ok = chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$');
-    starts_ok && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-}
-
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-fn provider_model_lines(models: &[(String, Vec<String>)]) -> String {
-    models
-        .iter()
-        .map(|(provider, list)| {
-            let key = if is_plain_identifier(provider) {
-                provider.clone()
-            } else {
-                format!("'{provider}'")
-            };
-            let quoted: Vec<String> = list.iter().map(|model| format!("'{model}'")).collect();
-            let single = format!("  readonly {key}: readonly [{}];", quoted.join(", "));
-            if utf16_len(&single) <= SINGLE_LINE_LIMIT {
-                return single;
-            }
-            let wrapped: Vec<String> = quoted.iter().map(|model| format!("    {model},")).collect();
-            format!("  readonly {key}: readonly [\n{}\n  ];", wrapped.join("\n"))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-pub fn generate_types_content(models: &[(String, Vec<String>)]) -> String {
-    let mut out = String::with_capacity(TYPES_HEADER.len() + TYPES_FOOTER.len() + 256);
-    out.push_str(TYPES_HEADER);
-    out.push_str(&provider_model_lines(models));
-    out.push_str(TYPES_FOOTER);
-    out
 }
 
 pub fn registry_json(
@@ -172,6 +55,7 @@ pub fn capability_files(
 
 #[cfg(test)]
 mod tests {
+    use super::super::generate_types_content;
     use super::*;
 
     #[test]

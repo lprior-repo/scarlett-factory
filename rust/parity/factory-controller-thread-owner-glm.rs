@@ -1,14 +1,13 @@
 use axum::{
-    body::{Body, to_bytes},
-    http::{HeaderMap, StatusCode, header},
+    body::Body,
+    http::{HeaderMap, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{BODY_LIMIT, ProjectReads, Registry, controller_not_found, native_json};
+use super::{ProjectReads, Registry, controller_not_found, malformed_json_body, native_json};
 use crate::units::hono_decode_component;
-use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#;
 
@@ -67,35 +66,6 @@ pub(super) async fn handle(
     }
 }
 
-async fn malformed_json_body(body: Body, headers: &HeaderMap) -> Option<Response> {
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if !content_type.contains("application/json") {
-        return None;
-    }
-    let bytes = to_bytes(body, BODY_LIMIT).await.ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    if text.trim().is_empty() {
-        return None;
-    }
-    serde_json::from_slice::<Value>(&bytes).err().map(|error| {
-        let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
-        native_json(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Invalid request body",
-                "issues": [{
-                    "field": "body",
-                    "message": message
-                }]
-            }),
-            headers,
-        )
-    })
-}
-
 async fn resolve_resource(
     registry: &Registry,
     pool: &PgPool,
@@ -148,7 +118,9 @@ async fn transfer(
 
 #[cfg(test)]
 mod tests {
+    use super::super::BODY_LIMIT;
     use super::*;
+    use axum::body::to_bytes;
     use axum::http::{Method, Request};
 
     const PIN: &[u8] = include_bytes!("rust-controller-thread-owner-glm-original.json");

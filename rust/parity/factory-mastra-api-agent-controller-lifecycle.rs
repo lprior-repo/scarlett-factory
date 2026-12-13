@@ -764,6 +764,23 @@ async fn latest_thread(
         .bind(resource).bind(sqlx::types::Json(scope)).fetch_optional(conn).await.map(|row| row.map(ThreadRow::from))
 }
 
+pub(in crate::units) async fn ensure_thread(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+) -> Result<(), sqlx::Error> {
+    let mut metadata = Map::new();
+    metadata.insert("ownerId".to_owned(), json!("mastra-code"));
+    metadata.insert("createdBy".to_owned(), json!("mastra-code"));
+    metadata.insert("factorySessionId".to_owned(), json!(id));
+    let mut conn = pool.acquire().await?;
+    match insert_thread(&mut conn, Some(id), resource, metadata).await {
+        Ok(_) => Ok(()),
+        Err(CreateError::Database(e)) => Err(e),
+        Err(e) => Err(sqlx::Error::Protocol(e.to_string())),
+    }
+}
+
 async fn insert_thread(
     conn: &mut PgConnection,
     thread: Option<&str>,

@@ -59,6 +59,13 @@ impl SlotsLedger {
         lock(&self.0).slots = slots;
     }
 
+    pub fn add_claims(&self, claimed: SlotsInUse) {
+        let mut state = lock(&self.0);
+        state.slots.run += claimed.run;
+        state.slots.interactive += claimed.interactive;
+        state.slots.bookkeeping += claimed.bookkeeping;
+    }
+
     pub fn release(&self, slot: Slot) {
         lock(&self.0).slots.release(slot);
     }
@@ -116,5 +123,23 @@ mod tests {
         ledger.release(Slot::Run);
         let slots = RunSlots::new(&ledger, limits);
         assert_eq!(slots.in_use, 2);
+    }
+
+    #[test]
+    fn claims_do_not_restore_slots_released_during_database_cycle() {
+        let ledger = SlotsLedger::new();
+        ledger.adopt(SlotsInUse {
+            run: 1,
+            interactive: 0,
+            bookkeeping: 0,
+        });
+        let _cycle_snapshot = ledger.snapshot();
+        ledger.release(Slot::Run);
+        ledger.add_claims(SlotsInUse {
+            run: 1,
+            interactive: 0,
+            bookkeeping: 0,
+        });
+        assert_eq!(ledger.snapshot().run, 1);
     }
 }

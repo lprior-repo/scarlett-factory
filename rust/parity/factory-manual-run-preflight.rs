@@ -232,6 +232,7 @@ pub(super) async fn handle(
         expected_binding: None,
         role: start.role,
         input: &start.input,
+        message: None,
     };
     match factory_manual_run_start::start(
         &storage,

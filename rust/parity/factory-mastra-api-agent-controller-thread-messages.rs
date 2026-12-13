@@ -1,13 +1,12 @@
-use std::borrow::Cow;
-
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::threads::{Parameter, invalid_type, parameter};
 use super::{
     Original, controller_not_found, json_kind, native_json, original, plain_loopback_request,
 };
@@ -48,55 +47,6 @@ struct MessagesQuery {
     reverse: bool,
     include_delegate: bool,
     filter_delegate: bool,
-}
-
-#[derive(Default)]
-enum Parameter<'a> {
-    #[default]
-    Missing,
-    Single(Cow<'a, str>),
-    Repeated,
-}
-
-fn safe_key(key: &str) -> bool {
-    !matches!(key, "__proto__" | "prototype" | "constructor")
-}
-
-fn parameter<'q>(pairs: &'q QueryPairs<'_>, name: &str) -> Parameter<'q> {
-    let mut exact = pairs.iter().filter(|(key, _)| key == name);
-    if let Some((_, value)) = exact.next() {
-        return if exact.next().is_none() {
-            Parameter::Single(Cow::Borrowed(value.as_ref()))
-        } else {
-            Parameter::Repeated
-        };
-    }
-    let mut children = Map::new();
-    for (key, value) in pairs {
-        let Some(child) = key
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix('['))
-            .and_then(|rest| rest.strip_suffix(']'))
-        else {
-            continue;
-        };
-        if !child.is_empty()
-            && !child.contains(']')
-            && safe_key(child)
-            && !children.contains_key(child)
-        {
-            children.insert(child.to_owned(), Value::String(value.to_string()));
-        }
-    }
-    if children.is_empty() {
-        Parameter::Missing
-    } else {
-        Parameter::Single(Cow::Owned(Value::Object(children).to_string()))
-    }
-}
-
-fn invalid_type(field: &str, expected: &str, received: &str) -> Value {
-    json!({"field":field,"message":format!("Invalid input: expected {expected}, received {received}")})
 }
 
 fn parse_query(pairs: &QueryPairs<'_>) -> Result<MessagesQuery, Vec<Value>> {

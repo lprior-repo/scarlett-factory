@@ -135,7 +135,7 @@ fn thread_error(error: ReadError, headers: &HeaderMap) -> Response {
 }
 
 #[derive(Default)]
-enum Parameter<'a> {
+pub(super) enum Parameter<'a> {
     #[default]
     Missing,
     Single(Cow<'a, str>),
@@ -146,7 +146,7 @@ pub(super) fn safe_key(key: &str) -> bool {
     !matches!(key, "__proto__" | "prototype" | "constructor")
 }
 
-fn parameter<'q>(pairs: &'q QueryPairs<'_>, name: &str) -> Parameter<'q> {
+pub(super) fn parameter<'q>(pairs: &'q QueryPairs<'_>, name: &str) -> Parameter<'q> {
     let mut exact = pairs.iter().filter(|(key, _)| key == name);
     if let Some((_, value)) = exact.next() {
         return if exact.next().is_none() {
@@ -233,7 +233,7 @@ fn parse_query(pairs: &QueryPairs<'_>) -> Result<ThreadQuery, Vec<Value>> {
     }
 }
 
-fn invalid_type(field: &str, expected: &str, received: &str) -> Value {
+pub(super) fn invalid_type(field: &str, expected: &str, received: &str) -> Value {
     json!({"field":field,"message":format!("Invalid input: expected {expected}, received {received}")})
 }
 

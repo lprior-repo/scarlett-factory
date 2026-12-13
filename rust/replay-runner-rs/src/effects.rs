@@ -74,16 +74,19 @@ impl ServerControl for StdServerControl {
             let pid = child.id().ok_or_else(|| ReplayError::Stop {
                 message: String::from("server child has no pid"),
             })?;
-            child.kill().await.map_err(|error| ReplayError::Stop {
-                message: error.to_string(),
-            })?;
             let group = format!("-{pid}");
-            let _ = tokio::process::Command::new("kill")
+            let group_killed = tokio::process::Command::new("kill")
                 .arg("-KILL")
                 .arg("--")
                 .arg(&group)
                 .status()
-                .await;
+                .await
+                .is_ok_and(|status| status.success());
+            if !group_killed {
+                child.start_kill().map_err(|error| ReplayError::Stop {
+                    message: error.to_string(),
+                })?;
+            }
             child.wait().await.map_err(|error| ReplayError::Stop {
                 message: error.to_string(),
             })?;

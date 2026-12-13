@@ -148,11 +148,11 @@ fn decision_claim_sql(lane: &str) -> String {
     )
 }
 
-fn pending_start_claim_sql() -> String {
+fn pending_start_claim_sql(org_scoped: bool) -> String {
     format!(
         "WITH picked AS (
             SELECT id FROM factory_pending_starts
-            WHERE {CLAIMABLE}
+            WHERE {CLAIMABLE} {org_filter}
             ORDER BY created_at ASC
             LIMIT $2
             FOR UPDATE SKIP LOCKED
@@ -165,7 +165,12 @@ fn pending_start_claim_sql() -> String {
             WHERE p.id = picked.id
             RETURNING p.*
         )
-        SELECT {PENDING_START_COLUMNS} FROM updated ORDER BY created_at ASC"
+        SELECT {PENDING_START_COLUMNS} FROM updated ORDER BY created_at ASC",
+        org_filter = if org_scoped {
+            "AND org_id = $5 AND message IS NOT NULL"
+        } else {
+            ""
+        }
     )
 }
 
@@ -184,15 +189,56 @@ pub async fn claim_deferred_decisions(
     rows.iter().map(decision_from_row).collect()
 }
 
+pub async fn claim_supported_decisions(
+    pool: &PgPool,
+    claim: DecisionClaim<'_>,
+    org_id: &str,
+) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
+    let sql = decision_claim_sql(&format!(
+        "{} AND org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
+         OR (decision->>'type' = 'sendMessage' AND work_item_id IS NOT NULL \
+         AND idempotency_key NOT LIKE 'factory-stage:%' \
+         AND idempotency_key NOT LIKE 'intake-route-again:%' \
+         AND decision->>'idleBehavior' IS DISTINCT FROM 'persist' \
+         AND COALESCE(decision->>'prepareBinding', 'false') <> 'true'))",
+        lane_predicate(claim.lane)
+    ));
+    let rows = sqlx::query(&sql)
+        .bind(claim.lease.now_ms as f64)
+        .bind(claim.lease.limit)
+        .bind(claim.lease.owner_id)
+        .bind(claim.lease.lease_expires_at_ms as f64)
+        .bind(org_id)
+        .fetch_all(pool)
+        .await?;
+    rows.iter().map(decision_from_row).collect()
+}
+
 pub async fn claim_pending_starts(
     pool: &PgPool,
     claim: LeaseClaim<'_>,
 ) -> Result<Vec<PendingStartRow>, sqlx::Error> {
-    let rows = sqlx::query(&pending_start_claim_sql())
+    let rows = sqlx::query(&pending_start_claim_sql(false))
         .bind(claim.now_ms as f64)
         .bind(claim.limit)
         .bind(claim.owner_id)
         .bind(claim.lease_expires_at_ms as f64)
+        .fetch_all(pool)
+        .await?;
+    rows.iter().map(pending_start_from_row).collect()
+}
+
+pub async fn claim_pending_starts_for_org(
+    pool: &PgPool,
+    claim: LeaseClaim<'_>,
+    org_id: &str,
+) -> Result<Vec<PendingStartRow>, sqlx::Error> {
+    let rows = sqlx::query(&pending_start_claim_sql(true))
+        .bind(claim.now_ms as f64)
+        .bind(claim.limit)
+        .bind(claim.owner_id)
+        .bind(claim.lease_expires_at_ms as f64)
+        .bind(org_id)
         .fetch_all(pool)
         .await?;
     rows.iter().map(pending_start_from_row).collect()

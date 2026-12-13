@@ -1,6 +1,7 @@
 use crate::factory_dispatch_leases::{
     DecisionClaim, DeferredDecisionRow, LeaseClaim, PendingStartRow, claim_deferred_decisions,
-    claim_pending_starts, next_claimable_at_ms,
+    claim_pending_starts, claim_pending_starts_for_org, claim_supported_decisions,
+    next_claimable_at_ms,
 };
 use mastra_contracts::factory_dispatch_cycle::{Cycle, STAGES, Slot};
 use mastra_contracts::factory_dispatch_policy::{DispatchLimits, SlotsInUse, next_cycle_delay_ms};
@@ -41,6 +42,16 @@ pub async fn claim_cycle_with_limits(
     in_use: SlotsInUse,
     limits: DispatchLimits,
 ) -> Result<CycleClaims, sqlx::Error> {
+    claim_cycle_inner(pool, lease, in_use, limits, None).await
+}
+
+async fn claim_cycle_inner(
+    pool: &PgPool,
+    lease: CycleLease<'_>,
+    in_use: SlotsInUse,
+    limits: DispatchLimits,
+    org_id: Option<&str>,
+) -> Result<CycleClaims, sqlx::Error> {
     let mut cycle = Cycle::with_limits(in_use, limits);
     let mut claims = CycleClaims::default();
     for stage in STAGES {
@@ -57,19 +68,22 @@ pub async fn claim_cycle_with_limits(
         };
         match stage.decision_lane() {
             None => {
-                let rows = claim_pending_starts(pool, claim).await?;
+                let rows = match org_id {
+                    Some(org_id) => claim_pending_starts_for_org(pool, claim, org_id).await?,
+                    None => claim_pending_starts(pool, claim).await?,
+                };
                 cycle.record(request, rows.len());
                 claims.pending_starts.extend(rows);
             }
             Some(lane) => {
-                let rows = claim_deferred_decisions(
-                    pool,
-                    DecisionClaim {
-                        lease: claim,
-                        lane: Some(lane),
-                    },
-                )
-                .await?;
+                let decision_claim = DecisionClaim {
+                    lease: claim,
+                    lane: Some(lane),
+                };
+                let rows = match org_id {
+                    Some(org_id) => claim_supported_decisions(pool, decision_claim, org_id).await?,
+                    None => claim_deferred_decisions(pool, decision_claim).await?,
+                };
                 let slots = cycle.record(request, rows.len());
                 claims.decisions.extend(
                     slots
@@ -83,6 +97,16 @@ pub async fn claim_cycle_with_limits(
     claims.slots = cycle.slots();
     claims.busy = cycle.busy();
     Ok(claims)
+}
+
+pub async fn claim_supported_cycle_with_limits(
+    pool: &PgPool,
+    lease: CycleLease<'_>,
+    in_use: SlotsInUse,
+    limits: DispatchLimits,
+    org_id: &str,
+) -> Result<CycleClaims, sqlx::Error> {
+    claim_cycle_inner(pool, lease, in_use, limits, Some(org_id)).await
 }
 
 pub async fn cycle_delay_ms(

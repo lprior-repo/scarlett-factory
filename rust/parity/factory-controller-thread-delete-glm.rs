@@ -1,10 +1,7 @@
-use std::time::Instant;
-
 use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use factory_stream::session_sse::{EventFrames, SseFrame};
 use serde_json::json;
 
 use super::stream::Events;
@@ -178,33 +175,12 @@ async fn delete_thread(pool: &sqlx::PgPool, thread_id: &str) -> Result<(), sqlx:
 }
 
 fn publish_thread_deleted(events: &Events, cleared: bool, thread_id: &str) {
-    let mut payloads = Vec::new();
+    let deleted = json!({"type": "thread_deleted", "threadId": thread_id});
     if cleared {
         let queued = json!({"type": "follow_up_queued", "count": 0});
-        payloads.push(EventFrames::shared(SseFrame::new(format!(
-            "data: {queued}\n\n"
-        ))));
-    }
-    let deleted = json!({"type": "thread_deleted", "threadId": thread_id});
-    payloads.push(EventFrames::shared(SseFrame::new(format!(
-        "data: {deleted}\n\n"
-    ))));
-    if let Err(error) = events.publish_with(
-        &None,
-        |snapshot| {
-            payloads
-                .iter()
-                .flat_map(|event| {
-                    [
-                        event.clone(),
-                        EventFrames::with_views(snapshot.full(), None),
-                    ]
-                })
-                .collect::<Vec<_>>()
-        },
-        Instant::now(),
-    ) {
-        tracing::debug!(%error, "controller thread delete event not delivered");
+        super::stream::publish_model_events(events, [queued, deleted]);
+    } else {
+        super::stream::publish_model_events(events, [deleted]);
     }
 }
 

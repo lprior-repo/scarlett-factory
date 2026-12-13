@@ -667,7 +667,6 @@ dependencies = [
  "icu_locale",
  "indexmap",
  "mastra-agent",
- "mastra-auth",
  "mastra-contracts",
  "mastra-harness",
  "mastra-memory",
@@ -675,6 +674,7 @@ dependencies = [
  "mastra-sandbox",
  "mastra-sessions",
  "mastra-settings",
+ "replay-db-rs",
  "reqwest 0.12.28",
  "rig-core",
  "ring",
@@ -687,7 +687,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
- "subtle",
  "tempfile",
  "thiserror",
  "tokio",
@@ -1911,16 +1910,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mastra-auth"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
 name = "mastra-contracts"
 version = "0.1.0"
 dependencies = [
@@ -2927,6 +2916,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "860463dbb4c1d8d2df5b9938771d671ec6f30a8acea945add969ad74987b2ff0"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "replay-db-rs"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
