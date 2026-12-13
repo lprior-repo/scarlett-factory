@@ -246,7 +246,6 @@ fn verify_repository_link(s: &Session<'_>, base: &str) -> Res<()> {
         "//button[@data-source-control-link and @data-source-control-link!='{repository}']"
     ))?;
     s.click(&format!("{options}[@value='{repository}']"))?;
-    s.viewport(390, 844)?;
     s.check_narrow_layout()?;
     let link = format!("//button[@data-source-control-link='{repository}']");
     check_stale_selection(
@@ -327,28 +326,44 @@ fn verify_tool_decision(s: &Session<'_>, base: &str, fixture: &ToolDecisionFixtu
         "//li[@class='session-row'][@data-status='waiting']/a[@href='{route}']"
     ))?;
     inspect()?;
-    if fixture.tool_name == "factory_publish" {
-        s.cmd(Method::POST, "/refresh", Some(json!({})))?;
-        inspect()?;
-        s.check_narrow_layout()?;
-    }
     let action = if fixture.approved {
         "Approve once"
     } else {
         "Deny"
     };
-    s.click(&format!(
-        "{section}//button[normalize-space(.)='{}']",
-        action
-    ))?;
+    let decide = format!("{section}//button[normalize-space(.)='{action}']");
     let receipt = format!("//p[@data-tool-submitted={id}]");
+    let alert = "//main[contains(@class,'session-page')]/p[@role='alert']";
+    if fixture.tool_name == "factory_publish" {
+        s.block_request("*/tool-approval")?;
+        s.click(&decide)?;
+        s.find(alert)?;
+        if s.count(&receipt)? != 0 || s.count(&format!("{decide}[@disabled]"))? != 0 {
+            return Err("blocked decision appeared submitted or could not be retried".into());
+        }
+        inspect()?;
+        s.clear_blocked_requests()?;
+        s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+        inspect()?;
+        s.check_narrow_layout()?;
+        if s.count(alert)? != 0 {
+            return Err("approval error survived recovery".into());
+        }
+    }
+    s.click(&decide)?;
     if fixture.approved && fixture.tool_name == "factory_read_file" {
         s.find("//section[@data-tool-approval and @data-tool-name='factory_apply_patch']")?;
         if s.count(&receipt)? != 0 {
             return Err("read approval receipt remained beside the pending patch".into());
         }
-    } else {
-        s.find(&receipt)?;
+    } else if let Err(error) = s.find(&receipt) {
+        return Err(format!(
+            "{error}, pending={}, alerts={}, browser errors={:?}",
+            s.count(&section)?,
+            s.count(alert)?,
+            s.browser_errors()?
+        )
+        .into());
     }
     if s.count(&section)? != 0 {
         return Err("answered tool is still awaiting approval".into());
@@ -472,13 +487,6 @@ impl Session<'_> {
             )
             .into());
         }
-        self.cmd(
-            Method::POST,
-            "/goog/cdp/execute",
-            Some(json!({
-                "cmd": "Emulation.clearDeviceMetricsOverride", "params": {}
-            })),
-        )?;
         Ok(())
     }
 

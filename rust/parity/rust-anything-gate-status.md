@@ -2,7 +2,7 @@
 
 ## December 13, 2026 verification
 
-The new release checks use `746922f05` (SHA-256 prefix `c7f652baa500`). The lift used the same Rust sources. Worker and live Git checks below retain their original revision. The wider replay sweep used a separate binary.
+The new release checks use `30a99969a` (SHA-256 prefix `a4dc13f0080d0d79`). The lift used the same Rust sources. Worker and earlier Git checks below retain their original revision. The wider replay sweep used a separate binary.
 
 | Check | Observed result |
 | --- | --- |
@@ -26,7 +26,11 @@ The [webhook comparison](run-factory-webhook-ingress-comparison.sh) passed all 6
 
 The independent Node-free release passed all 518 active app tests with 38 ignored and 71 Chromium requests. The three screenshot checks matched the previous release. Restoring existing data, rolling back to `0e3f1d3c6806` and upgrading again preserved project IDs and counts of 3, 45 and 7,186. Health, readiness, UI and SIGTERM checks passed at each step.
 
-With an active binding but no controller, this release still returned 501. The original accepted the webhook, recorded `session_unavailable`, retried after 1, 2, 4 and 8 seconds and failed on attempt five. Additional gaps include attached merge requests, untrusted reviewers, complete provider tool context and recovery between the receipt commit and provider response. Production has not been activated.
+At `30a99969a`, all 68 webhook comparisons matched. With a trusted local authoring binding and no controller, both servers accepted the webhook, recorded `session_unavailable`, retried after 1, 2, 4 and 8 seconds and failed on attempt five. With a controller restored after restart, the native worker delivered once on attempt three. Changing the card revision instead superseded the retry with zero messages. A scoped loopback Responses provider recorded one request and one assistant message across two deliveries.
+
+The Node-free release repeated the 518 active tests, 71 Chromium requests, three screenshot matches and restore, rollback and upgrade checks. The interactive Chromium run also covered credential masking and removal, drafts, settings, boards, intake, sessions, attention, knowledge, theme and model controls. Live Qwen fetched the GitHub checkout pinned at `30a99969a`, ran sandboxed Cargo validation and completed the board transition. Restart and duplicate transition checks passed.
+
+Remaining webhook gaps include attached merge requests, untrusted reviewers, controller handoff, complete provider tool context and recovery between receipt commit and provider response. Production has not been activated.
 
 ## Historical scope and result
 
