@@ -71,7 +71,7 @@ run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
 chmod 700 "$run_root"
 replay_logs_dir="$host_tmp/replay-logs/${run_root##*/}"
 mkdir -p -- "$replay_logs_dir"
-mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
+mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp/mc" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
 cargo_env=(--overlay-src "$cargo_home" --tmp-overlay "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
   --setenv CARGO_NET_OFFLINE true --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
 if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then cargo_env+=(--setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN"); fi
@@ -125,6 +125,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
   --setenv REPLAY_SUMMARY "$summary" \
   --setenv TARGET_REAPER_RUN_ROOT "$run_root" \
+  --setenv TARGET_REAPER_ARTIFACT_DIR "$replay_logs_dir" \
   --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \

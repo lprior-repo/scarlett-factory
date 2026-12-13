@@ -20,7 +20,8 @@ done
 root=$(mktemp -d "$lab/api-root.XXXXXX")
 printf 'API root replay: %s\n' "$root"
 mkdir -p "$root/home" "$root/ui"
-cp -- "$lab/src/mastra/public/factory/index.html" "$root/ui/index.html"
+source "$source_dir/original-home.sh"
+copy_factory_index "$lab" "$root/ui/index.html"
 inputs=$source_dir/api-root-inputs.jsonl
 count=$(jq -s length "$inputs")
 port=4171; base=http://127.0.0.1:$port
