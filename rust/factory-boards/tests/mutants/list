@@ -179,7 +179,7 @@ flight-completion-wakes-in-queue-callers-never @@@ src/project_board_cache/fligh
 #   depth (`seedNewProject` after its seed, a worker's next project): those separate `callback-runs-at-once` and
 #   `all-dropped`, which the kept scenarios `drain-*` catch, but no generated call ever landed in the one-turn-late callback's window (an
 #   unproven claim that the earliest call from the drain is later than that).
-#   Evidence: about 60 000 generated scenarios (tests/fuzz_board_cache.mjs, profiles with dense gates, failures,
+#   Evidence: about 60 000 generated scenarios (https://github.com/lprior-repo/scarlett-factory/blob/71fe3a5df982f97e2cb8e4e989f85d4e315b9bee/rust/factory-boards/tests/fuzz_board_cache.mjs, profiles with dense gates, failures,
 #   duplicate project ids, recheck 0, two preloads, seedNewProject races) replayed against each of them without a
 #   difference, while the same search separates every other turn mutant above within a few hundred scenarios.
 # - `wake_all dropped` (flight completion wakes nobody; the old `waiters.wake_all()` of the first scheduler, removed
