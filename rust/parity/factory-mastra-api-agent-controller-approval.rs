@@ -242,6 +242,11 @@ pub(super) async fn handle(
     };
     let (status, body, suspension_error) = if route == "tool-approval" {
         let (status, body) = approval_response(&hub, &parsed);
+        if body["ok"].as_bool() == Some(true)
+            && let Some(events) = registry.stream_for(&session_id).await
+        {
+            super::stream::clear_approval(&events, &parsed.tool_call_id);
+        }
         (status, body, None)
     } else {
         let parked = hub

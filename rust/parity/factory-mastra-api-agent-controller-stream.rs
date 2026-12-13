@@ -21,11 +21,18 @@ mod display;
 
 pub(super) use display::Snapshot;
 
-type Bootstrap = (Arc<Snapshot>, Option<SseFrame>);
+#[derive(Clone)]
+pub(super) struct PendingApproval {
+    tool_call_id: String,
+    frame: SseFrame,
+}
+
+type Bootstrap = (Arc<Snapshot>, Option<PendingApproval>);
 
 pub(super) enum Update {
     Rebind(Arc<Snapshot>),
-    Approval(Option<SseFrame>),
+    Approval(Option<PendingApproval>),
+    ApprovalCleared(String),
     Other,
 }
 
@@ -41,12 +48,25 @@ pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
         (Arc::new(snapshot), None),
         |current, next| match next {
             Update::Rebind(snapshot) => *current = (snapshot.clone(), None),
-            Update::Approval(frame) => current.1.clone_from(frame),
+            Update::Approval(approval) => current.1.clone_from(approval),
+            Update::ApprovalCleared(tool_call_id) => {
+                if current
+                    .1
+                    .as_ref()
+                    .is_some_and(|approval| approval.tool_call_id == *tool_call_id)
+                {
+                    current.1 = None;
+                }
+            }
             Update::Other => {}
         },
         |(snapshot, approval), view| {
             let mut messages = snapshot.bootstrap(view);
-            messages.extend(approval.clone().map(SseMessage::raw));
+            messages.extend(
+                approval
+                    .as_ref()
+                    .map(|approval| SseMessage::raw(approval.frame.clone())),
+            );
             messages
         },
     ))
@@ -64,9 +84,15 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
     let mut update = Update::Other;
     let raw = raw.map(|event| {
         let frame = SseFrame::new(format!("data: {event}\n\n"));
-        match event["type"].as_str() {
-            Some("tool_approval_required") => update = Update::Approval(Some(frame.clone())),
-            Some("tool_end" | "agent_end" | "error") => update = Update::Approval(None),
+        match (event["type"].as_str(), event["toolCallId"].as_str()) {
+            (Some("tool_approval_required"), Some(id)) => {
+                update = Update::Approval(Some(PendingApproval {
+                    tool_call_id: id.to_owned(),
+                    frame: frame.clone(),
+                }));
+            }
+            (Some("tool_end"), Some(id)) => update = Update::ApprovalCleared(id.to_owned()),
+            (Some("agent_end" | "error"), _) => update = Update::Approval(None),
             _ => {}
         }
         EventFrames::shared(frame)
@@ -81,6 +107,16 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
         Instant::now(),
     ) {
         tracing::debug!(%error, "controller model events not delivered");
+    }
+}
+
+pub(super) fn clear_approval(events: &Events, tool_call_id: &str) {
+    if let Err(error) = events.publish_with(
+        &Update::ApprovalCleared(tool_call_id.to_owned()),
+        |_| Vec::<EventFrames>::new(),
+        Instant::now(),
+    ) {
+        tracing::debug!(%error, "controller approval clear not delivered");
     }
 }
 
@@ -241,5 +277,42 @@ async fn wait_for_deadline(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
         None => future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll, Waker};
+
+    fn replay(events: &Events) -> Vec<Value> {
+        let mut subscription = events.subscribe(SseView::Full, Instant::now()).unwrap();
+        let mut context = Context::from_waker(Waker::noop());
+        let mut approvals = Vec::new();
+        while let Poll::Ready(Some(frame)) = subscription.poll_frame(Instant::now(), &mut context) {
+            if let Some(data) = frame.as_str().strip_prefix("data: ") {
+                let event: Value = serde_json::from_str(data).unwrap();
+                if event["type"] == "tool_approval_required" {
+                    approvals.push(event);
+                }
+            }
+        }
+        approvals
+    }
+
+    #[test]
+    fn reconnect_only_replays_unanswered_calls() {
+        let events = events(Snapshot::new(None));
+        let request = |id| json!({"type":"tool_approval_required","toolCallId":id});
+        publish_model_events(&events, [request("a")]);
+        assert_eq!(replay(&events), [request("a")]);
+        clear_approval(&events, "a");
+        assert!(replay(&events).is_empty());
+        publish_model_events(&events, [request("b")]);
+        clear_approval(&events, "a");
+        publish_model_events(&events, [json!({"type":"tool_end","toolCallId":"a"})]);
+        assert_eq!(replay(&events), [request("b")]);
+        publish_model_events(&events, [json!({"type":"tool_end","toolCallId":"b"})]);
+        assert!(replay(&events).is_empty());
     }
 }

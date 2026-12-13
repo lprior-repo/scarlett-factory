@@ -27,7 +27,7 @@ impl Snapshot {
         Ok(row.map(|(metadata,)| Self::new(metadata.as_ref())))
     }
 
-    fn new(metadata: Option<&Value>) -> Self {
+    pub(super) fn new(metadata: Option<&Value>) -> Self {
         let saved_usage = metadata.and_then(|value| value.get("tokenUsage"));
         let usage = usage(saved_usage);
         let reconnect_usage = (usage["totalTokens"].as_f64().is_some_and(|v| v > 0.0))
