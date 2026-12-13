@@ -21,6 +21,13 @@ use factory_github::request::{
 use factory_github::sender::{
     AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender, is_bot_sender,
 };
+use factory_gitlab::gitlab_rules::event_name;
+use factory_gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
+use factory_gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
+use mastra_contracts::gitlab_reference::encode_canonical_source_id;
+use mastra_contracts::gitlab_subscription_key::{
+    merge_request_target_key, normalize_subscription_host,
+};
 use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
@@ -32,14 +39,14 @@ const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- mastra-factory-triage -->";
-const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text
+const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text, i.provider_metadata->>'host'
     FROM source_control_installations i
     JOIN source_control_repositories r ON r.installation_id = i.id::text AND r.external_id = $3
     JOIN factory_project_repositories pr ON pr.repository_id = r.id::text
     JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id
       AND c.integration_id = i.integration_id AND c.installation_id = i.id::text
     JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = i.org_id
-    WHERE i.integration_id = $1 AND i.external_id = $2"#;
+    WHERE i.integration_id = $1 AND ($2::text IS NULL OR i.external_id = $2)"#;
 const BOARDS_EXIST_SQL: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2)";
 const PROVENANCE_SUBSCRIBED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM integration_subscriptions \
@@ -132,6 +139,30 @@ pub(super) async fn github(
     }
 }
 
+async fn linked_projects(
+    pool: &PgPool,
+    integration: &str,
+    installation: Option<&str>,
+    repository: &str,
+    host: Option<&str>,
+) -> sqlx::Result<Vec<(String, String)>> {
+    let rows = sqlx::query_as::<_, (String, String, Option<String>)>(LINKED_PROJECTS_SQL)
+        .bind(integration)
+        .bind(installation)
+        .bind(repository)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(org, project, stored)| {
+            host.is_none_or(|expected| {
+                stored.is_some_and(|h| normalize_subscription_host(&h) == expected)
+            })
+            .then_some((org, project))
+        })
+        .collect())
+}
+
 async fn github_ingress(
     pool: &PgPool,
     app: Option<&GithubAppAuth>,
@@ -149,12 +180,8 @@ async fn github_ingress(
     };
     let installation_id = js_number_string(installation_id);
     let repository_id = js_number_string(repository_id);
-    let linked: Vec<(String, String)> = sqlx::query_as(LINKED_PROJECTS_SQL)
-        .bind("github")
-        .bind(&installation_id)
-        .bind(&repository_id)
-        .fetch_all(pool)
-        .await?;
+    let linked =
+        linked_projects(pool, "github", Some(&installation_id), &repository_id, None).await?;
     if linked.is_empty() {
         return dispatch(pool, app, parsed).await;
     }
@@ -509,7 +536,7 @@ pub(super) async fn gitlab(
         }
     };
     match parse_gitlab(secret, &parts.headers, &body) {
-        Ok(event) if gitlab_event_supported(&event) => {
+        Ok(event) if SUPPORTED_GITLAB_WEBHOOK_EVENTS.contains(&event.event.as_str()) => {
             let metadata = normalize_gitlab_webhook_metadata(&json!({
                 "event": &event.event,
                 "payload": &event.payload,
@@ -518,10 +545,17 @@ pub(super) async fn gitlab(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );
-            if gitlab_event_reaches_ingress(&event) {
-                route_to_ingress(original, parts, body).await
-            } else {
-                response(StatusCode::ACCEPTED, json!({"ok":true}), &parts.headers)
+            match gitlab_needs_delivery(&projects.pool, &event).await {
+                Ok(true) => route_to_ingress(original, parts, body).await,
+                Ok(false) => response(StatusCode::ACCEPTED, json!({"ok":true}), &parts.headers),
+                Err(error) => {
+                    tracing::error!(%error, "GitLab webhook routing failed");
+                    response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"internal_error","message":"GitLab webhook routing failed"}),
+                        &parts.headers,
+                    )
+                }
             }
         }
         Ok(_) => response(
@@ -587,24 +621,57 @@ fn parse_gitlab(
     )
 }
 
-fn gitlab_event_supported(event: &ParsedGitLabWebhook) -> bool {
-    ["Issue Hook", "Note Hook", "Merge Request Hook", "Push Hook"].contains(&event.event.as_str())
+fn gitlab_repository(event: &ParsedGitLabWebhook) -> Option<(String, String)> {
+    event_name(event)?;
+    let payload = &event.payload;
+    nonempty_string(&payload["project"]["path_with_namespace"])?;
+    nonempty_string(&payload["user_username"])
+        .or_else(|| nonempty_string(&payload["user"]["username"]))?;
+    let project = payload["project"]["id"].as_f64().filter(|id| *id != 0.0)?;
+    let host = gitlab_webhook_host(event).filter(|h| !h.is_empty())?;
+    Some((host, js_number_string(project)))
 }
 
-fn gitlab_event_reaches_ingress(event: &ParsedGitLabWebhook) -> bool {
-    let attributes = event
-        .payload
-        .get("object_attributes")
-        .and_then(Value::as_object);
-    match event.event.as_str() {
-        "Issue Hook" | "Merge Request Hook" => true,
-        "Note Hook" => attributes
-            .and_then(|value| value.get("noteable_type"))
-            .and_then(Value::as_str)
-            .is_some_and(|noteable| noteable == "Issue" || noteable == "MergeRequest"),
-        _ => false,
+async fn gitlab_needs_delivery(
+    pool: &PgPool,
+    event: &ParsedGitLabWebhook,
+) -> Result<bool, super::factory_intake_registry::RegistryError> {
+    if let Some((host, repository)) = gitlab_repository(event) {
+        let source = encode_canonical_source_id(&host, &repository);
+        let projects = linked_projects(pool, "gitlab", None, &repository, Some(&host)).await?;
+        for (org, project) in projects {
+            super::factory_intake_registry::registry_snapshot(pool, &org, &project).await?;
+            ensure_intake_ready(pool).await?;
+            let Some(config) = get_config(pool, &org, &["gitlab"], true).await? else {
+                return Ok(true);
+            };
+            let selection = &config["gitlab"];
+            if selection_enabled(selection)? && selection_source_ids(selection)?.contains(&source.as_str()) &&
+                sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT 1 FROM intake_source_subscriptions WHERE org_id=$1 AND factory_project_id=$2 AND integration_id='gitlab' AND source_id=$3)")
+                    .bind(&org).bind(&project).bind(&source).fetch_one(pool).await? {
+                return Ok(true);
+            }
+        }
     }
+    let Some(notification) = classify_gitlab_webhook(event) else {
+        return Ok(false);
+    };
+    let meta = notification.metadata;
+    let key = merge_request_target_key(
+        &meta.host,
+        &js_number_string(meta.project_id),
+        &js_number_string(meta.merge_request_iid),
+    );
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM integration_subscriptions
+        WHERE integration_id='gitlab' AND target_key=$1 AND (status='open' OR $2))",
+    )
+    .bind(key)
+    .bind(notification.action == "reopen")
+    .fetch_one(pool)
+    .await?)
 }
+
 fn normalize_github_webhook_metadata(
     event: &str,
     delivery: &str,

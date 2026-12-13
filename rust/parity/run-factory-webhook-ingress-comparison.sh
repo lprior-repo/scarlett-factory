@@ -10,7 +10,7 @@ FIXTURE=$(dirname "$SCRIPT")/github-api-fixture.py
 DB=scarlett_rust_parity
 
 gitlab_body() {
-  local kind=$1 sender=$2 note=$3
+  local kind=$1 sender=$2 note=$3 action=$4
   local project='{"id":99,"path":"repo","path_with_namespace":"octo/repo","web_url":"https://gitlab.example/octo/repo"}'
   case $kind in
     push) jq -nc --arg sender "$sender" --argjson project "$project" '{object_kind:"push",ref:"refs/heads/main",user_username:$sender,project:$project}' ;;
@@ -18,6 +18,8 @@ gitlab_body() {
     note-issue) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:6,noteable_type:"Issue",note:$note,url:"https://gitlab.example/octo/repo/-/issues/7#note_6"},issue:{id:3,iid:7,title:"oracle issue"}}' ;;
     note-commit) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:7,noteable_type:"Commit",note:$note,url:"https://gitlab.example/octo/repo/-/commit/abc#note_7"},commit:{id:"abc",message:"oracle"}}' ;;
     merge_request) jq -nc --arg sender "$sender" --argjson project "$project" '{object_kind:"merge_request",user:{username:$sender},project:$project,object_attributes:{iid:7,action:"open",state:"opened",url:"https://gitlab.example/octo/repo/-/merge_requests/7",source_branch:"feat",target_branch:"main"}}' ;;
+    issue-open|issue-updated|issue-close) jq -nc --arg sender "$sender" --arg action "$action" --argjson project "$project" '{object_kind:"issue",user:{username:$sender},project:$project,object_attributes:({id:3,iid:7,action:$action,state:(if $action=="close" then "closed" else "opened" end),title:"oracle issue",description:"fixture issue",url:"https://gitlab.example/octo/repo/-/issues/7",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-02T00:00:00Z"} + (if $action=="update" then {changes:{title:{previous:"old",current:"oracle issue"}}} else {} end))}' ;;
+    mr-merge|mr-close|mr-reopen) jq -nc --arg sender "$sender" --arg action "$action" --argjson project "$project" '{object_kind:"merge_request",user:{username:$sender},project:$project,object_attributes:{id:8,iid:7,action:$action,state:(if $action=="merge" then "merged" elif $action=="close" then "closed" else "opened" end),title:"oracle mr",url:"https://gitlab.example/octo/repo/-/merge_requests/7",source_branch:"feat",target_branch:"main",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-02T00:00:00Z"}}' ;;
     malformed) printf '%s' '{not json' ;;
     array) printf '%s' '[]' ;;
   esac
@@ -31,12 +33,13 @@ run_inner() {
     [[ -z ${fixture:-} ]] || kill -TERM "$fixture" 2>/dev/null || true
   }
   trap cleanup EXIT
-  psql_q() { psql -h "$LAB/pgsock" -U factory -d "$DB" -At -c "$1"; }
+  psql_q() { psql -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" -At -c "$1"; }
   snapshot() {
-    local t
-    for t in $(psql_q "select tablename from pg_tables where schemaname='public' order by 1"); do
-      psql_q "select row_to_json(x)::text from $t x" | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g' | sort | sed "s/^/$t|/"
-    done
+    psql -v ON_ERROR_STOP=1 -XqAt -h "$LAB/pgsock" -U factory -d "$DB" <<'SQL' | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/g; s/"([a-zA-Z_]*(_at|At))":"[^"]*"/"\1":"TS"/g' | sort
+SELECT format('SELECT %L || ''|'' || row_to_json(x)::text FROM %I.%I x', tablename, schemaname, tablename)
+FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
+\gexec
+SQL
   }
   link_seed() {
     if [[ $1 == 1 ]]; then
@@ -48,6 +51,18 @@ run_inner() {
     else
       psql_q "delete from factory_project_repositories where id = 'e7000000-0000-4000-8000-000000000001'" >/dev/null
       psql_q "delete from factory_project_source_control_connections where id = 'd7000000-0000-4000-8000-000000000001'" >/dev/null
+    fi
+  }
+  gitlab_link_seed() {
+    if [[ $1 == 1 ]]; then
+      psql_q "insert into factory_projects (id, org_id, created_by, name, created_at, updated_at) values ('a8000000-0000-4000-8000-000000000001', 'org_gl_oracle', 'user_oracle', 'Oracle GitLab linked', now(), now()) on conflict do nothing" >/dev/null
+      psql_q "insert into source_control_installations (id, integration_id, org_id, connected_by_user_id, external_id, provider_metadata, created_at) values ('b8000000-0000-4000-8000-000000000001', 'gitlab', 'org_gl_oracle', 'user_oracle', 'direct', '{\"host\":\"gitlab.example\"}', now()) on conflict do nothing" >/dev/null
+      psql_q "insert into source_control_repositories (id, installation_id, external_id, slug, default_branch, provider_metadata, created_at, updated_at) values ('c8000000-0000-4000-8000-000000000001', 'b8000000-0000-4000-8000-000000000001', '99', 'octo/repo', 'main', '{}', now(), now()) on conflict do nothing" >/dev/null
+      psql_q "insert into factory_project_source_control_connections (id, factory_project_id, integration_id, installation_id, created_by_user_id, created_at) values ('d8000000-0000-4000-8000-000000000001', 'a8000000-0000-4000-8000-000000000001', 'gitlab', 'b8000000-0000-4000-8000-000000000001', 'user_oracle', now()) on conflict do nothing" >/dev/null
+      psql_q "insert into factory_project_repositories (id, connection_id, repository_id, in_environment, position, created_at, updated_at) values ('e8000000-0000-4000-8000-000000000001', 'd8000000-0000-4000-8000-000000000001', 'c8000000-0000-4000-8000-000000000001', true, 0, now(), now()) on conflict do nothing" >/dev/null
+      psql_q "insert into intake_org_settings (id, org_id, config, created_at, updated_at) values ('f8000000-0000-4000-8000-000000000001', 'org_gl_oracle', '{\"gitlab\":{\"enabled\":false,\"sourceIds\":null}}', now(), now()) on conflict (org_id) do update set config = EXCLUDED.config, updated_at = now()" >/dev/null
+    else
+      psql_q "delete from factory_project_repositories where id = 'e8000000-0000-4000-8000-000000000001'" >/dev/null
     fi
   }
   start_fixture() {
@@ -81,6 +96,9 @@ run_inner() {
     dropdb -h "$LAB/pgsock" -U factory --if-exists "$DB"
     createdb -h "$LAB/pgsock" -U factory "$DB"
     start_app "$kind"
+    gitlab_link_seed 1
+    stop_app
+    start_app "$kind"
     psql_q "insert into integration_subscriptions (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at)
       values (gen_random_uuid(), 'github', 'org_oracle', 'change-request:42:99:7', 'sess_oracle', 'prj_oracle', 'thread_oracle', 'open',
       '{\"installationExternalId\":\"42\",\"projectRepositoryId\":\"prj_repo\",\"repositoryExternalId\":\"99\",\"repositorySlug\":\"octo/repo\",\"changeRequestId\":\"7\",\"ownerId\":\"user_oracle\",\"source\":\"manual\",\"subscribedByUserId\":null}', now(), now())" >/dev/null
@@ -109,8 +127,9 @@ run_inner() {
       snapshot >"$after"
       { printf '== %s status=%s\n' "$name" "$status"; cat "$LAB/$kind.$name.body"; printf '\n'; tail -n +$((mark+1)) "$LAB/fixture.log" | sed -n 's/^[0-9.]* fixture \([A-Z]*\) \(.*\)$/github \1 \2/p'; diff "$before" "$after" || true; } >>"$LAB/$kind.out"
     done <"$CASES"
-    while IFS='|' read -r gname gkind gevent gtoken gsender gnote; do
-      gbody=$(gitlab_body "$gkind" "${gsender:-octocat}" "${gnote:-}")
+    while IFS='|' read -r gname gkind gevent gtoken glink gsender gaction gnote; do
+      gitlab_link_seed "${glink:-0}"
+      gbody=$(gitlab_body "$gkind" "${gsender:-octocat}" "${gnote:-}" "${gaction:-}")
       local -a gheaders=(-H "content-type: application/json")
       [[ $gevent == - ]] || gheaders+=(-H "x-gitlab-event: $gevent")
       case $gtoken in
@@ -173,7 +192,7 @@ pg_stop() {
 trap pg_stop EXIT
 ready=0
 for _ in $(seq 100); do
-  if psql -h "$LAB/pgsock" -U factory -d postgres -Atqc 'select 1' >/dev/null 2>&1; then ready=1; break; fi
+  if psql -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d postgres -Atqc 'select 1' >/dev/null 2>&1; then ready=1; break; fi
   sleep .2
 done
 (( ready )) || { cat "$LAB/pg.log" >&2; exit 1; }
