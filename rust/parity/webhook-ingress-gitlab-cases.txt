@@ -34,3 +34,5 @@ gl-member-note-duplicate|note|Note Hook|valid|3|alice||looks good to me
 gl-member-open|issue-open|Issue Hook|valid|3|alice|open|
 gl-member-duplicate|issue-open|Issue Hook|valid|3|alice|open|
 gl-member-mr|mr-reopen|Merge Request Hook|valid|3|alice|reopen|
+gl-note-mr-nonauthoring|note-nonauthoring|Note Hook|valid|3|alice||looks good to me
+gl-note-mr-nonauthoring-duplicate|note-nonauthoring|Note Hook|valid|3|alice||looks good to me

@@ -72,6 +72,30 @@ const RULE_INGRESS_SQL: &str = "INSERT INTO factory_rule_ingress \
     ON CONFLICT (org_id, factory_project_id, identity) DO NOTHING RETURNING id::text";
 const RULE_EVALUATION_SQL: &str = "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
     VALUES (gen_random_uuid(), $1, $2) RETURNING id::text";
+const GITLAB_OWN_MR_CARD_SQL: &str = r#"SELECT b.work_item_id, b.revision
+    FROM factory_work_item_sources s
+    JOIN factory_board_items b ON b.work_item_id=s.work_item_id AND b.org_id=s.org_id
+      AND b.factory_project_id=s.factory_project_id
+    WHERE s.org_id=$1 AND s.factory_project_id=$2 AND s.provider='gitlab'
+      AND s.integration_id='gitlab' AND s.source_type='pull-request' AND s.role='origin'
+      AND s.external_id IN ($3, 'pull-request:' || $3)
+      AND (SELECT count(*) FROM factory_work_item_sources own
+           WHERE own.org_id=s.org_id AND own.factory_project_id=s.factory_project_id
+             AND own.work_item_id=s.work_item_id)=1
+      AND NOT EXISTS (SELECT FROM factory_work_item_sources attached
+           WHERE attached.org_id=s.org_id AND attached.factory_project_id=s.factory_project_id
+             AND attached.provider='gitlab' AND attached.integration_id='gitlab'
+             AND attached.external_id IN ($3, 'pull-request:' || $3)
+             AND (attached.source_type <> 'pull-request' OR attached.role='attached'))
+      AND NOT EXISTS (SELECT FROM factory_board_items owner
+           WHERE owner.org_id=s.org_id AND owner.factory_project_id=s.factory_project_id
+             AND EXISTS (SELECT FROM jsonb_each(
+               CASE WHEN jsonb_typeof(owner.sessions)='object' THEN owner.sessions ELSE '{}'::jsonb END
+             ) session WHERE session.value->>'branch'=$4)
+             AND NOT EXISTS (SELECT FROM factory_work_item_sources pr
+               WHERE pr.org_id=owner.org_id AND pr.factory_project_id=owner.factory_project_id
+                 AND pr.work_item_id=owner.work_item_id AND pr.source_type='pull-request'))
+    LIMIT 2"#;
 const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
     FROM integration_subscriptions
     WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
@@ -438,7 +462,7 @@ async fn record_linked(
     }
     let now = Utc::now().trunc_subsecs(3);
     for (org, project) in linked {
-        record_evaluation(&mut tx, org, project, &ingest.identity, None, now).await?;
+        record_evaluation(&mut tx, org, project, &ingest.identity, None, None, now).await?;
     }
     tx.commit().await?;
     Ok(true)
@@ -450,11 +474,13 @@ async fn record_evaluation(
     project: &str,
     identity: &str,
     decision: Option<&Value>,
+    item: Option<(&str, i32)>,
     now: chrono::DateTime<Utc>,
 ) -> sqlx::Result<Option<String>> {
+    let (item_id, revision) = item.unzip();
     let result = json!({
-        "status":"accepted","itemId":null,"revision":null,"code":null,"reason":null,
-        "decisions": decision.as_slice()
+        "status":"accepted","itemId":item_id,"revision":revision,"code":null,"reason":null,
+        "decisions":decision.as_slice()
     });
     let Some(ingress) = sqlx::query_scalar::<_, String>(RULE_INGRESS_SQL)
         .bind(org)
@@ -773,6 +799,46 @@ async fn gitlab_requires_original(
     Ok(false)
 }
 
+async fn gitlab_non_authoring_mr_card(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    targets: &[(String, String)],
+    event: &ParsedGitLabWebhook,
+    project_id: &serde_json::Number,
+    key: &str,
+) -> Result<Option<(String, i32)>, sqlx::Error> {
+    let [(org, project)] = targets else {
+        return Ok(None);
+    };
+    let attributes = &event.payload["object_attributes"];
+    let merge_request = &event.payload["merge_request"];
+    let Some(branch) = merge_request["source_branch"]
+        .as_str()
+        .filter(|branch| !branch.is_empty())
+    else {
+        return Ok(None);
+    };
+    if merge_request["source_project_id"]
+        .as_number()
+        .is_some_and(|source| source != project_id)
+        || attributes["note"].as_str().is_none()
+        || attributes["id"].as_number().is_none()
+        || attributes["url"].as_str().is_none()
+    {
+        return Ok(None);
+    }
+    let cards: Vec<(String, i32)> = sqlx::query_as(GITLAB_OWN_MR_CARD_SQL)
+        .bind(org)
+        .bind(project)
+        .bind(key)
+        .bind(branch)
+        .fetch_all(&mut **tx)
+        .await?;
+    let [(item_id, revision)] = cards.as_slice() else {
+        return Ok(None);
+    };
+    Ok(Some((item_id.clone(), *revision)))
+}
+
 async fn gitlab_intake_requires_original(
     storage: &ProjectReads,
     feed: &Feed,
@@ -825,12 +891,14 @@ async fn gitlab_intake_requires_original(
             return Ok(true);
         };
         let mut tx = pool.begin().await?;
-        if related_work_item_exists(&mut tx, &targets, &[key]).await? {
+        let card = gitlab_non_authoring_mr_card(&mut tx, &targets, event, id, &key).await?;
+        if card.is_none() && related_work_item_exists(&mut tx, &targets, &[key]).await? {
             return Ok(true);
         }
         let now = Utc::now().trunc_subsecs(3);
+        let item = card.as_ref().map(|(id, revision)| (id.as_str(), *revision));
         for (org, project) in &targets {
-            record_evaluation(&mut tx, org, project, &identity, None, now).await?;
+            record_evaluation(&mut tx, org, project, &identity, None, item, now).await?;
         }
         tx.commit().await?;
         return Ok(false);
@@ -881,7 +949,7 @@ async fn gitlab_intake_requires_original(
         } = plan;
         key.lock(&mut tx, org, project).await?;
         let Some(evaluation) =
-            record_evaluation(&mut tx, org, project, &identity, Some(arrival), now).await?
+            record_evaluation(&mut tx, org, project, &identity, Some(arrival), None, now).await?
         else {
             let replay: bool = sqlx::query_scalar(
                 "SELECT result->>'status'='accepted' AND result->'decisions'->0->>'sourceKey'=$4
