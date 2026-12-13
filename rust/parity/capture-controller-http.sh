@@ -23,8 +23,16 @@ while IFS= read -r request; do
     exit 1
   fi
   if [[ -n $expected ]]; then continue; fi
-  content_type=$(awk 'tolower($1) == "content-type:" { sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); value = $0 } END { print value }' "$work/headers")
-  jq -nc --arg name "$name" --arg status "$status" --arg content_type "$content_type" \
-    --rawfile body "$work/body" \
-    '{name:$name,status:($status|tonumber),contentType:(if $content_type == "" then null else $content_type end),body:(if ($content_type|startswith("application/json")) then ($body|fromjson) else $body end),raw:(if ($content_type|startswith("application/json")) then null else $body end)}'
+  awk -F ': *' 'tolower($1) ~ /^(content-type|vary)$/ {
+      name = tolower($1); sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print name "\t" $0
+    }' "$work/headers" >"$work/selected"
+  jq -nc --argjson request "$request" --argjson status "$status" \
+    --rawfile fields "$work/selected" --rawfile body "$work/body" '
+    ($fields | split("\n") | map(select(length>0) | split("\t") | {(.[0]):.[1]}) | add) as $headers |
+    (($headers["content-type"] // "") | startswith("application/json")) as $json |
+    {name:$request.name,status:$status} +
+    (if $request.response=="headers" then {headers:{"content-type":$headers["content-type"],vary:$headers.vary}}
+     elif $request.response=="body" then {} else {contentType:$headers["content-type"]} end) +
+    {body:(if $json then ($body|fromjson) else $body end)} +
+    (if $request.response then {} else {raw:(if $json then null else $body end)} end)'
 done < "$requests" | jq -s .
