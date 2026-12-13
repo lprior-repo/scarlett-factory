@@ -29,6 +29,9 @@ pub fn serve_json(
     let mut bytes = vec![0; length];
     input.read_exact(&mut bytes)?;
     let (status, reason, output) = handler(method, path, std::str::from_utf8(&bytes)?)?;
+    if status == 0 {
+        return Ok(());
+    }
     write!(
         io::stdout().lock(),
         "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{output}",

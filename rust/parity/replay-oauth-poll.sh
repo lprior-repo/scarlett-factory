@@ -36,35 +36,20 @@ upstream_plain_port=4158
 base=http://127.0.0.1:$port
 start_path=/web/config/providers/openai/oauth/start
 poll_path=/web/config/providers/openai/oauth/poll
-tls_dir=$root/tls
-mkdir -p "$tls_dir"
-openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.pem" -days 2 \
-    -subj "/CN=Scarlett parity throwaway CA" >/dev/null 2>&1
-openssl req -newkey rsa:2048 -nodes -keyout "$tls_dir/server.key" -out "$tls_dir/server.csr" \
-    -subj "/CN=auth.openai.com" >/dev/null 2>&1
-printf 'subjectAltName=DNS:auth.openai.com\n' > "$tls_dir/san.ext"
-openssl x509 -req -in "$tls_dir/server.csr" -CA "$tls_dir/ca.pem" -CAkey "$tls_dir/ca.key" -CAcreateserial \
-    -out "$tls_dir/server.pem" -days 2 -extfile "$tls_dir/san.ext" >/dev/null 2>&1
+source "$here/oauth-upstream.sh"
+build_upstream auth.openai.com oauth_device_fake
 base_env=(HOME="$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
     HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     FACTORY_STATE_SECRET=scarlett-oauth-poll)
-behaviours=pending,notfound,fail,success,exchangebad,missingfields,noaccount,drop,pending,pending
+export SCARLETT_DEVICE_BEHAVIOURS=pending,notfound,fail,success,exchangebad,missingfields,noaccount,drop,pending,pending
 server=
-upstream=
 stop() {
     if [[ -n $server ]]; then
         kill -TERM -- "-$server" 2>/dev/null || true
         wait "$server" 2>/dev/null || true
         server=
-    fi
-}
-stop_upstream() {
-    if [[ -n $upstream ]]; then
-        kill "$upstream" 2>/dev/null || true
-        wait "$upstream" 2>/dev/null || true
-        upstream=
     fi
 }
 trap 'stop; stop_upstream' EXIT
@@ -86,18 +71,6 @@ serve() {
     done
     tail -n 60 "$log" >&2
     return 1
-}
-start_upstream() {
-    local log=$1 side=$2
-    : > "$log"
-    python3 "$here/oauth-device-fake.py" "$log" "$upstream_tls_port" "$upstream_plain_port" "$tls_dir" "$behaviours" \
-        > "$root/upstream-$side.log" 2>&1 &
-    upstream=$!
-    for ((attempt=0; attempt<100; attempt++)); do
-        grep -Fqx ready "$root/upstream-$side.log" 2>/dev/null && break
-        sleep .1
-    done
-    grep -Fqx ready "$root/upstream-$side.log"
 }
 psql_row() {
     psql "$expected_db" -XAtq -v ON_ERROR_STOP=1 -c "$1"

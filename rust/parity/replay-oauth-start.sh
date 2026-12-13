@@ -114,47 +114,15 @@ record recorded
 grep -Fq '"kind":"paste-code","url":"https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e' \
     "$root/recorded/rust/app-cases/http/start-anthropic.body"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-driver_target=$root/oauth-token-driver
-CARGO_TARGET_DIR=$driver_target cargo build --locked --manifest-path "$here/../parity-harness-rs/Cargo.toml" --bin oauth_token_fake
-upstream_driver=$driver_target/debug/oauth_token_fake
-tls_port=4155
-upstream_port=4156
-tls_dir=$root/tls
-mkdir -p "$tls_dir"
-openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.pem" -days 2 \
-    -subj "/CN=Scarlett parity throwaway CA" >/dev/null 2>&1
-openssl req -newkey rsa:2048 -nodes -keyout "$tls_dir/server.key" -out "$tls_dir/server.csr" \
-    -subj "/CN=console.anthropic.com" >/dev/null 2>&1
-printf 'subjectAltName=DNS:console.anthropic.com\n' > "$tls_dir/san.ext"
-openssl x509 -req -in "$tls_dir/server.csr" -CA "$tls_dir/ca.pem" -CAkey "$tls_dir/ca.key" -CAcreateserial \
-    -out "$tls_dir/server.pem" -days 2 -extfile "$tls_dir/san.ext" >/dev/null 2>&1
+source "$here/oauth-upstream.sh"
+upstream_tls_port=4155
+upstream_plain_port=4156
 upstream_log=$root/upstream.jsonl
-: > "$upstream_log"
-upstream_plain_log=$root/upstream-plain.log
-upstream_tls_log=$root/upstream-tls.log
-socat -d -d "TCP-LISTEN:$upstream_port,bind=127.0.0.1,reuseaddr,fork" "EXEC:$upstream_driver $upstream_log" > "$upstream_plain_log" 2>&1 &
-upstream_plain=$!
-socat -d -d "OPENSSL-LISTEN:$tls_port,bind=127.0.0.1,reuseaddr,fork,cert=$tls_dir/server.pem,key=$tls_dir/server.key,verify=0" \
-    "EXEC:$upstream_driver $upstream_log" > "$upstream_tls_log" 2>&1 &
-upstream_tls=$!
-for ((attempt=0; attempt<100; attempt++)); do
-    if (exec 3<>"/dev/tcp/127.0.0.1/$upstream_port") 2>/dev/null \
-        && (exec 3<>"/dev/tcp/127.0.0.1/$tls_port") 2>/dev/null; then
-        break
-    fi
-    sleep .1
-done
-((attempt < 100)) || { cat "$upstream_plain_log" "$upstream_tls_log" >&2; exit 1; }
-stop_upstream() {
-    for pid in "${upstream_plain:-}" "${upstream_tls:-}"; do
-        [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
-        [[ -z $pid ]] || wait "$pid" 2>/dev/null || true
-    done
-    upstream_plain=; upstream_tls=
-}
+build_upstream console.anthropic.com oauth_token_fake
 trap stop_upstream EXIT
-native_token_env="SCARLETT_PARITY_ANTHROPIC_TOKEN_URL=http://127.0.0.1:$upstream_port/v1/oauth/token"
-live_original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false "NODE_EXTRA_CA_CERTS=$tls_dir/ca.pem" "CONSOLE_TLS_PORT=$tls_port"
+start_upstream "$upstream_log" tokens
+native_token_env="SCARLETT_PARITY_ANTHROPIC_TOKEN_URL=http://127.0.0.1:$upstream_plain_port/v1/oauth/token"
+live_original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false "NODE_EXTRA_CA_CERTS=$tls_dir/ca.pem" "CONSOLE_TLS_PORT=$upstream_tls_port"
     "NODE_OPTIONS=--require=$here/oauth-token-preload.cjs")
 
 
