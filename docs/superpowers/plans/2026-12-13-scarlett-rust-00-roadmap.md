@@ -49,13 +49,28 @@ Each plan ships something that works alone. Plans are written in full just befor
 
 | # | Plan | Delivers | Touches existing code? |
 |---|---|---|---|
-| A1 | **Flow report** (`2026-12-13-scarlett-outcome-01-flow-report.md`) | `scarlett-flow`: flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from `stage_history` | No. Read-only on Postgres. |
+| A1 | **Flow report** (`2026-12-13-scarlett-outcome-01-flow-report.md`). **Built and merged 2026-12-13** as `rust/scarlett-flow-rs`. | `scarlett-flow`: flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from `stage_history` | No. Read-only on Postgres. |
 | A2 | Outcome events | Append-only `scarlett.event` table. Run start and end recorded with model, tokens, cost and failure class at the one run choke point. Stage moves recorded by a database trigger on `factory_board_items`, so the 13 places that update it stay untouched. Gives true efficiency, first-pass yield and cost per card. | Yes: one call site in `factory-dispatch-runtime.rs`, one migration |
 | A3 | Goals and key results | `goals.yaml` (objectives, key results, budget, domain), validated with `serde-saphyr` and `garde`. Outcome check after merge, stored per commit. | Hooks into the merge worker |
 | A4 | Tiered routing | Tiers mapped onto mode packs; a phase-to-model table; escalation after N failed tries; a 5% exploring share. Every setting states a reason and a removal metric. | Yes: model selection |
 | A5 | Contracts and holdout checks | Open-decisions record on each contract; holdout tests the generator never sees; failures report the clause id only | Yes: review phase |
 | A6 | Daily scoreboard | One report per day from A1 to A3 data | No |
 | A7 | Improvement engine | Weekly constraint pick, failure-class counts, scaffolding removal experiment on a replay suite | No |
+
+### Status
+
+| Plan | State |
+|---|---|
+| A1 Flow report | Built, reviewed and merged (pull request 23). One follow-up fix to the database URL check is in draft pull request 29. 30 tests pass against a local Postgres. Not yet run against real Factory data. |
+| A2 Outcome events | Next. Not started: it changes existing port code (one call site and one migration), so it waits for Lewis's go. |
+| A3 to A7 | Not started. |
+
+What A1 taught us, for the plans that follow:
+
+- A card can sit in several stages at once (`stages` is an array, and several writers stamp every starting stage with one timestamp). Load counts a card in every phase where it is still open.
+- The constraint is the phase where started work spends the most time. Time before a card first enters a working phase is left out, or the intake backlog would win almost every time.
+- Flow efficiency stays an upper bound until A2 records run start and end, because queue time inside a working phase cannot be told apart from work.
+- The existing port starts outside programs in 46 places across 25 source files, not counting tests (Track B).
 
 `rust/outcome/types` (built and reviewed before the port was found) holds the failure classes, evidence levels and ids that A2 needs. Its `Station` enum is wrong for this repository (phases are per-board data, not a fixed list) and is replaced by phase keys in A2.
 
