@@ -432,8 +432,7 @@ pub(super) async fn handle(
         );
     };
     js_numbers(&mut provider_response);
-    if stored.is_none()
-        && matches!(provider, WireKind::OpenAi)
+    if matches!(provider, WireKind::OpenAi)
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
         let active = active_tool_names(&input);
@@ -450,6 +449,7 @@ pub(super) async fn handle(
             &turns,
             &active,
             &registered,
+            stored.map(|run| (&storage.pool, run)),
             &headers,
         )
         .await;
@@ -538,6 +538,7 @@ async fn tool_run_result(
     turns: &[request::Turn<'_>],
     active: &[&str],
     registered: &[&str],
+    memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
 ) -> Response {
     let mut steps = match responses_tool_loop::run(
@@ -556,7 +557,11 @@ async fn tool_run_result(
     for step in steps.rest_mut() {
         js_numbers(&mut step.response);
     }
-    let now = chrono::Utc::now();
+    let user_at = chrono::Utc::now();
+    let now = memory
+        .as_ref()
+        .map_or(user_at, |(_, run)| run.reply_at(user_at));
+    let message_id = uuid::Uuid::new_v4().to_string();
     let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let response_headers = completion::provider_headers(response_headers);
     let user_turn_text = turns
@@ -571,12 +576,17 @@ async fn tool_run_result(
         created_at: &created_at,
         timestamp: now.timestamp_millis(),
         run_id: STABLE_UUID,
-        message_id: STABLE_UUID,
+        message_id: &message_id,
         response_headers: &response_headers,
+        estimate: memory.as_ref().and_then(|(_, run)| run.estimator()),
     };
-    match project(&steps, &ctx) {
-        Ok(body) => native_json(StatusCode::OK, body, headers),
-        Err(error) => provider_transport_error(&error, headers),
+    let body = match project(&steps, &ctx) {
+        Ok(body) => body,
+        Err(error) => return provider_transport_error(&error, headers),
+    };
+    match memory {
+        Some((pool, run)) => run.complete_tools(pool, user_at, &ctx, body, headers).await,
+        None => native_json(StatusCode::OK, body, headers),
     }
 }
 

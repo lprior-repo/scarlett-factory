@@ -11,6 +11,7 @@ pub struct Context<'a> {
     pub run_id: &'a str,
     pub message_id: &'a str,
     pub response_headers: &'a Value,
+    pub estimate: Option<fn(&Value) -> Value>,
 }
 
 fn arguments_input(call: &ToolCall) -> Result<Value, FactoryError> {
@@ -53,10 +54,10 @@ fn sum_usage(usages: &[Value]) -> Value {
     total
 }
 
-fn call_and_result(call: &ToolCall) -> Result<(Value, Value), FactoryError> {
+fn call_and_result(call: &ToolCall, metadata: &Value) -> Result<(Value, Value), FactoryError> {
     let call_part = json!({
         "input": arguments_input(call)?,
-        "providerOptions": {"openai": {"itemId": call.item_id}},
+        "providerOptions": metadata,
         "toolCallId": call.call_id,
         "toolName": call.name,
         "type": "tool-call",
@@ -87,43 +88,43 @@ fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
     }))
 }
 
-fn ui_part(call: &ToolCall) -> Result<Value, FactoryError> {
-    Ok(json!({
-        "callProviderMetadata": {"openai": {"itemId": call.item_id}},
+fn ui_part(call: &ToolCall, db: &Value) -> Value {
+    json!({
+        "callProviderMetadata": db["providerMetadata"],
         "errorText": error_text(call),
-        "input": arguments_input(call)?,
+        "input": db["toolInvocation"]["args"],
         "state": "output-error",
         "toolCallId": call.call_id,
         "type": format!("tool-{}", call.name),
-    }))
-}
-
-fn step_start(created_at: &str) -> Value {
-    json!({"createdAt": created_at, "type": "step-start"})
+    })
 }
 
 type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>);
 
-fn assistant_parts(steps: &Steps, created_at: &str) -> Result<AssistantParts, FactoryError> {
+fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, FactoryError> {
     let mut db = Vec::new();
     let mut ui = Vec::new();
     let mut ends = Vec::with_capacity(steps.count());
     for (index, step) in steps.iter().enumerate() {
         if index > 0 {
-            db.push(step_start(created_at));
-            ui.push(step_start(created_at));
+            let mut start = json!({"createdAt":ctx.created_at, "type":"step-start"});
+            if ctx.estimate.is_some() {
+                start["model"] = format!("openai/{}", ctx.model_id).into();
+            }
+            db.push(start.clone());
+            ui.push(start);
         }
         for call in &step.calls {
-            db.push(db_part(call, created_at)?);
-            ui.push(ui_part(call)?);
+            let mut part = db_part(call, ctx.created_at)?;
+            if let Some(estimate) = ctx.estimate {
+                part["providerMetadata"]["mastra"] = estimate(&part["toolInvocation"]);
+            }
+            ui.push(ui_part(call, &part));
+            db.push(part);
         }
         ends.push(ui.len());
     }
     Ok((db, ui, ends))
-}
-
-pub fn assistant_db_parts(steps: &Steps, created_at: &str) -> Result<Vec<Value>, FactoryError> {
-    assistant_parts(steps, created_at).map(|(db, _, _)| db)
 }
 
 fn model_metadata(ctx: &Context<'_>) -> Value {
@@ -158,14 +159,22 @@ fn step_value(
     ctx: &Context<'_>,
     db_parts: &[Value],
     ui_parts: &[Value],
-    messages: &[Value],
+    messages: &mut Vec<Value>,
 ) -> Result<(Value, Value), FactoryError> {
     let mut content = Vec::with_capacity(step.calls.len() * 2);
     let mut calls_json = Vec::with_capacity(step.calls.len());
-    for call in &step.calls {
-        let (call_part, result_part) = call_and_result(call)?;
+    for (call, part) in step
+        .calls
+        .iter()
+        .zip(&ui_parts[ui_parts.len() - step.calls.len()..])
+    {
+        let metadata = &part["callProviderMetadata"];
+        let (call_part, mut result_part) = call_and_result(call, metadata)?;
+        messages.push(json!({"content":[call_part],"role":"assistant"}));
         content.push(call_part);
-        content.push(result_part);
+        content.push(result_part.clone());
+        result_part["providerOptions"] = metadata.clone();
+        messages.push(json!({"content":[result_part],"role":"tool"}));
         calls_json.push(json!({
             "from": "AGENT",
             "payload": {
@@ -216,21 +225,16 @@ fn step_value(
 
 pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> {
     let last = steps.terminal();
-    let (db_all, ui_all, ui_ends) = assistant_parts(steps, ctx.created_at)?;
+    let (db_all, ui_all, ui_ends) = assistant_parts(steps, ctx)?;
 
     let mut step_values = Vec::with_capacity(steps.count());
     let mut usages = Vec::with_capacity(steps.count());
     let mut tool_calls = Vec::new();
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
-        for call in &step.calls {
-            let (call_part, mut result_part) = call_and_result(call)?;
-            result_part["providerOptions"] = json!({"openai": {"itemId": call.item_id}});
-            messages.push(json!({"content": [call_part], "role": "assistant"}));
-            messages.push(json!({"content": [result_part], "role": "tool"}));
-        }
         let ui_end = ui_ends[index];
-        let (value, usage) = step_value(index, step, ctx, &db_all, &ui_all[..ui_end], &messages)?;
+        let (value, usage) =
+            step_value(index, step, ctx, &db_all, &ui_all[..ui_end], &mut messages)?;
         if let Some(calls) = value["toolCalls"].as_array() {
             tool_calls.extend(calls.iter().cloned());
         }
@@ -323,6 +327,7 @@ mod tests {
             run_id: "run",
             message_id: "msg",
             response_headers: &headers,
+            estimate: None,
         })
     }
 

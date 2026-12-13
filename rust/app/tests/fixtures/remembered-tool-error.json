@@ -1,0 +1,55 @@
+{
+  "stored": {
+    "providerMetadata": {
+      "mastra": {
+        "tokenEstimate": {
+          "tool-call-args-json:2a7b713785edb4f5ee706613d5494193732efb04b924833483b0a9d3585881d3": {
+            "key": "tool-call-args-json:2a7b713785edb4f5ee706613d5494193732efb04b924833483b0a9d3585881d3",
+            "source": "v8:tokenx",
+            "tokens": 8,
+            "v": 8
+          },
+          "tool-call-name:3316348dbadfb7b11c7c2ea235949419e23f9fa898ad2c198f999617912a9925": {
+            "key": "tool-call-name:3316348dbadfb7b11c7c2ea235949419e23f9fa898ad2c198f999617912a9925",
+            "source": "v8:tokenx",
+            "tokens": 1,
+            "v": 8
+          },
+          "tool-result-error:e1de28c0a540ea883a752dea5411d85b4a24aae9f1c8adb9fb2fae93a4b2b207": {
+            "key": "tool-result-error:e1de28c0a540ea883a752dea5411d85b4a24aae9f1c8adb9fb2fae93a4b2b207",
+            "source": "v8:tokenx",
+            "tokens": 32,
+            "v": 8
+          }
+        }
+      },
+      "openai": {
+        "itemId": "fc_dac1c2c398ab251836d0"
+      }
+    },
+    "toolInvocation": {
+      "args": {
+        "path": "missing.txt"
+      },
+      "errorText": "Tool \"read\" not found. Available tools: read. Call tools by their exact name only — never add prefixes, namespaces, or colons.",
+      "state": "output-error",
+      "toolCallId": "call_dac1c2c398ab251836d0",
+      "toolName": "read"
+    },
+    "type": "tool-invocation",
+    "updatedAt": "<timestamp>"
+  },
+  "history": [
+    {
+      "arguments": "{\"path\":\"missing.txt\"}",
+      "call_id": "call_dac1c2c398ab251836d0",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_dac1c2c398ab251836d0",
+      "output": "{\"error\":\"Tool \\\"read\\\" not found. Available tools: read. Call tools by their exact name only — never add prefixes, namespaces, or colons.\"}",
+      "type": "function_call_output"
+    }
+  ]
+}

@@ -533,7 +533,76 @@ impl Run {
         content
     }
 
-    fn reply_at(&self, user_at: DateTime<Utc>) -> DateTime<Utc> {
+    pub(super) fn estimator(&self) -> Option<fn(&Value) -> Value> {
+        self.estimated
+            .then_some(super::task_events::call_token_estimates)
+    }
+
+    pub(super) async fn complete_tools(
+        self,
+        pool: &PgPool,
+        user_at: DateTime<Utc>,
+        ctx: &factory_turn::responses_tool_projection::Context<'_>,
+        body: Value,
+        headers: &HeaderMap,
+    ) -> Response {
+        let mut body = attach_ids(body, &self.thread, &self.resource);
+        let mut content = body["messages"][1]["content"].take();
+        for part in content["parts"].as_array_mut().into_iter().flatten() {
+            if part["type"] == "tool-invocation"
+                && let Some(fields) = part.as_object_mut()
+            {
+                fields.shift_remove("createdAt");
+            }
+        }
+        let assistant = AssistantMessage {
+            id: ctx.message_id,
+            content: &content,
+            created_at: ctx.created_at,
+        };
+        let Ok(mut stored) = self.save_and_list(pool, user_at, assistant).await else {
+            return storage_failure(headers);
+        };
+        if let Some(saved) = stored.iter_mut().find(|row| row["id"] == ctx.message_id) {
+            for part in saved["content"]["parts"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                if part["type"] == "tool-invocation" {
+                    part["createdAt"] = part["updatedAt"].clone();
+                }
+            }
+        }
+        body["rememberedMessages"] = if body["steps"]
+            .as_array()
+            .is_some_and(|steps| steps.len() > 1)
+        {
+            Value::Array(
+                stored
+                    .iter()
+                    .take_while(|row| row["id"] != ctx.message_id)
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            Value::Array(self.history)
+        };
+        body["messages"] = Value::Array(stored);
+        native_json(StatusCode::OK, body, headers)
+    }
+
+    async fn save_and_list(
+        &self,
+        pool: &PgPool,
+        user_at: DateTime<Utc>,
+        assistant: AssistantMessage<'_>,
+    ) -> Result<Vec<Value>, mastra_memory::MemoryError> {
+        self.save(pool, user_at, Some(assistant)).await?;
+        last_messages(pool, &self.thread, &self.resource).await
+    }
+
+    pub(super) fn reply_at(&self, user_at: DateTime<Utc>) -> DateTime<Utc> {
         user_at
             + chrono::Duration::milliseconds(
                 (self.inputs.len() + self.task_steps.len() * 2).max(1) as i64
@@ -1064,23 +1133,19 @@ pub(super) async fn complete(
     let (asst_ms, asst_iso) = stamp(asst_at);
     let asst_id = Uuid::new_v4().to_string();
     let asst_content = assistant_content(&reply, model_id, asst_ms, run.estimated);
-    let saved = run
-        .save(
+    let stored = run
+        .save_and_list(
             pool,
             user_at,
-            Some(AssistantMessage {
+            AssistantMessage {
                 id: &asst_id,
                 content: &asst_content,
                 created_at: &asst_iso,
-            }),
+            },
         )
         .await;
-    if saved.is_err() {
+    let Ok(stored) = stored else {
         return storage_failure(headers);
-    }
-    let stored = match last_messages(pool, &run.thread, &run.resource).await {
-        Ok(stored) => stored,
-        Err(_) => return storage_failure(headers),
     };
 
     let request_data = json!({"body":request});
@@ -1155,8 +1220,10 @@ pub(super) fn attach_ids(mut body: Value, thread: &str, resource: &str) -> Value
     }
     ids(&mut body["response"]["dbMessages"][0]);
     ids(&mut body["response"]["uiMessages"][0]["metadata"]);
-    ids(&mut body["steps"][0]["response"]["dbMessages"][0]);
-    ids(&mut body["steps"][0]["response"]["uiMessages"][0]["metadata"]);
+    for step in body["steps"].as_array_mut().into_iter().flatten() {
+        ids(&mut step["response"]["dbMessages"][0]);
+        ids(&mut step["response"]["uiMessages"][0]["metadata"]);
+    }
     body
 }
 

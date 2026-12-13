@@ -65,23 +65,26 @@ pub(super) fn attach(wire: &mut WireRequest, tools: &[Value], provider: WireKind
 }
 
 pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
-    let (Some(id), Some(name), Some(args), Some(result)) = (
+    let (Some(id), Some(name), Some(args)) = (
         invocation["toolCallId"].as_str(),
         invocation["toolName"].as_str(),
         invocation.get("args"),
-        invocation.get("result"),
     ) else {
         return;
     };
-    if task_name(name).is_none()
-        || invocation
-            .get("state")
-            .is_some_and(|state| state != "result")
-    {
-        return;
-    }
+    let output = match invocation.get("state").and_then(Value::as_str) {
+        Some("output-error") if invocation["errorText"].is_string() => {
+            json!({"error":invocation["errorText"]}).to_string()
+        }
+        Some("result") | None
+            if task_name(name).is_some() && invocation.get("result").is_some() =>
+        {
+            sorted(&invocation["result"])
+        }
+        _ => return,
+    };
     input.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":sorted(args)}));
-    input.push(json!({"type":"function_call_output","call_id":id,"output":sorted(result)}));
+    input.push(json!({"type":"function_call_output","call_id":id,"output":output}));
 }
 
 #[derive(Clone, Copy)]
@@ -189,6 +192,22 @@ mod tests {
         assert_eq!(
             anthropic.body["tools"][0]["input_schema"]["properties"]["tasks"]["items"]["required"],
             json!(["content"])
+        );
+    }
+
+    #[test]
+    fn stored_tool_error_replays_the_original_next_request() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../app/tests/fixtures/remembered-tool-error.json"
+        ))
+        .expect("captured code-agent read error");
+        let invocation = &fixture["stored"]["toolInvocation"];
+        let mut input = Vec::new();
+        append(&mut input, invocation);
+        assert_eq!(serde_json::Value::Array(input), fixture["history"]);
+        assert_eq!(
+            super::super::task_events::call_token_estimates(invocation),
+            fixture["stored"]["providerMetadata"]["mastra"]
         );
     }
 

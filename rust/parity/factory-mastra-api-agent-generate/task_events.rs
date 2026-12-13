@@ -184,16 +184,20 @@ fn result_part(call: &Value) -> Value {
 
 pub(super) fn call_token_estimates(call: &Value) -> Value {
     let mut estimates = json!({});
+    let result = match call["errorText"].as_str() {
+        Some(error) => memory::token_estimate("tool-result-error", error),
+        None => memory::token_estimate(
+            "tool-result-json",
+            &mastra_memory::om::message::stringify_tool_result(&call["result"]),
+        ),
+    };
     for entry in [
         memory::token_estimate(
             "tool-call-name",
             call["toolName"].as_str().unwrap_or_default(),
         ),
         memory::token_estimate("tool-call-args-json", &call["args"].to_string()),
-        memory::token_estimate(
-            "tool-result-json",
-            &mastra_memory::om::message::stringify_tool_result(&call["result"]),
-        ),
+        result,
     ] {
         if let Some(key) = entry["key"].as_str().map(str::to_owned) {
             estimates[key] = entry;
