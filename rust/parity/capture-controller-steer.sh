@@ -38,11 +38,27 @@ VALUES ('steer-cold-thread','local','Cold steer synthetic','{}',now(),now()),
        ('steer-foreign-thread','steer-foreign-res','Foreign steer synthetic','{}',now(),now())
 ON CONFLICT (id) DO NOTHING;
 SQL
-  if ! node "$root/capture-controller-steer.mjs" >"$LAB/http.json"; then
+  jq -sc '
+    {name:"create",path:"/api/agent-controller/code/sessions",body:{sessionId:"steer-live",resourceId:"local"},origin:true,contentType:true},
+    (.[] | if .name=="steer_oversize_413" then .body=("x" * 5242880) else . end)
+  ' "$root/capture-controller-steer.jsonl" >"$LAB/cases"
+  jq -c '
+    {name,method:"POST",path:(.path + if .query then "?" + .query else "" end),response:"body",
+     headers:((if .origin then {origin:"http://127.0.0.1:4127"} else {} end) +
+              (if .contentType then {"content-type":"application/json"} else {} end))} +
+    (if has("body") then {body} else {} end)
+  ' "$LAB/cases" >"$LAB/requests"
+  if ! bash "$root/capture-controller-http.sh" "$LAB/requests" >"$LAB/http.json"; then
     cat "$LAB/original.log" >&2
     exit 1
   fi
-  jq '{requests:.}' "$LAB/http.json"
+  jq -e --slurpfile cases "$LAB/cases" '
+    if .[0].status != 200 or (.[0].body.resourceId|type) != "string" or length != ($cases|length)
+    then error("controller session creation or capture failed") else . end |
+    . as $rows | {requests:[range(1;length) as $i |
+      $cases[$i] + {status:$rows[$i].status,response:$rows[$i].body} |
+      if has("live") then .live = $rows[0].body.resourceId else . end
+    ]}' "$LAB/http.json"
   exit
 fi
 
