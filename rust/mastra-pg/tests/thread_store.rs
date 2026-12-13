@@ -4,10 +4,12 @@ use std::{
     io,
     str::FromStr,
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use mastra_pg::thread_store::{get_thread_by_id, patch_thread, patch_thread_at};
+use mastra_pg::thread_store::{
+    ThreadStoreError, get_thread_by_id, patch_thread, patch_thread_at, patch_thread_scoped_at,
+};
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
@@ -211,6 +213,118 @@ async fn patch_metadata_over_null_metadata_starts_from_an_empty_object()
             .ok_or("t1 should be patched")?;
         assert_eq!(patched.title.as_deref(), Some("pinned"));
         assert_eq!(patched.metadata, json!({"titlePinned": true}));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn scoped_patch_rejects_a_thread_already_moved_to_another_resource()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        seed(
+            &pool,
+            "t1",
+            "moved-resource",
+            Some("moved"),
+            Some(json!({"keep": true})),
+        )
+        .await?;
+        let mut planned = false;
+        let patched =
+            patch_thread_scoped_at(&pool, 1_767_312_000_000, "t1", "old-resource", |_| {
+                planned = true;
+                Ok::<_, ThreadStoreError>((Some("stale observer title".to_owned()), None))
+            })
+            .await?;
+
+        assert!(patched.is_none());
+        assert!(!planned);
+        let current = get_thread_by_id(&pool, "t1", Some("moved-resource"))
+            .await?
+            .ok_or("moved thread should still exist")?;
+        assert_eq!(current.title.as_deref(), Some("moved"));
+        assert_eq!(current.metadata, json!({"keep": true}));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        seed(
+            &pool,
+            "t1",
+            "r1",
+            Some("before"),
+            Some(json!({"mastra":{"om":{"currentTask":"before"}}})),
+        )
+        .await?;
+
+        let mut held = pool.begin().await?;
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *held)
+            .await?;
+        sqlx::query("SELECT id FROM public.mastra_threads WHERE id = 't1' FOR UPDATE")
+            .execute(&mut *held)
+            .await?;
+
+        let task_pool = pool.clone();
+        let patch = tokio::spawn(async move {
+            patch_thread_scoped_at(&task_pool, 1_767_312_000_000, "t1", "r1", |current| {
+                let mut metadata = current.metadata.as_object().cloned().unwrap_or_default();
+                let latest_task = current.metadata["mastra"]["om"]["currentTask"].clone();
+                metadata.insert("plannedFromTask".to_owned(), latest_task);
+                Ok::<_, ThreadStoreError>((Some("planned".to_owned()), Some(metadata)))
+            })
+            .await
+        });
+
+        let waiting = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiting = sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND $1 = ANY(pg_blocking_pids(pid))
+                    )",
+                )
+                .bind(holder)
+                .fetch_one(&pool)
+                .await?;
+                if waiting {
+                    return Ok::<_, sqlx::Error>(true);
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        if !matches!(waiting, Ok(Ok(true))) {
+            held.rollback().await?;
+            patch.abort();
+            return Err("scoped patch did not wait on the held row lock".into());
+        }
+
+        sqlx::query(
+            r#"UPDATE public.mastra_threads
+               SET metadata = '{"mastra":{"om":{"currentTask":"committed-latest"}}}'::jsonb
+               WHERE id = 't1'"#,
+        )
+        .execute(&mut *held)
+        .await?;
+        held.commit().await?;
+
+        let patched = patch
+            .await??
+            .ok_or("scoped thread should be patched after the lock is released")?;
+        assert_eq!(
+            patched.metadata["mastra"]["om"]["currentTask"],
+            "committed-latest"
+        );
+        assert_eq!(patched.metadata["plannedFromTask"], "committed-latest");
+        assert_eq!(patched.title.as_deref(), Some("planned"));
         Ok(())
     })
     .await

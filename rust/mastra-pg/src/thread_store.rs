@@ -36,25 +36,7 @@ pub async fn get_thread_by_id<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    let row =
-        match resource_id {
-            Some(resource) => sqlx::query(&format!(
-                "SELECT {THREAD_COLUMNS} FROM {THREAD_TABLE} WHERE id = $1 AND \"resourceId\" = $2"
-            ))
-            .bind(thread_id)
-            .bind(resource)
-            .fetch_optional(executor)
-            .await?,
-            None => {
-                sqlx::query(&format!(
-                    "SELECT {THREAD_COLUMNS} FROM {THREAD_TABLE} WHERE id = $1"
-                ))
-                .bind(thread_id)
-                .fetch_optional(executor)
-                .await?
-            }
-        };
-    row.as_ref().map(thread_from_row).transpose()
+    read_thread(executor, thread_id, resource_id, false).await
 }
 
 pub async fn patch_thread(
@@ -73,29 +55,71 @@ pub async fn patch_thread_at(
     title: Option<&str>,
     metadata: Option<Map<String, Value>>,
 ) -> Result<Option<Thread>, ThreadStoreError> {
-    let mut tx = pool.begin().await?;
-    let thread = match metadata {
-        None => write_thread(&mut *tx, id, title, None, now_ms).await?,
-        Some(patch) => match lock_thread(&mut *tx, id).await? {
-            None => return Ok(None),
-            Some(existing) => {
-                let merged = merge_metadata(existing.metadata, patch);
-                write_thread(&mut *tx, id, title, Some(Value::Object(merged)), now_ms).await?
-            }
-        },
+    if metadata.is_none() {
+        return write_thread(pool, id, title, None, now_ms).await;
+    }
+    patch_thread_planned(pool, now_ms, id, None, |_| {
+        Ok::<_, ThreadStoreError>((title.map(str::to_owned), metadata))
+    })
+    .await
+}
+
+pub async fn patch_thread_scoped_at<E, F>(
+    pool: &PgPool,
+    now_ms: i64,
+    id: &str,
+    resource_id: &str,
+    plan: F,
+) -> Result<Option<Thread>, E>
+where
+    E: From<ThreadStoreError>,
+    F: FnOnce(&Thread) -> Result<(Option<String>, Option<Map<String, Value>>), E>,
+{
+    patch_thread_planned(pool, now_ms, id, Some(resource_id), plan).await
+}
+
+async fn patch_thread_planned<E, F>(
+    pool: &PgPool,
+    now_ms: i64,
+    id: &str,
+    resource_id: Option<&str>,
+    plan: F,
+) -> Result<Option<Thread>, E>
+where
+    E: From<ThreadStoreError>,
+    F: FnOnce(&Thread) -> Result<(Option<String>, Option<Map<String, Value>>), E>,
+{
+    let mut tx = pool.begin().await.map_err(ThreadStoreError::from)?;
+    let Some(existing) = read_thread(&mut *tx, id, resource_id, true)
+        .await
+        .map_err(E::from)?
+    else {
+        return Ok(None);
     };
-    tx.commit().await?;
+    let (title, patch) = plan(&existing)?;
+    let metadata = patch.map(|patch| Value::Object(merge_metadata(existing.metadata, patch)));
+    let thread = write_thread(&mut *tx, id, title.as_deref(), metadata, now_ms)
+        .await
+        .map_err(E::from)?;
+    tx.commit().await.map_err(ThreadStoreError::from)?;
     Ok(thread)
 }
 
-async fn lock_thread<'e, E>(executor: E, id: &str) -> Result<Option<Thread>, ThreadStoreError>
+async fn read_thread<'e, E>(
+    executor: E,
+    id: &str,
+    resource_id: Option<&str>,
+    lock: bool,
+) -> Result<Option<Thread>, ThreadStoreError>
 where
     E: PgExecutor<'e>,
 {
+    let suffix = if lock { " FOR UPDATE" } else { "" };
     let row = sqlx::query(&format!(
-        "SELECT {THREAD_COLUMNS} FROM {THREAD_TABLE} WHERE id = $1 FOR UPDATE"
+        r#"SELECT {THREAD_COLUMNS} FROM {THREAD_TABLE} WHERE id = $1 AND ($2::text IS NULL OR "resourceId" = $2){suffix}"#
     ))
     .bind(id)
+    .bind(resource_id)
     .fetch_optional(executor)
     .await?;
     row.as_ref().map(thread_from_row).transpose()
