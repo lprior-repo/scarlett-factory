@@ -32,7 +32,7 @@ use factory_github::sender::{
 use factory_gitlab::gitlab_rules::{event_name, route_source_keys, untrusted_arrival};
 use factory_gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
 use factory_gitlab::webhook_classify::{classify_gitlab_webhook, gitlab_webhook_host};
-use mastra_contracts::gitlab_reference::encode_canonical_source_id;
+use mastra_contracts::gitlab_reference::{decode_issue_reference, encode_canonical_source_id};
 use mastra_contracts::gitlab_subscription_key::{
     merge_request_target_key, normalize_subscription_host,
 };
@@ -87,15 +87,20 @@ const GITLAB_OWN_MR_CARD_SQL: &str = r#"SELECT b.work_item_id, b.revision
              AND attached.provider='gitlab' AND attached.integration_id='gitlab'
              AND attached.external_id IN ($3, 'pull-request:' || $3)
              AND (attached.source_type <> 'pull-request' OR attached.role='attached'))
-      AND NOT EXISTS (SELECT FROM factory_board_items owner
-           WHERE owner.org_id=s.org_id AND owner.factory_project_id=s.factory_project_id
-             AND EXISTS (SELECT FROM jsonb_each(
-               CASE WHEN jsonb_typeof(owner.sessions)='object' THEN owner.sessions ELSE '{}'::jsonb END
-             ) session WHERE session.value->>'branch'=$4)
-             AND NOT EXISTS (SELECT FROM factory_work_item_sources pr
-               WHERE pr.org_id=owner.org_id AND pr.factory_project_id=owner.factory_project_id
-                 AND pr.work_item_id=owner.work_item_id AND pr.source_type='pull-request'))
     LIMIT 2"#;
+const GITLAB_BRANCH_OWNERS_SQL: &str = r#"SELECT
+    CASE WHEN src.integration_id='gitlab' AND src.source_type='issue' THEN src.external_id END
+    FROM factory_board_items b
+    LEFT JOIN LATERAL (
+        SELECT s.integration_id, s.source_type, s.external_id FROM factory_work_item_sources s
+        WHERE s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id
+          AND s.work_item_id=b.work_item_id
+        ORDER BY s.role IS NOT DISTINCT FROM 'attached', s.created_at, s.id LIMIT 1
+    ) src ON true
+    WHERE b.org_id=$1 AND b.factory_project_id=$2 AND src.source_type IS DISTINCT FROM 'pull-request'
+      AND EXISTS (SELECT FROM jsonb_each(
+        CASE WHEN jsonb_typeof(b.sessions)='object' THEN b.sessions ELSE '{}'::jsonb END
+      ) session WHERE session.value->>'branch'=$3)"#;
 const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
     FROM integration_subscriptions
     WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
@@ -799,44 +804,18 @@ async fn gitlab_requires_original(
     Ok(false)
 }
 
-async fn gitlab_non_authoring_mr_card(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    targets: &[(String, String)],
-    event: &ParsedGitLabWebhook,
-    project_id: &serde_json::Number,
-    key: &str,
-) -> Result<Option<(String, i32)>, sqlx::Error> {
-    let [(org, project)] = targets else {
-        return Ok(None);
-    };
-    let attributes = &event.payload["object_attributes"];
-    let merge_request = &event.payload["merge_request"];
-    let Some(branch) = merge_request["source_branch"]
-        .as_str()
-        .filter(|branch| !branch.is_empty())
+fn owns_gitlab_branch(issue: Option<&str>, host: &str, project: &str) -> bool {
+    let Some(reference) =
+        issue.and_then(|key| decode_issue_reference(key.strip_prefix("issue:").unwrap_or(key)))
     else {
-        return Ok(None);
+        return true;
     };
-    if merge_request["source_project_id"]
-        .as_number()
-        .is_some_and(|source| source != project_id)
-        || attributes["note"].as_str().is_none()
-        || attributes["id"].as_number().is_none()
-        || attributes["url"].as_str().is_none()
-    {
-        return Ok(None);
-    }
-    let cards: Vec<(String, i32)> = sqlx::query_as(GITLAB_OWN_MR_CARD_SQL)
-        .bind(org)
-        .bind(project)
-        .bind(key)
-        .bind(branch)
-        .fetch_all(&mut **tx)
-        .await?;
-    let [(item_id, revision)] = cards.as_slice() else {
-        return Ok(None);
-    };
-    Ok(Some((item_id.clone(), *revision)))
+    reference.source.project_id == project
+        && reference
+            .source
+            .host
+            .as_deref()
+            .is_none_or(|source| normalize_subscription_host(source) == host)
 }
 
 async fn gitlab_intake_requires_original(
@@ -891,7 +870,49 @@ async fn gitlab_intake_requires_original(
             return Ok(true);
         };
         let mut tx = pool.begin().await?;
-        let card = gitlab_non_authoring_mr_card(&mut tx, &targets, event, id, &key).await?;
+        let mr = &event.payload["merge_request"];
+        let branch = mr["source_branch"].as_str().filter(|branch| {
+            !branch.is_empty()
+                && mr["source_project_id"]
+                    .as_number()
+                    .is_none_or(|source| source == id)
+        });
+        if let Some(branch) = branch {
+            for (org, project) in &targets {
+                let owners = sqlx::query_scalar::<_, Option<String>>(GITLAB_BRANCH_OWNERS_SQL)
+                    .bind(org)
+                    .bind(project)
+                    .bind(branch)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                if owners
+                    .iter()
+                    .any(|issue| owns_gitlab_branch(issue.as_deref(), &host, &repository))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        let note = &event.payload["object_attributes"];
+        let card = if let [(org, project)] = targets.as_slice()
+            && branch.is_some()
+            && note["note"].is_string()
+            && note["url"].is_string()
+            && note["id"].is_number()
+        {
+            let mut cards: Vec<(String, i32)> = sqlx::query_as(GITLAB_OWN_MR_CARD_SQL)
+                .bind(org)
+                .bind(project)
+                .bind(&key)
+                .fetch_all(&mut *tx)
+                .await?;
+            if cards.len() > 1 {
+                return Ok(true);
+            }
+            cards.pop()
+        } else {
+            None
+        };
         if card.is_none() && related_work_item_exists(&mut tx, &targets, &[key]).await? {
             return Ok(true);
         }
@@ -1147,7 +1168,20 @@ mod tests {
 
     use crate::original::Original;
 
-    use super::proxy_or_unavailable;
+    use super::{owns_gitlab_branch, proxy_or_unavailable};
+
+    #[test]
+    fn gitlab_issue_ownership_excludes_foreign_branches() {
+        let issue = mastra_contracts::gitlab_reference::encode_issue_reference(&json!({
+            "host": "gitlab.example", "projectId": "99", "issueIid": 7
+        }))
+        .unwrap();
+        let key = format!("issue:{issue}");
+        assert!(owns_gitlab_branch(Some(&key), "gitlab.example", "99"));
+        assert!(owns_gitlab_branch(None, "gitlab.example", "99"));
+        assert!(!owns_gitlab_branch(Some(&issue), "other.example", "99"));
+        assert!(!owns_gitlab_branch(Some(&key), "gitlab.example", "100"));
+    }
 
     #[tokio::test]
     async fn disabled_original_returns_native_unavailable_response()
