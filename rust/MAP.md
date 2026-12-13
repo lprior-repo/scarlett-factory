@@ -1151,3 +1151,7 @@ The original replay lab has no counterpart to the Rust trusted repository map or
 The [Chromium harness](browser-parity/src/main.rs) now replaces text through keyboard input and checks the resulting field value. The previous WebDriver clear operation occasionally left the prior model-pack name in a controlled input. Two isolated release runs without server parity switches passed the full flow including rename, conflict recovery, the creation notice disappearing when its card opens, live updates and history navigation. These are browser checks against the compiled Rust client. The original API capture has no DOM or WebDriver interactions.
 
 The [dispatch lab](parity/run-dispatch-turn.sh) now accepts Chromium for a scripted planning handoff. The run reused its seeded branch session and opened its exact waiting workspace and thread. Chromium approved the check and phase outcome, then the database showed execution awaiting separate consent. The live local Qwen run also completed the denied publish path after a first attempt timed out waiting for the provider.
+
+### Session and embedding fixture provenance on 2026-12-13
+
+Retired four one-time embedding capture drivers and two first-turn capture drivers. Their source remains available at `c822b1fee`. The Rust tests still read the original chunk, embedding text, observation index, remote embedding, first message and first execution fixtures directly. The separate SQL generator remains. The session crate passed 55 tests and the embedding crate passed 20 with one ignored.
