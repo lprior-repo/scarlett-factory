@@ -225,6 +225,8 @@ Run `bash rust/parity/run-dispatch-turn.sh --publish` and `--deny-publish` with 
 
 The scripted cases `--unverified-publish` and `--conflict-publish` deliberately approve a publication without a successful build or after another writer creates the branch. Both require a failed run, unchanged refs and zero push requests.
 
+Run `bash rust/parity/run-dispatch-turn.sh --branch-race` to create a competing branch during the push advertisement, after the absence check. The empty-ref lease must preserve the competing commit and prevent the client from sending a receive-pack payload.
+
 Run `bash rust/parity/run-dispatch-turn.sh --revoke-publish` to revoke the binding while the remote branch check is in flight. The run must end with a binding error and no push attempt. The worker checks the binding again before starting the push and while it runs. If interrupted during transfer, check the remote before retrying. The remote might already have created the branch.
 
 Temporary checkouts are removed when the run releases its workspace. After a crash or forced shutdown, inspect the dedicated sandbox temporary directory for abandoned `scarlett-run-*` checkouts before reusing the host.

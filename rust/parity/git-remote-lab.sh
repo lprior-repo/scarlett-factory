@@ -35,6 +35,11 @@ if [[ ${1:-} == serve ]]; then
       exit
     }
   fi
+  if [[ -e create-branch-on-receive-pack && $PATH_INFO == /trusted-fixture.git/info/refs && $QUERY_STRING == service=git-receive-pack ]]; then
+    read -r branch revision <create-branch-on-receive-pack
+    git -C trusted-fixture.git update-ref "refs/heads/$branch" "$revision" ""
+    mv create-branch-on-receive-pack branch-race-created
+  fi
   printf 'HTTP/1.1 200 OK\r\nConnection: close\r\n'
   export GIT_PROJECT_ROOT="$PWD" GIT_HTTP_EXPORT_ALL=1 REMOTE_USER=fixture
   exec git http-backend

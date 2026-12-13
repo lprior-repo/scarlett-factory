@@ -50,7 +50,7 @@ case $mode in
     filing='{"title":"[vb-123] Test the fixture","description":"Synthetic Beads task","board":"work","externalSource":{"integrationId":"beads","type":"issue","externalId":"beads:vb-123"}}'
     ;;
   --handoff) outcome=advance ;;
-  --publish|--deny-publish|--unverified-publish|--conflict-publish|--revoke-publish)
+  --publish|--deny-publish|--unverified-publish|--conflict-publish|--branch-race|--revoke-publish)
     [[ $mode == --publish || $mode == --deny-publish || $mode == --revoke-publish || -z ${SCARLETT_TURN_PROVIDER_URL:-} ]] || exit 2
     source "$repo/rust/parity/git-remote-lab.sh"
     start_remote
@@ -249,17 +249,21 @@ if [[ $publish == yes ]]; then
     echo 'Passed publish revocation during ls-remote without a push.'
     exit 0
   fi
-  if [[ $mode == --conflict-publish || $mode == --unverified-publish ]]; then
+  if [[ $mode == --conflict-publish || $mode == --branch-race || $mode == --unverified-publish ]]; then
     expected=
     if [[ $mode == --conflict-publish ]]; then
       git -C "$lab/trusted-fixture.git" update-ref "refs/heads/$branch" "$mirror_revision"
       expected=$mirror_revision
+    elif [[ $mode == --branch-race ]]; then
+      printf '%s %s\n' "$branch" "$mirror_revision" >"$lab/create-branch-on-receive-pack"
+      expected=$mirror_revision
     fi
     answer
     await_sql "SELECT count(*) FROM factory_open_runs WHERE end_reason='error' AND session_id='$session'" 1
+    if [[ $mode == --branch-race ]]; then [[ -e "$lab/branch-race-created" ]]; fi
     [[ $(git -C "$lab/trusted-fixture.git" for-each-ref --format='%(objectname)' "refs/heads/$branch") == "$expected" ]]
     [[ $(grep -c git-receive-pack "$lab/requests" || true) == 0 ]]
-    echo "Passed $mode without any push attempts."
+    echo "Passed $mode without sending a push payload."
     exit 0
   fi
   if [[ $mode == --deny-publish ]]; then answer false; else answer; fi
