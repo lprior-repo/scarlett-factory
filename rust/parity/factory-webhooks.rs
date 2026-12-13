@@ -874,6 +874,43 @@ fn gitlab_note_decision(payload: &Value, role: &str, identity: &str, host: &str)
     }))
 }
 
+fn gitlab_mr_target<'a>(
+    event: &'a ParsedGitLabWebhook,
+    host: &str,
+) -> Option<(String, Option<&'a str>)> {
+    let id = event.payload["project"]["id"].as_number()?;
+    let (_, key) = route_source_keys(host, id, event).ok()?;
+    let mr = if event.event == "Note Hook" {
+        &event.payload["merge_request"]
+    } else {
+        &event.payload["object_attributes"]
+    };
+    let branch = nonempty_string(&mr["source_branch"]).filter(|_| {
+        mr["source_project_id"]
+            .as_number()
+            .is_none_or(|source| source == id)
+    });
+    Some((key?, branch))
+}
+
+async fn branch_owners(
+    conn: &mut PgConnection,
+    (org, project): (&str, &str),
+    (host, repository): (&str, &str),
+    branch: &str,
+    key: &str,
+) -> sqlx::Result<Vec<BranchOwner>> {
+    let mut owners = sqlx::query_as::<_, BranchOwner>(GITLAB_BRANCH_OWNERS_SQL)
+        .bind(org)
+        .bind(project)
+        .bind(branch)
+        .bind(key)
+        .fetch_all(conn)
+        .await?;
+    owners.retain(|owner| owns_gitlab_branch(owner.issue.as_deref(), host, repository));
+    Ok(owners)
+}
+
 async fn gitlab_comment_requires_original(
     storage: &ProjectReads,
     event: &ParsedGitLabWebhook,
@@ -883,19 +920,9 @@ async fn gitlab_comment_requires_original(
     repository: &str,
     username: &str,
 ) -> Result<bool, OrderError> {
-    let Some(id) = event.payload["project"]["id"].as_number() else {
+    let Some((key, branch)) = gitlab_mr_target(event, host) else {
         return Ok(true);
     };
-    let Ok((_, Some(key))) = route_source_keys(host, id, event) else {
-        return Ok(true);
-    };
-    let mr = &event.payload["merge_request"];
-    let branch = mr["source_branch"].as_str().filter(|branch| {
-        !branch.is_empty()
-            && mr["source_project_id"]
-                .as_number()
-                .is_none_or(|source| source == id)
-    });
     let note = &event.payload["object_attributes"];
     let (trusted, factory_authored) = match (branch, storage.gitlab.as_ref()) {
         (Some(_), Some(client)) if client.serves(host) => {
@@ -906,16 +933,10 @@ async fn gitlab_comment_requires_original(
     let mut tx = storage.pool.begin().await?;
     if let Some(branch) = branch {
         for (org, project) in targets {
-            let owners = sqlx::query_as::<_, BranchOwner>(GITLAB_BRANCH_OWNERS_SQL)
-                .bind(org)
-                .bind(project)
-                .bind(branch)
-                .bind(&key)
-                .fetch_all(&mut *tx)
-                .await?;
-            let mut owners = owners
-                .into_iter()
-                .filter(|owner| owns_gitlab_branch(owner.issue.as_deref(), host, repository));
+            let mut owners =
+                branch_owners(&mut tx, (org, project), (host, repository), branch, &key)
+                    .await?
+                    .into_iter();
             let Some(owner) = owners.next() else { continue };
             if targets.len() != 1
                 || owners.next().is_some()
@@ -1049,24 +1070,17 @@ async fn gitlab_intake_requires_original(
     targets.sort_unstable();
     targets.dedup();
     let identity = format!("gitlab:{repository}:{}", event.delivery_id);
-    if let Some(name @ ("mergeRequestClosed" | "mergeRequestUpdated")) = event_name(event) {
-        let [(org, project)] = targets.as_slice() else {
-            return Ok(true);
-        };
-        let Some(id) = event.payload["project"]["id"].as_number() else {
-            return Ok(true);
-        };
-        let Ok((_, Some(key))) = route_source_keys(&host, id, event) else {
-            return Ok(true);
-        };
+    if let Some(name @ ("mergeRequestClosed" | "mergeRequestUpdated" | "mergeRequestMerged")) =
+        event_name(event)
+    {
         return attached::apply(
             pool,
             feed,
-            (org, project),
+            &targets,
+            (&host, &repository),
             &identity,
-            &key,
             name,
-            &event.payload,
+            event,
         )
         .await;
     }

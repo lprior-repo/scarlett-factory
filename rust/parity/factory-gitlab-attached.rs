@@ -3,8 +3,9 @@ use factory_boards::{board_flow, semantics::newest_owned_open_pull_request_numbe
 use factory_decisions::js_date::parse_js_date;
 use factory_integration_core::pull_request_head::{HeadInput, WorkItemCard, head_update};
 use mastra_contracts::gitlab_rules_events::update_event_for;
+use mastra_contracts::gitlab_webhook_request::ParsedGitLabWebhook;
 use serde_json::{Value, json};
-use sqlx::{PgPool, types::Json};
+use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::super::{
     factory_work_item_patch_source::MetadataPatch, factory_work_item_wire::card_wire,
@@ -14,7 +15,7 @@ use super::{
 };
 
 #[derive(sqlx::FromRow)]
-struct Attached {
+struct Card {
     id: String,
     revision: i32,
     board: Value,
@@ -22,13 +23,23 @@ struct Attached {
     source: Value,
 }
 
-const ATTACHED: &str = "SELECT b.id::text,b.revision,to_jsonb(b) AS board,to_jsonb(w) AS work,to_jsonb(s) AS source
+async fn cards(
+    conn: &mut PgConnection,
+    (org, project): (&str, &str),
+    key: &str,
+    owner: Option<&str>,
+) -> sqlx::Result<Vec<Card>> {
+    sqlx::query_as("SELECT b.id::text,b.revision,to_jsonb(b) AS board,to_jsonb(w) AS work,to_jsonb(s) AS source
     FROM factory_work_item_sources s
     JOIN factory_work_items w ON w.org_id=s.org_id AND w.factory_project_id=s.factory_project_id AND w.id::text=s.work_item_id
     JOIN factory_board_items b ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id AND b.work_item_id=s.work_item_id
-    WHERE s.org_id=$1 AND s.factory_project_id=$2 AND s.integration_id='gitlab'
-      AND s.source_type='pull-request' AND s.external_id IN ($3,'pull-request:' || $3)
-    LIMIT 2 FOR UPDATE OF b,w,s";
+    WHERE s.org_id=$1 AND s.factory_project_id=$2 AND
+      CASE WHEN $4::text IS NULL THEN s.integration_id='gitlab'
+        AND s.source_type='pull-request' AND s.external_id IN ($3,'pull-request:' || $3)
+      ELSE b.id::text=$4 AND s.role='origin' END
+    LIMIT 2 FOR UPDATE OF b,w,s")
+    .bind(org).bind(project).bind(key).bind(owner).fetch_all(conn).await
+}
 
 fn timestamp(value: &Value) -> Option<i64> {
     value.as_str().and_then(parse_js_date)
@@ -59,7 +70,7 @@ fn close_patch(card: &Value, iid: i64, at: Option<i64>) -> Option<Value> {
     Some(patch)
 }
 
-fn head_patch(card: &mut Value, row: &Attached, org: &str, mr: &Value, iid: i64) -> Option<Value> {
+fn head_patch(card: &mut Value, row: &Card, org: &str, mr: &Value, iid: i64) -> Option<Value> {
     let commit = &mr["last_commit"];
     let sha = nonempty_string(&commit["id"])?.to_lowercase();
     let input = HeadInput {
@@ -83,12 +94,20 @@ fn head_patch(card: &mut Value, row: &Attached, org: &str, mr: &Value, iid: i64)
 pub(super) async fn apply(
     pool: &PgPool,
     feed: &Feed,
-    (org, project): (&str, &str),
+    targets: &[(String, String)],
+    repo: (&str, &str),
     identity: &str,
-    key: &str,
     name: &str,
-    payload: &Value,
+    event: &ParsedGitLabWebhook,
 ) -> Result<bool, OrderError> {
+    let [(org, project)] = targets else {
+        return Ok(true);
+    };
+    let scope = (org.as_str(), project.as_str());
+    let Some((key, branch)) = super::gitlab_mr_target(event, repo.0) else {
+        return Ok(true);
+    };
+    let payload = &event.payload;
     let mr = &payload["object_attributes"];
     let Some(iid) = mr["iid"].as_i64().filter(|iid| *iid > 0) else {
         return Ok(true);
@@ -100,22 +119,56 @@ pub(super) async fn apply(
         return Ok(true);
     }
     let mut tx = pool.begin().await?;
-    Source::new("gitlab-pr", key)
+    Source::new("gitlab-pr", &key)
         .lock(&mut tx, org, project)
         .await?;
-    let mut rows = sqlx::query_as::<_, Attached>(ATTACHED)
-        .bind(org)
-        .bind(project)
-        .bind(key)
-        .fetch_all(&mut *tx)
-        .await?;
+    let mut rows = cards(&mut tx, scope, &key, None).await?;
+    let attached = !rows.is_empty();
+    let merged = name == "mergeRequestMerged";
+    if !attached {
+        let changes = &payload["changes"];
+        if (name == "mergeRequestUpdated"
+            && (changes.get("labels").is_some() || changes.get("assignees").is_some()))
+            || super::related_work_item_exists(&mut tx, targets, std::slice::from_ref(&key)).await?
+        {
+            return Ok(true);
+        }
+        let owners = match branch {
+            Some(branch) => super::branch_owners(&mut tx, scope, repo, branch, &key).await?,
+            None => Vec::new(),
+        };
+        match owners.as_slice() {
+            [] => {
+                if !merged {
+                    record_evaluation(
+                        &mut tx,
+                        org,
+                        project,
+                        identity,
+                        None,
+                        None,
+                        Utc::now().trunc_subsecs(3),
+                    )
+                    .await?;
+                }
+                tx.commit().await?;
+                return Ok(false);
+            }
+            [owner] if !merged && owner.compatible => {
+                rows = cards(&mut tx, scope, &key, Some(&owner.id)).await?
+            }
+            _ => return Ok(true),
+        }
+    }
     let [row] = rows.as_mut_slice() else {
         return Ok(true);
     };
-    if row.source["role"] != "attached"
-        || row.source["provider"] != "gitlab"
-        || row.source["external_id"] != format!("pull-request:{key}")
+    if merged
         || row.board["board"] != "work"
+        || (attached
+            && (row.source["role"] != "attached"
+                || row.source["provider"] != "gitlab"
+                || row.source["external_id"] != format!("pull-request:{key}")))
     {
         return Ok(true);
     }
@@ -147,6 +200,7 @@ pub(super) async fn apply(
         .next()
         .is_some_and(|s| s["role"] == "origin" && s["source_type"] != "pull-request")
         || origins.next().is_some()
+        || (!attached && sources.iter().any(|s| s["source_type"] == "pull-request"))
     {
         return Ok(true);
     }
@@ -154,14 +208,18 @@ pub(super) async fn apply(
         return Ok(true);
     };
     let patch = if closing {
-        MetadataPatch::settle_pull_request(false)
-            .update_source(&mut tx, &mut row.source)
-            .await?;
+        if attached {
+            MetadataPatch::settle_pull_request(false)
+                .update_source(&mut tx, &mut row.source)
+                .await?;
+        }
         close_patch(&card, iid, timestamp(&mr["updated_at"]))
-    } else {
+    } else if attached {
         head_patch(&mut card, row, org, mr, iid)
+    } else {
+        None
     };
-    let changed = closing || patch.is_some();
+    let changed = (closing && attached) || patch.is_some();
     let mut revision = row.revision;
     if changed {
         revision = sqlx::query_scalar(
