@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.97, edition 2024. serde, serde-saphyr, garde, schemars, strum, bon, thiserror, miette, sqlx (Postgres), jiff, jiff-sqlx, tokio, clap. Tests: cargo-nextest, proptest, insta, assert_cmd.
 
-**Spec:** https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN (Sections 16, 17, 18, 19, 20 and Phase 1 of Section 22). Roadmap and library map: `docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`.
+**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (Sections 16, 17, 18, 19, 20 and Phase 1 of Section 22). Live copy: https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN. Roadmap and library map: `docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`.
 
 ## Global Constraints
 

@@ -2,7 +2,7 @@
 
 This is the index for the tactical plans. Each plan below produces working, tested software on its own and is written out in full just before it is executed, so later plans can use what earlier ones learned.
 
-**Spec:** https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN (the design doc, "Scarlett Factory: Output to Outcome Operating System"). Section numbers below refer to it.
+**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (exported copy of the design doc; live copy at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN). Section numbers below refer to it.
 
 ## Decisions already made
 
@@ -86,6 +86,48 @@ Rules for adding a library:
 - Prefer one already in Lewis's catalog of 348.
 - Pin the version in `[workspace.dependencies]`. Crates never pin their own.
 - `rig-core` is before 1.0 and changes often. Only `scarlett-gen` may import it, behind the `Generator` trait, so an upgrade touches one crate.
+
+## Where each principle lands
+
+Every principle in the design has a concrete mechanism and a plan that builds it. A principle with no row here is not being built.
+
+| Principle (design section) | Mechanism in Scarlett | Built in |
+|---|---|---|
+| Outcome over output: the outcome is spec clauses proven within budget (1, 17) | `SPEC-NNN` clauses, `spec_NNN_*` test names, key results with executable checks | Plan 1 (naming, `goals.yaml`); design Phase 4 (outcome station) |
+| Outcome Loop and feedback (3, 6) | Rerun each goal's checks at the merge commit; store the change per bead | Plan 1 (`outcome_sample` table); design Phase 4 |
+| Planning loop, hypothesis on every bead (4, 7) | `bead.hypothesis` is `not null`; `variant_group` for candidate sets | Plan 1 (schema); design Phase 4 |
+| Four flow metrics and the constraint (5, 10) | Append-only event log; `scarlett report flow` gives time, velocity, load, efficiency, wait per station and the constraint | Plan 1 |
+| Plan vs actual, Flow Distribution (8) | `flow_item` and `plan_type` on every bead | Plan 1 (schema); design Phase 5 (scoreboard) |
+| Capacity from history, not hope (9) | Velocity from the log feeds planning | Plan 1 (data); design Phase 4 |
+| Improvement loop (11) | Failure classes counted per week; one constraint picked | Plan 1 (classes on events); design Phase 8 |
+| Outcome Tree and budgets (12) | Budget in `goals.yaml`; `budget_ledger` per node, tier and period | Plan 1 (schema, file); design Phase 6 |
+| Unified cadence (13) | Daily scoreboard, weekly constraint pick | Design Phase 5 |
+| Outcome domains (14) | `domain` on every objective and bead | Plan 1 (types); design Phase 4 (presets) |
+| One-piece flow, pull, WIP limits (15) | Per-station `limit` in `factory.yaml`; a station pulls only when the next has room | Plan 1 (config); Plan 5 (enforcement) |
+| Stop the line (15) | Red `main` pauses lanes that touch the affected crates | Plan 6 |
+| Small batches (15) | `bead.max_changed_lines: 300`, counted with `tokei` | Plan 1 (config); Plan 6 (check) |
+| Tiered routing with escalation (16) | Station-to-tier table and `cheap_tries` in `factory.yaml` | Plan 1 (config); Plan 5; design Phase 6 |
+| Contract principle: locked tests the worker cannot edit (16) | Protected paths matched with `globset`; contract fingerprint with `blake3` | Plan 2; design Phase 3 |
+| Rust excellence standard (17) | Clippy denials, `cargo-deny`, nextest `spec` profile, mutation testing, property tests | Plan 1 (applied to Scarlett itself); Plan 6 (applied to products) |
+| Control loop: sensors, actuators, error signal (18.1) | Sensors are the event log; actuators are the settings in `factory.yaml`; the error signal is key-result gap | Plan 1 (sensors, settings); Plan 5 (acting on them) |
+| Bitter Lesson: permanent machinery, temporary scaffolding (18.2) | Every model station must state a `reason` and a removal `metric` or the config is rejected | Plan 1 (`Rule::ScaffoldingUnjustified`) |
+| Generator behind one interface (18.3) | `Generator` trait; `rig-core` imported by one crate only | Plan 3 |
+| Goodhart: visible, holdout and reality checks (18.4) | Holdout runner the generator never sees; failures report the clause id only | Design Phase 3 |
+| Open decisions on every contract (18.5) | Typed record: assumption, unspecified, ambiguity, env dependency, unverified, conflict | Design Phase 3 |
+| Protected core and three authority levels (18.6) | `scarlett-core/` crates; later its own repository; agents cannot write protected paths | Plan 1 (layout); Plan 2 (path guard); design Phase 2 |
+| Typed failure responses (18.7) | `FailureClass` is a closed enum; a `fail` event without a class cannot be built or stored | Plan 1 (type and database check); design Phase 6 (responses) |
+| Near-miss accounting and evidence levels (18.7) | `near_miss` and `evidence` on every event | Plan 1 |
+| Independent layers (Swiss cheese) (18.7) | Gate, review, holdout and outcome check fail for different reasons | Plan 6; design Phase 3 and 4 |
+| Scaffolding removal experiment (18.8) | Replay suite run with one piece of scaffolding switched off | Design Phase 8 |
+| Exploring share (18.8) | `routing.exploring_share: 0.05`, capped at 0.5 by validation | Plan 1 (config); design Phase 6 |
+| Capacity, slack at the constraint, preemption (18.9) | Merge limit fixed at 1; priority classes | Plan 1 (`Rule::MergeLimit`); Plan 5 |
+| Crash-only stations, event sourcing (18.11) | State is rebuilt from the log; `append` is idempotent on `bead:station:kind:attempt` | Plan 1 (log); Plan 5 (restart) |
+| Test oracles: property, round-trip, differential (18.11) | `proptest` invariants on ids and on the flow calculation | Plan 1; design Phase 3 (for products) |
+| Amdahl's law and coupling (18.11) | Lanes split by crate dependency graph (`guppy`); the serial merge is measured as the constraint | Plan 1 (measurement); Plan 6 |
+| Statistical process control (18.11) | Control limits on flow time and first-pass yield before reacting | Design Phase 5 |
+| Gall's law (18.11) | Each plan ships something that works alone; nothing is built on an untested layer | This roadmap |
+| Information hiding (18.11) | One crate per decision likely to change (`rig-core`, sandbox backend, Git library) | Plans 2, 3 and 4 |
+| No shell | Clippy denies `Command::new`; `cargo-deny` bans shell crates; checks are argv | Plan 1 |
 
 ## Open decisions that later plans need
 
