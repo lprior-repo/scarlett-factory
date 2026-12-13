@@ -195,6 +195,8 @@ The `run_cargo_check` and `run_cargo_test` approvals can specify a repository-re
 
 Set `SCARLETT_REPLAY_VENDOR=yes` on the dispatch lab to add a locked dependency and generate a disposable vendor tree offline. The host Cargo cache must contain `itoa 1.0.19`. Run this with `--publish` to exercise the locked test and documentation tests before approval.
 
+In a native release configured with a GitHub access token, open the factory’s repository settings and choose **Load GitHub repositories**. This checks the configured account with GitHub. Choose **Connect installation**, select a repository with push access, then choose **Link repository**. The displayed link ID identifies the project repository. The per-user default and reviewer credentials in Connections are separate from the server’s configured account.
+
 To use pinned repositories, point `SCARLETT_LOCAL_REPOSITORY_MAP` at an absolute path to an operator-managed JSON file outside both directories. Replace the placeholders below with the project UUID, the project's repository **link** UUID and a full commit hash.
 
 ```json

@@ -1,0 +1,39 @@
+[
+  [
+    {
+      "id": 100,
+      "fullName": "octo/repo-two",
+      "name": "repo-two",
+      "owner": "octo",
+      "defaultBranch": "main",
+      "private": false,
+      "installationId": 99,
+      "pushedAt": "2026-01-02T00:00:00Z",
+      "installationStorageId": "UUID"
+    }
+  ],
+  [
+    {
+      "id": 100,
+      "fullName": "octo/repo-two",
+      "name": "repo-two",
+      "owner": "octo",
+      "defaultBranch": "main",
+      "private": false,
+      "installationId": 99,
+      "pushedAt": "2026-01-02T00:00:00Z",
+      "installationStorageId": "UUID"
+    },
+    {
+      "id": 99,
+      "fullName": "octo/repo",
+      "name": "repo",
+      "owner": "octo",
+      "defaultBranch": "main",
+      "private": true,
+      "installationId": 99,
+      "pushedAt": "2026-01-01T00:00:00Z",
+      "installationStorageId": "UUID"
+    }
+  ]
+]

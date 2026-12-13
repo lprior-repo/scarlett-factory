@@ -26,6 +26,14 @@ const COLLABORATOR_CACHE_MAX_ENTRIES: usize = 1000;
 const INSTALLATION_TOKEN_CACHE_TTL: Duration = Duration::from_secs(59 * 60);
 const INSTALLATION_TOKEN_CACHE_MAX_ENTRIES: usize = 1000;
 
+fn github_get(client: &reqwest::Client, token: &str, path: &str) -> reqwest::RequestBuilder {
+    client
+        .get(format!("{API_BASE}{path}"))
+        .bearer_auth(token)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header(reqwest::header::USER_AGENT, "scarlett-factory")
+}
+
 #[derive(Clone)]
 pub(crate) struct GithubAppAuth {
     app_id: String,
@@ -33,6 +41,56 @@ pub(crate) struct GithubAppAuth {
     pub(crate) slug: String,
     client: reqwest::Client,
     lookups: Arc<CollaboratorLookups>,
+}
+
+pub(crate) struct GithubTokenAuth {
+    token: String,
+    client: reqwest::Client,
+}
+
+impl super::ProjectReads {
+    pub(super) async fn github_get(
+        &self,
+        installation_id: f64,
+        path: &str,
+    ) -> Option<reqwest::Response> {
+        if let Some(token) = &self.github_token {
+            return github_get(&token.client, &token.token, path)
+                .send()
+                .await
+                .ok();
+        }
+        self.github_app
+            .as_ref()?
+            .installation_response(installation_id, path)
+            .await
+    }
+}
+
+impl GithubTokenAuth {
+    pub(crate) fn new(
+        token: String,
+        extra_root: Option<reqwest::Certificate>,
+    ) -> Result<Self, reqwest::Error> {
+        let mut builder = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(root) = extra_root {
+            builder = builder.add_root_certificate(root);
+        }
+        Ok(Self {
+            token,
+            client: builder.build()?,
+        })
+    }
+
+    pub(super) async fn owner(&self) -> Option<(String, String)> {
+        let user: serde_json::Value =
+            send_json(github_get(&self.client, &self.token, "/user")).await?;
+        let id = user["id"].as_u64()?;
+        let login = user["login"].as_str()?.trim();
+        (!login.is_empty()).then(|| (id.to_string(), login.to_owned()))
+    }
 }
 
 #[derive(Default)]
@@ -198,22 +256,37 @@ impl GithubAppAuth {
         installation_id: f64,
         path: &str,
     ) -> Option<T> {
-        let token = self.installation_token(installation_id).await?;
-        let response = self
-            .client
-            .get(format!("{API_BASE}{path}"))
-            .bearer_auth(&token)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header(reqwest::header::USER_AGENT, "scarlett-factory")
-            .send()
-            .await
-            .ok()?;
+        let response = self.installation_response(installation_id, path).await?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            locked(&self.lookups.tokens).remove(&js_number_string(installation_id));
             return None;
         }
         let body = response.error_for_status().ok()?.bytes().await.ok()?;
         serde_json::from_slice(&body).ok()
+    }
+
+    pub(crate) async fn installation_response(
+        &self,
+        installation_id: f64,
+        path: &str,
+    ) -> Option<reqwest::Response> {
+        let key = js_number_string(installation_id);
+        let token = self.installation_token(installation_id).await?;
+        let response = github_get(&self.client, &token, path).send().await.ok()?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            locked(&self.lookups.tokens).remove(&key);
+        }
+        Some(response)
+    }
+
+    pub(super) async fn repository_installation(&self, path: &str) -> Option<reqwest::Response> {
+        github_get(
+            &self.client,
+            &self.app_jwt()?,
+            &format!("{path}/installation"),
+        )
+        .send()
+        .await
+        .ok()
     }
 
     pub(crate) async fn installation_access_token(&self, installation_id: f64) -> Option<String> {

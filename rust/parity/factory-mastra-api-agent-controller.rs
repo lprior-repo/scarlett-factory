@@ -1265,6 +1265,7 @@ mod test_support {
             gitlab: None,
             github_webhook_secret: String::new(),
             github_app: None,
+            github_token: None,
             gitlab_webhook_secret: String::new(),
             local_factory_settings: false,
             integrations_readiness: readiness,

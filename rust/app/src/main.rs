@@ -461,6 +461,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
             )?)),
             _ => None,
         },
+        github_token: match &source_control_config.github {
+            Some(environment::GithubAuth::Token(token)) => {
+                Some(Arc::new(units::github_collaborator::GithubTokenAuth::new(
+                    token.clone(),
+                    github_test_root()?,
+                )?))
+            }
+            _ => None,
+        },
         gitlab_webhook_secret: source_control_config
             .gitlab
             .as_ref()

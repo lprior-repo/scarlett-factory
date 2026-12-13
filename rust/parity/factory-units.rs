@@ -614,6 +614,7 @@ pub struct ProjectReads {
     pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
+    pub(crate) github_token: Option<Arc<github_collaborator::GithubTokenAuth>>,
     pub gitlab_webhook_secret: String,
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,

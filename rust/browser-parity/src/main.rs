@@ -174,6 +174,49 @@ fn check_stale_selection(
     Ok(())
 }
 
+fn verify_github_discovery(s: &Session<'_>, base: &str) -> Res<()> {
+    let project: String = serde_json::from_reader(std::io::stdin().lock())?;
+    if !is_uuid(&project) {
+        return Err("invalid GitHub project fixture".into());
+    }
+    s.navigate(&format!("{base}/factories/{project}/settings/repositories"))?;
+    s.wait_text("No source control installations are available to this factory.")?;
+    s.click(&button("Load GitHub repositories"))?;
+    s.find("//select[@id='source-control-installation']/option[.='octo (github)']")?;
+    s.click(&button("Connect installation"))?;
+    s.find("//button[@data-source-control-link='99']")?;
+    s.block_request("*/web/github/repos")?;
+    s.click(&button("Load GitHub repositories"))?;
+    s.find("//section[@aria-labelledby='settings-source-control-repositories']//p[@role='alert']")?;
+    s.find("//p[.='No repositories are available for this installation.']")?;
+    if s.count("//button[@data-source-control-link]")? != 0 {
+        return Err("failed refresh left stale remote repositories linkable".into());
+    }
+    s.clear_blocked_requests()?;
+    s.click(&button("Load GitHub repositories"))?;
+    let option = "//select[@id='source-control-repository']/option[.='octo/repo']";
+    s.click("//select[@id='source-control-repository']/option[.='octo/second']")?;
+    s.click("//button[@data-source-control-link='101']")?;
+    s.wait_text("Source-control repository not found (404)")?;
+    s.click(option)?;
+    s.click("//button[@data-source-control-link='99']")?;
+    let active = "//li[@data-membership='Active'][.//strong='octo/repo']";
+    s.find(active)?;
+    s.find("//code[@data-source-control-link-id]")?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find(active)?;
+    s.click(&button("Load GitHub repositories"))?;
+    s.find("//select[@id='source-control-repository']/option[.='octo/second']")?;
+    s.click(option)?;
+    s.find("//code[@data-source-control-link-id]")?;
+    if s.count(option)? != 1 || s.count("//button[@data-source-control-link='99']")? != 0 {
+        return Err("GitHub refresh offered an already linked repository twice".into());
+    }
+    s.check_narrow_layout()?;
+    println!("PASS: discovered the GitHub account and paged repositories, linked, reloaded and deduplicated");
+    Ok(())
+}
+
 fn verify_repository_link(s: &Session<'_>, base: &str) -> Res<()> {
     let [project, installation, repository]: [String; 3] =
         serde_json::from_reader(std::io::stdin().lock())?;
@@ -367,6 +410,34 @@ fn exact_text(text: &str) -> String {
 const INTAKE: &str = "//*[@data-phase='intake']";
 
 impl Session<'_> {
+    fn block_request(&self, pattern: &str) -> Res<()> {
+        self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({"cmd":"Network.enable","params":{}})),
+        )?;
+        self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({"cmd":"Network.setBlockedURLs","params":{"urls":[pattern]}})),
+        )?;
+        Ok(())
+    }
+
+    fn clear_blocked_requests(&self) -> Res<()> {
+        self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({"cmd":"Network.setBlockedURLs","params":{"urls":[]}})),
+        )?;
+        self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({"cmd":"Network.disable","params":{}})),
+        )?;
+        Ok(())
+    }
+
     fn cmd(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
         let url = format!("{}/session/{}{}", self.driver, self.id, path);
         raw(self.http, method, &url, body)
@@ -976,22 +1047,10 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         ))?;
     }
     let reload = "//*[@data-testid='intake-route-conflict-reload']";
-    let network = |cmd: &str, params: Value| {
-        s.cmd(
-            Method::POST,
-            "/goog/cdp/execute",
-            Some(json!({"cmd":cmd,"params":params})),
-        )
-    };
-    network("Network.enable", json!({}))?;
-    network(
-        "Network.setBlockedURLs",
-        json!({"urls":["*/intake-routes?*"]}),
-    )?;
+    s.block_request("*/intake-routes?*")?;
     s.click(reload)?;
     s.find(&format!("{editor}//*[@role='alert' and not(@data-testid)]"))?;
-    network("Network.setBlockedURLs", json!({"urls":[]}))?;
-    network("Network.disable", json!({}))?;
+    s.clear_blocked_requests()?;
     let draft_input = s.find(&format!("{editor}//input[@name='name']"))?;
     let draft_name = s.cmd(
         Method::GET,
@@ -1679,21 +1738,10 @@ fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
     let url = format!("{root}/parity-title-generated");
     let input = "//label[normalize-space(.)='Session title']/input";
     let heading = |title: &str| s.find(&format!("//main//h1[normalize-space(.)='{title}']"));
-    let network = |cmd, params| {
-        s.cmd(
-            Method::POST,
-            "/goog/cdp/execute",
-            Some(json!({"cmd":cmd,"params":params})),
-        )
-    };
-    network("Network.enable", json!({}))?;
-    network(
-        "Network.setBlockedURLs",
-        json!({"urls":["*/web/user-sessions/parity-title-generated"]}),
-    )?;
+    s.block_request("*/web/user-sessions/parity-title-generated")?;
     s.navigate(&url)?;
     s.find("//p[@role='alert' and contains(.,'Could not load the session title')]")?;
-    network("Network.setBlockedURLs", json!({"urls":[]}))?;
+    s.clear_blocked_requests()?;
     s.click(&button("Retry title"))?;
     heading("Generated before")?;
     s.click(&button("Rename session"))?;
@@ -1810,6 +1858,7 @@ fn main() -> Res<()> {
     };
 
     let result = match shot.as_deref() {
+        Some("--github-repository-fixture") => verify_github_discovery(&session, &base),
         Some("--link-repository-fixture") => verify_repository_link(&session, &base),
         Some("--run-decision-fixture") => verify_run_decision(&session, &base),
         Some("--session-title-fixture") => verify_session_title(&session, &base),

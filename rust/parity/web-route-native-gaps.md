@@ -2,6 +2,10 @@
 
 Audited Scarlett's installed `@mastra/factory` and deployer packages and the Rust HTTP router at upstream `main` `54a5977942557c93a243717f523bbbaf1cbd42ac`.
 
+## Subsequent GitHub coverage
+
+The native server now handles token-mode `/auth/github/connect`, `GET /web/github/repos` and linking by GitHub repository identity. The token-mode comparison includes pagination, search, write permissions, mismatched IDs and upstream errors. The original audit below predates those changes. GitHub App OAuth, automatic backlog ingestion and full provider parity remain open.
+
 ## Route registration
 
 The first inventory's zero-route conclusion was incorrect: `src/mastra/index.ts` constructs `MastraFactory` and calls `factory.prepare()` (`src/mastra/index.ts:130-154`), which assembles `server.apiRoutes`. The route assembly is in `node_modules/@mastra/factory/dist/routes/surface.js:461-704`, and `factory.js:1432-1610` installs the custom routes alongside integration routes.

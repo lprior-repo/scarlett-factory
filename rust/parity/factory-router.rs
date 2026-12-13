@@ -17,6 +17,8 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::*;
+#[path = "factory-github-repos.rs"]
+mod factory_github_repos;
 #[path = "factory-telemetry-activity.rs"]
 mod factory_telemetry_activity;
 
@@ -179,7 +181,12 @@ async fn source_control_catalog(
     )
     .await
     {
-        Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
+        Ok(Some(mut body)) => {
+            if storage.github_token.is_some() {
+                body["githubTokenConfigured"] = json!(true);
+            }
+            native_json(StatusCode::OK, body, headers)
+        }
         Ok(None) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Project not found"}),
@@ -1507,6 +1514,13 @@ pub fn router(
         .route(
             "/web/github/status",
             integration_readiness.guard("github", any(factory_status_voice::handle)),
+        )
+        .route(
+            "/web/github/repos",
+            integration_readiness.guard(
+                "github",
+                any(factory_route_registry::fallback).get(factory_github_repos::handle),
+            ),
         )
         .route(
             "/web/github/pat",

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,6 +11,8 @@ use crate::api::{self, encode};
 #[serde(rename_all = "camelCase")]
 struct SourceControlCatalog {
     installations: Vec<CatalogInstallation>,
+    #[serde(default)]
+    github_token_configured: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -28,6 +32,66 @@ struct CatalogRepository {
     slug: String,
     default_branch: Option<String>,
     link_id: Option<String>,
+    #[serde(skip)]
+    remote: bool,
+}
+
+#[derive(Deserialize)]
+struct GithubRepositories {
+    repos: Vec<GithubRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GithubRepository {
+    id: u64,
+    full_name: String,
+    default_branch: Option<String>,
+    installation_storage_id: String,
+}
+
+impl SourceControlCatalog {
+    fn include_github(&mut self, remote: &GithubRepositories) {
+        for installation in self
+            .installations
+            .iter_mut()
+            .filter(|i| i.integration_id == "github")
+        {
+            let mut known: HashSet<_> = installation
+                .repositories
+                .iter()
+                .map(|r| r.slug.clone())
+                .collect();
+            for item in remote
+                .repos
+                .iter()
+                .filter(|r| r.installation_storage_id == installation.id)
+            {
+                if known.insert(item.full_name.clone()) {
+                    installation.repositories.push(CatalogRepository {
+                        id: item.id.to_string(),
+                        slug: item.full_name.clone(),
+                        default_branch: item.default_branch.clone(),
+                        link_id: None,
+                        remote: true,
+                    });
+                }
+            }
+        }
+    }
+}
+
+async fn connect_github() -> Result<GithubRepositories, String> {
+    let response = gloo_net::http::Request::get("/auth/github/connect")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.url().ends_with("/?github=connected") {
+        return Err("GitHub could not verify the configured account.".to_owned());
+    }
+    api::get("/web/github/repos")
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -147,8 +211,13 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
         "/web/factory/projects/{}/source-control",
         encode(&project_id)
     );
+    let mut remote = use_signal(|| None::<GithubRepositories>);
     let mut state = use_resource(use_reactive!(|base| async move {
-        api::get::<SourceControlCatalog>(&format!("{base}-catalog")).await
+        let mut catalog = api::get::<SourceControlCatalog>(&format!("{base}-catalog")).await?;
+        if let Some(repos) = remote.read().as_ref() {
+            catalog.include_github(repos);
+        }
+        Ok::<_, api::ApiError>(catalog)
     }));
     let mut account = use_signal(String::new);
     let mut repo = use_signal(String::new);
@@ -163,9 +232,10 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
         failure.set(None);
         spawn(async move {
             match api::post::<Value>(&path, &body).await {
-                Ok(_) => {
+                Ok(response) => {
                     state.restart();
-                    if body.get("repositoryId").is_some() {
+                    if let Some(id) = response["projectRepository"]["repositoryId"].as_str() {
+                        repo.set(id.to_owned());
                         on_saved.call(());
                     }
                 }
@@ -193,6 +263,31 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                 .or_else(|| repositories.first());
             let connections = format!("{base}-connections");
             rsx! {
+                if catalog.github_token_configured {
+                    button {
+                        r#type: "button", disabled,
+                        onclick: move |_| async move {
+                            if *saving.peek() || state.pending() {return;}
+                            saving.set(true);
+                            failure.set(None);
+                            match connect_github().await {
+                                Ok(repos) => {
+                                    if account.peek().is_empty() && let Some(first) = repos.repos.first() {
+                                        account.set(first.installation_storage_id.clone());
+                                        repo.set(String::new());
+                                    }
+                                    remote.set(Some(repos));
+                                }
+                                Err(message) => {
+                                    remote.set(None);
+                                    failure.set(Some(message));
+                                }
+                            }
+                            saving.set(false);
+                        },
+                        "Load GitHub repositories"
+                    }
+                }
                 if let Some(installation) = selected {
                     label { r#for: "source-control-installation", "Installation" }
                     select {
@@ -231,7 +326,11 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                                     r#type: "button", disabled, "data-source-control-link": "{repository.id}",
                                     onclick: {
                                         let path = format!("{connections}/{}/repositories", encode(connection));
-                                        let mut body = json!({"repositoryId": repository.id, "selectIntake": false});
+                                        let mut body = if repository.remote {
+                                            json!({"repository":{"externalId":repository.id, "slug":repository.slug},"selectIntake":false})
+                                        } else {
+                                            json!({"repositoryId": repository.id, "selectIntake": false})
+                                        };
                                         if let Some(branch) = &repository.default_branch {
                                             body["branch"] = json!(branch);
                                         }

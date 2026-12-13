@@ -2,6 +2,7 @@ use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -12,14 +13,14 @@ use super::super::factory_projects::is_uuid;
 use super::super::factory_session_mutations::retire_session;
 use super::super::{ProjectReads, native_json};
 use super::input::{
-    RepositoryLinkInput, RepositoryUpdateInput, parse_repository_link_input,
+    RepositoryLinkInput, RepositorySelector, RepositoryUpdateInput, parse_repository_link_input,
     parse_repository_update_input,
 };
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const CONNECTION_COLUMNS: &str = "c.id::text AS id, c.factory_project_id, c.integration_id, \
-     c.installation_id";
+     c.installation_id, i.external_id AS installation_external_id";
 const LINK_COLUMNS: &str = "pr.id::text AS id, pr.connection_id, pr.repository_id, pr.branch, \
      pr.setup_command, pr.teardown_command, pr.position, pr.in_environment, pr.last_build_status, \
      pr.last_build_error, pr.created_at, pr.updated_at";
@@ -32,6 +33,7 @@ struct ConnectionRow {
     factory_project_id: String,
     integration_id: String,
     installation_id: String,
+    installation_external_id: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -65,6 +67,22 @@ struct RepositoryRow {
 struct Found {
     integration_id: &'static str,
     connection: ConnectionRow,
+}
+
+#[derive(Deserialize)]
+struct GithubRepository {
+    id: u64,
+    full_name: String,
+    default_branch: Option<String>,
+    private: bool,
+    owner: GithubRepositoryOwner,
+    #[serde(default)]
+    permissions: Value,
+}
+
+#[derive(Deserialize)]
+struct GithubRepositoryOwner {
+    login: String,
 }
 
 fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
@@ -139,11 +157,11 @@ async fn get_connection(
 ) -> Result<Option<ConnectionRow>, sqlx::Error> {
     sqlx::query_as::<_, ConnectionRow>(&format!(
         "SELECT {CONNECTION_COLUMNS} FROM factory_project_source_control_connections c \
+         JOIN source_control_installations i ON i.id::text = c.installation_id \
+           AND i.org_id = $3 AND i.integration_id = c.integration_id \
          WHERE c.id = $1::uuid AND c.integration_id = $2 \
            AND EXISTS (SELECT 1 FROM factory_projects p \
-                       WHERE p.id::text = c.factory_project_id AND p.org_id = $3) \
-           AND EXISTS (SELECT 1 FROM source_control_installations i WHERE i.id::text = c.installation_id \
-                       AND i.org_id = $3 AND i.integration_id = c.integration_id)"
+                       WHERE p.id::text = c.factory_project_id AND p.org_id = $3)"
     ))
     .bind(id)
     .bind(integration_id)
@@ -377,25 +395,49 @@ pub(super) async fn link_repository(
             &headers,
         ));
     };
-    if input.by_slug {
-        return Outcome::Delegate(request_from(parts, bytes));
-    }
-    let Some(repository_id) = &input.repository_id else {
-        return Outcome::Delegate(request_from(parts, bytes));
-    };
-    let repository = get_repository(&storage.pool, found.integration_id, repository_id).await;
-    let repository = match repository {
-        Ok(Some(repository)) if repository.installation_id == found.connection.installation_id => {
-            repository
+    let repository = match &input.repository {
+        RepositorySelector::Id(repository_id) => {
+            match get_repository(&storage.pool, found.integration_id, repository_id).await {
+                Ok(Some(repository))
+                    if repository.installation_id == found.connection.installation_id =>
+                {
+                    repository
+                }
+                Ok(_) => {
+                    return Outcome::Native(error(
+                        StatusCode::NOT_FOUND,
+                        "Source-control repository not found",
+                        &headers,
+                    ));
+                }
+                Err(e) => {
+                    return Outcome::Native(internal("project repository link", &e, &headers));
+                }
+            }
         }
-        Ok(_) => {
-            return Outcome::Native(error(
-                StatusCode::NOT_FOUND,
-                "Source-control repository not found",
-                &headers,
-            ));
+        RepositorySelector::BySlug { external_id, slug } if found.integration_id == "github" => {
+            match resolve_github_repository(storage, &found.connection, external_id, slug).await {
+                Ok(Some(repository)) => repository,
+                Ok(None) => {
+                    return Outcome::Native(error(
+                        StatusCode::NOT_FOUND,
+                        "Source-control repository not found",
+                        &headers,
+                    ));
+                }
+                Err(message) => {
+                    eprintln!("Native GitHub repository lookup failed: {message}");
+                    return Outcome::Native(native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"internal_error","message":"Internal Server Error"}),
+                        &headers,
+                    ));
+                }
+            }
         }
-        Err(e) => return Outcome::Native(internal("project repository link", &e, &headers)),
+        RepositorySelector::BySlug { .. } => {
+            return Outcome::Delegate(request_from(parts, bytes));
+        }
     };
     let link = insert_link(&storage.pool, &found.connection, &repository, &input).await;
     let link = match link {
@@ -421,6 +463,93 @@ pub(super) async fn link_repository(
         ),
         Err(e) => internal("project repository link", &e, &headers),
     })
+}
+
+async fn github_response<T: serde::de::DeserializeOwned>(
+    response: Option<rig_reqwest::reqwest::Response>,
+) -> Result<Option<T>, String> {
+    let response = response.ok_or("GitHub request failed")?;
+    match response.status() {
+        StatusCode::NOT_FOUND => Ok(None),
+        status if !status.is_success() => Err(format!("GitHub returned HTTP {status}")),
+        _ => response
+            .json()
+            .await
+            .map(Some)
+            .map_err(|error| error.to_string()),
+    }
+}
+
+async fn resolve_github_repository(
+    storage: &ProjectReads,
+    connection: &ConnectionRow,
+    expected_external_id: &str,
+    expected_slug: &str,
+) -> Result<Option<RepositoryRow>, String> {
+    let Some(parts) = factory_github::rest::split_repo_full_name(expected_slug) else {
+        return Ok(None);
+    };
+    if expected_slug
+        .split('/')
+        .any(|part| matches!(part, "" | "." | ".."))
+        || parts.repo.contains('/')
+    {
+        return Ok(None);
+    }
+    let path = format!(
+        "/repos/{}/{}",
+        factory_github::rest::encode_path_segment(parts.owner),
+        factory_github::rest::encode_path_segment(parts.repo)
+    );
+    let Ok(installation_number) = connection.installation_external_id.parse::<u64>() else {
+        return Ok(None);
+    };
+    if let Some(app) = &storage.github_app {
+        let grant = github_response::<Value>(app.repository_installation(&path).await).await?;
+        if grant.and_then(|v| v["id"].as_u64()) != Some(installation_number) {
+            return Ok(None);
+        }
+    } else if storage.github_token.is_none() {
+        return Ok(None);
+    }
+    let response = storage.github_get(installation_number as f64, &path).await;
+    let Some(repository) = github_response::<GithubRepository>(response).await? else {
+        return Ok(None);
+    };
+    if repository.id.to_string() != expected_external_id
+        || repository.full_name != expected_slug
+        || (storage.github_token.is_some() && repository.permissions["push"] != true)
+    {
+        return Ok(None);
+    }
+    let default_branch = repository
+        .default_branch
+        .filter(|branch| {
+            super::super::factory_source_control_session_create::is_valid_git_ref(branch)
+        })
+        .unwrap_or_else(|| "main".to_owned());
+    let provider_metadata = json!({"private": repository.private, "owner": repository.owner.login});
+    sqlx::query_as::<_, RepositoryRow>(
+        "INSERT INTO source_control_repositories \
+         (id, installation_id, external_id, slug, default_branch, provider_metadata, created_at, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, \
+                 date_trunc('milliseconds', transaction_timestamp()), date_trunc('milliseconds', transaction_timestamp())) \
+         ON CONFLICT (installation_id, external_id) DO UPDATE SET \
+           slug = EXCLUDED.slug, default_branch = EXCLUDED.default_branch, \
+           provider_metadata = EXCLUDED.provider_metadata, \
+           updated_at = date_trunc('milliseconds', transaction_timestamp()) \
+         RETURNING id::text AS id, installation_id, external_id, slug, default_branch, \
+                   provider_metadata, created_at, updated_at",
+    )
+    .bind(&connection.installation_id)
+    .bind(expected_external_id)
+    .bind(expected_slug)
+    .bind(default_branch)
+    .bind(provider_metadata)
+    .fetch_one(&storage.pool)
+    .await
+    .map(Some)
+    .map_err(|error| error.to_string())
 }
 
 async fn add_intake_source(pool: &PgPool, slug: &str) -> Result<(), sqlx::Error> {
@@ -637,6 +766,7 @@ mod tests {
             factory_project_id: "5c000000-0000-4000-8000-0000000000c2".to_owned(),
             integration_id: "github".to_owned(),
             installation_id: "5c000000-0000-4000-8000-0000000000a1".to_owned(),
+            installation_external_id: "9001".to_owned(),
         };
         let link = LinkRow {
             id: "5c000000-0000-4000-8000-0000000000e1".to_owned(),

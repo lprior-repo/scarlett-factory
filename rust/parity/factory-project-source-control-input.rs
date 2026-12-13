@@ -7,12 +7,16 @@ const MAX_REPOSITORY_COMMAND_LENGTH: usize = 2_000;
 const MAX_BRANCH_LENGTH: usize = 255;
 
 pub(super) struct RepositoryLinkInput {
-    pub repository_id: Option<String>,
-    pub by_slug: bool,
+    pub repository: RepositorySelector,
     pub branch: Option<String>,
     pub setup_command: Option<String>,
     pub teardown_command: Option<String>,
     pub select_intake: bool,
+}
+
+pub(super) enum RepositorySelector {
+    Id(String),
+    BySlug { external_id: String, slug: String },
 }
 
 #[derive(Default)]
@@ -77,24 +81,19 @@ pub(super) fn parse_repository_link_input(value: Option<&Value>) -> Option<Repos
         .and_then(Value::as_str)
         .filter(|repository_id| is_uuid(repository_id))
         .map(str::to_owned);
-    let mut by_slug = false;
-    if let Some(candidate @ Value::Object(_)) = object.get("repository") {
-        let external_id = parse_optional_string(candidate.get("externalId"), MAX_NAME_LENGTH);
-        let slug = parse_optional_string(candidate.get("slug"), MAX_NAME_LENGTH);
-        if !matches!(
-            (external_id, slug),
-            (
-                OptionalString::Value(Some(_)),
-                OptionalString::Value(Some(_))
-            )
-        ) {
-            return None;
-        }
-        by_slug = true;
-    }
-    if repository_id.is_none() && !by_slug {
-        return None;
-    }
+    let by_slug = if let Some(candidate @ Value::Object(_)) = object.get("repository") {
+        let required = |key| match parse_optional_string(candidate.get(key), MAX_NAME_LENGTH) {
+            OptionalString::Value(value) => value,
+            _ => None,
+        };
+        Some(RepositorySelector::BySlug {
+            external_id: required("externalId")?,
+            slug: required("slug")?,
+        })
+    } else {
+        None
+    };
+    let repository = repository_id.map(RepositorySelector::Id).or(by_slug)?;
     let field =
         |key: &str, max_length: usize| match parse_optional_string(object.get(key), max_length) {
             OptionalString::Absent => Ok(None),
@@ -105,8 +104,7 @@ pub(super) fn parse_repository_link_input(value: Option<&Value>) -> Option<Repos
     let setup_command = field("setupCommand", MAX_REPOSITORY_COMMAND_LENGTH).ok()?;
     let teardown_command = field("teardownCommand", MAX_REPOSITORY_COMMAND_LENGTH).ok()?;
     Some(RepositoryLinkInput {
-        repository_id,
-        by_slug,
+        repository,
         branch,
         setup_command,
         teardown_command,
@@ -152,12 +150,11 @@ mod tests {
             "teardownCommand": "", "selectIntake": true
         })))
         .expect("valid link");
-        assert_eq!(input.repository_id.as_deref(), Some(INSTALLATION));
+        assert!(matches!(input.repository, RepositorySelector::Id(id) if id == INSTALLATION));
         assert_eq!(input.branch.as_deref(), Some("feat/x"));
         assert_eq!(input.setup_command.as_deref(), Some("npm ci"));
         assert_eq!(input.teardown_command, None);
         assert!(input.select_intake);
-        assert!(!input.by_slug);
 
         let cleared = parse_repository_link_input(Some(&json!({
             "repositoryId": INSTALLATION, "branch": null, "setupCommand": null, "teardownCommand": null
@@ -177,7 +174,10 @@ mod tests {
             "repository": {"externalId": " 7001 ", "slug": "acme/alpha"}
         })))
         .expect("repository input");
-        assert!(resolved.by_slug);
+        assert!(
+            matches!(resolved.repository, RepositorySelector::BySlug { external_id, slug }
+            if external_id == "7001" && slug == "acme/alpha")
+        );
         assert!(resolved.select_intake);
 
         for invalid in [

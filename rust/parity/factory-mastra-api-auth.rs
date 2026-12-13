@@ -1,9 +1,10 @@
+use axum::Extension;
 use axum::extract::{Path, Request};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
 
-use super::{local_mutation_request, native_json};
+use super::{ProjectReads, local_mutation_request, native_json};
 const PERMISSION_PATTERN_NAMES: &[&str] = &[
     "*",
     "*:create",
@@ -262,19 +263,10 @@ pub(super) async fn deployer_current_user(request: Request) -> Response {
     )
 }
 
-pub(super) async fn github_connect(request: Request) -> Response {
-    if request
-        .headers()
-        .get("sec-fetch-site")
-        .and_then(|value| value.to_str().ok())
-        == Some("cross-site")
-    {
-        return native_json(
-            StatusCode::FORBIDDEN,
-            json!({"error": "forbidden", "reason": "cross_site_request"}),
-            request.headers(),
-        );
-    }
+pub(super) async fn github_connect(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -282,17 +274,54 @@ pub(super) async fn github_connect(request: Request) -> Response {
             request.headers(),
         );
     }
-    github_redirect(request)
+    let site = request
+        .headers()
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok());
+    if site == Some("cross-site") || (site == Some("same-site") && storage.github_token.is_some()) {
+        return native_json(
+            StatusCode::FORBIDDEN,
+            json!({"error": "forbidden", "reason": "cross_site_request"}),
+            request.headers(),
+        );
+    }
+    let Some(token) = storage.github_token else {
+        return github_redirect(request, "/?github=connected");
+    };
+    let Some((external_id, account_name)) = token.owner().await else {
+        return github_redirect(request, "/?github=error");
+    };
+    let stored = sqlx::query(
+        "INSERT INTO source_control_installations \
+         (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, \
+          provider_metadata, created_at) \
+         VALUES (gen_random_uuid(), 'github', 'local', 'local', $1, $2, 'User', '{}'::jsonb, \
+          date_trunc('milliseconds', transaction_timestamp())) \
+         ON CONFLICT (integration_id, org_id, external_id) DO UPDATE SET \
+          connected_by_user_id = EXCLUDED.connected_by_user_id, \
+          account_name = EXCLUDED.account_name, \
+          account_type = EXCLUDED.account_type, \
+          provider_metadata = EXCLUDED.provider_metadata, \
+          created_at = EXCLUDED.created_at",
+    )
+    .bind(external_id)
+    .bind(account_name)
+    .execute(&storage.pool)
+    .await;
+    if stored.is_err() {
+        return github_redirect(request, "/?github=error");
+    }
+    github_redirect(request, "/?github=connected")
 }
 
 pub(super) async fn github_callback(request: Request) -> Response {
-    github_redirect(request)
+    github_redirect(request, "/?github=connected")
 }
 
-fn github_redirect(request: Request) -> Response {
+fn github_redirect(request: Request, location: &str) -> Response {
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::FOUND;
-    if let Ok(location) = "/?github=connected".parse() {
+    if let Ok(location) = location.parse() {
         response.headers_mut().insert("location", location);
     }
     super::add_cors(request.headers(), response.headers_mut());
