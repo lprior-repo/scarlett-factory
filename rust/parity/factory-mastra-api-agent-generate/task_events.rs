@@ -14,15 +14,21 @@ impl Steps {
         provider: WireKind,
         ctx: &StreamContext,
         response: &Value,
+        lead: &str,
         calls: &[Value],
         injected: Option<&str>,
     ) -> Value {
         let mut payload = match provider {
             WireKind::OpenAi => stream_payload(ctx, response),
-            WireKind::Anthropic => super::anthropic::anthropic_stream_payload(ctx, response, ""),
+            WireKind::Anthropic => super::anthropic::anthropic_stream_payload(ctx, response, lead),
         };
         let mut step = payload["output"]["steps"][0].take();
-        let [mut assistant, mut tool] = pair(calls);
+        let mut finalized = if lead.is_empty() {
+            Vec::new()
+        } else {
+            vec![step["content"][0].clone()]
+        };
+        let [mut assistant, mut tool] = pair(calls, finalized.clone());
         let mut content = assistant["content"].clone();
         for part in content.as_array_mut().into_iter().flatten() {
             part["providerOptions"]["mastra"] = json!({"createdAt":ctx.timestamp});
@@ -35,13 +41,17 @@ impl Steps {
         payload["stepResult"]["isContinued"] = json!(true);
         self.project(ctx, &mut payload, &mut step, &[&assistant, &tool]);
 
-        let mut finalized = Vec::new();
+        let offset = finalized.len();
+        if !lead.is_empty() {
+            assistant["content"][0]["providerOptions"]["mastra"]["tokenEstimate"] =
+                memory::token_estimate("text", lead);
+        }
         for (i, call) in calls.iter().enumerate() {
             let estimates = call_token_estimates(call);
-            assistant["content"][i]["providerOptions"]["mastra"] = estimates.clone();
+            assistant["content"][offset + i]["providerOptions"]["mastra"] = estimates.clone();
             tool["content"][i]["providerOptions"]["mastra"] = estimates;
             finalized.push(match provider {
-                WireKind::OpenAi => assistant["content"][i].clone(),
+                WireKind::OpenAi => assistant["content"][offset + i].clone(),
                 WireKind::Anthropic => call_part(call),
             });
             let mut result = tool["content"][i].clone();
@@ -120,9 +130,10 @@ impl Steps {
     }
 }
 
-pub(super) fn pair(calls: &[Value]) -> [Value; 2] {
+pub(super) fn pair(calls: &[Value], mut content: Vec<Value>) -> [Value; 2] {
+    content.extend(calls.iter().map(call_part));
     [
-        json!({"role":"assistant","content":calls.iter().map(call_part).collect::<Vec<_>>()}),
+        json!({"role":"assistant","content":content}),
         json!({"role":"tool","content":calls.iter().map(result_part).collect::<Vec<_>>()}),
     ]
 }

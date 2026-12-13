@@ -87,6 +87,7 @@ pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
 pub(super) fn continue_turn(
     provider: WireKind,
     input: &mut Vec<Value>,
+    lead: &str,
     calls: &[Value],
     text: Option<&str>,
 ) {
@@ -101,6 +102,9 @@ pub(super) fn continue_turn(
         }
         WireKind::Anthropic => {
             let mut tools = Vec::new();
+            if !lead.is_empty() {
+                tools.push(json!({"type":"text","text":lead}));
+            }
             let mut results = Vec::new();
             for call in calls {
                 tools.push(json!({"type":"tool_use","id":call["toolCallId"],"name":call["toolName"],"input":call["args"]}));

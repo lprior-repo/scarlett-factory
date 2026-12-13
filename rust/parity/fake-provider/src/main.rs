@@ -246,6 +246,11 @@ fn marked_tool_call(text: &str) -> Option<(&str, &str)> {
         .split_once(' ')
 }
 
+fn anthropic_mixed_text(text: &str) -> Option<String> {
+    text.contains("[anthropic-mixed-text]")
+        .then(|| "oracle:The task was identified and will be recorded.".to_owned())
+}
+
 fn function_name(tool: &Value) -> Option<&str> {
     if tool["function"].is_object() {
         tool["function"]["name"].as_str()
@@ -412,47 +417,58 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
 }
 
 fn messages_stream(mut message: Value, text: &str, call: Option<&Value>) -> String {
-    let (block, delta, stop) = match call {
-        Some(call) => (
-            json!({"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}),
-            json!({"type":"input_json_delta","partial_json":call["arguments"]}),
-            "tool_use",
-        ),
-        None => (
-            json!({"type":"text","text":""}),
-            json!({"type":"text_delta","text":text}),
-            "end_turn",
-        ),
-    };
     message["content"] = json!([]);
     message["stop_reason"] = Value::Null;
     message["usage"]["output_tokens"] = json!(0);
     let mut events = String::new();
-    for (name, value) in [
-        (
-            "message_start",
-            json!({"type":"message_start","message":message}),
-        ),
-        (
-            "content_block_start",
-            json!({"type":"content_block_start","index":0,"content_block":block}),
-        ),
-        (
-            "content_block_delta",
-            json!({"type":"content_block_delta","index":0,"delta":delta}),
-        ),
-        (
-            "content_block_stop",
-            json!({"type":"content_block_stop","index":0}),
-        ),
-        (
-            "message_delta",
-            json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},"usage":{"output_tokens":2}}),
-        ),
-        ("message_stop", json!({"type":"message_stop"})),
-    ] {
-        sse_event(&mut events, name, &value);
+    sse_event(
+        &mut events,
+        "message_start",
+        &json!({"type":"message_start","message":message}),
+    );
+    let mut emit_block = |index, block, delta| {
+        for (name, value) in [
+            (
+                "content_block_start",
+                json!({"type":"content_block_start","index":index,"content_block":block}),
+            ),
+            (
+                "content_block_delta",
+                json!({"type":"content_block_delta","index":index,"delta":delta}),
+            ),
+            (
+                "content_block_stop",
+                json!({"type":"content_block_stop","index":index}),
+            ),
+        ] {
+            sse_event(&mut events, name, &value);
+        }
+    };
+    let mut index = 0;
+    if !text.is_empty() {
+        emit_block(
+            index,
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":text}),
+        );
+        index += 1;
     }
+    let stop = if let Some(call) = call {
+        emit_block(
+            index,
+            json!({"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}),
+            json!({"type":"input_json_delta","partial_json":call["arguments"]}),
+        );
+        "tool_use"
+    } else {
+        "end_turn"
+    };
+    sse_event(
+        &mut events,
+        "message_delta",
+        &json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},"usage":{"output_tokens":2}}),
+    );
+    sse_event(&mut events, "message_stop", &json!({"type":"message_stop"}));
     events
 }
 
@@ -804,13 +820,13 @@ async fn respond(
                 call["id"] = json!(format!("toolu_{request_id}"));
             }
             let answer = if call.is_some() {
-                ""
+                latest.and_then(anthropic_mixed_text).unwrap_or_default()
             } else {
-                "oracle:Task update recorded."
+                "oracle:Task update recorded.".to_owned()
             };
             sse_response(messages_stream(
-                message_object(body, request_id, answer),
-                answer,
+                message_object(body, request_id, &answer),
+                &answer,
                 call.as_ref(),
             ))
         } else if body["stream"] == true

@@ -53,6 +53,7 @@ pub(super) struct Run {
 
 struct TaskStep {
     id: String,
+    lead: String,
     invocations: Vec<Value>,
     signal: Option<Value>,
     created_at: i64,
@@ -286,11 +287,20 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
             let text = super::super::factory_mastra_task_state::to_llm_message(&signal);
             let part = json!({"type":"text","text":text["content"]});
             messages.push(json!({"role":"user","content":[part]}));
-        } else if role == "assistant" && content["content"].is_null() {
+        } else if role == "assistant"
+            && content["parts"]
+                .as_array()?
+                .iter()
+                .any(|p| p.get("toolInvocation").is_some())
+        {
             for group in content["parts"]
                 .as_array()?
                 .split(|p| p["type"] == "step-start")
             {
+                let (lead, group) = match group.split_first() {
+                    Some((part, rest)) if part["type"] == "text" => (part["text"].as_str()?, rest),
+                    _ => ("", group),
+                };
                 let calls: Vec<_> = group
                     .iter()
                     .map(|p| p.get("toolInvocation").cloned())
@@ -299,6 +309,7 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                     super::task_wire::continue_turn(
                         WireKind::Anthropic,
                         &mut messages,
+                        lead,
                         &calls,
                         None,
                     );
@@ -573,6 +584,9 @@ impl Run {
         let mut parts = Vec::new();
         let mut metadata = json!({"modelId":self.model_id,"provider":self.provider_name()});
         for (index, step) in self.task_steps.iter().enumerate() {
+            if !step.lead.is_empty() {
+                parts.push(assistant_text_part(&step.lead, None, step.created_at, true));
+            }
             parts.extend(
                 step.invocations
                     .iter()
@@ -585,10 +599,19 @@ impl Run {
                 parts.push(json!({"type":"step-start","createdAt":step.created_at,"model":format!("{}/{}",self.provider_name(),self.model_id)}));
             }
         }
+        let mut content = json!({"format":2,"metadata":metadata,"parts":parts});
+        let lead = self
+            .task_steps
+            .iter()
+            .map(|s| s.lead.as_str())
+            .collect::<String>();
+        if !lead.is_empty() {
+            content["content"] = lead.into();
+        }
         Some(StreamAssistant {
             id: first.id.clone(),
             timestamp: first.created_at,
-            content: json!({"format":2,"metadata":metadata,"parts":parts}),
+            content,
         })
     }
 }
@@ -715,12 +738,18 @@ impl StreamTurn {
         &mut self.observation
     }
 
-    pub(super) fn record_tools(&mut self, invocations: &[Value], signal: Option<&Value>) {
+    pub(super) fn record_tools(
+        &mut self,
+        lead: &str,
+        invocations: &[Value],
+        signal: Option<&Value>,
+    ) {
         let created_at = (self.started_at.timestamp_millis()
             + self.run.inputs.len() as i64
             + self.run.task_steps.len() as i64 * 2)
             .max(Utc::now().timestamp_millis());
         self.run.task_steps.push(TaskStep {
+            lead: lead.to_owned(),
             id: Uuid::new_v4().to_string(),
             invocations: invocations.to_vec(),
             signal: signal.cloned(),
@@ -828,7 +857,7 @@ fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
             })
             .collect::<Vec<_>>();
         if !calls.is_empty() {
-            messages.extend(super::task_events::pair(&calls));
+            messages.extend(super::task_events::pair(&calls, text_parts(group)));
         }
     }
     if messages.is_empty() {
@@ -840,8 +869,13 @@ fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
 fn stream_message(role: &str, content: &Value) -> Value {
     let parts = content["parts"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map_or_else(Vec::new, |parts| text_parts(parts));
+    json!({"role":role,"content":parts})
+}
+
+fn text_parts(parts: &[Value]) -> Vec<Value> {
+    parts
+        .iter()
         .filter_map(|part| {
             let text = part.get("text")?.as_str()?;
             let mut options = part["providerMetadata"].clone();
@@ -850,8 +884,7 @@ fn stream_message(role: &str, content: &Value) -> Value {
             }
             Some(json!({"type":"text","text":text,"providerOptions":options}))
         })
-        .collect::<Vec<_>>();
-    json!({"role":role,"content":parts})
+        .collect()
 }
 
 pub(super) async fn complete(

@@ -5,7 +5,8 @@ use super::super::super::{
 };
 use super::super::{task_events::Steps, task_wire};
 use super::{
-    Projection, Relay, STABLE_UUID, StreamFailure, StreamOutcome, StreamTurn, WireRequest, event,
+    Completion, Projection, Relay, STABLE_UUID, StreamFailure, StreamOutcome, StreamTurn,
+    WireRequest, event,
 };
 use factory_turn::{
     responses_task_frames::{TaskFrame, TaskFrames},
@@ -232,10 +233,15 @@ impl Projection {
 impl Relay {
     pub(super) async fn run_tasks(
         &mut self,
-        response: Value,
+        completion: Completion,
         out: &mut String,
     ) -> Result<bool, StreamFailure> {
         let invalid = StreamFailure::Invalid;
+        let (response, lead) = match completion {
+            Completion::Responses(response) => (response, String::new()),
+            Completion::Messages { response, text } => (response, text),
+            Completion::LegacyMessages => return Err(invalid),
+        };
         let turn = self.projection.tasks.as_mut().ok_or(invalid)?;
         let provider = self.projection.provider;
         let valid = match provider {
@@ -277,15 +283,23 @@ impl Relay {
         }
         let message = turn.signal.as_ref().map(to_llm_message);
         let text = message.as_ref().and_then(|m| m["content"].as_str());
-        task_wire::continue_turn(provider, input, &results, text);
-        memory.record_tools(&results, turn.signal.as_ref());
-        let mut step = turn
-            .steps
-            .record(provider, &self.projection.ctx, &response, &results, text);
+        task_wire::continue_turn(provider, input, &lead, &results, text);
+        memory.record_tools(&lead, &results, turn.signal.as_ref());
+        let mut step = turn.steps.record(
+            provider,
+            &self.projection.ctx,
+            &response,
+            &lead,
+            &results,
+            text,
+        );
         step["stepResult"]["isContinued"] = more.into();
         if more {
             emit(out, "step-finish", &step);
             if let Some(status) = &mut self.projection.status {
+                if !lead.is_empty() {
+                    turn.parts.push(json!({"type":"text","text":lead}));
+                }
                 for mut invocation in results {
                     invocation["state"] = json!("result");
                     turn.parts

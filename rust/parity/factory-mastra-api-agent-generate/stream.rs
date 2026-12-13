@@ -498,15 +498,14 @@ impl Relay {
         };
         match progress {
             ControlFlow::Continue(()) => (Ok(out), Some(self)),
-            ControlFlow::Break(End::Complete(
-                Completion::Responses(response) | Completion::Messages { response, .. },
-            )) if self
-                .projection
-                .tasks
-                .as_ref()
-                .is_some_and(|tasks| !tasks.calls.is_empty()) =>
+            ControlFlow::Break(End::Complete(completion))
+                if self
+                    .projection
+                    .tasks
+                    .as_ref()
+                    .is_some_and(|tasks| !tasks.calls.is_empty()) =>
             {
-                match self.run_tasks(response, &mut out).await {
+                match self.run_tasks(completion, &mut out).await {
                     Ok(more) => (Ok(out), more.then_some(self)),
                     Err(error) => (self.projection.failure(out, error), None),
                 }
