@@ -159,6 +159,15 @@ fi
 path="/web/factory/projects/$project"
 card=$(post "$path/work-items" "$filing" | jq -er '.workItem')
 item=$(jq -er '.id' <<<"$card")
+if [[ $mode == --handoff ]]; then
+  prior=71000000-0000-4000-8000-000000000123
+  sql "INSERT INTO source_control_sessions (id, session_id, factory_project_id, project_repository_id,
+    org_id, user_id, branch, base_branch, visibility, created_at, updated_at, resources_migrated_at, visibility_checked_at)
+    SELECT gen_random_uuid(), '$prior', id::text, '$link_id', org_id,
+    CASE WHEN model_scope IN ('factory','hybrid') THEN 'factory-project:$project' ELSE 'local' END,
+    'factory/${item: -12}', 'main', 'org', now(), now(), now(), now()
+    FROM factory_projects WHERE id='$project'"
+fi
 request=$(jq -c --arg instructions "$instructions" '{requestId:"8b000000-0000-4000-8000-000000000012",expectedRevision:.revision,role:"work",skillName:"factory-build",arguments:$instructions}' <<<"$card")
 automation="$path/work-items/$item/automation-runs"
 if [[ $tool == run_cargo_check ]]; then
@@ -172,9 +181,33 @@ fi
 await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item'" proposed
 [[ $(sql "SELECT count(*) FROM factory_pending_starts") == 0 ]]
 decision=$(sql "SELECT id FROM factory_deferred_decisions WHERE work_item_id='$item'")
-curl -fsS -X POST "$base$path/decisions/$decision/approve" >"$lab/approval.json"
+browser_decision() {
+  env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
+    "$browser" "$port" "$1"
+}
+if [[ -n $browser ]]; then
+  jq -cn --args '$ARGS.positional' "$project" "$decision" "$item" | browser_decision --run-decision-fixture
+else
+  curl -fsS -X POST "$base$path/decisions/$decision/approve" >"$lab/approval.json"
+fi
 await_sql "SELECT count(*) FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'" 1
 session=$(sql "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$item' AND status='active'")
+if [[ $mode == --handoff ]]; then [[ $session == "$prior" ]]; fi
+verify_session() {
+  [[ $(sql "SELECT count(*) FROM source_control_sessions s JOIN factory_run_bindings b
+    ON b.session_id=s.session_id AND b.thread_id=s.session_id AND b.branch=s.branch
+    JOIN factory_projects p ON p.id::text=s.factory_project_id AND p.org_id=s.org_id
+    WHERE b.work_item_id='$item' AND s.session_id='$session' AND s.project_repository_id='$link_id'
+    AND s.factory_project_id='$project' AND s.org_id='local' AND s.base_branch='main'
+    AND s.visibility='org' AND s.user_id=CASE WHEN p.model_scope IN ('factory','hybrid')
+    THEN 'factory-project:$project' ELSE 'local' END
+    AND s.resources_migrated_at IS NOT NULL AND s.visibility_checked_at IS NOT NULL") == 1 ]]
+  curl -fsS "$base$path/session-rows?sort=activity&groupBy=none&owner=all" |
+    jq -e --arg id "$session" --arg item "$item" '
+      [.groups[].rows[]] | length==1 and (.[0] | .origin=="factory" and .itemId==$item
+      and .session.sessionId==$id and .threadId==$id and .session.branch==("factory/"+$item[-12:]))' >/dev/null
+}
+verify_session
 [[ $(sql "SELECT t.metadata->>'factoryProjectRepositoryId' FROM factory_run_bindings b JOIN mastra_threads t ON t.id=b.thread_id WHERE b.work_item_id='$item' AND b.status='active'") == "$link_id" ]]
 controller="/api/agent-controller/code/sessions/$session"
 await_tool() {
@@ -210,11 +243,13 @@ listen() {
   fi
 }
 answer() {
+  curl -fsS "$base$path/session-rows?sort=activity&groupBy=status&owner=all&status=waiting" |
+    jq -e --arg id "$session" '.matching==1 and .groups[0].key=="status:waiting"
+      and (.groups[0].rows[0] | .status=="waiting" and .session.sessionId==$id)' >/dev/null
   if [[ -n $browser ]]; then
     jq -ce --arg project "$project" --arg session "$session" --argjson approved "${1:-true}" \
       'select(.thread==$session) + {$project,$session,$approved}' "$lab/expected.json" |
-      env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
-        "$browser" "$port" --tool-decision-fixture
+      browser_decision --tool-decision-fixture
     return
   fi
   post "$controller/tool-approval" "$(jq -cn --arg id "$call" --argjson approved "${1:-true}" '{toolCallId:$id,approved:$approved}')" >"$lab/tool.json"
@@ -327,6 +362,7 @@ slice_lab_start_app
 curl -fsS "$messages" >"$lab/after.json"
 diff -u <(jq -S . "$lab/before.json") <(jq -S . "$lab/after.json")
 post "$automation" "$request" >"$lab/repeated.json"
+verify_session
 [[ $(sql 'SELECT count(*) FROM factory_pending_starts') == 1 ]]
 [[ $(sql 'SELECT count(*) FROM factory_deferred_decisions') == 1 ]]
 if [[ $publish == yes ]]; then

@@ -189,6 +189,7 @@ pub(super) struct StartRequest<'a> {
 }
 
 pub(super) struct SourceSession {
+    pub(super) owner: String,
     pub(super) link: String,
     pub(super) branch: Option<String>,
     pub(super) base_branch: Option<String>,
@@ -266,7 +267,7 @@ pub(super) async fn start(
     }
     let existing_instructions = controller
         .create_session(&CreateSession {
-            owner: LOCAL,
+            owner: &source.owner,
             session: request.session,
             resource: &resource,
             project: request.project,
@@ -286,7 +287,7 @@ pub(super) async fn start(
         ("projectRepositoryId".to_owned(), json!(source.link)),
         ("factoryOrgId".to_owned(), json!(LOCAL)),
         ("factoryModelScope".to_owned(), json!(scope)),
-        ("factoryOwnerUserId".to_owned(), json!(LOCAL)),
+        ("factoryOwnerUserId".to_owned(), json!(source.owner)),
         ("pluginInstructions".to_owned(), Value::Array(instructions)),
     ]);
     if accepted.untrusted_checkout {
@@ -304,14 +305,21 @@ pub(super) async fn start(
         }
     }
     controller.set_state(request.session, state).await?;
-    prime_tenant_credentials_for_tenant(pool, &storage.sandbox_env_key, LOCAL, LOCAL, scope).await;
+    prime_tenant_credentials_for_tenant(
+        pool,
+        &storage.sandbox_env_key,
+        LOCAL,
+        &source.owner,
+        scope,
+    )
+    .await;
 
     let context_model = (request.role == "review").then_some(REVIEW_MODEL);
     let pinned = item_metadata
         .and_then(|metadata| metadata.get("workerModelId"))
         .and_then(Value::as_str)
         .filter(|model| request.role == "work" && WORK_MODELS.contains(model));
-    let mut hydrate = json!({"orgId": LOCAL, "modelScope": scope, "ownerUserId": LOCAL});
+    let mut hydrate = json!({"orgId": LOCAL, "modelScope": scope, "ownerUserId": source.owner});
     if let Some(model) = context_model.or(pinned).or(session_model.as_deref()) {
         hydrate["defaultModelId"] = Value::String(model.to_owned());
     }

@@ -1,9 +1,11 @@
 use std::fmt::Display;
 use std::sync::Arc;
 
+use factory_board_engine::factory_contract::{work_item_branch, work_item_branch_source};
+use mastra_contracts::factory::legacy_github_work_item_branch;
 use mastra_contracts::factory_dispatch_settle::AttemptError;
 use mastra_pg::factory_dispatch_leases::DeferredDecisionRow;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -18,12 +20,16 @@ use super::factory_session_repository::{CardSeed, RunTarget, local_run_target, r
 use super::factory_skill_originals;
 use super::factory_skill_overrides_read::{self as skill_overrides, Original};
 use super::factory_skill_yaml;
+use super::factory_source_control_session_create::{
+    self as sessions, NewSession, is_valid_git_ref,
+};
 
 const LOCAL: &str = "local";
 
 #[derive(sqlx::FromRow)]
 struct BindingSource {
     binding_id: String,
+    owner: String,
     session_id: String,
     thread_id: String,
     link: String,
@@ -272,12 +278,53 @@ async fn invoke_skill(
         ));
     }
     drop(connection);
-    let session_id = source
-        .as_ref()
-        .map(|source| source.session_id.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| decision_session_id(&kickoff_key));
     let instructions = resolve_skill(pool, &row.factory_project_id, skill).await?;
+    let review_branch = if untrusted_checkout {
+        super::factory_run_review_scope::review_branch(pool, item, &row.factory_project_id)
+            .await
+            .map_err(failed)?
+    } else {
+        None
+    };
+    let branch = review_branch.unwrap_or_else(|| {
+        work_item_branch(&json!({
+            "id": item,
+            "source": work_item_branch_source(stored.and_then(|s| s.branch_source.as_ref())),
+            "workItem": {"metadata": stored.and_then(|s| s.metadata.as_ref())}
+        }))
+    });
+    let source = source.filter(|s| {
+        role != "review"
+            || s.branch
+                .as_deref()
+                .is_some_and(|b| b == branch || Some(b) == legacy_github_work_item_branch(&branch))
+    });
+    let (session_id, session, expected_binding) = if let Some(source) = source {
+        (
+            source.session_id,
+            SourceSession {
+                link,
+                owner: source.owner,
+                branch: source.branch,
+                base_branch: source.base_branch,
+            },
+            Some(source.binding_id),
+        )
+    } else if link.is_empty() {
+        (
+            decision_session_id(&kickoff_key),
+            SourceSession {
+                link,
+                owner: LOCAL.to_owned(),
+                branch: None,
+                base_branch: None,
+            },
+            None,
+        )
+    } else {
+        let (id, session) = create_session(pool, row, link, &branch).await?;
+        (id, session, None)
+    };
     let arguments = arguments.trim();
     let message = if arguments.is_empty() {
         instructions
@@ -296,7 +343,7 @@ async fn invoke_skill(
         thread_title: title,
         kickoff_key: &kickoff_key,
         card: Some(item),
-        expected_binding: source.as_ref().map(|source| source.binding_id.as_str()),
+        expected_binding: expected_binding.as_deref(),
         role,
         input: &input,
         message: Some(&message),
@@ -313,13 +360,7 @@ async fn invoke_skill(
         feed,
         &controller,
         &request,
-        &SourceSession {
-            link,
-            branch: source.as_ref().and_then(|source| source.branch.clone()),
-            base_branch: source
-                .as_ref()
-                .and_then(|source| source.base_branch.clone()),
-        },
+        &session,
         &accepted,
     )
     .await
@@ -331,6 +372,75 @@ async fn invoke_skill(
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct SessionRepository {
+    owner: String,
+    branch: String,
+    base_branch: String,
+}
+
+async fn create_session(
+    pool: &PgPool,
+    row: &DeferredDecisionRow,
+    link: String,
+    branch: &str,
+) -> Result<(String, SourceSession), AttemptError> {
+    if !is_valid_git_ref(branch) {
+        return Err(AttemptError::plain("Invalid Factory work item branch"));
+    }
+    let repo: SessionRepository = sqlx::query_as(
+        "WITH repo AS (
+            SELECT r.id::text AS link, COALESCE(r.branch, sr.default_branch) AS base_branch,
+                CASE WHEN p.model_scope IN ('factory','hybrid') THEN 'factory-project:' || $2 ELSE $1 END AS owner
+            FROM factory_project_repositories r
+            JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id
+            JOIN source_control_repositories sr ON sr.id::text = r.repository_id AND sr.installation_id = c.installation_id
+            JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = $1
+            WHERE c.factory_project_id = $2 AND r.id = $3::uuid
+        )
+        SELECT repo.owner, COALESCE(s.branch, $4) AS branch,
+               COALESCE(s.base_branch, repo.base_branch) AS base_branch
+        FROM repo LEFT JOIN source_control_sessions s ON s.project_repository_id = repo.link
+            AND s.org_id = $1 AND s.factory_project_id = $2 AND s.user_id = repo.owner
+            AND s.branch IN ($4, $5)
+        ORDER BY (s.branch = $4) DESC LIMIT 1",
+    )
+    .bind(&row.org_id)
+    .bind(&row.factory_project_id)
+    .bind(&link)
+    .bind(branch)
+    .bind(legacy_github_work_item_branch(branch))
+    .fetch_one(pool)
+    .await
+    .map_err(failed)?;
+    let session = sessions::create(
+        pool,
+        &NewSession {
+            session_id: &decision_session_id(&kickoff_key(row)),
+            project_repository_id: &link,
+            factory_project_id: &row.factory_project_id,
+            org_id: &row.org_id,
+            user_id: &repo.owner,
+            branch: &repo.branch,
+            base_branch: &repo.base_branch,
+            title: None,
+            visibility: "org",
+        },
+        chrono::Utc::now(),
+    )
+    .await
+    .map_err(failed)?;
+    Ok((
+        session.session_id,
+        SourceSession {
+            link,
+            owner: session.user_id,
+            branch: Some(session.branch),
+            base_branch: Some(repo.base_branch),
+        },
+    ))
+}
+
 async fn binding_source(
     pool: &PgPool,
     row: &DeferredDecisionRow,
@@ -339,7 +449,7 @@ async fn binding_source(
     integrations: &[&str],
 ) -> Result<Option<BindingSource>, AttemptError> {
     sqlx::query_as::<_, BindingSource>(
-        "SELECT b.id::text AS binding_id, b.session_id, b.thread_id, \
+        "SELECT b.id::text AS binding_id, s.user_id AS owner, b.session_id, b.thread_id, \
          r.id::text AS link, c.integration_id AS provider, s.branch, s.base_branch \
          FROM factory_run_bindings b \
          JOIN source_control_sessions s ON s.session_id = b.session_id \
@@ -349,7 +459,7 @@ async fn binding_source(
              AND i.org_id = b.org_id AND i.integration_id = c.integration_id \
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.work_item_id = $3 \
              AND b.role = $4 AND b.status = 'active' AND s.org_id = $1 \
-             AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND s.user_id = $1 \
+             AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND s.user_id IN ($1, 'factory-project:' || $2) \
              AND (c.integration_id = 'github' OR c.integration_id = ANY($5::text[])) \
          ORDER BY b.created_at DESC, b.id DESC LIMIT 1",
     )
@@ -367,7 +477,7 @@ fn ready_card(
     target: RunTarget,
 ) -> Result<super::factory_session_repository::RunCard, AttemptError> {
     match target {
-        RunTarget::Ready(card) => Ok(card),
+        RunTarget::Ready(card) => Ok(*card),
         RunTarget::Conflict(rejection) => Err(AttemptError::plain(rejection.message)),
         RunTarget::BoundRepositoryMissing => {
             Err(AttemptError::plain("Factory session repository not found"))

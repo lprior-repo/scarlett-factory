@@ -198,13 +198,13 @@ pub(super) async fn create(
     now: DateTime<Utc>,
 ) -> Result<Session, CreateError> {
     if let Some(existing) = by_branch(pool, new).await? {
-        return reuse(existing, new.factory_project_id);
+        return reuse(existing, new);
     }
     match insert(pool, new, now).await {
         Ok(row) => Ok(row),
         Err(error) if is_unique_violation(&error) => {
             if let Some(existing) = by_branch(pool, new).await? {
-                return reuse(existing, new.factory_project_id);
+                return reuse(existing, new);
             }
             match branch_held(pool, new).await? {
                 Some(session_id) => Err(CreateError::BranchHeld {
@@ -218,8 +218,10 @@ pub(super) async fn create(
     }
 }
 
-fn reuse(existing: Session, factory_project_id: &str) -> Result<Session, CreateError> {
-    if existing.factory_project_id.as_deref() != Some(factory_project_id) {
+fn reuse(existing: Session, new: &NewSession<'_>) -> Result<Session, CreateError> {
+    if existing.org_id != new.org_id
+        || existing.factory_project_id.as_deref() != Some(new.factory_project_id)
+    {
         return Err(CreateError::OwnershipMismatch(existing.session_id));
     }
     Ok(existing)

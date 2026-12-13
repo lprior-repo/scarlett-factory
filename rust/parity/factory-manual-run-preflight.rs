@@ -321,7 +321,7 @@ async fn check_run(
         .await?;
     }
     let card = match target {
-        RunTarget::Ready(card) => card,
+        RunTarget::Ready(card) => *card,
         RunTarget::Conflict(error) => {
             return Ok(Verdict::Refused(Box::new((StatusCode::CONFLICT, error))));
         }
@@ -367,6 +367,7 @@ async fn check_run(
     }
     Ok(Verdict::Accepted(Box::new((
         SourceSession {
+            owner: LOCAL.to_owned(),
             link,
             branch: source.branch,
             base_branch: source.base_branch,

@@ -148,9 +148,27 @@ fn is_uuid(value: &str) -> bool {
             .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
 }
 
+fn verify_run_decision(s: &Session<'_>, base: &str) -> Res<()> {
+    let ids: [String; 3] = serde_json::from_reader(std::io::stdin().lock())?;
+    if !ids.iter().all(|id| is_uuid(id)) {
+        return Err("invalid project, decision or work item identifier".into());
+    }
+    let [project, decision, item] = ids;
+    s.navigate(&format!("{base}/factories/{project}/rules"))?;
+    let row = format!("//li[@data-decision='{decision}'][.//span='Work item {item}']");
+    s.click(&format!("{row}[@data-status='proposed']//button[.='Run']"))?;
+    s.find(&format!("{row}[@data-status!='proposed']"))?;
+    let suffix = &item[item.len() - 12..];
+    s.find(&format!(
+        "//li[@class='session-row'][.//span='factory/{suffix}']/a[contains(@href,'/workspaces/')]"
+    ))?;
+    println!("PASS: started work item from Rule decisions and saw its workspace without a reload");
+    Ok(())
+}
+
 fn verify_tool_decision(s: &Session<'_>, base: &str, fixture: &ToolDecisionFixture) -> Res<()> {
     let route = format!(
-        "{base}/factories/{}/workspaces/{}/threads/{}",
+        "/factories/{}/workspaces/{}/threads/{}",
         fixture.project, fixture.session, fixture.thread
     );
     let id = lit(&fixture.tool_call_id);
@@ -159,7 +177,6 @@ fn verify_tool_decision(s: &Session<'_>, base: &str, fixture: &ToolDecisionFixtu
         lit(&fixture.tool_name)
     );
     let inspect = || -> Res<()> {
-        s.navigate(&route)?;
         let pre = s.find(&format!("{section}//pre[@data-tool-args]"))?;
         let text = s.cmd(
             Method::GET,
@@ -172,8 +189,13 @@ fn verify_tool_decision(s: &Session<'_>, base: &str, fixture: &ToolDecisionFixtu
         }
         Ok(())
     };
+    s.navigate(&format!("{base}/factories/{}/work", fixture.project))?;
+    s.click(&format!(
+        "//li[@class='session-row'][@data-status='waiting']/a[@href='{route}']"
+    ))?;
     inspect()?;
     if fixture.tool_name == "factory_publish" {
+        s.cmd(Method::POST, "/refresh", Some(json!({})))?;
         inspect()?;
         s.check_narrow_layout()?;
     }
@@ -630,6 +652,17 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     verify_board_removal(http, s, base, &project)?;
     verify_work_repair(s, base, &project)?;
     verify_transcript(s, base, &project)?;
+    for _ in 0..2 {
+        s.cmd(Method::POST, "/back", Some(json!({})))?;
+    }
+    s.find(INTAKE)?;
+    s.wait_text("Live")?;
+    let restored = "Created after browser history restore";
+    http.post(&cards)
+        .json(&json!({ "title": restored, "board": "work" }))
+        .send()?
+        .error_for_status()?;
+    s.find(&link(INTAKE, restored))?;
 
     let errors = s.browser_errors()?;
     if !errors.is_empty() {
@@ -1290,6 +1323,7 @@ fn main() -> Res<()> {
     };
 
     let result = match shot.as_deref() {
+        Some("--run-decision-fixture") => verify_run_decision(&session, &base),
         Some("--repositories-fixture") => verify_repository_inventory(&session, &base),
         Some("--tool-decision-fixture") => verify_tool_decision(
             &session,

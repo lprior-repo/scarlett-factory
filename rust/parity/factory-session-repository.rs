@@ -22,6 +22,7 @@ const CARD: &str = "\
     SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url,
+           jsonb_build_object('integrationId', s.integration_id, 'type', s.source_type) AS branch_source,
            b.factory_project_id AS stored_project, b.board, b.stages ->> 0 AS stage,
            coalesce(s.source_type = 'pull-request', false) AS primary_pull_request,
            coalesce(s.integration_id = 'gitlab' OR
@@ -77,6 +78,7 @@ struct Card {
     repository: Option<Value>,
     repository_choice: Option<Value>,
     source_metadata: Option<Value>,
+    branch_source: Option<Value>,
     source_url: Option<String>,
     stored_project: Option<String>,
     board: Option<String>,
@@ -257,6 +259,7 @@ impl Card {
             repository,
             repository_choice,
             source_metadata: legacy.metadata.clone(),
+            branch_source: None,
             source_url: legacy.source_url,
             stored_project: None,
             board: None,
@@ -277,7 +280,7 @@ pub(super) struct RunRejection {
 }
 
 pub(super) enum RunTarget {
-    Ready(RunCard),
+    Ready(Box<RunCard>),
     Conflict(RunRejection),
     BoundRepositoryMissing,
     Legacy,
@@ -341,7 +344,7 @@ async fn load_run_card(
 }
 
 fn ready(card: Card, repository: RunRepository) -> RunTarget {
-    RunTarget::Ready(RunCard {
+    RunTarget::Ready(Box::new(RunCard {
         stored: card.stored_project.map(|project| StoredRunCard {
             project,
             board: card.board,
@@ -349,10 +352,11 @@ fn ready(card: Card, repository: RunRepository) -> RunTarget {
             primary_pull_request: card.primary_pull_request,
             has_pull_request: card.has_pull_request,
             externally_authored: card.external_author && !card.trusted_author,
+            branch_source: card.branch_source,
             metadata: card.merged_metadata,
         }),
         repository,
-    })
+    }))
 }
 
 pub(super) async fn local_run_target(
@@ -398,6 +402,7 @@ pub(super) struct StoredRunCard {
     pub(super) primary_pull_request: bool,
     pub(super) has_pull_request: bool,
     pub(super) externally_authored: bool,
+    pub(super) branch_source: Option<Value>,
     pub(super) metadata: Option<Value>,
 }
 
