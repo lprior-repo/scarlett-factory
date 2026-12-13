@@ -3,19 +3,29 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::js;
+use crate::{js, om::degenerate::strip_ephemeral_anchor_ids};
 
 const OPEN: &str = "<observation-group";
 const CLOSE: &str = "</observation-group>";
 const NESTED_OPEN_LINE: &str = "\n<observation-group";
 
 static ATTRIBUTE: LazyLock<Regex> =
-    LazyLock::new(
-        || match Regex::new(r#"([A-Za-z0-9_][A-Za-z0-9_-]*)="([^"]*)""#) {
-            Ok(regex) => regex,
-            Err(err) => unreachable!("invalid constant attribute pattern: {err}"),
-        },
-    );
+    LazyLock::new(|| compile(r#"([A-Za-z0-9_][A-Za-z0-9_-]*)="([^"]*)""#));
+static NONCRITICAL_EMOJI: LazyLock<Regex> = LazyLock::new(|| compile(r"[🟡🟢]\s*"));
+static ARROW_INDICATOR: LazyLock<Regex> = LazyLock::new(|| compile(r"\s*->\s*"));
+static DOUBLE_SPACE: LazyLock<Regex> = LazyLock::new(|| compile(r" {2,}"));
+static MESSAGE_BOUNDARY: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"(?-u)\n{2,}--- message boundary \(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\) ---\n{2,}",
+    )
+});
+
+fn compile(pattern: &str) -> Regex {
+    match Regex::new(pattern) {
+        Ok(regex) => regex,
+        Err(err) => unreachable!("invalid constant regex: {err}"),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationGroup {
@@ -139,7 +149,7 @@ fn drop_incomplete_before(
     }
 }
 
-fn replace_tags(observations: &str, replace: impl Fn(&Tag<'_>) -> String) -> String {
+fn replace_tags(observations: &str, mut replace: impl FnMut(&Tag<'_>) -> String) -> String {
     let Scan {
         tags,
         incomplete_openings,
@@ -225,6 +235,56 @@ pub fn parse_observation_groups(observations: &str) -> Vec<ObservationGroup> {
         .collect()
 }
 
+fn render_observation_groups(observations: &str) -> Option<String> {
+    if !observations.contains(OPEN) {
+        return None;
+    }
+    let mut valid = false;
+    let rendered = replace_tags(observations, |tag| {
+        let attributes = parse_attributes(tag.attributes);
+        let id = attributes.get("id").copied().unwrap_or_default();
+        let range = attributes.get("range").copied().unwrap_or_default();
+        if id.is_empty() || range.is_empty() {
+            return js::trim(tag.content).to_owned();
+        }
+        valid = true;
+        let kind = if attributes.get("kind") == Some(&"reflection") {
+            "\n_kind: reflection_"
+        } else {
+            ""
+        };
+        format!(
+            "## Group `{id}`{kind}\n_range: `{range}`_\n\n{}",
+            js::trim(tag.content)
+        )
+    });
+    valid.then(|| collapse_blank_lines(&rendered))
+}
+
+pub fn observation_context_chunks(observations: &str) -> Vec<String> {
+    let optimized = match render_observation_groups(observations) {
+        Some(rendered) => rendered,
+        None => optimize_observations_for_context(observations),
+    };
+    let trimmed = js::trim(&optimized);
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    MESSAGE_BOUNDARY
+        .split(trimmed)
+        .map(js::trim)
+        .filter(|chunk| !chunk.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn optimize_observations_for_context(observations: &str) -> String {
+    let text = strip_ephemeral_anchor_ids(observations);
+    let text = NONCRITICAL_EMOJI.replace_all(&text, "");
+    let text = ARROW_INDICATOR.replace_all(&text, " ");
+    collapse_blank_lines(&DOUBLE_SPACE.replace_all(&text, " "))
+}
+
 pub fn wrap_observation_group(
     observations: &str,
     range: &str,
@@ -238,4 +298,71 @@ pub fn wrap_observation_group(
     format!(
         "<observation-group id=\"{id}\" range=\"{range}\"{kind_attribute}>\n{content}\n</observation-group>"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{observation_context_chunks, render_observation_groups};
+
+    #[test]
+    fn captured_provider_prompt_observation_group_renders_as_recorded() {
+        let observations = "<observations>\n<observation-group id=\"30b38c5a1c7a1080\" range=\"93dffbc2-f561-4f86-b8d2-c93de259d77b:93dffbc2-f561-4f86-b8d2-c93de259d77b\">\n- The project tracks a single test card.\n</observation-group>\n</observations>";
+        let expected = "<observations>\n## Group `30b38c5a1c7a1080`\n_range: `93dffbc2-f561-4f86-b8d2-c93de259d77b:93dffbc2-f561-4f86-b8d2-c93de259d77b`_\n\n- The project tracks a single test card.\n</observations>";
+        assert_eq!(
+            render_observation_groups(observations).as_deref(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn mixed_group_kinds_render_reflection_kind_only_when_present() {
+        let observations = "<observation-group id=\"g1\" range=\"m1:m2\" kind=\"observation\">\n- First.\n</observation-group>\n\n<observation-group id=\"g2\" range=\"m3:m4\" kind=\"reflection\">\n- Second.\n</observation-group>";
+        let expected = "## Group `g1`\n_range: `m1:m2`_\n\n- First.\n\n## Group `g2`\n_kind: reflection_\n_range: `m3:m4`_\n\n- Second.";
+        assert_eq!(
+            render_observation_groups(observations).as_deref(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn missing_attributes_drop_tag_and_keep_content_when_a_valid_group_exists() {
+        let observations = "<observation-group id=\"valid\" range=\"m1:m1\">\n- Keep.\n</observation-group>\n\n<observation-group kind=\"reflection\">\n- Untagged.\n</observation-group>";
+        let expected = "## Group `valid`\n_range: `m1:m1`_\n\n- Keep.\n\n- Untagged.";
+        assert_eq!(
+            render_observation_groups(observations).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(
+            render_observation_groups("<observation-group>\n- Missing.\n</observation-group>"),
+            None
+        );
+    }
+
+    #[test]
+    fn context_chunks_optimize_plain_observations() {
+        assert_eq!(
+            observation_context_chunks("🟡 [O1] Old -> current\n\n\n[O2] New"),
+            ["[O1] Old current\n\nNew"]
+        );
+    }
+
+    #[test]
+    fn context_chunks_render_group_observations() {
+        assert_eq!(
+            observation_context_chunks(
+                "<observation-group id=\"g1\" range=\"m1:m1\" kind=\"reflection\">\n- 🟡 [O1] Remember -> this.\n</observation-group>"
+            ),
+            vec!["## Group `g1`\n_kind: reflection_\n_range: `m1:m1`_\n\n- 🟡 [O1] Remember -> this.".to_owned()]
+        );
+    }
+
+    #[test]
+    fn context_chunks_split_only_the_pinned_message_boundary() {
+        assert_eq!(
+            observation_context_chunks(
+                "First\n\n--- message boundary (2026-01-02T03:04:05.678Z) ---\n\nSecond"
+            ),
+            vec!["First".to_owned(), "Second".to_owned()]
+        );
+    }
 }

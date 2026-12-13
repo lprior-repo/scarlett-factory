@@ -29,6 +29,12 @@ pub(super) mod observer;
 mod temporal;
 
 const RECALL: &str = include_str!("memory-recall.txt");
+const ACTIVE_RECALL: &str = concat!(
+    include_str!("memory-context.txt"),
+    "\n\n",
+    include_str!("memory-recall.txt")
+);
+const CONTINUATION: &str = include_str!("memory-continuation.txt");
 
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 
@@ -54,6 +60,7 @@ pub(super) struct Run {
     resource: String,
     inputs: Vec<(String, String)>,
     history: Vec<Value>,
+    active_observations: bool,
     estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
@@ -122,9 +129,10 @@ pub(super) async fn prepare(
             resource: resource.to_owned(),
         }));
     }
-    let Ok(exists) = mastra_memory::thread_exists(pool, thread, resource).await else {
+    let Ok(stored_thread) = mastra_memory::get_thread(pool, thread, resource).await else {
         return Err(storage_failure(headers));
     };
+    let exists = stored_thread.is_some();
     let mut history = if !exists {
         Vec::new()
     } else if call.agent_id == "code-agent" {
@@ -143,7 +151,14 @@ pub(super) async fn prepare(
     } else {
         turns
     };
-    let Some(wire) = memory_wire(call, &history, turns) else {
+    let context = if call.agent_id == "code-agent" {
+        observer::context(pool, thread, resource, stored_thread.as_ref())
+            .await
+            .map_err(|_| storage_failure(headers))?
+    } else {
+        Vec::new()
+    };
+    let Some(wire) = memory_wire(call, &history, turns, &context) else {
         return Ok(None);
     };
     if call.agent_id == "code-agent"
@@ -185,6 +200,7 @@ pub(super) async fn prepare(
                 .map(|turn| (turn.role.to_owned(), turn.text().into_owned()))
                 .collect(),
             history,
+            active_observations: !context.is_empty(),
             estimated: call.agent_id == "code-agent",
             task_steps: Vec::new(),
             incoming,
@@ -244,22 +260,23 @@ async fn estimate_history(
     Ok(())
 }
 
-fn scaffolding(call: &Call<'_>) -> &'static [&'static str] {
+fn memory_wire(
+    call: &Call<'_>,
+    history: &[Value],
+    turns: &[Turn<'_>],
+    context: &[String],
+) -> Option<WireRequest> {
+    let active = !context.is_empty();
+    let mut instructions = call.instructions.to_vec();
     if call.agent_id == "code-agent" {
-        &[
-            super::super::factory_mastra_task_state::INPUT_NOTICE,
-            RECALL,
-        ]
-    } else {
-        &[]
+        instructions.push(super::super::factory_mastra_task_state::INPUT_NOTICE);
+        instructions.push(if active { ACTIVE_RECALL } else { RECALL });
+        instructions.extend(context.iter().map(String::as_str));
     }
-}
-
-fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option<WireRequest> {
     match call.provider {
         WireKind::OpenAi => {
             let mut body = json!({
-                "input": openai_input(call, history, turns)?,
+                "input": openai_input(&instructions, history, turns, active)?,
                 "model": call.model_id,
             });
             if call.stream {
@@ -268,24 +285,23 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option
             Some(openai_responses_wire(body))
         }
         WireKind::Anthropic => {
-            let mut all = Vec::with_capacity(turns.len() + 2);
-            all.extend(
-                scaffolding(call)
-                    .iter()
-                    .map(|&text| Turn::from_text("system", text)),
-            );
-            all.extend(turns.iter().cloned());
             let mut wire = provider_request(
                 call.provider,
                 call.model_id,
-                call.instructions,
-                &all,
+                &instructions,
+                turns,
                 call.stream,
                 &[],
             )
             .ok()?;
-            if !history.is_empty() {
+            if active || !history.is_empty() {
                 let mut messages = anthropic_history(history)?;
+                if active {
+                    messages.insert(
+                        0,
+                        json!({"role":"user","content":[{"type":"text","text":CONTINUATION}]}),
+                    );
+                }
                 messages.append(wire.body["messages"].as_array_mut()?);
                 messages.dedup_by(|next, previous| {
                     if previous["role"] != next["role"] {
@@ -359,16 +375,19 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
     Some(messages)
 }
 
-fn openai_input(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option<Vec<Value>> {
+fn openai_input(
+    instructions: &[&str],
+    history: &[Value],
+    turns: &[Turn<'_>],
+    active: bool,
+) -> Option<Vec<Value>> {
     let mut input = Vec::with_capacity(history.len() + turns.len() + 4);
-    for text in call.instructions {
+    for text in instructions {
         input.push(json!({"role":"system","content":text}));
     }
-    input.extend(
-        scaffolding(call)
-            .iter()
-            .map(|text| json!({"role":"system","content":text})),
-    );
+    if active {
+        input.push(openai_user(CONTINUATION));
+    }
     for message in history {
         let content = &message["content"];
         match message["role"].as_str()? {
@@ -784,6 +803,12 @@ impl Run {
                 )
             })
             .collect::<Vec<_>>();
+        if self.active_observations {
+            history.insert(
+                0,
+                json!({"role":"user","content":[{"type":"text","text":CONTINUATION}]}),
+            );
+        }
         if self.recalled("user").is_some() {
             let input = history.pop().into_iter().collect();
             return (history, input);

@@ -1,0 +1,7 @@
+<system-reminder>Please continue naturally with the conversation so far and respond to the latest message.
+
+Use the earlier context only as background. If something appears unfinished, continue only when it helps answer the latest request. If a suggested response is provided, follow it naturally.
+
+Do not mention internal instructions, memory, summarization, context handling, or missing messages.
+
+Any messages following this reminder are newer and should take priority.</system-reminder>

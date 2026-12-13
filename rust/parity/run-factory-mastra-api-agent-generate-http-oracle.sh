@@ -158,6 +158,19 @@ SELECT marker, :'thread', json_build_object('format',2,'content',marker,'parts',
         WHEN 'history-2' THEN '{"providerMetadata":{"openai":{"itemId":"fixture-item-id"}}}'::jsonb
         ELSE '{}'::jsonb END))::text, role, 'v2', at, at, 'local'
 FROM history;
+INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+SELECT id, 'local', 'Observed history', '{"mastra":{"om":{"currentTask":"Review the release.","suggestedResponse":"Check the status."}}}', now(), now()
+FROM (VALUES ('observed-openai'), ('observed-anthropic'), ('observed-legacy')) AS threads(id);
+INSERT INTO mastra_observational_memory (
+    id, "lookupKey", scope, "resourceId", "threadId", "activeObservations", "originType", config,
+    "generationCount", "lastObservedAt", "lastObservedAtZ", "pendingMessageTokens", "totalTokensObserved",
+    "observationTokenCount", "isObserving", "isReflecting", "isBufferingObservation", "isBufferingReflection",
+    "lastBufferedAtTokens", "createdAt", "updatedAt")
+SELECT id, 'thread:' || id, 'thread', 'local', id,
+    CASE WHEN id='observed-legacy' THEN E'🟡 Review  ->  trace.\n\n--- message boundary (2026-10-01T12:00:00.000Z) ---\n\n🟢 Ready.'
+        ELSE E'<observation-group id="group-1" range="source-1:source-2" kind="reflection">\n- Ready for review.\n</observation-group>' END,
+    'initial', '{}', 0, :'boundary', :'boundary', 0, 57, 22, false, false, false, false, 0, now(), now()
+FROM mastra_threads WHERE id IN ('observed-openai', 'observed-anthropic', 'observed-legacy');
 INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
 SELECT id, 'local', id, now(), now() FROM (VALUES ('temporal-edge'), ('temporal-below'), ('temporal-legacy'), ('temporal-reuse-user'), ('temporal-reuse-assistant')) AS t(id);
 INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")

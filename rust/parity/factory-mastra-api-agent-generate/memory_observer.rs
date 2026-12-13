@@ -4,10 +4,12 @@ use chrono::{DateTime, Utc};
 use mastra_memory::om::{
     error::OmError,
     message::{OmMessage, count_message, count_messages, get_unobserved_messages},
+    observation_groups::observation_context_chunks,
     record::ObservationalMemoryRecord,
     status::{StatusInput, om_status_part},
     thresholds::{Threshold, calculate_dynamic_threshold, get_max_threshold},
 };
+use mastra_om::observe::thread_metadata::get_thread_om_metadata;
 use mastra_pg::{
     om_lifecycle::{OmLifecycleError, SystemClock, set_pending_message_tokens},
     om_record::{
@@ -77,6 +79,42 @@ impl Prepared {
         .await?;
         Ok(())
     }
+}
+
+pub(super) async fn context(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+    stored: Option<&Value>,
+) -> Result<Vec<String>, Error> {
+    let Some(record) = get_observational_memory(pool, Some(thread), resource).await? else {
+        return Ok(Vec::new());
+    };
+    if record.resource_id != resource || record.thread_id.as_deref() != Some(thread) {
+        return Err(Error::Scope);
+    }
+    if stored.is_none() || record.active_observations.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sections: Vec<_> = observation_context_chunks(&record.active_observations)
+        .into_iter()
+        .map(|chunk| format!("<observations>\n{chunk}\n</observations>"))
+        .collect();
+    if let Some(metadata) = get_thread_om_metadata(stored.and_then(|row| row.get("metadata"))) {
+        for (key, tag) in [
+            ("currentTask", "current-task"),
+            ("suggestedResponse", "suggested-response"),
+        ] {
+            if let Some(text) = metadata
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                sections.push(format!("<{tag}>\n{text}\n</{tag}>"));
+            }
+        }
+    }
+    Ok(sections)
 }
 
 pub(super) async fn prepare(
