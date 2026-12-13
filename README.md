@@ -171,7 +171,25 @@ Before upgrading, record `readlink -f ~/.local/lib/scarlett-native/current` and 
 
 Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks before restarting any workers.
 
-The sample environment starts the HTTP server with dispatch disabled. Follow the [provider, working phase and repository setup](rust/parity/README.md#working-phases-and-repository-checkouts) to enable queued work. The same guide describes the isolated intake-to-completion test.
+The sample environment starts the HTTP server with dispatch disabled. A successful readiness check only verifies the server. To enable dispatch against a disposable database and loopback provider, add both the provider URL and model to `~/.config/scarlett/native.env`. The unit disables dotenv loading and supplies its own private scratch directory.
+
+### Optional local dispatch and repository profile
+
+For repository work, create a dedicated worktree and use the absolute paths returned by `rustup which cargo` and `rustup which rustc`. Omit the provider key if the local provider accepts anonymous requests.
+
+```ini
+SCARLETT_TURN_PROVIDER_URL=http://127.0.0.1:11001/v1
+SCARLETT_TURN_PROVIDER_KEY=synthetic-local-only
+SCARLETT_TURN_MODEL=qwen4-35b-a3b
+SCARLETT_SANDBOX_WORKTREE=/tmp/scarlett-native-evaluation/worktree
+SCARLETT_CARGO=/absolute/workstation/path/to/cargo
+SCARLETT_RUSTC=/absolute/workstation/path/to/rustc
+SCARLETT_LOCAL_REPOSITORY_MAP=/tmp/scarlett-native-evaluation/repositories.json
+SCARLETT_GIT_CA_FILE=/tmp/scarlett-native-evaluation/ca.pem
+SCARLETT_GIT_DISPOSABLE_TOKEN=synthetic-loopback-only
+```
+
+Use the [repository configuration guide](rust/parity/README.md#working-phases-and-repository-checkouts) to bind the project and repository link to a pinned revision. For [approved publishing](rust/parity/README.md#approved-remote-publishing), set `token_env` to `SCARLETT_GIT_DISPOSABLE_TOKEN` in the map and choose a fresh branch for each run. The example assumes a disposable HTTPS Git server with a private CA. Omit the CA setting for a publicly trusted certificate. Restart the evaluation service after changing its environment.
 
 ### Native Velvet workers
 
