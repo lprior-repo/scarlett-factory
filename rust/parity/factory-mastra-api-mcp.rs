@@ -148,8 +148,7 @@ fn a2a_response(status: StatusCode, body: Value, headers: &axum::http::HeaderMap
 }
 
 fn serve_agent_card(id: &str, request: &Request, version_one: bool) -> Response {
-    let registry = super::factory_mastra_api_agents::registry();
-    let agent = registry.get("agents").and_then(|agents| agents.get(id));
+    let agent = super::factory_mastra_api_agents::rendered_agent("agents", id);
     let Some(agent) = agent else {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -160,7 +159,7 @@ fn serve_agent_card(id: &str, request: &Request, version_one: bool) -> Response 
     let url = format!("{}{}/a2a/{id}", public_origin(request), "/api");
     a2a_response(
         StatusCode::OK,
-        card_body(id, agent, &url, version_one),
+        card_body(id, &agent, &url, version_one),
         request.headers(),
     )
 }

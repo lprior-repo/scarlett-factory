@@ -70,10 +70,7 @@ pub(super) async fn handle(
         Some(Value::String(thread_id)) => thread_id.as_str(),
         Some(_) => return proxy_with_body(original, parts, bytes).await,
     };
-    let known_agent = super::factory_mastra_api_agents::registry()
-        .get("agents")
-        .and_then(|agents| agents.get(agent_id))
-        .is_some();
+    let known_agent = super::factory_mastra_api_agents::agent_is_registered(agent_id);
     if !known_agent {
         return native_json(
             StatusCode::NOT_FOUND,

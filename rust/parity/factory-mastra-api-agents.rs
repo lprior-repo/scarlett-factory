@@ -18,29 +18,37 @@ static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
 const LISTING: &str = include_str!("factory-mastra-listing.json");
 static LISTING_SNAPSHOT: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| serde_json::from_str(LISTING).unwrap_or(Value::Null));
-const INSTRUCTION_VIEWS: [&str; 3] = ["agents", "partialAgents", "agentDetails"];
 const COMMON_BINARIES: [&str; 20] = [
     "python", "python3", "node", "npm", "pnpm", "yarn", "bun", "git", "rg", "fd", "fdfind", "curl",
     "wget", "docker", "make", "gcc", "g++", "go", "rustc", "cargo",
 ];
 static COMMON_BINARIES_LINE: OnceLock<String> = OnceLock::new();
 
-pub(super) fn registry() -> Value {
-    let mut registry = REGISTRY_SNAPSHOT.clone();
+pub(super) fn registry() -> &'static Value {
+    &REGISTRY_SNAPSHOT
+}
+
+pub(super) fn rendered_agent(view: &str, id: &str) -> Option<Value> {
+    let mut agent = REGISTRY_SNAPSHOT.get(view)?.get(id)?.clone();
+    render_instructions(&mut agent);
+    Some(agent)
+}
+
+fn rendered_agents(view: &str) -> Value {
+    let mut agents = registry()[view].clone();
+    if let Some(rows) = agents.as_object_mut() {
+        rows.values_mut().for_each(render_instructions);
+    }
+    agents
+}
+
+fn render_instructions(agent: &mut Value) {
     let today = chrono::Utc::now().date_naive().to_string();
     let binaries = common_binaries_line();
-    for view in INSTRUCTION_VIEWS {
-        let Some(agents) = registry.get_mut(view).and_then(Value::as_object_mut) else {
-            continue;
-        };
-        for agent in agents.values_mut() {
-            if let Some(Value::String(instructions)) = agent.get_mut("instructions") {
-                date_prompt(instructions, &today);
-                set_common_binaries(instructions, binaries);
-            }
-        }
+    if let Some(Value::String(instructions)) = agent.get_mut("instructions") {
+        date_prompt(instructions, &today);
+        set_common_binaries(instructions, binaries);
     }
-    registry
 }
 
 fn common_binaries_line() -> &'static str {
@@ -109,7 +117,6 @@ fn date_prompt(instructions: &mut String, today: &str) {
     }
 }
 
-#[allow(dead_code)]
 pub(super) fn agent_is_registered(agent_id: &str) -> bool {
     registry()
         .get("agents")
@@ -759,7 +766,7 @@ pub(super) async fn list_agents(request: Request) -> Response {
     } else {
         "agents"
     };
-    let agents = registry().get(key).cloned().unwrap_or_default();
+    let agents = rendered_agents(key);
     native_json(StatusCode::OK, agents, request.headers())
 }
 pub(super) async fn list_agent_providers(request: Request) -> Response {
@@ -1078,12 +1085,7 @@ pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) ->
     if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agentDetails")
-        .and_then(|agents| agents.get(&agent_id))
-        .cloned()
-    else {
+    let Some(agent) = rendered_agent("agentDetails", &agent_id) else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
     native_json(StatusCode::OK, agent, request.headers())
@@ -1125,7 +1127,6 @@ pub(super) async fn get_agent_tool(
     let Some(agent) = registry
         .get("agentDetails")
         .and_then(|agents| agents.get(&agent_id))
-        .cloned()
     else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
@@ -1236,11 +1237,15 @@ mod tests {
     #[test]
     fn agent_prompts_carry_todays_utc_date_in_every_view() {
         let before = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
-        let registry = super::registry();
-        let after = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
-        for view in super::INSTRUCTION_VIEWS {
+        for view in ["agents", "partialAgents", "agentDetails"] {
+            let registry = super::rendered_agents(view);
+            let single = super::rendered_agent(view, "code-agent");
+            let after = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
+            if before == after {
+                assert_eq!(registry.get("code-agent"), single.as_ref());
+            }
             let instructions = registry
-                .pointer(&format!("/{view}/code-agent/instructions"))
+                .pointer("/code-agent/instructions")
                 .and_then(Value::as_str);
             assert!(
                 instructions.is_some_and(|text| text.contains(&before) || text.contains(&after)),

@@ -135,11 +135,7 @@ pub(super) async fn handle(
     if bytes.is_empty() {
         return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
     }
-    let Some(agent) = super::factory_mastra_api_agents::registry()
-        .get("agents")
-        .and_then(|agents| agents.get(agent_id))
-        .cloned()
-    else {
+    let Some(agent) = super::factory_mastra_api_agents::rendered_agent("agents", agent_id) else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),
