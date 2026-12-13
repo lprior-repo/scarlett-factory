@@ -2,7 +2,7 @@
 
 ## December 13, 2026 verification
 
-The release checks use `d463a41c6` (SHA-256 prefix `58dd57710a4f52bd`). The lift snapshot differs only in the migration ledger. The full replay sweep uses the same staged release.
+The initial release checks use `d463a41c6` (SHA-256 prefix `58dd57710a4f52bd`). The lift snapshot differs only in the migration ledger. The full replay sweep uses the same staged release.
 
 | Check | Observed result |
 | --- | --- |
@@ -11,6 +11,10 @@ The release checks use `d463a41c6` (SHA-256 prefix `58dd57710a4f52bd`). The lift
 | Rust app | Locked tests passed 516, failed 0, ignored 38. The independent release tests returned the same counts. Formatting and all-target Clippy with warnings denied passed. |
 | Full replay inventory | Ten shards cover 167 scripts and 173 invocations. A new run started at `d463a41c6`. The original server missed its 30-second startup deadline for board reset, disabled integrations and build history. Intake route editing matched 56 HTTP cases before a later phase exited without a saved diff. Further original startup timeouts occurred under parallel load. The full join remains open. |
 | `bash rust/parity/check-source-languages.sh` | Failed on 568 of 4,574 files scanned after replacing four captured TypeScript declarations with byte digests and eight controller capture scripts with shared Bash and JSONL. Of these, 464 are in the standalone `rust/mastra-settings` tree, including 238 under its protected vendor directory. The native service uses `mastra-settings-core`. |
+
+The later staged release (SHA-256 prefix `22e63ffc0874edb1`) includes the service changes through `51c8fb7ed`. The server, both workers and the Wasm UI built offline with Node, npm, the source app and vendored JavaScript unavailable. The empty tool cache initially lacked wasm-bindgen. Supplying the cached native wasm-bindgen 0.2.130, esbuild 0.27.3 and Binaryen 129 tools allowed staging to finish.
+
+On a disposable copy of Factory data, the new binary, the previous binary and the new binary again served the expected project IDs, health, readiness and UI. All three shut down cleanly with the same counts of projects, board items and messages. A separate transient systemd test preserved a project across restart and removed its process and runtime directory on stop. The Chromium runner at `c2fd618cc` recovered a card written while disconnected before another write, showed a second live update and completed the full browser scenario without fallback. These checks did not activate the production units.
 
 At `1729f8a83`, a fresh `rust-anything app lift . --json` passed all 148 cases with zero skipped cases, fallbacks or blockers. The Rust app passed 517 tests with 38 ignored. The PostgreSQL and observation crates passed 60 and 118 tests respectively, with 113 ignored in the PostgreSQL crate. All three passed formatting and strict Clippy. Across the three agent replays, the shipped service and Rust matched 255 HTTP responses and 154 scripted provider calls. These include OpenAI and Anthropic text observations across service and database restarts. The follow-up capture cleanup also matched all 42 controller cases and reproduced the three stored fixtures byte for byte.
 
