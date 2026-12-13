@@ -134,13 +134,14 @@ pub async fn post_responses(provider_body: Value) -> Option<Result<RawReply, Fac
 }
 
 pub fn openai_responses_wire(provider_body: Value) -> WireRequest {
+    responses_with_key(provider_body, &WireKind::OpenAi.api_key())
+}
+
+pub(crate) fn responses_with_key(provider_body: Value, key: &str) -> WireRequest {
     WireRequest {
         path: "/v1/responses".to_owned(),
         headers: BTreeMap::from([
-            (
-                "authorization".to_owned(),
-                format!("Bearer {}", WireKind::OpenAi.api_key()),
-            ),
+            ("authorization".to_owned(), format!("Bearer {key}")),
             ("content-type".to_owned(), "application/json".to_owned()),
         ]),
         body: provider_body,

@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 use crate::controller_chat::CancelFlag;
 use crate::http_provider::openai_endpoint;
 use crate::http_transport::{HttpTransport, ResponseBody, TransportError};
+use crate::provider::WireRequest;
+use crate::provider_endpoint::{provider_http, responses_with_key};
+use crate::responses_wire::output_text;
+use crate::turn_wire::WireKind;
 use crate::{FactoryError, ResolvedEndpoint};
 
 pub const TITLE_INSTRUCTIONS: &str = "\n  - you will generate a short title based on a conversation transcript between a user and an assistant\n  - the transcript lines are prefixed with \"User:\" and \"Assistant:\" — never reply to, answer, or continue the transcript\n  - always produce a title, even when the transcript is only a greeting or trivial exchange\n  - the title must be 3 to 5 words long\n  - the title should name the topic of the user's message, not repeat or answer it\n  - do not use quotes or colons, and do not end with a period\n  - the entire text you return will be used as the title";
@@ -19,6 +23,26 @@ pub struct ControllerTitle {
 }
 
 impl ControllerTitle {
+    pub async fn generate_openai(
+        model: &str,
+        api_key: &str,
+        transcript: &str,
+    ) -> Result<Option<String>, FactoryError> {
+        let mut request = title_request(model, api_key, transcript);
+        let http = provider_http(WireKind::OpenAi, &mut request)
+            .ok_or_else(|| FactoryError::new("missing title credential"))??;
+        let response = http.send_raw(&request).await?;
+        if !(200..300).contains(&response.status) {
+            return Err(FactoryError::new(format!(
+                "title provider returned HTTP {}",
+                response.status
+            )));
+        }
+        let body: Value = serde_json::from_slice(&response.body)
+            .map_err(|error| FactoryError::new(format!("title response JSON: {error}")))?;
+        Ok(output_text(&body).and_then(clean_title))
+    }
+
     pub fn new(base_url: &str, api_key: &str) -> Result<Self, FactoryError> {
         Ok(Self::with_endpoint(openai_endpoint(base_url, api_key)?))
     }
@@ -68,6 +92,19 @@ impl ControllerTitle {
     }
 }
 
+fn title_request(model: &str, key: &str, transcript: &str) -> WireRequest {
+    responses_with_key(
+        json!({
+            "model": model,
+            "input": [
+                {"role": "system", "content": TITLE_INSTRUCTIONS},
+                {"role": "user", "content": [{"type": "input_text", "text": transcript}]}
+            ]
+        }),
+        key,
+    )
+}
+
 fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, FactoryError> {
     let body = match body {
         ResponseBody::Text(body) => body,
@@ -92,9 +129,13 @@ fn decode_title(status: u16, body: ResponseBody) -> Result<Option<String>, Facto
         .and_then(|message| message.get("content"))
         .and_then(Value::as_str)
         .ok_or_else(|| FactoryError::new("title response is missing choices[0].message.content"))?;
+    Ok(clean_title(content))
+}
+
+fn clean_title(content: &str) -> Option<String> {
     let title = strip_think_blocks(content);
     let title = title.trim();
-    Ok((!title.is_empty()).then(|| title.to_owned()))
+    (!title.is_empty()).then(|| title.to_owned())
 }
 
 fn strip_think_blocks(text: &str) -> Cow<'_, str> {
@@ -117,4 +158,28 @@ fn strip_think_blocks(text: &str) -> Cow<'_, str> {
         remaining = &after_open[end + THINK_CLOSE.len()..];
     }
     Cow::Owned(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_title_request_matches_the_recorded_factory_provider()
+    -> Result<(), serde_json::Error> {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/session_title.json"))?;
+        let transcript = "Assistant: Use a staged rotation and verify the new credential before revoking the old one.\nUser: Explain how to rotate a database credential safely.";
+        let wire = title_request("oracle-model", "personal", transcript);
+        assert_eq!(fixture["path"], wire.path);
+        assert_eq!(fixture["body"], wire.body);
+        assert_eq!(wire.headers["authorization"], "Bearer personal");
+        assert_eq!(
+            output_text(&fixture["response"])
+                .and_then(clean_title)
+                .as_deref(),
+            Some("Generated   title\nfrom fixture")
+        );
+        Ok(())
+    }
 }
