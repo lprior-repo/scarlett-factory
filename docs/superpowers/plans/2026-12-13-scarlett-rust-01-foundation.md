@@ -1,5 +1,7 @@
 # Scarlett Rust Foundation Implementation Plan
 
+> **Superseded on 2026-12-13.** This plan assumed no Rust code existed. `main` already holds a Rust port under `rust/`, so only Task 1 was built (now `rust/outcome/types`). Tasks 2 to 6 will not be built. The live plan is `2026-12-13-scarlett-outcome-01-flow-report.md`; the roadmap is `2026-12-13-scarlett-rust-00-roadmap.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A Rust workspace that validates Scarlett's two config files, records every station event in an append-only Postgres log, and prints the flow report from that log.
