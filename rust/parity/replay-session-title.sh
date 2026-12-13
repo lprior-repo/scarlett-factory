@@ -5,10 +5,12 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
-if (($# != 3)); then
-  printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
+if (($# != 3 && $# != 4)); then
+  printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR [--generated]\n' "${0##*/}" >&2
   exit 2
 fi
+mode=${4:-manual}
+[[ $mode == manual || $mode == --generated ]] || { printf 'Unknown mode: %s\n' "$mode" >&2; exit 2; }
 expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Use the disposable Scarlett parity database.\n' >&2; exit 2
@@ -19,7 +21,7 @@ while IFS=: read -r interface _; do
     printf 'Run the session-title replay with only loopback networking.\n' >&2; exit 2;
   }
 done </proc/net/dev
-for tool in jq psql realpath; do
+for tool in jq psql realpath curl setsid; do
   command -v "$tool" >/dev/null || { printf 'Missing %s\n' "$tool" >&2; exit 2; }
 done
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -35,6 +37,7 @@ done
 root=$(mktemp -d "${TMPDIR:-/tmp}/session-title-replay.XXXXXX")
 mkdir -p "$root/home"
 printf 'Session title replay: %s\n' "$root"
+fake_server=''
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
 export SCARLETT_PARITY_SOURCE_CONTROL=github
@@ -44,6 +47,7 @@ export GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token
 unset GH_TOKEN GITHUB_TOKEN GITLAB_TOKEN GITLAB_ACCESS_TOKEN FACTORY_API_KEY FACTORY_ACCESS_TOKEN
 unset OPENAI_API_KEY ANTHROPIC_API_KEY
 cleanup() {
+  [[ -z ${fake_server:-} ]] || kill -TERM -- "-$fake_server" 2>/dev/null || true
   pg -c 'DROP TRIGGER IF EXISTS parity_title_fail_session_update ON source_control_sessions; DROP FUNCTION IF EXISTS parity_title_fail_session_update()' >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -79,6 +83,53 @@ make_inputs() {
 }
 make_inputs "$root/inputs.jsonl"
 load_fixture() { psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-title-fixtures.sql"; }
+run_generated() {
+  local log="$root/provider.jsonl" script="$root/provider-script.json" provider
+  local wire="$source_dir/../factory-turn/tests/fixtures/session_title.json"
+  provider=$("$source_dir/build-fake-provider.sh")
+  jq '[range(3) as $i | {kind:"text",text:.response.output[0].content[0].text}]' "$wire" >"$script"
+  setsid env -i PATH="$PATH" HOME="$root/home" FAKE_PROVIDER_PORT=4131 \
+    FAKE_PROVIDER_LOG="$log" FAKE_PROVIDER_SCRIPT="$script" "$provider" >"$root/provider.log" 2>&1 &
+  fake_server=$!
+  curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 2 http://127.0.0.1:4131/health >/dev/null
+  export OPENAI_API_KEY=environment-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1
+  local profile stage recording http report
+  for profile in personal missing; do
+    recording="$root/$profile"
+    mkdir -p "$recording"
+    http="$recording/rust/app-cases/http"
+    report="$root/$profile.json"
+    for stage in original native; do
+      load_fixture
+      if [[ $profile == missing ]]; then
+        pg -c "DELETE FROM model_provider_credentials WHERE id='76800000-0000-4000-8000-000000000001'"
+      fi
+      if [[ $stage == original ]]; then
+        PORT=4137 "$recorder" app record "$recording" --name "session-title-$profile" --http --no-traps \
+          --inputs "$source_dir/session-title-generated-inputs.jsonl" --ready 'GET /health' --ready-timeout 60 -- \
+          env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+      else
+        "$recorder" app replay "$recording" --build "$wrapper" --json >"$report" || { cat "$report"; return 1; }
+        jq -e '.passed == .total and .total == 5 and .fallback.names == []' "$report" >/dev/null
+      fi
+      if [[ $profile == personal ]]; then
+        grep -Fxq 'status = 200' "$http/generated-title.toml"
+        jq -e '.title == "Generated title from fixture"' "$http/generated-title.body" >/dev/null
+        [[ $(pg -c "SELECT title FROM source_control_sessions WHERE session_id='parity-title-generated'") == 'Generated title from fixture' ]]
+        [[ $(pg -c "SELECT title FROM mastra_threads WHERE id='parity-title-generated'") == $'Generated   title\nfrom fixture' ]]
+        [[ $(pg -c "SELECT metadata->>'titlePinned' FROM mastra_threads WHERE id='parity-title-generated'") == 'false' ]]
+        if [[ $stage == original ]]; then [[ $(wc -l <"$log") == 2 ]]; fi
+      else
+        grep -Fxq 'status = 500' "$http/generated-title.toml"
+        jq -e '.error | contains("personal credentials only")' "$http/generated-title.body" >/dev/null
+        [[ $(pg -c "SELECT title FROM source_control_sessions WHERE session_id='parity-title-generated'") == 'Generated before' ]]
+        [[ $(pg -c "SELECT title FROM mastra_threads WHERE id='parity-title-generated'") == 'Generated thread before' ]]
+      fi
+    done
+    jq -es --slurpfile wire "$wire" 'length == 3 and all(.[]; {method,path,body} == ($wire[0] | {method,path,body}))' "$log" >/dev/null
+  done
+  printf 'PASS generated titles, ownership, unavailable conversations, personal credentials and exact provider requests\n'
+}
 snapshot() {
   pg -F $'\t' <<'SQL'
 SELECT 'sessions', jsonb_agg(
@@ -131,6 +182,13 @@ assert_effects() {
 }
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
+wrapper=$root/native-only
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+chmod +x "$wrapper"
+if [[ $mode == --generated ]]; then
+  run_generated
+  exit
+fi
 load_fixture
 PORT=4137 "$recorder" app record "$root" --name session-title --http --no-traps \
   --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
@@ -157,9 +215,6 @@ jq -e --arg title "$(printf '😀%.0s' {1..79})" '.title == $title' \
 [[ $(jq -r .title "$http/historical-run-resource.body") == 'Historical run accepted' ]]
 grep -Fxq 'status = 500' "$http/late-session-row-failure.toml"
 [[ $(<"$http/late-session-row-failure.body") == '{"error":"internal_error","message":"fixture sidebar rename failed"}' ]]
-wrapper=$root/native-only
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
-chmod +x "$wrapper"
 load_fixture
 report=$root/replay.json
 "$recorder" app replay "$root" --build "$wrapper" --json >"$report" || { cat -- "$report"; exit 1; }

@@ -1,14 +1,25 @@
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+
+use super::factory_mastra_api_agent_controller::TurnRuntime;
+use factory_turn::controller_title::ControllerTitle;
+use tokio::sync::Mutex as AsyncMutex;
+
+#[path = "factory-session-title-transcript.rs"]
+mod transcript;
+
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-use sqlx::{Acquire, PgPool};
+use sqlx::{Acquire, PgConnection};
 
 use super::factory_session_title_generate::normalize_session_title;
 use super::factory_session_title_threads::{Session, newest_namable_thread};
-use super::{Original, ProjectReads, native_json, original};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -19,9 +30,10 @@ struct Ownership {
     branch: Option<String>,
     origin_session_id: Option<String>,
     visibility: String,
+    version: String,
 }
 
-const OWNED_SESSION: &str = "SELECT s.factory_project_id, s.branch, s.origin_session_id, \
+const OWNED_SESSION: &str = "SELECT s.xmin::text AS version, s.factory_project_id, s.branch, s.origin_session_id, \
     CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility \
     FROM source_control_sessions s \
     JOIN factory_project_repositories l ON l.id = s.project_repository_id::uuid \
@@ -29,9 +41,9 @@ const OWNED_SESSION: &str = "SELECT s.factory_project_id, s.branch, s.origin_ses
     WHERE s.session_id = $1 AND c.integration_id = ANY($2) AND s.org_id = $3 AND s.user_id = $3 \
     FOR UPDATE OF s";
 
-const PIN_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
+const RENAME_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
     metadata = (CASE WHEN jsonb_typeof(metadata::jsonb) = 'object' THEN metadata::jsonb
-                    ELSE '{}'::jsonb END) || '{"titlePinned":true}'::jsonb,
+                    ELSE '{}'::jsonb END) || jsonb_build_object('titlePinned', $3::boolean),
     "updatedAt" = stamp.now, "updatedAtZ" = stamp.now
     FROM (SELECT date_trunc('milliseconds', clock_timestamp()) AS now) stamp
     WHERE id = $1"#;
@@ -51,86 +63,200 @@ fn session_of<'a>(session_id: &'a str, row: &'a Ownership) -> Session<'a> {
     }
 }
 
-enum Generation {
-    NotOwned,
-    NoConversation,
-    HasThread,
+type Reply = (StatusCode, Value);
+type Pending = AsyncMutex<Option<Reply>>;
+static WRITES: LazyLock<Mutex<HashMap<String, Weak<Pending>>>> = LazyLock::new(Mutex::default);
+
+fn writes(id: &str) -> Arc<Pending> {
+    let mut writes = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(lock) = writes.get(id).and_then(Weak::upgrade) {
+        return lock;
+    }
+    writes.retain(|_, entry| entry.strong_count() != 0);
+    let lock = Arc::new(AsyncMutex::default());
+    writes.insert(id.to_owned(), Arc::downgrade(&lock));
+    lock
 }
 
-async fn generation_gate(
-    pool: &PgPool,
-    session_id: &str,
+fn error(status: StatusCode, message: &str) -> Reply {
+    (status, json!({"error":message}))
+}
+
+fn storage_error(error: sqlx::Error) -> Reply {
+    let message = error
+        .as_database_error()
+        .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"internal_error","message":message}),
+    )
+}
+
+async fn target(
+    conn: &mut PgConnection,
+    id: &str,
     integrations: &[&str],
-) -> Result<Generation, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
-        .bind(session_id)
+) -> Result<(String, String), Reply> {
+    let row = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
+        .bind(id)
         .bind(integrations)
         .bind(LOCAL)
-        .fetch_optional(&mut *tx)
-        .await?
-    else {
-        return Ok(Generation::NotOwned);
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Session not found"))?;
+    let thread = newest_namable_thread(conn, &session_of(id, &row))
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| {
+            error(
+                StatusCode::CONFLICT,
+                "This session has no conversation to name yet.",
+            )
+        })?;
+    Ok((thread, row.version))
+}
+
+async fn generate(
+    storage: &ProjectReads,
+    runtime: &TurnRuntime,
+    thread: &str,
+) -> Result<String, Reply> {
+    let text = transcript::transcript(&storage.pool, thread)
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "This conversation has no message to name it from yet.",
+            )
+        })?;
+    let observer: Option<String> = sqlx::query_scalar(
+        "SELECT observer_model_id FROM memory_settings WHERE org_id=$1 AND user_id=$1",
+    )
+    .bind(LOCAL)
+    .fetch_optional(&storage.pool)
+    .await
+    .map_err(storage_error)?
+    .flatten();
+    let observer = observer.as_deref().filter(|s| !s.is_empty());
+    let unavailable = || {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The title model is not configured.",
+        )
     };
-    let thread = newest_namable_thread(&mut tx, &session_of(session_id, &row)).await?;
-    Ok(if thread.is_some() {
-        Generation::HasThread
+    let failed = || {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Title generation failed.",
+        )
+    };
+    let title = if let Some(model) = observer
+        .and_then(|s| s.strip_prefix("openai/"))
+        .filter(|s| !s.is_empty())
+    {
+        let credentials = super::factory_model_credential_reads::read_credential_snapshot(
+            &storage.pool,
+            LOCAL,
+            LOCAL,
+            &storage.sandbox_env_key,
+            super::factory_model_projection::CredentialScope::User,
+        )
+        .await
+        .map_err(|_| unavailable())?;
+        let key = credentials.get("openai")
+            .filter(|secret| secret["type"] == "api_key")
+            .and_then(|secret| secret["key"].as_str())
+            .filter(|key| !key.trim().is_empty())
+            .ok_or_else(||error(StatusCode::INTERNAL_SERVER_ERROR, &format!("No usable openai credential is available for openai/{model}. This Factory uses personal credentials only, so organization credentials don't apply. Connect the provider, then try again.")))?
+            .to_owned();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            ControllerTitle::generate_openai(model, &key, &text),
+        )
+        .await
+        .map_err(|_| failed())?
     } else {
-        Generation::NoConversation
+        let (url, key, model) = runtime
+            .title_provider()
+            .filter(|(_, _, model)| observer.is_none_or(|id| id == *model))
+            .ok_or_else(unavailable)?;
+        let (url, key, model) = (url.to_owned(), key.to_owned(), model.to_owned());
+        tokio::task::spawn_blocking(move || {
+            ControllerTitle::new(&url, &key)?.generate(
+                &model,
+                &text,
+                &Arc::new(AtomicBool::new(false)),
+            )
+        })
+        .await
+        .map_err(|_| failed())?
+    };
+    title.map_err(|_| failed())?.ok_or_else(|| {
+        error(
+            StatusCode::BAD_GATEWAY,
+            "The model returned an empty title. Try again.",
+        )
     })
 }
 
-enum Rename {
-    Done,
-    NotOwned,
-    NoConversation,
-}
-
 async fn rename(
-    pool: &PgPool,
-    session_id: &str,
-    title: &str,
-    integrations: &[&str],
-) -> Result<Rename, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
-        .bind(session_id)
-        .bind(integrations)
-        .bind(LOCAL)
-        .fetch_optional(&mut *tx)
-        .await?
-    else {
-        return Ok(Rename::NotOwned);
+    storage: &ProjectReads,
+    runtime: &TurnRuntime,
+    id: &str,
+    manual: Option<String>,
+) -> Result<Reply, Reply> {
+    let mut tx = storage.pool.begin().await.map_err(storage_error)?;
+    let target_before = target(&mut tx, id, storage.integrations).await?;
+    let pinned = manual.is_some();
+    let raw = if let Some(title) = manual {
+        title
+    } else {
+        tx.commit().await.map_err(storage_error)?;
+        let title = generate(storage, runtime, &target_before.0).await?;
+        tx = storage.pool.begin().await.map_err(storage_error)?;
+        if target(&mut tx, id, storage.integrations).await? != target_before {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "The session changed while generating a title.",
+            ));
+        }
+        title
     };
-    let session = session_of(session_id, &row);
-    let Some(thread_id) = newest_namable_thread(&mut tx, &session).await? else {
-        return Ok(Rename::NoConversation);
-    };
-    if sqlx::query(PIN_THREAD)
-        .bind(&thread_id)
-        .bind(title)
+    let title = normalize_session_title(&raw).ok_or_else(|| {
+        error(
+            StatusCode::BAD_GATEWAY,
+            "The model returned an empty title. Try again.",
+        )
+    })?;
+    if sqlx::query(RENAME_THREAD)
+        .bind(&target_before.0)
+        .bind(&raw)
+        .bind(pinned)
         .execute(&mut *tx)
-        .await?
+        .await
+        .map_err(storage_error)?
         .rows_affected()
         == 0
     {
-        return Err(sqlx::Error::RowNotFound);
+        return Err(storage_error(sqlx::Error::RowNotFound));
     }
 
-    let mut sidebar = tx.begin().await?;
+    let mut sidebar = tx.begin().await.map_err(storage_error)?;
     let outcome = sqlx::query(RENAME_SESSION)
-        .bind(session_id)
-        .bind(title)
+        .bind(id)
+        .bind(&title)
         .execute(&mut *sidebar)
         .await;
     if outcome.is_ok() {
-        sidebar.commit().await?;
+        sidebar.commit().await.map_err(storage_error)?;
     } else {
-        sidebar.rollback().await?;
+        sidebar.rollback().await.map_err(storage_error)?;
     }
-    tx.commit().await?;
-    outcome?;
-    Ok(Rename::Done)
+    tx.commit().await.map_err(storage_error)?;
+    outcome.map_err(storage_error)?;
+    Ok((StatusCode::OK, json!({"title":title})))
 }
 
 fn read_title(bytes: &[u8]) -> Option<String> {
@@ -139,64 +265,47 @@ fn read_title(bytes: &[u8]) -> Option<String> {
     normalize_session_title(body.get("title")?.as_str()?)
 }
 
-fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
-    eprintln!("Native session title failed: {error}");
-    let message = error
-        .as_database_error()
-        .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
-    native_json(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "internal_error", "message": message}),
-        headers,
-    )
-}
-
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(runtime): Extension<Arc<TurnRuntime>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let Ok(Path(id)) = path else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Session not found"}),
-            request.headers(),
-        );
-    };
     let (parts, body) = request.into_parts();
-    if parts.method == Method::POST {
-        return match generation_gate(&storage.pool, &id, storage.integrations).await {
-            Ok(Generation::NotOwned) => native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Session not found"}),
-                &parts.headers,
-            ),
-            Ok(Generation::NoConversation) => native_json(
-                StatusCode::CONFLICT,
-                json!({"error":"This session has no conversation to name yet."}),
-                &parts.headers,
-            ),
-            Ok(Generation::HasThread) => {
-                original::proxy(State(original), Request::from_parts(parts, body)).await
-            }
-            Err(error) => internal_error(&error, &parts.headers),
-        };
-    }
-    let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);
-    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
-        return reply(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
+    let reply = |(status, value)| native_json(status, value, &parts.headers);
+    let Ok(Path(id)) = path else {
+        return reply(error(StatusCode::NOT_FOUND, "Session not found"));
     };
-    let Some(title) = read_title(&bytes) else {
-        return reply(StatusCode::BAD_REQUEST, "Enter a title for the session.");
+    let manual = match parts.method {
+        Method::POST => None,
+        Method::PUT => {
+            let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+                return reply(error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Request body too large",
+                ));
+            };
+            let Some(title) = read_title(&bytes) else {
+                return reply(error(
+                    StatusCode::BAD_REQUEST,
+                    "Enter a title for the session.",
+                ));
+            };
+            Some(title)
+        }
+        _ => return super::factory_route_registry::not_found(&parts.headers),
     };
-    match rename(&storage.pool, &id, &title, storage.integrations).await {
-        Ok(Rename::Done) => native_json(StatusCode::OK, json!({"title": title}), &parts.headers),
-        Ok(Rename::NotOwned) => reply(StatusCode::NOT_FOUND, "Session not found"),
-        Ok(Rename::NoConversation) => reply(
-            StatusCode::CONFLICT,
-            "This session has no conversation to name yet.",
-        ),
-        Err(error) => internal_error(&error, &parts.headers),
+    let writes = writes(&id);
+    let mut pending = writes.lock().await;
+    if manual.is_none()
+        && let Some(previous) = pending.as_ref()
+    {
+        return reply(previous.clone());
     }
+    let generated = manual.is_none();
+    let result = rename(&storage, &runtime, &id, manual)
+        .await
+        .unwrap_or_else(std::convert::identity);
+    *pending = generated.then(|| result.clone());
+    reply(result)
 }

@@ -518,6 +518,9 @@ for rel in "${scripts[@]}"; do
     *)
       run_invocation "$script" "${base%.sh}"
       case $base in
+        replay-session-title.sh)
+          run_invocation "$script" "${base%.sh}-generated" --generated
+          ;;
         replay-factory-intake-dry-run.sh)
           run_invocation "$script" "${base%.sh}-test" test
           ;;

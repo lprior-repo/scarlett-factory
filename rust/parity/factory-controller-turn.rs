@@ -79,6 +79,11 @@ impl TurnRuntime {
         !self.provider_url.is_empty() && !self.model.is_empty()
     }
 
+    pub(in crate::units) fn title_provider(&self) -> Option<(&str, &str, &str)> {
+        self.enabled()
+            .then_some((&self.provider_url, &self.api_key, &self.model))
+    }
+
     pub(in crate::units) async fn dispatch(
         &self,
         registry: &Registry,

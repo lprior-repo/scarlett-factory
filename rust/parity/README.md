@@ -742,15 +742,17 @@ The replay covers sort and grouping order, owner and source visibility, pins and
 
 For activity, run `replay-session-activity.sh` with the same arguments; the runner uses a GitHub-only profile with no provider credentials. The quiescent profile also counts visible card sessions awaiting a person after a proposal or failure. The replay checks the activity JSON and cache validator without Node fallback. Running and parked sessions still require the original controller.
 
-### Manual session titles
+### Session titles
 
 With the original stopped and the disposable database warmed and loaded with `project-storage-fixtures.sql`, run inside the isolated namespace:
 
 ```bash
 bash rust/parity/replay-session-title.sh "$lab" /path/to/native-rust-anything "$candidate"
+FAKE_PROVIDER_SERVER="$(bash rust/parity/build-fake-provider.sh)" \
+  bash rust/parity/replay-session-title.sh "$lab" /path/to/native-rust-anything "$candidate" --generated
 ```
 
-The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Local manual renames use the same ownership and integration checks in production and replay. This check does not exercise hosted authorization or generated titles.
+The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Local manual renames use the same ownership and integration checks in production and replay. The generated replay compares five POST cases twice, with and without the local user's personal OpenAI credential. It checks the provider request, the trimmed title and pin on the thread, and the normalized sidebar title. A missing personal credential must leave both titles unchanged and make no model calls. Run these commands in separate fresh disposable databases. Hosted authorization, Codex OAuth and non-OpenAI observer models remain outside this replay.
 
 ### Factory automation-run ingress
 
