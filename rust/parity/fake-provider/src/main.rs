@@ -11,9 +11,19 @@ use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::env;
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{
+        ServerConfig,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+    },
+};
+use tower::ServiceExt;
 
 const CREATED_AT: i64 = 1_700_000_000;
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -21,7 +31,7 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 #[derive(Clone)]
 struct ProviderState {
     log_path: Option<String>,
-    script: Option<std::sync::Arc<std::sync::Mutex<std::vec::IntoIter<Value>>>>,
+    script: Option<Arc<Mutex<std::vec::IntoIter<Value>>>>,
 }
 
 fn digest(value: &str) -> String {
@@ -747,13 +757,8 @@ async fn log_exchange(
             "body": String::from_utf8_lossy(&bytes),
         },
     });
-    if let Ok(mut file) = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(log_path)
-        .await
-    {
-        let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
+    if let Err(error) = append_entry(log_path, entry).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
     }
     Response::from_parts(parts, bytes.into())
 }
@@ -899,6 +904,51 @@ async fn respond(
     }
 }
 
+async fn append_entry(path: impl AsRef<std::path::Path>, entry: Value) -> std::io::Result<()> {
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .await?
+        .write_all(format!("{entry}\n").as_bytes())
+        .await
+}
+
+fn tls_host_matches(host: Option<&str>, server_name: &str) -> bool {
+    matches!(
+        server_name,
+        "api.openai.com" | "api.anthropic.com" | "provider.test"
+    ) && host == Some(server_name)
+}
+
+async fn tls_request(
+    app: Router,
+    server_name: String,
+    log_path: PathBuf,
+    request: Request<hyper::body::Incoming>,
+) -> Result<Response, std::convert::Infallible> {
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    if !tls_host_matches(header("host"), &server_name) {
+        return Ok(StatusCode::MISDIRECTED_REQUEST.into_response());
+    }
+    if request.method() == axum::http::Method::POST {
+        let mut entry = json!({"host":server_name, "path":request.uri().to_string()});
+        for (name, field) in [
+            ("authorization", "authorization"),
+            ("x-api-key", "apiKey"),
+            ("anthropic-version", "anthropicVersion"),
+        ] {
+            if let Some(value) = header(name) {
+                entry[field] = value.into();
+            }
+        }
+        if let Err(error) = append_entry(&log_path, entry).await {
+            return Ok((StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response());
+        }
+    }
+    app.oneshot(request).await
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = env::var("FAKE_PROVIDER_PORT")
@@ -907,17 +957,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
-        let raw = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            eprintln!("read FAKE_PROVIDER_SCRIPT {path}: {error}");
-            String::new()
-        });
-        let steps: Vec<Value> = serde_json::from_str(&raw).unwrap_or_else(|error| {
-            eprintln!("parse FAKE_PROVIDER_SCRIPT {path}: {error}");
-            Vec::new()
-        });
-        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
-    });
+    let script = match env::var_os("FAKE_PROVIDER_SCRIPT") {
+        Some(path) => {
+            let steps: Vec<Value> = serde_json::from_slice(&std::fs::read(path)?)?;
+            Some(Arc::new(Mutex::new(steps.into_iter())))
+        }
+        None => None,
+    };
     let state = ProviderState { log_path, script };
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -927,6 +973,60 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fake-provider listening on {addr}");
-    axum::serve(listener, app).await?;
-    Ok(())
+    let (cert, key, log_path) = match (
+        env::var_os("FAKE_PROVIDER_TLS_CERT"),
+        env::var_os("FAKE_PROVIDER_TLS_KEY"),
+        env::var_os("FAKE_PROVIDER_TLS_LOG"),
+    ) {
+        (None, None, None) => return Ok(axum::serve(listener, app).await?),
+        (Some(cert), Some(key), Some(log)) => (cert, key, PathBuf::from(log)),
+        _ => return Err("TLS requires a certificate, key and capture log".into()),
+    };
+    let config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            CertificateDer::pem_file_iter(cert)?.collect::<Result<_, _>>()?,
+            PrivateKeyDer::from_pem_file(key)?,
+        )?;
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    loop {
+        let (socket, _) = listener.accept().await?;
+        let (acceptor, app, log_path) = (acceptor.clone(), app.clone(), log_path.clone());
+        tokio::spawn(async move {
+            let stream = match acceptor.accept(socket).await {
+                Ok(stream) => stream,
+                Err(error) => return eprintln!("TLS handshake failed: {error}"),
+            };
+            let name = stream
+                .get_ref()
+                .1
+                .server_name()
+                .unwrap_or_default()
+                .to_owned();
+            let service = hyper::service::service_fn(move |request| {
+                tls_request(app.clone(), name.clone(), log_path.clone(), request)
+            });
+            if let Err(error) = hyper::server::conn::http1::Builder::new()
+                .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                .await
+            {
+                eprintln!("HTTPS request failed: {error}");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tls_host_matches;
+
+    #[test]
+    fn tls_requires_matching_allowlisted_host_and_server_name() {
+        for host in ["api.openai.com", "api.anthropic.com", "provider.test"] {
+            assert!(tls_host_matches(Some(host), host));
+        }
+        assert!(!tls_host_matches(Some("api.openai.com"), "provider.test"));
+        assert!(!tls_host_matches(Some("unknown.test"), "unknown.test"));
+        assert!(!tls_host_matches(None, "provider.test"));
+    }
 }

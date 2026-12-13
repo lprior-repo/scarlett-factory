@@ -3,7 +3,7 @@ set -euo pipefail
 if [[ -n $(awk 'NR>2{sub(/:.*/,""); gsub(/ /,""); if ($0!="lo") print}' /proc/net/dev) ]]; then printf 'Refusing to run outside netns-run.sh\n' >&2; exit 2; fi
 
 run_inner() {
-  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local server='' fake='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
   local -a provider_env=() tls_env=()
   case "$PROVIDER_ENDPOINTS" in
     loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1) ;;
@@ -39,35 +39,32 @@ run_inner() {
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     [[ -z ${fake:-} ]] || kill -TERM -- -"$fake" 2>/dev/null || true
-    [[ -z ${tls:-} ]] || kill -TERM -- -"$tls" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  start_tls() {
-    local kind=$1 deadline=$((SECONDS + 10))
-    : >"$LAB/$kind.tls.jsonl"
-    setsid node "$ROOT/factory-provider-oracle-tls.mjs" "$LAB/leaf.key" "$LAB/leaf.pem" \
-      "$LAB/$kind.tls.jsonl" >"$LAB/$kind.tls.log" 2>&1 &
-    tls=$!
-    while (( SECONDS < deadline )); do
-      curl -fsS --max-time 1 --cacert "$LAB/ca.pem" https://provider.test/health >/dev/null 2>&1 && return
-      kill -0 "$tls" || break
-      sleep .1
-    done
-    cat "$LAB/$kind.tls.log" >&2
-    printf 'Isolated HTTPS relay was not ready (%s)\n' "$kind" >&2
-    return 1
-  }
-  stop_tls() { kill -TERM -- -"$tls" 2>/dev/null || true; wait "$tls" 2>/dev/null || true; tls=''; }
   start_fake() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
-    setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
-      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" ${FAKE_PROVIDER_SCRIPT:+"FAKE_PROVIDER_SCRIPT=$FAKE_PROVIDER_SCRIPT"} "$FAKE_PROVIDER_SERVER" \
+    local -a fake_env=(PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl")
+    if [[ $PROVIDER_ENDPOINTS == loopback ]]; then
+      fake_env+=(FAKE_PROVIDER_PORT=4131)
+    else
+      : >"$LAB/$kind.tls.jsonl"
+      fake_env+=(FAKE_PROVIDER_PORT=443 FAKE_PROVIDER_TLS_CERT="$LAB/leaf.pem"
+        FAKE_PROVIDER_TLS_KEY="$LAB/leaf.key" FAKE_PROVIDER_TLS_LOG="$LAB/$kind.tls.jsonl")
+    fi
+    [[ -z ${FAKE_PROVIDER_SCRIPT:-} ]] || fake_env+=(FAKE_PROVIDER_SCRIPT="$FAKE_PROVIDER_SCRIPT")
+    setsid env -i "${fake_env[@]}" "$FAKE_PROVIDER_SERVER" \
       >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
-      curl -fsS --max-time 1 http://127.0.0.1:4131/health >/dev/null 2>&1 && return
+      if [[ $PROVIDER_ENDPOINTS == loopback ]]; then
+        curl -fsS --max-time 1 http://127.0.0.1:4131/health >/dev/null 2>&1 && return
+      elif curl -fsS --max-time 1 --cacert "$LAB/ca.pem" https://provider.test/health >/dev/null 2>&1; then
+        [[ $(curl -sS --max-time 2 --cacert "$LAB/ca.pem" -H 'Host: api.openai.com' \
+          -o /dev/null -w '%{http_code}' https://provider.test/health) == 421 ]]
+        return
+      fi
       kill -0 "$fake" || { cat "$LAB/$kind.provider.log" >&2; return 1; }
       sleep .1
     done
@@ -161,7 +158,6 @@ run_inner() {
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_fake "$kind"
-    if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
     if [[ $STORED_SIGN_IN != no ]]; then
       stop_app
@@ -228,7 +224,6 @@ SQL
       if [[ ${STREAM_OBSERVER_ORACLE:-no} != no ]]; then observer_check "$kind"; fi
     fi
     stop_app
-    if [[ -n $tls ]]; then stop_tls; fi
     stop_fake
   done
   [[ ${STREAM_CANCEL_ORACLE:-no} != yes ]] || return 0

@@ -837,7 +837,7 @@ for mode in with-key no-key; do
 done
 ```
 
-The local generic agent route uses the environment key for provider calls. With that key absent, it reports missing credentials and makes no provider calls. Code-agent memory records the personal credential label and owner. This check exercises the local API and a loopback HTTPS relay. Live Codex subscription transport remains unverified.
+The local generic agent route uses the environment key for provider calls. With that key absent, it reports missing credentials and makes no provider calls. Code-agent memory records the personal credential label and owner. This check exercises the local API and the Rust loopback HTTPS provider. Live Codex subscription transport remains unverified.
 
 ## Chat provider agent text
 
