@@ -12,7 +12,7 @@ Measured on local `main` `a4083ef8` — `463a87fb` (the locked-build-sandbox sta
 
 These are scoped replay results for the recorded revisions and cases, not the current migration acceptance ledger. A passing unit gate or a native-only replay with zero fallback does not establish whole-app parity or measure how much of the shipped Factory has been ported.
 
-For cutover, use the [migration map](../MAP.md) and [shipped Mastra inventory](../MASTRA-INVENTORY.md) together. Match the shipped Factory package’s mounted routes and runtime surfaces to original recordings and native evidence. On the same candidate commit, require `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers, plus the Node-free release checks in the map. This report records no whole-app lift or cutover pass.
+For cutover, use the [migration map](../MAP.md) and [shipped Mastra inventory](../MASTRA-INVENTORY.md) together. Match the shipped Factory package’s mounted routes and runtime surfaces to original recordings and native evidence. On the same candidate commit, require `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers, plus the Node-free release checks in the map. The later isolated lift results below do not establish production cutover.
 
 ## Integration slices merge (gap/integrations, 2026-12-10)
 
@@ -702,3 +702,17 @@ The obligations check passed with six existing attestations. The source-language
 The isolated index snapshot of `182401e17` plus the replay database command cleanup returned `lifted: true` with an empty blocker list. All 148 cases passed with zero skips and zero fallback. The cleanup passes the output future to the timeout helper and keeps subprocess construction at each launch site. No waiver was added. This measurement precedes the later browser and board fixes.
 
 A subsequent startup check used a private populated database copy containing three projects and 193 threads. The native release booted twice and served health, readiness, the HTML entry point and WASM. It shut down on SIGTERM. The original service and its database were left in place.
+
+## Release checks on 2026-12-13
+
+The release with the work-item and board changes passed 148 of 148 recorded HTTP cases with zero skips and zero fallback calls. Those HTTP cases use the shipped UI distribution for the shell comparison. A separate release Dioxus build passed the Chromium scenario with zero fallback calls. The Rust app passed 482 default tests with 38 ignored. Fifteen opt-in work-item tests passed separately against disposable PostgreSQL. Clippy with warnings denied and the formatting check passed.
+
+The release repeated the live Qwen workflow through Done and authenticated Git publication, including restart, against the disposable loopback services. This does not verify a hosted Git provider. The [interactive checks](ui-native-only-gaps.md) cover draft conflicts, board changes and narrow screens.
+
+After removing two unused MCP capture drivers, the language check reported 679 offenders in 4,584 files. The obligations check passed with the six existing attestations. Removing both remaining root capture programs in an isolated experiment invalidated all six. The repository retains those programs and the existing attestations.
+
+All five focused comparisons passed on the release. Work-item creation included eight rejection cases, ordinary Work filing and custom-board filing. PATCH covered first board assignment, source metadata, cursor behavior and a transaction rollback. Board replacement matched 12 recorded cases and the additional Work metadata comparison. The session replay matched 42 cases without fallback, plus snapshot bytes, ETags and both source-control configurations. Resting transitions included the custom terminal stage. This was a focused selection from the 167 scripts in the replay harness.
+
+Some runs initially hit the recorder's 30-second wait for the original to start. The harness now allows 120 seconds for the affected recorders and uses the shared readiness helper for board and PATCH server startup. All request and persistence assertions remain in place.
+
+The final isolated `rust-anything app lift . --json` exited 0 with `lifted: true`, no blockers, 148 of 148 matches, no skips and no fallback. Its index tree `941251882327588ce33805686b04fbebab926000` differed from `991f532ea` only in README, MAP and this report. The executable sources, fixtures, scripts and build configuration matched. The obligations check also passed on main. These checks do not certify the unrecorded routes or the production service loops.
