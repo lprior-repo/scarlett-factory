@@ -56,12 +56,16 @@ SELECT COALESCE(json_agg(json_build_object(
 FROM mastra_threads WHERE id LIKE 'thread-create-glm-%' OR "resourceId" IN ('local','foreign-synthetic','peer-user','thread-create-glm-self');
 SQL
   }
+  capture_http() {
+    bash "$root/capture-controller-http.sh" "$root/capture-controller-thread-create-glm.jsonl" |
+      jq '[.[] | {name,status,body:(.body | if type == "object" and (.id | type == "string") and (.id | test("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) then .id = "<uuid>" else . end)}]'
+  }
   start original
   stop
   "$root/sql/factory-controller-thread-create-glm-fixtures.sh" "$db"
   start original
   before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  node "$root/capture-controller-thread-create-glm.mjs" >"$LAB/http.json"
+  capture_http >"$LAB/http.json"
   after=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   stop
   rows >"$LAB/rows.json"
@@ -76,7 +80,7 @@ SQL
   if [[ -n $BINARY ]]; then
     psql -XqAt -v ON_ERROR_STOP=1 "$db" -c "DELETE FROM mastra_threads WHERE id NOT IN ('thread-create-glm-foreign','thread-create-glm-self','thread-create-glm-peer')" >/dev/null
     start native
-    node "$root/capture-controller-thread-create-glm.mjs" >"$LAB/native-http.json"
+    capture_http >"$LAB/native-http.json"
     stop
     rows >"$LAB/native-rows.json"
     jq -n --argjson before "\"$before\"" --argjson after "\"$after\"" \
