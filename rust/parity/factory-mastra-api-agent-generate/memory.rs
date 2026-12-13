@@ -26,7 +26,6 @@ const RECALL: &str = include_str!("memory-recall.txt");
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 
 const HISTORY_LIMIT: i64 = 10;
-const CODE_AGENT_HISTORY_LIMIT: i64 = 100;
 
 pub(super) struct Call<'a> {
     pub(super) provider: WireKind,
@@ -116,30 +115,22 @@ pub(super) async fn prepare(
     let Ok(exists) = mastra_memory::thread_exists(pool, thread, resource).await else {
         return Err(storage_failure(headers));
     };
-    let mut history = if exists {
-        match last_messages(
-            pool,
-            thread,
-            resource,
-            if call.agent_id == "code-agent" {
-                CODE_AGENT_HISTORY_LIMIT
-            } else {
-                HISTORY_LIMIT
-            },
-        )
-        .await
-        {
-            Ok(history) => history,
-            Err(_) => return Err(storage_failure(headers)),
-        }
-    } else {
+    let mut history = if !exists {
         Vec::new()
+    } else if call.agent_id == "code-agent" {
+        mastra_memory::unobserved_messages(pool, thread, resource)
+            .await
+            .map_err(|_| storage_failure(headers))?
+    } else {
+        last_messages(pool, thread, resource)
+            .await
+            .map_err(|_| storage_failure(headers))?
     };
     let Some(wire) = memory_wire(call, &history, turns) else {
         return Ok(None);
     };
     if call.agent_id == "code-agent"
-        && estimate_signals(pool, thread, resource, &mut history)
+        && estimate_history(pool, thread, resource, &mut history)
             .await
             .is_err()
     {
@@ -177,30 +168,41 @@ pub(super) async fn prepare(
     }))
 }
 
-async fn estimate_signals(
+async fn estimate_history(
     pool: &PgPool,
     thread: &str,
     resource: &str,
     history: &mut [Value],
 ) -> Result<(), sqlx::Error> {
-    for message in history.iter_mut().filter(|m| m["role"] == "signal") {
-        let part = &message["content"]["parts"][0];
-        let Some(text) = part["text"].as_str() else {
+    let mut changes = Vec::new();
+    for message in history {
+        let content = &mut message["content"];
+        let Some(parts) = content["parts"].as_array() else {
             continue;
         };
-        if !part["providerMetadata"].is_null() {
-            continue;
+        let mut updated = None;
+        for (index, part) in parts.iter().enumerate() {
+            if part["type"] == "text"
+                && part["providerMetadata"].is_null()
+                && let Some(text) = part["text"].as_str()
+            {
+                let next = updated.get_or_insert_with(|| content.clone());
+                next["parts"][index]["providerMetadata"] =
+                    json!({"mastra":{"tokenEstimate":token_estimate("text", text)}});
+            }
         }
-        let estimate = token_estimate("text", text);
-        let original = message["content"].to_string();
-        message["content"]["parts"][0]["providerMetadata"] =
-            json!({"mastra":{"tokenEstimate":estimate}});
-        sqlx::query(r#"UPDATE mastra_messages SET content = $1 WHERE id = $2 AND thread_id = $3 AND "resourceId" = $4 AND role = 'signal' AND content::jsonb = $5::jsonb"#)
-            .bind(message["content"].to_string())
-            .bind(message["id"].as_str())
+        if let Some(updated) = updated {
+            let original = std::mem::replace(content, updated);
+            changes.push(json!({"id":message["id"],"original":original,"replacement":message["content"].to_string()}));
+        }
+    }
+    if !changes.is_empty() {
+        sqlx::query(r#"UPDATE mastra_messages m SET content = c.replacement
+            FROM jsonb_to_recordset($3) AS c(id text, original jsonb, replacement text)
+            WHERE m.thread_id = $1 AND m."resourceId" = $2 AND m.id = c.id AND m.content::jsonb = c.original"#)
             .bind(thread)
             .bind(resource)
-            .bind(original)
+            .bind(Value::Array(changes))
             .execute(pool).await?;
     }
     Ok(())
@@ -881,7 +883,7 @@ pub(super) async fn complete(
     if saved.is_err() {
         return storage_failure(headers);
     }
-    let stored = match last_messages(pool, &run.thread, &run.resource, HISTORY_LIMIT).await {
+    let stored = match last_messages(pool, &run.thread, &run.resource).await {
         Ok(stored) => stored,
         Err(_) => return storage_failure(headers),
     };
@@ -967,10 +969,9 @@ async fn last_messages(
     pool: &PgPool,
     thread: &str,
     resource: &str,
-    limit: i64,
 ) -> Result<Vec<Value>, mastra_memory::MemoryError> {
     let mut messages =
-        mastra_memory::list_messages(pool, thread, resource, 0, limit, Order::Desc).await?;
+        mastra_memory::list_messages(pool, thread, resource, 0, HISTORY_LIMIT, Order::Desc).await?;
     messages.reverse();
     Ok(messages)
 }

@@ -1,3 +1,5 @@
+use crate::memory_messages::ORDER_KEY;
+use crate::om_record::{GENERATION_ORDER, OM_TABLE};
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -178,6 +180,8 @@ pub async fn count_messages(
     .map_err(Into::into)
 }
 
+const SCOPED_MESSAGES: &str = r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2"#;
+
 pub async fn list_messages(
     pool: &PgPool,
     thread_id: &str,
@@ -188,15 +192,42 @@ pub async fn list_messages(
 ) -> Result<Vec<Value>, MemoryError> {
     let direction = order.sql();
     let statement = format!(
-        r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
+        r#"{SCOPED_MESSAGES} ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
     );
-    let mut messages = sqlx::query_scalar::<_, Value>(&statement)
+    let messages = sqlx::query_scalar(&statement)
         .bind(thread_id)
         .bind(resource_id)
         .bind(limit)
         .bind(offset)
         .fetch_all(pool)
         .await?;
+    Ok(project_messages(messages))
+}
+
+pub async fn unobserved_messages(
+    pool: &PgPool,
+    thread_id: &str,
+    resource_id: &str,
+) -> Result<Vec<Value>, MemoryError> {
+    let statement = format!(
+        r#"{SCOPED_MESSAGES}
+        AND {ORDER_KEY} >= COALESCE((
+            SELECT date_trunc('milliseconds', "lastObservedAtZ" AT TIME ZONE 'UTC') + interval '1 millisecond'
+            FROM {OM_TABLE} WHERE "lookupKey" = $3 AND "resourceId" = $2
+            ORDER BY {GENERATION_ORDER} LIMIT 1
+        ), '-infinity'::timestamp)
+        ORDER BY "createdAt", id"#
+    );
+    let messages = sqlx::query_scalar(&statement)
+        .bind(thread_id)
+        .bind(resource_id)
+        .bind(crate::om_record::lookup_key(Some(thread_id), resource_id))
+        .fetch_all(pool)
+        .await?;
+    Ok(project_messages(messages))
+}
+
+fn project_messages(mut messages: Vec<Value>) -> Vec<Value> {
     for message in &mut messages {
         if matches!(message["type"].as_str(), None | Some("v2"))
             && let Some(message) = message.as_object_mut()
@@ -204,5 +235,5 @@ pub async fn list_messages(
             message.shift_remove("type");
         }
     }
-    Ok(messages)
+    messages
 }

@@ -130,6 +130,30 @@ run_inner() {
     start_fake "$kind"
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
+    if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
+      psql "$database_url" -Xq -v ON_ERROR_STOP=1 -v thread=stream-long-history-openai <<'SQL'
+SET TIME ZONE 'UTC';
+SELECT date_trunc('milliseconds', now()) - interval '1 second' AS boundary \gset
+INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
+VALUES (:'thread', 'local', 'Long history', now(), now());
+INSERT INTO mastra_observational_memory (
+    id, "lookupKey", scope, "resourceId", "threadId", "activeObservations", "originType", config,
+    "generationCount", "lastObservedAt", "lastObservedAtZ", "pendingMessageTokens", "totalTokensObserved",
+    "observationTokenCount", "isObserving", "isReflecting", "isBufferingObservation", "isBufferingReflection",
+    "lastBufferedAtTokens", "createdAt", "updatedAt")
+VALUES (:'thread', 'thread:' || :'thread', 'thread', 'local', :'thread', '', 'initial', '{}',
+    0, :'boundary', :'boundary', 0, 0, 0, false, false, false, false, 0, now(), now());
+WITH history AS (
+    SELECT 'history-' || n AS marker, CASE WHEN n % 2 = 0 THEN 'assistant' ELSE 'user' END AS role,
+        :'boundary'::timestamptz + CASE WHEN n=-1 THEN 0 ELSE n END * interval '1 millisecond' AS at
+    FROM generate_series(-4, 102) n
+)
+INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+SELECT marker, :'thread', json_build_object('format',2,'content',marker,'parts',
+    json_build_array(json_build_object('type','text','text',marker)))::text, role, 'v2', at, at, 'local'
+FROM history;
+SQL
+    fi
     replay >"$LAB/$kind.jsonl"
     stop_app
     if [[ -n $tls ]]; then stop_tls; fi
@@ -183,6 +207,9 @@ else
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
   for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node tar; do command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }; done
+  if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
+    command -v psql >/dev/null || { printf 'Missing required tool: psql\n' >&2; exit 2; }
+  fi
   NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-generate.XXXXXX")
   chmod 700 "$LAB"
