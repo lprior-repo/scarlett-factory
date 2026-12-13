@@ -37,7 +37,7 @@ start_original() {
 }
 start_native() {
   setsid env -i PATH=/nonexistent HOME="$HOME" DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
-    SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 "$PROBE" >"$LAB/native.log" 2>&1 & server=$!
+    SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 "$PROBE" >"$LAB/native.log" 2>&1 & server=$!
   wait_ready "$LAB/native.log"
 }
 wait_ready() {

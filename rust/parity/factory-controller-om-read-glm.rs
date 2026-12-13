@@ -93,7 +93,7 @@ pub(super) async fn handle(
     }
     let session_id = hono_decode_component(session_id);
     let live_resource = registry.resource_for(&session_id).await;
-    let integrations = integrations(storage);
+    let integrations = storage.integrations;
     let resource = match guarded_session_resource_with_live(
         &storage.pool,
         &session_id,
@@ -197,7 +197,7 @@ pub(super) async fn handle_overview(
     let _ = registry.resume(storage, &session_id).await;
 
     let live_resource = registry.resource_for(&session_id).await;
-    let integrations = integrations(storage);
+    let integrations = storage.integrations;
     let resource = match guarded_session_resource_with_live(
         &storage.pool,
         &session_id,
@@ -474,14 +474,6 @@ async fn denied(
         json!({"error":"Session not found"}),
         headers,
     )
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"][..]
-    } else {
-        &["github"][..]
-    }
 }
 
 fn body(record: Option<Value>) -> Value {

@@ -41,7 +41,7 @@ start_original() {
   setsid env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
     DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_DISPOSABLE_DB=yes \
     MASTRA_TELEMETRY_DISABLED=1 npm_config_update_notifier=false \
-    FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
+    GITHUB_ACCESS_TOKEN=offline-oracle-token FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
     PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
     npm --prefix "$APP" run dev >"$LAB/original.log" 2>&1 &
   server=$!
@@ -49,10 +49,10 @@ start_original() {
 }
 
 start_native() {
-  setsid env -i PATH=/nonexistent HOME="$LAB/home" \
+  setsid env -i PATH="$1" HOME="$LAB/home" \
     DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
     SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
-    FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only PORT=4127 \
+    GITHUB_ACCESS_TOKEN=offline-oracle-token FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only PORT=4127 \
     MASTRACODE_UI_DIST="$UI_DIST" "$PROBE" >"$LAB/native.log" 2>&1 &
   server=$!
   wait_ready "$LAB/native.log"
@@ -66,27 +66,42 @@ stop_server() {
 
 # One normalized line per case: status, content-type, allow, vary, access-control-*, and the parsed body.
 replay() {
-  local output=$1 line name method path status
+  local output=$1 name method path status rc
   : >"$output"
-  while IFS= read -r line; do
-    [[ -n $line ]] || continue
-    name=$(jq -r .name <<<"$line")
-    method=$(jq -r .method <<<"$line")
-    path=$(jq -r .path <<<"$line")
+  while IFS=$'\t' read -r name method path; do
+    rc=0
     status=$(curl -sS --max-time 5 --path-as-is -X "$method" -D "$LAB/headers" -o "$LAB/body" \
-      -w '%{http_code}' "http://127.0.0.1:4127$path" 2>>"$LAB/curl.err") || status=000
+      -w '%{http_code}' "http://127.0.0.1:4127$path" 2>>"$LAB/curl.err") || rc=$?
+    if (( rc != 0 )); then
+      if [[ $rc != 28 || $method != GET || $path != /api/background-tasks/stream || $status != 200 ]] ||
+        ! grep -iq '^content-type: text/event-stream' "$LAB/headers"; then
+        printf 'Transport failure %s (curl %s, HTTP %s)\n' "$name" "$rc" "$status" >&2
+        exit 1
+      fi
+    fi
     jq -ncS --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" \
       --rawfile body "$LAB/body" -f "$LAB/normalize.jq" >>"$output"
     : >"$LAB/headers"; : >"$LAB/body"
-  done <"$LAB/inputs.jsonl"
+  done <"$LAB/cases"
 }
 
+jq -r '[.name, .method, .path] | @tsv' "$LAB/inputs.jsonl" >"$LAB/cases"
 start_original
 replay "$LAB/original"
 stop_server
-start_native
+start_native "$APP/node_modules/.bin:$PATH"
 replay "$LAB/native"
 stop_server
+start_native /nonexistent
+replay "$LAB/isolated"
+stop_server
+jq -cS '
+  if .name == "mf-0111-GET" then
+    .body["code-agent"].instructions |= (split("\n") | map(
+      if startswith("Common binaries: ") then
+        "Common binaries: " + (ltrimstr("Common binaries: ") | split(", ") | map(split(": ")[0] + ": not found") | join(", "))
+      else . end) | join("\n"))
+  else . end' "$LAB/native" | cmp - "$LAB/isolated"
 
 count=$(wc -l <"$LAB/inputs.jsonl")
 # Known differences: reported and counted, never passing, and they do not fail the other cases.

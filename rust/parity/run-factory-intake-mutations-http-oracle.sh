@@ -13,9 +13,9 @@ run_inner() {
 
   start_app() {
     local kind=$1 scenario=$2 log="$LAB/$1-$2.log" deadline=$((SECONDS + 60))
+    local gitlab_token=''
+    [[ $scenario != gitlab ]] || gitlab_token=fake-offline-token
     if [[ $kind == original ]]; then
-      local gitlab_token=''
-      [[ $scenario != gitlab ]] || gitlab_token=fake-offline-token
       setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
@@ -26,8 +26,7 @@ run_inner() {
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127)
-      [[ $scenario != gitlab ]] || native_env+=(SCARLETT_PARITY_SOURCE_CONTROL=gitlab)
-      setsid env -i "${native_env[@]}" "$BINARY" >"$log" 2>&1 &
+      setsid env -C "$APP" -i GITLAB_ACCESS_TOKEN="$gitlab_token" "${native_env[@]}" "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     while (( SECONDS < deadline )); do

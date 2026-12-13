@@ -1,7 +1,7 @@
-use super::{Original, ProjectReads, native_json, native_raw_json};
+use super::{ProjectReads, native_json, native_raw_json};
 use axum::{
     Extension,
-    extract::{Path, Request, State},
+    extract::{Path, Request},
     http::StatusCode,
     response::Response,
 };
@@ -250,20 +250,18 @@ async fn session_detail(
     )?))
 }
 pub(super) async fn user_session_handle(
-    State(_original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, axum::extract::rejection::PathRejection>,
     request: Request,
 ) -> Response {
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
+    let Ok(Path(session_id)) = path else {
         return native_raw_json(
             StatusCode::NOT_FOUND,
             r#"{"error":"Session not found"}"#,
             request.headers(),
         );
     };
-    match session_detail(&storage.pool, &session_id, integrations).await {
+    match session_detail(&storage.pool, &session_id, storage.integrations).await {
         Ok(Detail::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
         Ok(Detail::NotFound) => native_raw_json(
             StatusCode::NOT_FOUND,
@@ -281,12 +279,11 @@ pub(super) async fn user_session_handle(
     }
 }
 pub(super) async fn handle(
-    State(_original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, axum::extract::rejection::PathRejection>,
     request: Request,
 ) -> Response {
-    let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
+    let Ok(Path(id)) = path else {
         return native_raw_json(
             StatusCode::NOT_FOUND,
             r#"{"error":"Factory not found"}"#,
@@ -300,7 +297,7 @@ pub(super) async fn handle(
             request.headers(),
         );
     }
-    match project_sessions(&storage.pool, &id, integrations).await {
+    match project_sessions(&storage.pool, &id, storage.integrations).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
         Ok(Read::ProjectNotFound) => native_raw_json(
             StatusCode::NOT_FOUND,

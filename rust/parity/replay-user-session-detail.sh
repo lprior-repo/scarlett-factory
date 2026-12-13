@@ -25,7 +25,7 @@ root=$(mktemp -d "$lab/user-session-detail.XXXXXX")
 mkdir -p "$root/home"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
-export SCARLETT_PARITY_COLD_SESSIONS=yes SCARLETT_PARITY_SOURCE_CONTROL=github
+export SCARLETT_PARITY_SOURCE_CONTROL=github
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FACTORY_STATE_SECRET=user-session-detail-private HOME="$root/home" MASTRA_TELEMETRY_DISABLED=1
 unset GH_TOKEN GITHUB_TOKEN GITLAB_TOKEN GITLAB_ACCESS_TOKEN FACTORY_API_KEY FACTORY_ACCESS_TOKEN
@@ -58,7 +58,7 @@ PORT=$original_port "$recorder" app record "$root" --name user-session-detail --
   --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 wrapper="$root/native-only"
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 "$recorder" app replay "$root" --build "$wrapper" --json >"$root/replay.json" || { cat -- "$root/replay.json"; exit 1; }
 jq -e --argjson count "$(wc -l <"$root/inputs.jsonl")" \

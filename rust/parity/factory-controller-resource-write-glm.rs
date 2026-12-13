@@ -10,14 +10,6 @@ use crate::units::{
     hono_decode_component,
 };
 
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"]
-    } else {
-        &["github"]
-    }
-}
-
 pub(super) fn multipart_resource_target<'a>(
     headers: &HeaderMap,
     raw_body: &'a [u8],
@@ -76,7 +68,7 @@ pub(super) async fn set_resource(
     match guarded_session_resource_with_live(
         &storage.pool,
         &session_id,
-        integrations(storage),
+        storage.integrations,
         live_resource.as_deref(),
     )
     .await
@@ -89,7 +81,7 @@ pub(super) async fn set_resource(
         .or(multipart_target)
         .filter(|resource| !resource.is_empty())
     {
-        match reaches_resource(&storage.pool, target, integrations(storage)).await {
+        match reaches_resource(&storage.pool, target, storage.integrations).await {
             Ok(true) => {}
             Ok(false) => return session_not_found(headers),
             Err(error) => return storage_error(error, headers),

@@ -384,11 +384,7 @@ pub(super) async fn handle(
     let controller_id = hono_decode_component(controller_id);
     let session_id = hono_decode_component(session_id);
     let thread_id = hono_decode_component(thread_id);
-    let integrations = if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"][..]
-    } else {
-        &["github"][..]
-    };
+    let integrations = storage.integrations;
     let live_resource = if controller_id == "code" {
         registry.resource_for(&session_id).await
     } else {

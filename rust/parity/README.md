@@ -710,13 +710,12 @@ The runner tests that an unsupported malformed YAML document leaves the native d
 
 ### Audit history and stored transcripts
 
-Warm a fresh disposable database as above, using only a synthetic `GITLAB_ACCESS_TOKEN`, loopback `GITLAB_BASE_URL`, and `SCARLETT_PARITY_SOURCE_CONTROL=gitlab`. Do not create or run live sessions. Stop the warm-up server after loading the project fixture. Load the following fixtures in order and opt into the cold transcript read **only** for this replay:
+Warm a fresh disposable database as above, using only a synthetic `GITLAB_ACCESS_TOKEN`, loopback `GITLAB_BASE_URL`, and `SCARLETT_PARITY_SOURCE_CONTROL=gitlab`. Do not create or run live sessions. Stop the warm-up server after loading the project fixture. Load the following fixtures in order. Stored reads now use the configured source controls without a separate replay switch.
 
 ```bash
 for fixture in transcript audit session-storage; do
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$lab/rust/parity/$fixture-fixtures.sql"
 done
-export SCARLETT_PARITY_COLD_SESSIONS=yes
 for group in audit-read session-reads session-delegation; do
   recording=$(mktemp -d "$lab/$group-replay.XXXXXX")
   rust-anything app record "$recording" --name "$group" --http --no-traps \
@@ -725,12 +724,11 @@ for group in audit-read session-reads session-delegation; do
   rust-anything app replay "$recording"
   rust-anything app replay "$recording" --build "$candidate" --json
 done
-unset SCARLETT_PARITY_COLD_SESSIONS
 ```
 
 Both servers matched all 22 audit cases: 20 native, with two delegated for cursor encodings accepted only by the original. The cases traverse a page boundary between events with the same timestamp, combine action filters, resolve stored actor names, and exclude other organizations' events.
 
-All 21 stored transcript cases matched without fallback. The cases distinguish database page membership from message display ordering, include messages on the wrong resource, and check private GitHub and other-organization GitLab sessions. In the separate delegation replay, 13/13 responses matched and 12 went through Node. Rust Anything did not send the requested nonlocal `Host`; a direct HTTP comparison verified that a nonlocal `Host` and a missing cold opt-in each delegate and match the original. This does not port live sessions, non-text messages, or other transcript query shapes.
+All 21 stored transcript cases matched without fallback. The cases distinguish database page membership from message display ordering, include messages on the wrong resource, and check private GitHub and other-organization GitLab sessions. The earlier delegation replay covered unsupported queries with Node. The live controller transcript oracle now compares 31 requests before seeding and 31 after seeding, including the captured wire responses.
 
 ### Project session sidebar
 
@@ -740,7 +738,7 @@ With the original stopped, start the disposable PostgreSQL database already warm
 bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, exact response bytes and cache validators, plus empty, seeded, unknown-project, and bad-query cases. Rust handles the quiescent PostgreSQL view of unattached sessions. In comparison mode, card attachments, follows, and noncanonical project IDs delegate to Node; native-only mode serves this projection without the cold-session opt-in and returns `501` for those delegated shapes. Active and parked controller sessions are not represented by this database snapshot.
+The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, exact response bytes and cache validators, plus empty, seeded, unknown-project, and bad-query cases. Rust handles the quiescent PostgreSQL view of unattached sessions. Card attachments, follows and noncanonical project IDs can still return `501`. Active and parked controller sessions are not represented by this database snapshot.
 
 For activity, run `replay-session-activity.sh` with the same arguments; the runner uses a GitHub-only profile with no provider credentials. The quiescent profile also counts visible card sessions awaiting a person after a proposal or failure. The replay checks the activity JSON and cache validator without Node fallback. Running and parked sessions still require the original controller.
 
@@ -752,7 +750,7 @@ With the original stopped and the disposable database warmed and loaded with `pr
 bash rust/parity/replay-session-title.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Rust accepts these writes only with the cold-session opt-in in native-only mode. Live sessions, hosted authorization, and model-generated titles still use the original.
+The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Local manual renames use the same ownership and integration checks in production and replay. This check does not exercise hosted authorization or generated titles.
 
 ### Factory automation-run ingress
 

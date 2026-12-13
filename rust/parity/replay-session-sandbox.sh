@@ -28,7 +28,7 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/session-sandbox.XXXXXX")
 mkdir -p "$root/home"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
-export SCARLETT_PARITY_COLD_SESSIONS=yes SCARLETT_PARITY_SOURCE_CONTROL=github
+export SCARLETT_PARITY_SOURCE_CONTROL=github
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FACTORY_STATE_SECRET=session-sandbox-private HOME="$root/home" MASTRA_TELEMETRY_DISABLED=1
 unset GH_TOKEN GITHUB_TOKEN GITLAB_TOKEN GITLAB_ACCESS_TOKEN FACTORY_API_KEY FACTORY_ACCESS_TOKEN
@@ -89,7 +89,7 @@ assert_case recreate-private-foreign 404 '{"error":"Session not found"}'
 assert_case recreate-foreign-org 404 '{"error":"Session not found"}'
 assert_case recreate-missing 404 '{"error":"Session not found"}'
 wrapper="$root/native-only"
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 load_fixtures
 mention_state >"$root/native-before.tsv"

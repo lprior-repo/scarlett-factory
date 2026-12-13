@@ -139,11 +139,6 @@ fn read_title(bytes: &[u8]) -> Option<String> {
     normalize_session_title(body.get("title")?.as_str()?)
 }
 
-const RENAME_UNAVAILABLE: &str = "Renaming sessions is not available on this server.";
-const SESSIONS_UNAVAILABLE: &str = "Sessions are not available on this server.";
-const OWNED_SESSION_EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
-    WHERE session_id = $1 AND org_id = $2 AND user_id = $2)";
-
 fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     eprintln!("Native session title failed: {error}");
     let message = error
@@ -154,32 +149,6 @@ fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
         json!({"error": "internal_error", "message": message}),
         headers,
     )
-}
-
-async fn unavailable(
-    pool: &PgPool,
-    session_id: &str,
-    headers: &HeaderMap,
-    message: &str,
-) -> Response {
-    match sqlx::query_scalar::<_, bool>(OWNED_SESSION_EXISTS)
-        .bind(session_id)
-        .bind(LOCAL)
-        .fetch_one(pool)
-        .await
-    {
-        Ok(true) => native_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error": message}),
-            headers,
-        ),
-        Ok(false) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Session not found"}),
-            headers,
-        ),
-        Err(error) => internal_error(&error, headers),
-    }
 }
 
 pub(super) async fn handle(
@@ -197,10 +166,7 @@ pub(super) async fn handle(
     };
     let (parts, body) = request.into_parts();
     if parts.method == Method::POST {
-        let Some(integrations) = storage.cold_session_integrations else {
-            return unavailable(&storage.pool, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
-        };
-        return match generation_gate(&storage.pool, &id, integrations).await {
+        return match generation_gate(&storage.pool, &id, storage.integrations).await {
             Ok(Generation::NotOwned) => native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Session not found"}),
@@ -224,10 +190,7 @@ pub(super) async fn handle(
     let Some(title) = read_title(&bytes) else {
         return reply(StatusCode::BAD_REQUEST, "Enter a title for the session.");
     };
-    let Some(integrations) = storage.cold_session_integrations else {
-        return unavailable(&storage.pool, &id, &parts.headers, RENAME_UNAVAILABLE).await;
-    };
-    match rename(&storage.pool, &id, &title, integrations).await {
+    match rename(&storage.pool, &id, &title, storage.integrations).await {
         Ok(Rename::Done) => native_json(StatusCode::OK, json!({"title": title}), &parts.headers),
         Ok(Rename::NotOwned) => reply(StatusCode::NOT_FOUND, "Session not found"),
         Ok(Rename::NoConversation) => reply(

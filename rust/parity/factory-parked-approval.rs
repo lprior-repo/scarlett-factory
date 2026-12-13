@@ -41,12 +41,6 @@ pub(super) async fn handle(
     let Ok(Path(session_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    let Some(integrations) = storage
-        .cold_session_integrations
-        .or_else(|| matches!(&original, Original::Disabled).then_some(storage.integrations))
-    else {
-        return original::proxy(State(original), request).await;
-    };
     let (parts, body) = request.into_parts();
     let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
@@ -58,7 +52,7 @@ pub(super) async fn handle(
     if parse_answer(&input).is_none() {
         return reply(StatusCode::BAD_REQUEST, INVALID_BODY);
     }
-    let session = match load_session(&storage.pool, &session_id, integrations).await {
+    let session = match load_session(&storage.pool, &session_id, storage.integrations).await {
         Ok(Some(session)) => session,
         Ok(None) => return reply(StatusCode::NOT_FOUND, "Session not found"),
         Err(error) => {

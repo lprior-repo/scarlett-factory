@@ -12,14 +12,6 @@ use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
 };
 
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"]
-    } else {
-        &["github"]
-    }
-}
-
 const THREAD_OWNED_SQL: &str =
     r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
 
@@ -72,7 +64,7 @@ pub(super) async fn handle(
     let resource = match guarded_session_resource_with_live(
         &storage.pool,
         &session_id,
-        integrations(storage),
+        storage.integrations,
         live_resource.as_deref(),
     )
     .await

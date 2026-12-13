@@ -128,7 +128,7 @@ fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
     response
 }
 
-fn welcome_html(request_headers: &HeaderMap) -> Response {
+pub(super) fn welcome_html(request_headers: &HeaderMap) -> Response {
     let html = include_str!("factory-welcome-template.html");
     let mut response = (
         StatusCode::OK,

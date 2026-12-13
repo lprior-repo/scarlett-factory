@@ -120,7 +120,7 @@ if [[ $lab_source == /tmp/* ]]; then
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" --bind "$replay_logs_dir" "$replay_logs_dir" --bind "$summary" "$summary" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
-  "${cargo_env[@]}" \
+  --chdir "$lab" "${cargo_env[@]}" \
   --setenv PATH "$cargo_bin:$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
   --setenv REPLAY_SUMMARY "$summary" \

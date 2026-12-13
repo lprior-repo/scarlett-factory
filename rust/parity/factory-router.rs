@@ -9,7 +9,7 @@ use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
 use axum::{
     Router,
-    routing::{any, get, post},
+    routing::{any, get},
 };
 use factory_dispatcher::slots::RunSlots;
 use serde_json::json;
@@ -152,13 +152,8 @@ async fn user_session_or_original(
 ) -> Response {
     match *request.method() {
         Method::GET => {
-            factory_session_reads_project::user_session_handle(
-                State(original),
-                Extension(storage),
-                path,
-                request,
-            )
-            .await
+            factory_session_reads_project::user_session_handle(Extension(storage), path, request)
+                .await
         }
         Method::DELETE => {
             factory_session_mutations::delete(Extension(storage), path, request).await
@@ -530,12 +525,10 @@ async fn session_rows_or_original(
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let session_integrations = storage
-        .cold_session_integrations
-        .or_else(|| matches!(&original, Original::Disabled).then_some(storage.integrations));
-    let (Some(integrations), Ok(Path(id))) = (session_integrations, path) else {
+    let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
+    let integrations = storage.integrations;
     let snapshot = if request.uri().path().ends_with("/session-activity") {
         factory_session_rows::activity(&storage.pool, &id, integrations).await
     } else {
@@ -615,11 +608,7 @@ async fn transcript_or_original(
     if !plain_loopback_request(&request) {
         return generic!(original, storage, request);
     }
-    let (Some(integrations), Ok(Path(path)), Some(query)) = (
-        storage.cold_session_integrations,
-        path,
-        query_pairs(&request),
-    ) else {
+    let (Ok(Path(path)), Some(query)) = (path, query_pairs(&request)) else {
         return generic!(original, storage, request);
     };
     let pairs = query
@@ -630,7 +619,8 @@ async fn transcript_or_original(
         &path.session_id,
         &path.thread_id,
         pairs,
-        integrations,
+        storage.integrations,
+        registry.resource_for(&path.session_id).await.as_deref(),
     )
     .await
     {
@@ -1273,8 +1263,14 @@ pub fn router(
             "/web/config/providers/{provider}/key",
             any(factory_web_provider_key::handle),
         )
-        .route("/web/github/webhook", post(factory_webhooks::github))
-        .route("/web/gitlab/webhook", post(factory_webhooks::gitlab))
+        .route(
+            "/web/github/webhook",
+            any(factory_route_registry::fallback).post(factory_webhooks::github),
+        )
+        .route(
+            "/web/gitlab/webhook",
+            any(factory_route_registry::fallback).post(factory_webhooks::gitlab),
+        )
         .route(
             "/web/gitlab/status",
             integration_readiness.guard("gitlab", any(gitlab::handle)),
@@ -1644,7 +1640,7 @@ pub fn router(
         )
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
-            get(transcript_or_original),
+            any(factory_route_registry::fallback).get(transcript_or_original),
         )
         .route(
             "/api/agent-controller",
@@ -1704,7 +1700,7 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/reorder",
-            post(factory_intake_route_reorder::handle),
+            any(factory_intake_route_reorder::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/reroute",

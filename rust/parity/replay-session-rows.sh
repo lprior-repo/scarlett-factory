@@ -34,7 +34,7 @@ recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 recording=$(mktemp -d "$recordings/session-rows-replay.XXXXXX")
 printf 'Session rows replay: %s\n' "$recording"
-export TZ=UTC SCARLETT_PARITY_COLD_SESSIONS=yes
+export TZ=UTC
 cold=/web/factory/projects/a1000000-0000-4000-8000-000000000011/session-rows
 attached=/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-rows
 
@@ -160,7 +160,7 @@ cmp -- "$recording/original.etag" "$recording/native.etag"
 verify_pull_request_rows native
 [[ ! -s $recording/native.journal ]]
 stop_server
-start_server native-only 4128 env -u SCARLETT_PARITY_COLD_SESSIONS \
+start_server native-only 4128 env \
     PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes "$candidate"
 verify_snapshot native-only 8
 cmp -- "$recording/original.json" "$recording/native-only.json"
@@ -187,9 +187,8 @@ cmp -- "$recording/original-github.etag" "$recording/native-github.etag"
 [[ ! -s $recording/native-github.journal ]]
 stop_server
 
-unset SCARLETT_PARITY_COLD_SESSIONS
 start_server default 4128 "$candidate"
 curl -fsS --max-time 10 "$base$cold" | cmp -- "$recording/original-github.json" -
 [[ ! -s $recording/default.journal ]]
 stop_server
-printf 'Session snapshot bytes, validators, limits, and cold opt-in matched.\n'
+printf 'Session snapshot bytes, validators, limits, and restarts matched.\n'

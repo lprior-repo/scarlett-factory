@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
 use base64::Engine as _;
@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mastra_contracts::js_json::write_js_value;
 use serde_json::{Map, Value, json};
 
-use super::{ProjectReads, native_json, native_raw_json, original, plain_loopback_request};
+use super::{ProjectReads, native_json, native_raw_json};
 
 #[path = "factory-intake-reads-github.rs"]
 mod github;
@@ -33,23 +33,12 @@ struct Page {
     next_cursor: Option<String>,
 }
 
-pub(super) async fn handle(
-    State(original_state): State<super::Original>,
-    axum::Extension(storage): axum::Extension<ProjectReads>,
-    request: Request,
-) -> Response {
-    if !plain_loopback_request(&request) {
-        return unauthorized(request.headers());
-    }
-    if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await {
-        eprintln!("Native intake init failed: {error}");
-        return original::proxy(State(original_state), request).await;
-    }
-    let query = request.uri().query().unwrap_or_default().to_owned();
+pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response {
+    let query = request.uri().query().unwrap_or_default();
     let listed = if request.uri().path() == "/web/intake/sources" {
-        sources(&storage, &query).await
+        sources(storage, query).await
     } else {
-        items(&storage, &query).await
+        items(storage, query).await
     };
     match listed {
         Ok(body) => native_raw_json(StatusCode::OK, body, request.headers()),
@@ -58,20 +47,10 @@ pub(super) async fn handle(
             json!({"error":"invalid_cursor"}),
             request.headers(),
         ),
-        Err(ListedError::Unavailable) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"intake_unavailable"}),
-            request.headers(),
-        ),
+        Err(ListedError::Unavailable) => {
+            super::factory_intake_catalog::unavailable(request.headers())
+        }
     }
-}
-
-fn unauthorized(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::UNAUTHORIZED,
-        json!({"error":"unauthorized"}),
-        headers,
-    )
 }
 
 fn query_param(query: &str, key: &str) -> Option<String> {

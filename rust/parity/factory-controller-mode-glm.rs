@@ -46,7 +46,7 @@ pub(super) async fn switch(
     let resource = match guarded_session_resource_with_live(
         &storage.pool,
         &session_id,
-        integrations(storage),
+        storage.integrations,
         live_resource.as_deref(),
     )
     .await
@@ -113,14 +113,6 @@ pub(super) fn method_not_found() -> Response {
     let mut response = Response::new(Body::from("404 Not Found"));
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"]
-    } else {
-        &["github"]
-    }
 }
 
 async fn persist_mode(

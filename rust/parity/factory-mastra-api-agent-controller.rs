@@ -242,9 +242,7 @@ async fn addressed_create(
     resource_id: Option<&str>,
     thread_id: Option<&str>,
 ) -> Option<(StatusCode, Value)> {
-    let integrations = storage
-        .cold_session_integrations
-        .or(Some(storage.integrations))?;
+    let integrations = storage.integrations;
     match factory_session_reads::create_reachable(
         &storage.pool,
         session_id.or(resource_id),
@@ -771,11 +769,7 @@ pub(super) async fn handle(
             .ok()
             .map(|bytes| bytes.to_vec());
         let live_resource = registry.resource_for(session).await;
-        let integrations: &[&str] = if storage.integrations.contains(&"gitlab") {
-            &["github", "gitlab"]
-        } else {
-            &["github"]
-        };
+        let integrations = storage.integrations;
         return steer::handle(
             &storage.pool,
             integrations,
@@ -1263,7 +1257,6 @@ mod test_support {
             native_features: false,
             mcp_configuration: None,
             github_configured: false,
-            cold_session_integrations: None,
             cold_run_queue: false,
             sandbox_env_key: sandbox_key,
             cold_model_catalog: false,

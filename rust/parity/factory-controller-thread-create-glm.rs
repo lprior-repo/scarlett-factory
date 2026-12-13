@@ -29,7 +29,7 @@ pub(in crate::units) async fn handle(
     let guarded = guarded_session_resource_with_live(
         &storage.pool,
         &session_id,
-        integrations(storage),
+        storage.integrations,
         live_resource.as_deref(),
     )
     .await;
@@ -119,14 +119,6 @@ fn parse(raw: Option<&[u8]>, headers: &HeaderMap) -> Result<String, Response> {
             "body",
             json_parse_error(&text).unwrap_or_else(|| error.to_string()),
         )),
-    }
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"]
-    } else {
-        &["github"]
     }
 }
 

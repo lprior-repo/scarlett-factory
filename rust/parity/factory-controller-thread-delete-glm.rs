@@ -41,7 +41,7 @@ pub(super) async fn handle(
             headers,
         );
     }
-    let integrations = integrations(storage);
+    let integrations = storage.integrations;
     let live_resource = registry.resource_for(&session_id).await;
     let live_thread = registry.thread_for(&session_id).await;
     let resource = match guarded_session_resource_with_live(
@@ -91,14 +91,6 @@ pub(super) async fn handle(
         publish_thread_deleted(&events, cleared, &thread_id);
     }
     native_json(StatusCode::OK, json!({"ok": true}), headers)
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"][..]
-    } else {
-        &["github"][..]
-    }
 }
 
 fn session_not_found(headers: &HeaderMap) -> Response {

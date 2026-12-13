@@ -65,7 +65,7 @@ pub(super) async fn handle(
     match guarded_session_resource_with_live(
         &storage.pool,
         &session,
-        integrations(storage),
+        storage.integrations,
         live_resource.as_deref(),
     )
     .await
@@ -368,12 +368,4 @@ fn failed(error: sqlx::Error, headers: &HeaderMap) -> Response {
         json!({"error":"error cloning controller thread"}),
         headers,
     )
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"]
-    } else {
-        &["github"]
-    }
 }

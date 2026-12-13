@@ -81,25 +81,18 @@ pub(super) async fn get<'a>(
     thread_id: &str,
     query: impl Iterator<Item = (&'a str, &'a str)>,
     integrations: &[&str],
+    live_resource: Option<&str>,
 ) -> Result<Read, sqlx::Error> {
     let Some(query) = parse_query(query) else {
         return Ok(Read::UseOriginal);
     };
-    if session_row(pool, session_id, integrations)
-        .await?
-        .is_some_and(|session| !can_view(&session))
-    {
+    let Some(resource) =
+        guarded_session_resource_with_live(pool, session_id, integrations, live_resource)
+            .await?
+            .filter(|resource| !resource.is_empty())
+    else {
         return Ok(Read::Denied);
-    }
-    let resource = match thread_row(pool, session_id).await? {
-        Some(Thread {
-            resource_id: Some(resource),
-        }) => resource,
-        _ => session_id.to_owned(),
     };
-    if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
-        return Ok(Read::Denied);
-    }
     let Some(thread) = thread_row(pool, thread_id).await? else {
         return Ok(Read::ThreadNotFound);
     };

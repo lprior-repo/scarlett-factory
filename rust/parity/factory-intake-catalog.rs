@@ -1,132 +1,78 @@
-use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::extract::{Extension, Request};
+use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
-};
+use super::{ProjectReads, factory_route_registry, native_json, native_raw_json};
 
 pub(super) async fn handle(
-    State(original_state): State<Original>,
-    axum::Extension(storage): axum::Extension<ProjectReads>,
+    Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    let headers = request.headers();
+    if !storage.session_repository_registered {
+        return if request.method() == Method::GET
+            && !super::factory_board_routes::explicitly_accepts_json(headers)
+        {
+            factory_route_registry::welcome_html(headers)
+        } else {
+            factory_route_registry::not_found(headers)
+        };
+    }
+    if !super::factory_request_gate::local_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            headers,
+        );
+    }
     let path = request.uri().path();
     match (path, request.method().as_str()) {
-        ("/web/intake/label-routes", "GET") if plain_loopback_request(&request) => {
-            removed_label_routes(request.headers())
+        ("/web/intake/label-routes", "GET" | "PUT") => return removed_label_routes(headers),
+        ("/web/intake/config", "PUT") | ("/web/intake/bindings", "PUT" | "DELETE") => {
+            return super::factory_intake_mutation_route::handle(&storage, request).await;
         }
-        ("/web/intake/label-routes", "PUT") if local_mutation_request(&request) => {
-            removed_label_routes(request.headers())
-        }
-        ("/web/intake/config", "GET") if plain_loopback_request(&request) => {
-            if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await
-            {
-                eprintln!("Native intake init failed: {error}");
-                return original::proxy(State(original_state), request).await;
-            }
-            match super::factory_intake_config::get_config(
-                &storage.pool,
-                "local",
-                storage.integrations,
-                true,
-            )
-            .await
-            {
-                Ok(Some(config)) => {
-                    native_json(StatusCode::OK, json!({"config":config}), request.headers())
-                }
-                Ok(None) => original::proxy(State(original_state), request).await,
-                Err(error) => {
-                    eprintln!("Native intake config read failed: {error}");
-                    original::proxy(State(original_state), request).await
-                }
-            }
-        }
-        ("/web/intake/bindings", "GET") if plain_loopback_request(&request) => {
-            if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await
-            {
-                eprintln!("Native intake init failed: {error}");
-                return original::proxy(State(original_state), request).await;
-            }
-            match super::factory_intake_bindings::get_initialized(&storage.pool, "local").await {
-                Ok(Some(body)) => super::native_raw_json(StatusCode::OK, body, request.headers()),
-                Ok(None) => original::proxy(State(original_state), request).await,
-                Err(error) => {
-                    eprintln!("Native intake bindings read failed: {error}");
-                    original::proxy(State(original_state), request).await
-                }
-            }
-        }
-        ("/web/intake/config", "PUT") | ("/web/intake/bindings", "PUT" | "DELETE")
-            if local_mutation_request(&request) =>
-        {
-            super::factory_intake_mutation_route::handle(&storage, request).await
-        }
-        ("/web/intake/config", "PUT") | ("/web/intake/bindings", "PUT" | "DELETE")
-            if super::local_auth_host(&request) =>
-        {
-            native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                request.headers(),
-            )
-        }
-        (
-            "/web/intake/config"
-            | "/web/intake/bindings"
-            | "/web/intake/sources"
-            | "/web/intake/items"
-            | "/web/intake/label-routes",
-            "GET",
+        (_, "GET") => {}
+        _ => return factory_route_registry::not_found(headers),
+    }
+    if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await {
+        eprintln!("Native intake init failed: {error}");
+        return unavailable(headers);
+    }
+    let result = match path {
+        "/web/intake/config" => super::factory_intake_config::get_config(
+            &storage.pool,
+            "local",
+            storage.integrations,
+            true,
         )
-        | ("/web/intake/label-routes", "PUT")
-            if super::local_auth_host(&request) && !plain_loopback_request(&request) =>
-        {
-            native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                request.headers(),
-            )
+        .await
+        .map(|config| {
+            config.map(|config| native_json(StatusCode::OK, json!({"config":config}), headers))
+        }),
+        "/web/intake/bindings" => {
+            super::factory_intake_bindings::get_initialized(&storage.pool, "local")
+                .await
+                .map(|body| body.map(|body| native_raw_json(StatusCode::OK, body, headers)))
         }
-        ("/web/intake/sources" | "/web/intake/items", "GET")
-            if plain_loopback_request(&request)
-                && !storage.integrations.is_empty()
-                && !fake_intake_provider_enabled() =>
-        {
-            super::factory_intake_reads::handle(
-                State(original_state),
-                axum::Extension(storage),
-                request,
-            )
-            .await
+        _ => return super::factory_intake_reads::handle(&storage, request).await,
+    };
+    match result {
+        Ok(Some(response)) => response,
+        Ok(None) => unavailable(headers),
+        Err(error) => {
+            eprintln!("Native intake read failed: {error}");
+            unavailable(headers)
         }
-        ("/web/intake/sources", "GET") if plain_loopback_request(&request) => {
-            if fake_intake_provider_enabled() {
-                original::proxy(State(original_state), request).await
-            } else {
-                native_json(
-                    StatusCode::OK,
-                    json!({"sources":[], "failures":[]}),
-                    request.headers(),
-                )
-            }
-        }
-        ("/web/intake/items", "GET") if plain_loopback_request(&request) => {
-            if fake_intake_provider_enabled() {
-                original::proxy(State(original_state), request).await
-            } else {
-                empty_items(request.headers(), request.uri().query())
-            }
-        }
-        _ => original::proxy(State(original_state), request).await,
     }
 }
-fn fake_intake_provider_enabled() -> bool {
-    std::env::var("SCARLETT_PARITY_INTAKE_FAKE_PROVIDER").as_deref() == Ok("yes")
+
+pub(super) fn unavailable(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"intake_unavailable"}),
+        headers,
+    )
 }
 
 fn removed_label_routes(headers: &axum::http::HeaderMap) -> Response {
@@ -138,85 +84,4 @@ fn removed_label_routes(headers: &axum::http::HeaderMap) -> Response {
         }),
         headers,
     )
-}
-
-fn items_cursor_error(headers: &axum::http::HeaderMap, query: Option<&str>) -> Option<Response> {
-    let cursor = match query {
-        None => None,
-        Some(query) => match query_pairs_from_query(query) {
-            Some(cursor) => cursor,
-            None => return Some(invalid_cursor(headers)),
-        },
-    };
-    cursor
-        .as_ref()
-        .is_some_and(|value| !valid_cursor(value))
-        .then(|| invalid_cursor(headers))
-}
-
-fn invalid_cursor(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"invalid_cursor"}),
-        headers,
-    )
-}
-
-fn empty_items(headers: &axum::http::HeaderMap, query: Option<&str>) -> Response {
-    items_cursor_error(headers, query).unwrap_or_else(|| {
-        native_json(
-            StatusCode::OK,
-            json!({"items":[],"nextCursor":null,"failures":[]}),
-            headers,
-        )
-    })
-}
-
-fn query_pairs_from_query(query: &str) -> Option<Option<String>> {
-    let raw = query.as_bytes();
-    if raw.iter().enumerate().any(|(index, byte)| {
-        *byte == b'%'
-            && !raw
-                .get(index + 1..index + 3)
-                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
-    }) {
-        return None;
-    }
-    let pairs = form_urlencoded::parse(raw).collect::<Vec<_>>();
-    if pairs
-        .iter()
-        .any(|(key, value)| key.contains('\u{fffd}') || value.contains('\u{fffd}'))
-    {
-        return None;
-    }
-    Some(
-        pairs
-            .iter()
-            .find_map(|(key, value)| (key == "cursor").then(|| value.to_string())),
-    )
-}
-
-fn valid_cursor(cursor: &str) -> bool {
-    let Ok(bytes) = URL_SAFE_NO_PAD.decode(cursor) else {
-        return false;
-    };
-    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
-    };
-    parsed
-        .as_object()
-        .is_some_and(|object| object.values().all(Value::is_string))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cursor_requires_object_with_string_values() {
-        let good = URL_SAFE_NO_PAD.encode(br#"{"github":"next"}"#);
-        let bad = URL_SAFE_NO_PAD.encode(br#"{"github":false}"#);
-        assert!(valid_cursor(&good));
-        assert!(!valid_cursor(&bad));
-    }
 }

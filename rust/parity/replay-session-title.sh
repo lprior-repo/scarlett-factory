@@ -37,7 +37,7 @@ mkdir -p "$root/home"
 printf 'Session title replay: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
-export SCARLETT_PARITY_COLD_SESSIONS=yes SCARLETT_PARITY_SOURCE_CONTROL=github
+export SCARLETT_PARITY_SOURCE_CONTROL=github
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FACTORY_STATE_SECRET=session-title-private-oracle HOME="$root/home" MASTRA_TELEMETRY_DISABLED=1
 export GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token
@@ -158,7 +158,7 @@ jq -e --arg title "$(printf '😀%.0s' {1..79})" '.title == $title' \
 grep -Fxq 'status = 500' "$http/late-session-row-failure.toml"
 [[ $(<"$http/late-session-row-failure.body") == '{"error":"internal_error","message":"fixture sidebar rename failed"}' ]]
 wrapper=$root/native-only
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 load_fixture
 report=$root/replay.json

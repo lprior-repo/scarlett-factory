@@ -54,7 +54,7 @@ pub(super) async fn handle(
             headers,
         );
     }
-    let integrations = integrations(&storage);
+    let integrations = storage.integrations;
     let live_resource = registry.resource_for(&session_id).await;
     let live_thread = registry.thread_for(&session_id).await;
     let resource = match guarded_session_resource_with_live(
@@ -160,14 +160,6 @@ async fn read(
 enum Read {
     Rules(Value),
     Policy(model_context::PolicyDenial),
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"][..]
-    } else {
-        &["github"][..]
-    }
 }
 
 fn removed_scope(request: &Request) -> bool {

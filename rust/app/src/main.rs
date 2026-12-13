@@ -57,10 +57,14 @@ fn database_url() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "DATABASE_URL is required".into())
 }
 
-fn source_control_integrations(gitlab: bool) -> Result<&'static [&'static str], Box<dyn Error>> {
+fn source_control_integrations(
+    github: bool,
+    gitlab: bool,
+) -> Result<&'static [&'static str], Box<dyn Error>> {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
         Ok("github,gitlab" | "gitlab") => Ok(&["github", "gitlab"]),
         Ok("github") => Ok(&["github"]),
+        Err(std::env::VarError::NotPresent) if gitlab && !github => Ok(&["gitlab"]),
         Err(std::env::VarError::NotPresent) if gitlab => Ok(&["github", "gitlab"]),
         Err(std::env::VarError::NotPresent) => Ok(&["github"]),
         _ => Err("unknown disposable source-control fixture configuration".into()),
@@ -253,12 +257,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             units::gitlab::DirectGitLab::new(base, &auth.access_token).map(Arc::new)
         })
         .transpose()?;
-    let integrations = source_control_integrations(gitlab.is_some())?;
+    let integrations =
+        source_control_integrations(source_control_config.github.is_some(), gitlab.is_some())?;
     let version_control_configured =
         source_control_config.github.is_some() || source_control_config.gitlab.is_some();
-    let cold_session_integrations = (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref()
-        == Ok("yes"))
-    .then_some(integrations);
     let ui_routes = UiRoutes {
         studio: match launch_environment::var("MASTRACODE_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
@@ -427,7 +429,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         github_configured: source_control_config.github.is_some()
             || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some()
                 && integrations.contains(&"github"),
-        cold_session_integrations,
         cold_run_queue: native_only
             && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
         sandbox_env_key,

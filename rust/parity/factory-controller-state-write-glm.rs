@@ -14,13 +14,6 @@ use crate::units::{
 };
 
 const LOCAL: &str = "local";
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"][..]
-    } else {
-        &["github"][..]
-    }
-}
 const WRITE_STATE_SQL: &str = r#"UPDATE mastra_threads
 SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
     "updatedAt" = date_trunc('milliseconds', clock_timestamp())
@@ -35,7 +28,7 @@ pub(super) async fn handle(
     body: Option<&Value>,
     headers: &HeaderMap,
 ) -> Response {
-    let integrations = integrations(storage);
+    let integrations = storage.integrations;
     let controller = hono_decode_component(controller_id);
     if controller != "code" {
         return native_json(

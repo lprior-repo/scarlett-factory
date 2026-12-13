@@ -70,7 +70,7 @@ impl Registry {
         }
     }
 
-    pub(super) async fn resource_for(&self, session_id: &str) -> Option<String> {
+    pub(in crate::units) async fn resource_for(&self, session_id: &str) -> Option<String> {
         self.shard(session_id)
             .lock()
             .await
@@ -297,7 +297,7 @@ pub(super) async fn resume_session<'a>(
     session_id: &str,
 ) -> Result<Option<&'a mut Session>, CreateError> {
     let pool = &storage.pool;
-    let integrations = integrations(storage);
+    let integrations = storage.integrations;
     let live = sessions.get(session_id);
     let resource = authorize(pool, integrations, Some(session_id), None, live)
         .await?
@@ -344,14 +344,6 @@ pub(super) async fn resume_session<'a>(
         );
     }
     Ok(sessions.get_mut(session_id))
-}
-
-fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
-    if storage.integrations.contains(&"gitlab") {
-        &["github", "gitlab"]
-    } else {
-        &["github"]
-    }
 }
 
 struct Create<'a> {
@@ -508,7 +500,7 @@ pub(super) async fn handle(
     let requested_resource = body_field(body, "resourceId");
     let addressed = body_field(body, "sessionId").or(requested_resource);
     let controller = hono_decode_component(controller);
-    let integrations = integrations(storage);
+    let integrations = storage.integrations;
     let binding_key = body
         .and_then(|body| body.get("sessionId"))
         .and_then(Value::as_str)
