@@ -7,6 +7,7 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::error::Error;
+use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -789,7 +790,33 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         &format!("{editor}//input[@name='name']"),
         "Renamed browser intake",
     )?;
+    let mut lock = fixture_db()
+        .args([
+            "-At",
+            "-c",
+            "BEGIN; LOCK factory_intake_routes IN SHARE MODE; SELECT 'locked'",
+            "-f",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut ready = String::new();
+    BufReader::new(lock.stdout.take().ok_or("missing lock output")?).read_line(&mut ready)?;
+    if ready.trim() != "locked" {
+        return Err("could not hold the intake update".into());
+    }
     s.click(&button("Save rule"))?;
+    s.find(&format!("{editor}//button[@type='submit' and @disabled]"))?;
+    if s.count(&format!(
+        "{editor}//*[self::input or self::button][not(@disabled)]"
+    ))? != 0
+    {
+        return Err("intake editor accepted changes while saving".into());
+    }
+    if !lock.wait()?.success() {
+        return Err("could not release the intake write lock".into());
+    }
     let renamed = format!("{rules}[strong='Renamed browser intake']");
     s.find(&renamed)?;
     if s.count(&old_rule)? != 0 {
@@ -1424,12 +1451,20 @@ fn intake_rule_names(s: &Session<'_>) -> Res<Vec<String>> {
     Ok(serde_json::from_value(names)?)
 }
 
-fn load_fixture(sql: &str) -> Res<()> {
-    let status = Command::new("psql")
-        .args([DATABASE, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql])
+fn fixture_db() -> Command {
+    let mut command = Command::new("psql");
+    command
+        .args([DATABASE, "-X", "-q", "-v", "ON_ERROR_STOP=1"])
         .env("PGCONNECT_TIMEOUT", "3")
-        .env("PGOPTIONS", "-c statement_timeout=5000")
-        .status()?;
+        .env(
+            "PGOPTIONS",
+            "-c statement_timeout=5000 -c idle_in_transaction_session_timeout=15000",
+        );
+    command
+}
+
+fn load_fixture(sql: &str) -> Res<()> {
+    let status = fixture_db().args(["-c", sql]).status()?;
     if !status.success() {
         return Err(format!("loading browser fixtures failed: {status}").into());
     }

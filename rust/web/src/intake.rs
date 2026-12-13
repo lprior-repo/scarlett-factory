@@ -846,14 +846,14 @@ fn RouteEditor(
                 });
             },
             label { r#for: "edit-name-{route.id}", "Name" }
-            input { id: "edit-name-{route.id}", name: "name", value: "{name}",
+            input { id: "edit-name-{route.id}", name: "name", value: "{name}", disabled: busy(),
                 maxlength: NAME_MAX, required: true,
                 oninput: move |event| edited_name.set(event.value()) }
             fieldset {
                 legend { "Events" }
                 for event in events.iter().copied() {
                     label {
-                        input { r#type: "checkbox", name: "{event}",
+                        input { r#type: "checkbox", name: "{event}", disabled: busy(),
                             checked: checked.contains(&event),
                             onchange: move |change| {
                                 edited_events.with_mut(|events| {
@@ -870,7 +870,7 @@ fn RouteEditor(
                 }
             }
             if let Some((on_back, subject)) = back_to_test {
-                button { r#type: "button", onclick: move |_| on_back.call(Some(subject.clone())), "Back to test" }
+                button { r#type: "button", disabled: busy(), onclick: move |_| on_back.call(Some(subject.clone())), "Back to test" }
             }
             if preview {
                 if let Some(test) = retest {
