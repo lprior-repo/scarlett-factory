@@ -2,21 +2,27 @@
 
 ## December 13, 2026 verification
 
-The release candidate at `b88dbe064` shares its executable sources with the isolated lift snapshot `8e7f045af`. Only the map and browser evidence changed between them.
+The release and lift checks below used `cf030871d`. The wider replay sweep used a separate binary, as detailed below.
 
 | Check | Observed result |
 | --- | --- |
 | `rust-anything obligations . --check` | Exit 0 with six attestations. The inventory still has partial and unknown categories. |
 | `rust-anything app lift . --json` | Exit 0, no blockers. All 148 cases passed with zero skips and zero fallbacks. The recorded command named no original path to hide. The independent build below checks Node isolation. |
-| Rust app | Locked tests passed 517, failed 0, ignored 38. Formatting and all-target Clippy with warnings denied passed. |
-| Full replay inventory | The initial sharded run passed 112 of 173 invocations. All 61 failures were retried. The latest result for every invocation passed across revisions. A clean full join at one revision is still outstanding. |
-| `bash rust/parity/check-source-languages.sh` | Failed on 585 of 4,555 files scanned. Of these, 464 are in the standalone `rust/mastra-settings` tree, including 238 under its protected vendor directory. The native service uses `mastra-settings-core`. |
+| Rust app | Locked tests passed 518, failed 0, ignored 38. The independent release tests returned the same counts. Formatting and all-target Clippy with warnings denied passed. |
+| Full replay inventory | The sweep started at `931da61fe` against binary `9f41d6065927`. Ten shards covered 167 scripts and 173 invocations. The first pass had 167 successes and six failures, so the aggregate runner exited 123. All six passed on retry against the same binary. A clean full join at the latest revision is still outstanding. |
+| `bash rust/parity/check-source-languages.sh` | Failed on 585 of 4,556 files scanned. Of these, 464 are in the standalone `rust/mastra-settings` tree, including 238 under its protected vendor directory. The native service uses `mastra-settings-core`. |
 
-The isolated release build and tests ran without Node, npm or the JavaScript packages. On a disposable restore of existing Factory data, the installed binary (SHA-256 prefix `9f41d6065927`), prior binary (`0e3f1d3c6806`) and new binary again all passed readiness, health, UI and project identity checks. The three row counts stayed at 3, 45 and 7,186. Each process exited 0 on SIGTERM. Both Velvet workers matched the original on startup, short duplicate suppression, restart and shutdown. Full production cadence was outside that test.
+The six retried replays covered attention receipts, board reset, build history, intake rule reordering, legacy starters and null session activity references. The original server missed its startup deadline under parallel load. Attention receipts required two retries. The reruns preserved the assertions and the candidate checksum.
 
-The live Qwen run fetched Scarlett at `b88dbe064`, completed sandboxed Cargo validation and board progression, then passed restart and duplicate-transition checks. The separately approved GitHub documentation publish created `codex/native-service-setup-880d61f2` at `efee411d5`, now an ancestor of main. [Chromium evidence](ui-native-only-gaps.md) covers 71 successful requests using Rust database initialization.
+The isolated release build and tests ran without Node, npm or the JavaScript packages. On a disposable restore of existing Factory data, the installed binary (SHA-256 prefix `60a33a1f5742`), prior binary (`0e3f1d3c6806`) and new binary again all passed readiness, health, UI and project identity checks. The three row counts stayed at 3, 45 and 7,186. Each process exited 0 on SIGTERM. Both Velvet workers matched the original on startup, short duplicate suppression, restart and shutdown. Full production cadence was outside that test.
 
-The 61 paired webhook cases matched. An additional GitLab note against an authoring card returned 202 on the original and recorded a single accepted evaluation and a succeeded `sendMessage` decision. Repeating it added no rows. Native-only returned 501 twice with no writes. Delivery to the authoring session remains unverified. The source-language failure and open behavior gaps preclude production sign-off.
+The live Qwen run fetched Scarlett from GitHub at `cf030871d`, completed sandboxed Cargo validation and board progression, then passed restart and duplicate-transition checks. The separately approved GitHub documentation publish created `codex/native-service-setup-880d61f2` at `efee411d5`, now an ancestor of main.
+
+[Chromium evidence](ui-native-only-gaps.md) covers 71 successful requests using Rust database initialization. All three screenshots matched the previous release byte for byte. The browser also exercised consent at handoff, publication and denial against an isolated Git remote. Revocation during remote inspection prevented a push. A branch race, a conflicting branch and an unverified tree each stopped before a push payload was sent.
+
+The 64 paired webhook cases at `4cea5bc5c` matched. The authoring-card cases verify the scoped board ID, unbound message decision, duplicate suppression and fallback author and URL. The dispatch replay at `cf030871d` separately checked a missing role, five failed provider attempts on a bound role and access to a transcript after restart.
+
+An active GitLab authoring session is still a blocker. On a separate local-tenant fixture, both implementations opened the session with HTTP 200. The original accepted two deliveries with 202 and wrote one delivered Factory rule-message signal, phase and work-item context, then a missing-provider-credential error. The native webhook returned 501 twice without writing anything. A binding without a live controller session caused a retry on the original. These cases remain outside the 64 matching cases. Production has not been activated.
 
 ## Historical scope and result
 
