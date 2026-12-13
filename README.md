@@ -24,7 +24,19 @@ Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its
 
 The Velvet feeder runs as a systemd user service and reads `~/.config/scarlett/env`, which holds `PATH` entries for tools such as `bd`, `jj`, `gh`, and `cargo`. Its unit is in `deploy/systemd/scarlett-velvet-feeder.service`.
 
-The repository's native Rust server unit is `scarlett-native.service`. It listens on `127.0.0.1:4112`, reads a dedicated `~/.config/scarlett/native.env`, and is installed without being enabled or started by `deploy/install-native-user-service.sh`. The existing installed `scarlett.service` is left untouched while evaluating the native candidate. The feeder unit starts independently and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`). Both native worker loops have been tested against the Rust server with disposable data and simulated external tools.
+The Rust server listens on `127.0.0.1:4112` and reads `~/.config/scarlett/native.env`. The [installer](deploy/install-native-user-service.sh) stages the server, Dioxus UI and both native worker units. It leaves service state unchanged. Use a private database copy during evaluation. Keep the original encryption key when restoring existing credentials. Stop the old writers before switching databases so the two runtimes cannot overwrite each other's changes.
+
+[Repository configuration and approval tests](rust/parity/README.md#working-phases-and-repository-checkouts) cover pinned checkouts, private HTTPS certificate authorities, and new-branch publication. Git transport uses the token named in the repository mapping. The GitHub personal tokens on the Connections page are separate integration credentials.
+
+Check the native units after installation with the following commands.
+
+```bash
+systemctl --user status scarlett-native scarlett-native-velvet-feeder scarlett-native-velvet-merge
+journalctl --user -u scarlett-native -f
+curl --fail http://127.0.0.1:4112/ready
+```
+
+The older feeder runs independently and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`). Both native worker loops have been tested with disposable data and simulated external tools. For an existing Node installation, use the original unit names.
 
 ```bash
 systemctl --user status scarlett scarlett-velvet-feeder

@@ -760,3 +760,21 @@ Three targeted session profiles passed independently. They covered 53 creation r
 Chromium drove the release client through creation, conflicting edits, navigation, live updates, filters, history, and settings. Separate runs covered 320, 390 and 768 pixel widths, linked repository changes, custom providers and model packs. With a live loopback Qwen provider, Chromium reviewed read, patch, test and publish arguments. Approval published the tested tree to an isolated authenticated Git remote. Denial left the remote unchanged. Both paths passed the restart checks. Two attempts across repeated runs timed out before the first tool request and passed on retry. The separate Beads scenario passed through terminal movement, restart and duplicate transition handling. Hosted publishing and production rollout remain unverified.
 
 The obligations check passed with six existing attestations. The source-language gate still fails on 623 of 4,532 files, including 473 under `rust/mastra-settings`. Twenty-three capture scripts were removed since `90f518af4` with their original fixtures retained. No waivers were added. Node remains the installed service.
+
+## Native settings, provider transport and remote Git on 2026-12-13
+
+The isolated `rust-anything app lift . --json` passed on tree `80329aec101f32543425976d98178b9cc6c49fe3` with no blockers and 148 of 148 requests matched. The only subsequent changes were documentation. `rust-anything obligations . --check` passed with the existing six attestations. No waivers were added.
+
+The release at `a7b63de59` passed the 148-case HTTP replay with zero skips and zero fallback. Locked Cargo tests passed for the app (491 passed, 38 ignored), factory-turn (229 passed) and web (18 passed). The browser harness has no unit tests. All four crates passed locked all-target Clippy with warnings denied and formatting checks.
+
+Chromium drove the release UI on desktop and at 320, 390 and 768 pixels wide. It covered onboarding, live board changes, concurrent edits, history, routing, sessions and settings. Repository edits were checked against persisted values before reloading, including a confirmed command clear. The original and Rust servers matched 43 GitHub token requests. A separate native run completed 32 pairs of concurrent writes and 32 pairs of concurrent deletes without losing either credential or storing plaintext. The tests used synthetic tokens in private PostgreSQL.
+
+The agent generation and streaming suite matched 181 cases per profile on loopback, default HTTPS endpoints and overridden HTTPS endpoints. Both HTTPS profiles recorded 88 provider requests each. They used a local TLS relay with the current fake provider. An older cached fixture omitted user-agent evidence and produced different stream lengths. Rebuilding it from the current source resolved those failures. The dataset suite matched 115 HTTP cases and 22 provider requests. All three stored-resource comparisons passed.
+
+Local Qwen completed intake through Done with a pinned checkout, locked Cargo check, restart and duplicate transition check. Chromium approved reading, patching, testing and publication to a disposable authenticated HTTPS Git remote. A separate denial sent no push. Branch conflicts, concurrent branch creation, missing verification and revoked approval also prevented publication. These tests do not establish publication to a hosted repository. The planning handoff browser test used the scripted provider.
+
+### Open gates
+
+The 1,231-case method comparison failed with 45 differences and one known UI difference. Of the 45, 13 differed in HTTP status, 19 more differed in the body with matching status, and 13 differed only in headers. Remaining areas include unsupported methods, agents, editor, MCP, tools, project sessions and intake. The comparison started with 82 differences. No dataset cases remained in that list.
+
+The language check still reported 623 offenders among 4,530 files. Of those, 473 are under `rust/mastra-settings`. The original app remains necessary for comparison runs. Active GitLab deliveries needing downstream actions still require implementation. The production service was left unchanged.
