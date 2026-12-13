@@ -67,6 +67,8 @@ impl Group {
 #[serde(rename_all = "camelCase")]
 struct Decision {
     id: String,
+    work_item_id: Option<String>,
+    role: Option<String>,
     #[serde(rename = "type", default)]
     decision_type: String,
     status: String,
@@ -294,8 +296,14 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
             } else {
                 ul { class: "decision-list",
                     for decision in rows {
-                        li { key: "{decision.id}",
+                        li { key: "{decision.id}", "data-decision": "{decision.id}", "data-status": "{decision.status}",
                             span { "{decision.decision_type}" }
+                            if let Some(role) = &decision.role {
+                                span { class: "muted", " · {role}" }
+                            }
+                            if let Some(item) = &decision.work_item_id {
+                                span { class: "decision-item", "Work item {item}" }
+                            }
                             " "
                             span { class: "badge", "{status_label(&decision.status)}" }
                             if decision.attempts > 1 {

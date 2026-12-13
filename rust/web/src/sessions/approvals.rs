@@ -46,6 +46,7 @@ pub(super) fn ToolApprovals(
     let mut failure = use_signal(|| None::<String>);
 
     feed::use_events(&format!("{url}/stream"), |events| {
+        events.listen("open", move |_| pending.set(None))?;
         events.listen("error", move |_| pending.set(None))?;
         events.listen("message", move |event| match feed::decode(event) {
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {

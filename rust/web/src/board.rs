@@ -41,7 +41,11 @@ impl Options {
 pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<String>) -> Element {
     let mut options = use_signal(Options::default);
     let mut create_open = use_signal(|| false);
-    let card_refresh = use_signal(|| 0_u64);
+    let feed::ProjectFeed {
+        connected,
+        moves: settlements,
+        revision: card_refresh,
+    } = use_context();
     let definition = use_resource(use_reactive!(|project_id, board_id| async move {
         api::board(&project_id, &board_id).await
     }));
@@ -59,9 +63,15 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
             .await
         }
     }));
-    let queue = use_resource(use_reactive!(|project_id| async move {
+    let mut queue = use_resource(use_reactive!(|project_id| async move {
         board_run_queue::load(&project_id).await
     }));
+    use_effect(move || {
+        if card_refresh() != 0 {
+            view.restart();
+            queue.restart();
+        }
+    });
     let mut queue_expanded = use_signal(|| false);
     use_effect(move || {
         if !matches!(&*queue.read(), Some(Ok(queue)) if queue.has_waiters())
@@ -71,14 +81,6 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         }
     });
     let shell = use_context::<FactoryShellData>();
-    let (connected, settlements) = feed::use_project_feed(&project_id, move || {
-        let mut view = view;
-        let mut queue = queue;
-        let mut card_refresh = card_refresh;
-        view.restart();
-        queue.restart();
-        *card_refresh.write() += 1;
-    });
     let refresh = move |_| view.restart();
     let definition = definition.read();
     let board = match &*definition {

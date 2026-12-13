@@ -321,3 +321,4 @@ button:disabled { opacity: .55; }
 .tool-approval { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--accent); border-radius: .7rem; overflow-wrap: anywhere; }
 .tool-approval :is(h2, p, pre) { margin: 0; }
 .tool-approval pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; padding: .7rem; background: var(--canvas); }
+.decision-item { display: block; margin-block: .25rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }

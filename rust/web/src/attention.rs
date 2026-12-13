@@ -289,8 +289,13 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
     let mut pending = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
 
-    let (connected, _) = feed::use_project_feed(&project_id, move || {
-        let mut generation = generation;
+    let feed::ProjectFeed {
+        connected,
+        revision,
+        ..
+    } = use_context();
+    use_effect(move || {
+        revision.read();
         *generation.write() += 1;
     });
 

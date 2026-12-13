@@ -428,31 +428,16 @@ fn Onboarding() -> Element {
 
 #[component]
 fn FactoryHome(project_id: String) -> Element {
-    let child = rsx! { FactoryIndex { project_id: project_id.clone() } };
+    let child = rsx! {
+        main { class: "center",
+            ui::EmptyState {
+                title: "No boards installed.".to_string(),
+                description: None,
+                child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
+            }
+        }
+    };
     rsx! { FactoryShell { project_id, active: String::new(), child } }
-}
-
-#[component]
-fn FactoryIndex(project_id: String) -> Element {
-    let shell = use_context::<FactoryShellData>();
-    match &*shell.read() {
-        Some(Ok((_, catalog))) => match catalog.boards.first() {
-            Some(board) => rsx! { Redirect { to: board_route(&project_id, &board.id, None) } },
-            None if catalog.work_needs_repair() => rsx! {
-                Redirect { to: Route::BoardSettings { project_id: project_id.clone(), board_id: "work".into(), phase_key: None } }
-            },
-            None => rsx! {
-                main { class: "center",
-                    ui::EmptyState {
-                        title: "No boards installed.".to_string(),
-                        description: None,
-                        child: Some(rsx! { Link { to: Route::CreateBoard { project_id: project_id.clone() }, "Create a board" } }),
-                    }
-                }
-            },
-        },
-        _ => rsx! {},
-    }
 }
 
 fn board_route(project_id: &str, board_id: &str, item: Option<String>) -> Route {
@@ -495,14 +480,31 @@ fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
     }));
     use_context_provider(|| shell);
     match &*shell.read() {
-        Some(Ok(_)) => rsx! {
-            div { class: "app-frame",
-                Sidebar { active }
-                {child}
+        Some(Ok((project, catalog))) => {
+            if active.is_empty() {
+                if let Some(board) = catalog.boards.first() {
+                    return rsx! { Redirect { to: board_route(&project.id, &board.id, None) } };
+                }
+                if catalog.work_needs_repair() {
+                    return rsx! { Redirect { to: Route::BoardSettings { project_id: project.id.clone(), board_id: "work".into(), phase_key: None } } };
+                }
             }
-        },
+            rsx! { FactoryFrame { key: "{project.id}", project_id: project.id.clone(), active, child } }
+        }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading factory…" } },
+    }
+}
+
+#[component]
+fn FactoryFrame(project_id: String, active: String, child: Element) -> Element {
+    let feed = feed::use_project_feed(&project_id);
+    use_context_provider(|| feed);
+    rsx! {
+        div { class: "app-frame",
+            Sidebar { active }
+            {child}
+        }
     }
 }
 

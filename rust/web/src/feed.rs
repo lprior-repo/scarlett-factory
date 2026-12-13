@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -15,21 +15,24 @@ pub(super) struct Settlement {
     pub result: MoveResult,
 }
 
-pub(super) fn use_project_feed(
-    id: &str,
-    refresh: impl Fn() + Clone + 'static,
-) -> (Signal<bool>, Signal<VecDeque<Settlement>>) {
+#[derive(Clone, Copy)]
+pub(super) struct ProjectFeed {
+    pub connected: Signal<bool>,
+    pub moves: Signal<VecDeque<Settlement>>,
+    pub revision: Signal<u64>,
+}
+
+pub(super) fn use_project_feed(id: &str) -> ProjectFeed {
     let mut connected = use_signal(|| false);
     let mut moves = use_signal(VecDeque::new);
+    let mut revision = use_signal(|| 0_u64);
     use_events(&api::feed_path(id), |feed| {
-        let open = refresh.clone();
-        let changed = refresh.clone();
         feed.listen("open", move |_| {
             connected.set(true);
-            open();
+            *revision.write() += 1;
         })?;
         feed.listen("error", move |_| connected.set(false))?;
-        feed.listen("feed", move |_| changed())?;
+        feed.listen("feed", move |_| *revision.write() += 1)?;
         feed.listen("move", move |event| {
             match decode(event) {
                 Some(settlement) => {
@@ -41,23 +44,19 @@ pub(super) fn use_project_feed(
                 }
                 None => tracing::warn!("Invalid Factory card move event"),
             }
-            refresh();
+            *revision.write() += 1;
         })
     });
-    (connected, moves)
+    ProjectFeed {
+        connected,
+        moves,
+        revision,
+    }
 }
 
 pub(super) fn use_events(path: &str, setup: impl FnOnce(&mut Feed) -> Result<(), JsValue>) {
     use_hook(|| {
-        EventSource::new(path)
-            .and_then(|source| {
-                let mut feed = Feed {
-                    source,
-                    listeners: Vec::new(),
-                };
-                setup(&mut feed)?;
-                Ok(Rc::new(feed))
-            })
+        Feed::open(path, setup)
             .map_err(|error| tracing::warn!(?error, "Couldn't listen to Factory changes"))
             .ok()
     });
@@ -71,11 +70,55 @@ pub(super) fn decode<T: serde::de::DeserializeOwned>(event: Event) -> Option<T> 
 type Listener = Closure<dyn FnMut(Event)>;
 
 pub(super) struct Feed {
-    source: EventSource,
+    source: RefCell<EventSource>,
     listeners: Vec<(&'static str, Listener)>,
+    page: Vec<(&'static str, Listener)>,
 }
 
 impl Feed {
+    fn open(
+        path: &str,
+        setup: impl FnOnce(&mut Feed) -> Result<(), JsValue>,
+    ) -> Result<Rc<Self>, JsValue> {
+        let mut feed = Feed {
+            source: RefCell::new(EventSource::new(path)?),
+            listeners: Vec::new(),
+            page: Vec::new(),
+        };
+        setup(&mut feed)?;
+        let window = web_sys::window().ok_or(JsValue::NULL)?;
+        let feed = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
+            for name in ["pagehide", "pageshow"] {
+                let weak = weak.clone();
+                let handler: Listener = Closure::new(move |_| {
+                    let Some(feed) = weak.upgrade() else { return };
+                    if name == "pagehide" {
+                        feed.source.borrow().close();
+                    } else if let Err(error) = feed.resume() {
+                        tracing::warn!(?error, "Couldn't restore Factory stream");
+                    }
+                });
+                feed.page.push((name, handler));
+            }
+            feed
+        });
+        for (name, handler) in &feed.page {
+            window.add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())?;
+        }
+        Ok(feed)
+    }
+
+    fn resume(&self) -> Result<(), JsValue> {
+        let mut source = self.source.borrow_mut();
+        if source.ready_state() == EventSource::CLOSED {
+            *source = EventSource::new(&source.url())?;
+            for (name, handler) in &self.listeners {
+                source.add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn listen(
         &mut self,
         name: &'static str,
@@ -83,6 +126,7 @@ impl Feed {
     ) -> Result<(), JsValue> {
         let callback: Listener = Closure::new(handle);
         self.source
+            .get_mut()
             .add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())?;
         self.listeners.push((name, callback));
         Ok(())
@@ -91,13 +135,11 @@ impl Feed {
 
 impl Drop for Feed {
     fn drop(&mut self) {
-        self.source.close();
-        for (name, callback) in &self.listeners {
-            if let Err(error) = self
-                .source
-                .remove_event_listener_with_callback(name, callback.as_ref().unchecked_ref())
-            {
-                tracing::warn!(?error, name, "Couldn't remove a Factory feed handler");
+        self.source.get_mut().close();
+        if let Some(window) = web_sys::window() {
+            for (name, handler) in &self.page {
+                let _ = window
+                    .remove_event_listener_with_callback(name, handler.as_ref().unchecked_ref());
             }
         }
     }

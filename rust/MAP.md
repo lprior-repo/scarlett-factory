@@ -1117,3 +1117,7 @@ The expanded [Work board comparison](parity/replay-board-reads.sh) passed all 31
 ### PostgreSQL capture cleanup on 2026-12-13
 
 Retired `capture-terminal-cleanup.mjs` and `capture-tool-result-cursors.mjs` from [mastra-pg/parity](mastra-pg/parity). The drivers and their JSON recordings were committed together at `d3faf5e134392ce43cf9e0d371fad81eed2912e2`. Both recordings and their Rust comparisons remain. Locked test binaries executed in an isolated PostgreSQL lab passed 57 tests, with 104 ignored. Clippy and formatting passed.
+
+## Live session navigation on 2026-12-13
+
+The Rust web client now shares a project feed between the sidebar, board and attention views. Chromium's network log showed six simultaneous project streams and requests blocked by the per-origin socket limit after repeated navigation. Closing project and controller streams on pagehide and reopening them on pageshow fixed the stalled board. The release [Chromium test](browser-parity/src/main.rs) passed with zero fallback calls, including Work repair, two history steps back from transcripts and an external card appearing on the restored board. The web crate passed its 17 tests, Clippy and formatting. This is browser behavior in the Dioxus client, so there is no source-service response to capture for the stream lifetime change.

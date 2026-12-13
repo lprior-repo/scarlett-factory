@@ -711,19 +711,25 @@ fn load_older(
 
 #[component]
 pub(super) fn SessionSidebar(project_id: String) -> Element {
+    let revision = use_context::<crate::feed::ProjectFeed>().revision;
     let filters = use_signal(SessionQuery::default);
     let query = filters();
     let request = SessionRequest {
         project_id: project_id.clone(),
         query,
     };
-    let rows = use_resource(use_reactive!(|project_id, query| async move {
+    let mut rows = use_resource(use_reactive!(|project_id, query| async move {
         let result = api::get::<RowsResponse>(&session_rows_url(&project_id, query)).await;
         LoadedRows {
             request: SessionRequest { project_id, query },
             result,
         }
     }));
+    use_effect(move || {
+        if revision() != 0 {
+            rows.restart();
+        }
+    });
     let state = rows.read();
     let body = match &*state {
         Some(LoadedRows {
