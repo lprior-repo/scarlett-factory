@@ -70,51 +70,25 @@ SQL
     psql -Xq -v ON_ERROR_STOP=1 "$db" -c "UPDATE intake_org_settings SET config = '$1'::jsonb WHERE org_id = 'local'"
   }
   run() {
-    local kind=$1
-    start "$kind"
-    dump_rows >"$LAB/$kind-before.json"
-    : >"$LAB/standin.log"
-    STAGE=github node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-github.json" 2>"$LAB/$kind.mjs.err" || { cat "$LAB/$kind.mjs.err" >&2; return 1; }
-    sort "$LAB/standin.log" >"$LAB/$kind-github.reads"
-    stop
-    dump_rows >"$LAB/$kind-after.json"
-    diff -u "$LAB/$kind-before.json" "$LAB/$kind-after.json" >"$LAB/$kind-github-writes.diff" || { cat "$LAB/$kind-github-writes.diff" >&2; return 1; }
-    set_config "$CONFIG_BOTH"
-    start "$kind"
-    dump_rows >"$LAB/$kind-before.json"
-    : >"$LAB/standin.log"
-    STAGE=both node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-both.json" 2>"$LAB/$kind.mjs.err" || { cat "$LAB/$kind.mjs.err" >&2; return 1; }
-    sort "$LAB/standin.log" >"$LAB/$kind-both.reads"
-    stop
-    dump_rows >"$LAB/$kind-after.json"
-    diff -u "$LAB/$kind-before.json" "$LAB/$kind-after.json" >"$LAB/$kind-both-writes.diff" || { cat "$LAB/$kind-both-writes.diff" >&2; return 1; }
-    set_config "$CONFIG_OFF"
-    start "$kind"
-    dump_rows >"$LAB/$kind-before.json"
-    : >"$LAB/standin.log"
-    STAGE=off node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-off.json" 2>"$LAB/$kind.mjs.err" || { cat "$LAB/$kind.mjs.err" >&2; return 1; }
-    sort "$LAB/standin.log" >"$LAB/$kind-off.reads"
-    stop
-    dump_rows >"$LAB/$kind-after.json"
-    diff -u "$LAB/$kind-before.json" "$LAB/$kind-after.json" >"$LAB/$kind-off-writes.diff" || { cat "$LAB/$kind-off-writes.diff" >&2; return 1; }
-    set_config "$CONFIG_MISSING"
-    start "$kind"
-    dump_rows >"$LAB/$kind-before.json"
-    : >"$LAB/standin.log"
-    STAGE=failing node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-failing.json" 2>"$LAB/$kind.mjs.err" || { cat "$LAB/$kind.mjs.err" >&2; return 1; }
-    sort "$LAB/standin.log" >"$LAB/$kind-failing.reads"
-    stop
-    dump_rows >"$LAB/$kind-after.json"
-    diff -u "$LAB/$kind-before.json" "$LAB/$kind-after.json" >"$LAB/$kind-failing-writes.diff" || { cat "$LAB/$kind-failing-writes.diff" >&2; return 1; }
-    set_config "$CONFIG_FAILING"
-    start "$kind"
-    dump_rows >"$LAB/$kind-before.json"
-    : >"$LAB/standin.log"
-    STAGE=failing2 node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-failing2.json" 2>"$LAB/$kind.mjs.err" || { cat "$LAB/$kind.mjs.err" >&2; return 1; }
-    sort "$LAB/standin.log" >"$LAB/$kind-failing2.reads"
-    stop
-    dump_rows >"$LAB/$kind-after.json"
-    diff -u "$LAB/$kind-before.json" "$LAB/$kind-after.json" >"$LAB/$kind-failing2-writes.diff" || { cat "$LAB/$kind-failing2-writes.diff" >&2; return 1; }
+    local kind=$1 stage
+    for stage in github both off failing failing2; do
+      case "$stage" in
+        both) set_config "$CONFIG_BOTH" ;;
+        off) set_config "$CONFIG_OFF" ;;
+        failing) set_config "$CONFIG_MISSING" ;;
+        failing2) set_config "$CONFIG_FAILING" ;;
+      esac
+      start "$kind"
+      dump_rows >"$LAB/$kind-before.json"
+      : >"$LAB/standin.log"
+      STAGE="$stage" node "$root/capture-web-intake-read.mjs" >"$LAB/$kind-$stage.json"
+      sort "$LAB/standin.log" >"$LAB/$kind-$stage.reads"
+      stop
+      dump_rows >"$LAB/$kind-after.json"
+      diff -u "$LAB/$kind-before.json" "$LAB/$kind-after.json"
+      jq -s --rawfile reads "$LAB/$kind-$stage.reads" '{requests:.[0], upstreamReads:($reads | split("\n") | map(select(length > 0)))}' \
+        "$LAB/$kind-$stage.json" >"$LAB/$kind-$stage.pin"
+    done
     set_config "$CONFIG_GITHUB"
   }
   CONFIG_GITHUB='{"github":{"enabled":true,"sourceIds":["f3000000-0000-4000-8000-000000000001","f3000000-0000-4000-8000-000000000002","f3000000-0000-4000-8000-000000000003","f3000000-0000-4000-8000-000000000005","f3000000-0000-4000-8000-000000000009"]}}'
@@ -127,26 +101,15 @@ SQL
   "$root/sql/factory-web-intake-read-fixtures.sh" "$db"
   pg_dump -h "$LAB/pgsock" -U factory -Fc -f "$LAB/baseline.dump" scarlett_rust_parity
   run original
-  for stage in github both off failing failing2; do
-    jq -s --rawfile reads "$LAB/original-$stage.reads" '{requests:.[0], upstreamReads:($reads | split("\n") | map(select(length > 0)))}' \
-      "$LAB/original-$stage.json" >"$LAB/original-$stage.pin"
-  done
   jq -n --slurpfile github "$LAB/original-github.pin" --slurpfile both "$LAB/original-both.pin" --slurpfile off "$LAB/original-off.pin" \
     --slurpfile failing "$LAB/original-failing.pin" --slurpfile failing2 "$LAB/original-failing2.pin" \
     '{github:$github[0], both:$both[0], off:$off[0], failing:$failing[0], failing2:$failing2[0]}' >"$LAB/original.json"
   if [[ -n $BINARY ]]; then
     dropdb -h "$LAB/pgsock" -U factory scarlett_rust_parity
     createdb -h "$LAB/pgsock" -U factory scarlett_rust_parity
-  for _ in $(seq 200); do
-    curl -s --max-time 1 -o /dev/null --cacert "$LAB/ca.pem" https://api.github.com/probe && break
-    kill -0 "$standin" 2>/dev/null || { cat "$LAB/standin.err" >&2; exit 1; }
-    sleep .2
-  done
     pg_restore -h "$LAB/pgsock" -U factory --no-owner --no-privileges -d scarlett_rust_parity "$LAB/baseline.dump"
     run native
     for stage in github both off failing failing2; do
-      jq -s --rawfile reads "$LAB/native-$stage.reads" '{requests:.[0], upstreamReads:($reads | split("\n") | map(select(length > 0)))}' \
-        "$LAB/native-$stage.json" >"$LAB/native-$stage.pin"
       diff -u "$LAB/original-$stage.pin" "$LAB/native-$stage.pin"
     done
     printf "Matched %s web intake read cases against the original.\n" \

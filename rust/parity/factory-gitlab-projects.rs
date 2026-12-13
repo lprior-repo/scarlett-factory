@@ -100,12 +100,7 @@ impl DirectGitLab {
         list_projects(self)
             .await
             .map(Projects::into_sources)
-            .map_err(|error| {
-                error.body["message"]
-                    .as_str()
-                    .unwrap_or("GitLab project lookup failed")
-                    .to_owned()
-            })
+            .map_err(StatusResponse::message)
     }
 }
 

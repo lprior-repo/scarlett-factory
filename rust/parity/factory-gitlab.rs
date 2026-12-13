@@ -150,6 +150,44 @@ impl DirectGitLab {
         })
     }
 
+    pub(super) async fn intake_issues(
+        &self,
+        source: &mastra_contracts::gitlab_reference::SourceReference,
+        page: i64,
+        per_page: usize,
+    ) -> Result<(&str, String, Vec<Value>), String> {
+        issue_read::check_direct_reference(self, source)?;
+        let path = match &source.project_path {
+            Some(path) => path.clone(),
+            None => self
+                .read_required_project(&source.project_id, &[], &[])
+                .await
+                .map_err(StatusResponse::message)?
+                .and_then(|project| project["path_with_namespace"].as_str().map(str::to_owned))
+                .ok_or("404 Project Not Found")?,
+        };
+        let issues = self
+            .read_required_project(
+                &source.project_id,
+                &["issues"],
+                &[
+                    ("state", "opened"),
+                    ("scope", "all"),
+                    ("order_by", "updated_at"),
+                    ("sort", "desc"),
+                    ("page", &page.to_string()),
+                    ("per_page", &per_page.to_string()),
+                    ("with_labels_details", "true"),
+                ],
+            )
+            .await
+            .map_err(StatusResponse::message)?;
+        let Some(Value::Array(issues)) = issues else {
+            return Err("GitLab issues response is not an array".to_owned());
+        };
+        Ok((&self.endpoint_host, path, issues))
+    }
+
     async fn read_project(
         &self,
         project_id: &str,

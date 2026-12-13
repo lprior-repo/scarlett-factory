@@ -153,7 +153,12 @@ async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedErro
                 )
                 .await
             }
-            "gitlab" => within_budget(integration, gitlab::list_items(source_ids, cursor)).await,
+            "gitlab" => match storage.gitlab.as_ref() {
+                Some(client) => {
+                    within_budget(integration, gitlab::list_items(client, source_ids, cursor)).await
+                }
+                None => Err("GitLab is not configured".to_owned()),
+            },
             _ => continue,
         };
         match listed {

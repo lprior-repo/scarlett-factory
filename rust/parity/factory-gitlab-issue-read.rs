@@ -122,7 +122,7 @@ fn source_id(source: &SourceReference) -> Option<String> {
     .ok()
 }
 
-fn check_direct_reference(
+pub(super) fn check_direct_reference(
     gitlab: &DirectGitLab,
     source: &SourceReference,
 ) -> Result<(), &'static str> {

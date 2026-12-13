@@ -4,6 +4,27 @@ use super::{decode_cursor, github, gitlab};
 
 const PIN: &str = include_str!("web-intake-read-original.json");
 
+#[tokio::test]
+async fn gitlab_rejects_foreign_sources_before_contacting_the_configured_server() {
+    let pin: Value = serde_json::from_str(include_str!(
+        "../app/tests/fixtures/gitlab-intake-foreign-host.json"
+    ))
+    .unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let client = super::super::gitlab::DirectGitLab::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "fixture",
+    )
+    .unwrap();
+    let result = gitlab::list_items(&client, std::slice::from_ref(&pin["sourceId"]), None).await;
+    assert_eq!(result.err().unwrap(), pin["body"]["failures"][0]["message"]);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
 fn pin() -> Value {
     serde_json::from_str(PIN).unwrap()
 }

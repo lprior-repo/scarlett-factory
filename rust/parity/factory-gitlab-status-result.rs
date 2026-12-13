@@ -16,6 +16,15 @@ pub(super) struct StatusResponse {
     pub(super) body: Value,
 }
 
+impl StatusResponse {
+    pub(super) fn message(self) -> String {
+        self.body["message"]
+            .as_str()
+            .unwrap_or("GitLab project lookup failed")
+            .to_owned()
+    }
+}
+
 pub(super) fn map_status(
     endpoint_host: &str,
     outcome: TransportOutcome<'_>,

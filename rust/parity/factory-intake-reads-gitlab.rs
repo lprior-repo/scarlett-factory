@@ -1,100 +1,14 @@
-use rig_reqwest::reqwest;
-use std::time::Duration;
-
 use factory_github::js::js_number_string;
 use mastra_contracts::gitlab_api_issue_normalization::normalize_issue;
 use mastra_contracts::gitlab_page_cursor::{decode_page_cursor, encode_page_cursor};
 use mastra_contracts::gitlab_reference::{
     SourceReference, decode_source_id, encode_canonical_source_id, encode_issue_reference,
-    normalize_gitlab_host,
 };
 use serde_json::{Map, Value, json};
-use url::Url;
 
 use super::{Page, ordered};
 
 const ISSUES_PAGE_SIZE: usize = 30;
-
-struct GitLab {
-    client: reqwest::Client,
-    base_url: String,
-    token: String,
-}
-
-impl GitLab {
-    fn get(&self, path: &str) -> Result<Option<Value>, String> {
-        let client = self.client.clone();
-        let url = format!("{}{path}", self.base_url);
-        let token = self.token.clone();
-        block_on(async move {
-            let response = client
-                .get(&url)
-                .header("accept", "application/json")
-                .header("private-token", &token)
-                .send()
-                .await
-                .map_err(|error| error.to_string())?;
-            let status = response.status().as_u16();
-            let body = response.text().await.map_err(|error| error.to_string())?;
-            if status == 409 {
-                return Err("GitLab API request failed (409)".to_owned());
-            }
-            if !(200..300).contains(&status) {
-                let message = extract_error(&body, status);
-                return Err(redact(&message, &token));
-            }
-            if status == 204 {
-                return Ok(None);
-            }
-            serde_json::from_str(&body)
-                .map(Some)
-                .map_err(|error| error.to_string())
-        })
-    }
-}
-
-fn extract_error(body: &str, status: u16) -> String {
-    if let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(body) {
-        for key in ["message", "error"] {
-            if let Some(Value::String(text)) = fields.get(key)
-                && !text.is_empty()
-            {
-                return text.clone();
-            }
-        }
-    }
-    format!("GitLab API request failed ({status})")
-}
-
-fn client() -> Result<(GitLab, String), String> {
-    let base_url =
-        std::env::var("GITLAB_BASE_URL").unwrap_or_else(|_| "https://gitlab.com".to_owned());
-    let access_token = std::env::var("GITLAB_ACCESS_TOKEN").unwrap_or_default();
-    let url = Url::parse(&base_url).map_err(|_| "Invalid GitLab base URL".to_owned())?;
-    let label = url
-        .host_str()
-        .map(|host| match url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
-        })
-        .unwrap_or_default();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|error| error.to_string())?;
-    Ok((
-        GitLab {
-            client,
-            base_url: base_url.trim_end_matches('/').to_owned(),
-            token: access_token.trim().to_owned(),
-        },
-        normalize_gitlab_host(&label),
-    ))
-}
-
-fn block_on<F: Future>(future: F) -> F::Output {
-    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
-}
 
 fn js_to_string(value: Option<&Value>) -> String {
     match value {
@@ -114,7 +28,11 @@ fn js_to_string(value: Option<&Value>) -> String {
     }
 }
 
-pub(super) async fn list_items(source_ids: &[Value], cursor: Option<&str>) -> Result<Page, String> {
+pub(super) async fn list_items(
+    client: &super::super::gitlab::DirectGitLab,
+    source_ids: &[Value],
+    cursor: Option<&str>,
+) -> Result<Page, String> {
     let sources: Vec<SourceReference> = source_ids
         .iter()
         .filter_map(|source_id| source_id.as_str().and_then(decode_source_id))
@@ -129,47 +47,13 @@ pub(super) async fn list_items(source_ids: &[Value], cursor: Option<&str>) -> Re
     if source_index >= sources.len() {
         return empty_page();
     }
-    let (client, host) = client()?;
     let source = &sources[source_index];
-    if source
-        .connection_id
-        .as_deref()
-        .is_some_and(|connection| connection != "direct")
-    {
-        return Err("GitLab connection is unavailable.".to_owned());
-    }
-    let project_path = match &source.project_path {
-        Some(path) => path.clone(),
-        None => client
-            .get(&format!(
-                "/api/v4/projects/{}",
-                project_path_segment(&source.project_id)
-            ))
-            .map_err(|message| redact(&message, &client.token))?
-            .and_then(|project| {
-                project
-                    .get("path_with_namespace")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .ok_or_else(|| "404 Project Not Found".to_owned())?,
-    };
     let page = if current.page > 0.0 {
         current.page as i64
     } else {
         1
     };
-    let issues = client
-        .get(&format!(
-            "/api/v4/projects/{}/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page={page}&per_page={ISSUES_PAGE_SIZE}&with_labels_details=true",
-            project_path_segment(&source.project_id)
-        ))
-        .map_err(|message| redact(&message, &client.token))?
-        .and_then(|value| match value {
-            Value::Array(items) => Some(items),
-            _ => None,
-        })
-        .ok_or_else(|| "GitLab issues response is not an array".to_owned())?;
+    let (host, project_path, issues) = client.intake_issues(source, page, ISSUES_PAGE_SIZE).await?;
     let issues: Vec<Map<String, Value>> = issues
         .into_iter()
         .map(normalize_issue)
@@ -182,16 +66,16 @@ pub(super) async fn list_items(source_ids: &[Value], cursor: Option<&str>) -> Re
     } else {
         None
     };
-    let source_id = encode_canonical_source_id(&host, &source.project_id);
+    let source_id = encode_canonical_source_id(host, &source.project_id);
     let items = issues
         .iter()
         .map(|issue| {
             issue_item(
                 issue,
-                &host,
+                host,
                 &source.project_id,
                 &project_path,
-                &host,
+                host,
                 &source_id,
             )
         })
@@ -279,17 +163,6 @@ fn empty_page() -> Result<Page, String> {
         items: Vec::new(),
         next_cursor: None,
     })
-}
-
-fn project_path_segment(project_id: &str) -> String {
-    factory_github::rest::encode_path_segment(project_id)
-}
-
-fn redact(text: &str, token: &str) -> String {
-    if token.is_empty() {
-        return text.to_owned();
-    }
-    text.replace(token, "[REDACTED]")
 }
 
 fn cursor_token(source: usize, page: i64) -> String {
