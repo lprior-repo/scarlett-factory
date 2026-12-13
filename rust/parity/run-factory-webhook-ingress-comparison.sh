@@ -27,7 +27,7 @@ gitlab_body() {
 }
 
 run_inner() {
-  local server='' fixture='' gitlab_fixture=''
+  local server='' fixture='' gitlab_fixture='' unavailable_check_failed=0
   local db_url="postgres://factory@localhost/$DB?host=$LAB/pgsock"
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -249,7 +249,7 @@ SQL
     local source=a9300000-0000-4000-8000-000000000001
     local binding=a9400000-0000-4000-8000-000000000001
     local session=a9500000-0000-4000-8000-000000000001
-    local host=127.0.0.1:44123 source_id bootstrap_status body status state
+    local host=127.0.0.1:44123 source_id bootstrap_status body status state unavailable_uuid unavailable_key before_messages before_notifications observed deadline
     source_id="gitlab-project:$(printf '{\"version\":2,\"host\":\"%s\",\"projectId\":\"99\"}' "$host" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
     gitlab_link_seed 0
     psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<SQL
@@ -284,6 +284,48 @@ VALUES (gen_random_uuid(),'$session','$project_repository','$project','local','l
 INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES ('$session','local','Authoring fixture',jsonb_build_object('factorySessionId','$session'),now(),now());
 SQL
+    unavailable_uuid=parity-active-authoring-controller-unavailable
+    unavailable_key="gitlab:99:$unavailable_uuid:address-merge-request-comment"
+    before_messages=$(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'")
+    before_notifications=$(psql_q "SELECT count(*) FROM mastra_notifications WHERE \"threadId\"='$session'")
+    [[ $before_messages == 0 && $before_notifications == 0 ]]
+    body=$(gitlab_body note-authoring alice 'looks good to me' '')
+    body=${body//gitlab.example/$host}
+    status=$(curl -sS --max-time 60 -o "$LAB/$kind.active-unavailable.body" -w '%{http_code}' -X POST \
+      -H 'content-type: application/json' -H 'x-gitlab-event: Note Hook' -H "x-gitlab-token: $GITLAB_SECRET" \
+      -H "x-gitlab-webhook-uuid: $unavailable_uuid" --data-binary "$body" http://127.0.0.1:4127/web/gitlab/webhook 2>/dev/null || true)
+    observed='missing'
+    if [[ $status == 202 ]]; then
+      jq -e '.=={"ok":true}' "$LAB/$kind.active-unavailable.body" >/dev/null || unavailable_check_failed=1
+      deadline=$((SECONDS+45))
+      while (( SECONDS < deadline )); do
+        observed=$(psql_q "SELECT concat_ws('|',status,attempts,failure_code,last_error,delivery_generation,failure_occurrence) FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id='$project' AND work_item_id='$board_item' AND idempotency_key='$unavailable_key'")
+        [[ $observed == 'failed|5|session_unavailable|Bound Factory session not found.|4|1' ]] && break
+        sleep .1
+      done
+    else
+      unavailable_check_failed=1
+    fi
+    [[ $observed == 'failed|5|session_unavailable|Bound Factory session not found.|4|1' ]] || unavailable_check_failed=1
+    local after_messages after_notifications
+    after_messages=$(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'")
+    after_notifications=$(psql_q "SELECT count(*) FROM mastra_notifications WHERE \"threadId\"='$session'")
+    [[ $after_messages == "$before_messages" && $after_notifications == "$before_notifications" ]] || unavailable_check_failed=1
+    printf '== active-authoring-controller-unavailable status=%s decision=%s messages=%s notifications=%s\n' \
+      "$status" "$observed" "$after_messages" "$after_notifications" >>"$LAB/$kind.out"
+    cat "$LAB/$kind.active-unavailable.body" >>"$LAB/$kind.out"
+    printf '\n' >>"$LAB/$kind.out"
+    psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<SQL
+BEGIN;
+DELETE FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id='$project' AND work_item_id='$board_item'
+  AND idempotency_key='$unavailable_key';
+DELETE FROM factory_rule_evaluations e USING factory_rule_ingress i
+  WHERE e.ingress_id=i.id::text AND i.org_id='local' AND i.factory_project_id='$project'
+    AND i.identity='gitlab:99:$unavailable_uuid';
+DELETE FROM factory_rule_ingress WHERE org_id='local' AND factory_project_id='$project'
+  AND identity='gitlab:99:$unavailable_uuid';
+COMMIT;
+SQL
     local session_body
     session_body=$(jq -cn --arg session "$session" '{sessionId:$session,branch:"parity-authoring-branch"}')
     bootstrap_status=$(curl -sS --max-time 20 -o "$LAB/$kind.active-session.body" -w '%{http_code}' -X POST \
@@ -295,8 +337,6 @@ SQL
       .session.factoryProjectId==$project and .session.projectRepositoryId==$repository and
       .session.branch=="parity-authoring-branch" and .session.visibility=="private"
     ' "$LAB/$kind.active-session.body" >/dev/null
-    body=$(gitlab_body note-authoring alice 'looks good to me' '')
-    body=${body//gitlab.example/$host}
     local suffix deadline
     for suffix in first duplicate; do
       status=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.active-$suffix.body" -w '%{http_code}' \
@@ -502,6 +542,7 @@ SQL
     stop_app
   done
   diff -u "$LAB/original.out" "$LAB/native.out"; echo DIFF_EXIT=$?
+  [[ $unavailable_check_failed == 0 ]]
   cat "$LAB/original.out"
 }
 

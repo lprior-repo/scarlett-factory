@@ -3,6 +3,8 @@ use super::ProjectReads;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
 use super::factory_mastra_api_agent_controller::{Registry, TurnRuntime};
+use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
+use super::factory_webhooks::authoring;
 use factory_board_engine::attach_linked::pull_request_review_phase;
 use factory_board_engine::board::{Board, Boards};
 use factory_board_engine::card_facts::card_rule_facts;
@@ -11,7 +13,9 @@ use factory_board_engine::phase_automation::{
     Decision as PhaseDecision, StageEntry, WorkItem, starts_in_auto_phase,
 };
 use factory_board_engine::rule_group::JsRuleEvaluator;
-use factory_dispatcher::effects::SystemClock;
+use factory_dispatcher::effects::{
+    DispatchAttempt, PgDecisionStore, SystemClock, dispatch_decision,
+};
 use factory_dispatcher::pending_store::PgPendingStartStore;
 use factory_dispatcher::serve::{PendingHandler, Serve, serve};
 use factory_dispatcher::{Dispatcher, LEASE_MS};
@@ -26,7 +30,8 @@ use mastra_pg::factory_dispatch_admission::{
     Actor, AdmissionGate, GateDecision, ItemGate, admission,
 };
 use mastra_pg::factory_dispatch_leases::{
-    DeferredDecisionRow, LeaseIdentity, propose_deferred_decision,
+    DeferredDecisionRow, LeaseClaim, LeaseIdentity, claim_gitlab_authoring,
+    propose_deferred_decision,
 };
 use mastra_pg::factory_dispatch_settle::Admission;
 use mastra_pg::factory_dispatch_settle::DecisionEffects;
@@ -72,10 +77,24 @@ impl Runtime {
             shutdown.clone(),
             self.enabled(),
         );
-        if !self.enabled() {
-            return approvals.await;
-        }
         let owner = format!("factory:{}", uuid::Uuid::new_v4());
+        if !self.enabled() {
+            if storage.gitlab.is_none() {
+                return approvals.await;
+            }
+            let effects = Effects {
+                runtime: self,
+                storage,
+                feed,
+                owner,
+            };
+            let wake = tokio::sync::Notify::new();
+            let worker = factory_route_dispatch_supervisor::run(&wake, shutdown, || {
+                effects.poll_authoring()
+            });
+            let (proposed, settled) = tokio::join!(approvals, worker);
+            return proposed + settled;
+        }
         let mut dispatcher = Dispatcher::with_ledger(
             owner.clone(),
             storage.pool.clone(),
@@ -112,6 +131,33 @@ struct Effects {
     owner: String,
 }
 
+impl Effects {
+    async fn poll_authoring(&self) -> sqlx::Result<PumpOutcome> {
+        let pool = &self.storage.pool;
+        let now = SystemClock::now_ms();
+        let lease = LeaseClaim {
+            owner_id: &self.owner,
+            now_ms: now,
+            lease_expires_at_ms: now + LEASE_MS,
+            limit: 1,
+        };
+        let Some(row) = claim_gitlab_authoring(pool, lease, "local").await?.pop() else {
+            return Ok(PumpOutcome::Idle(None));
+        };
+        let attempt = DispatchAttempt {
+            owner_id: &self.owner,
+            cycle_now_ms: now,
+            clock: &SystemClock,
+            lease_ms: LEASE_MS,
+        };
+        dispatch_decision(&PgDecisionStore { pool }, self, &row, attempt)
+            .await
+            .map_err(|err| sqlx::Error::Protocol(format!("GitLab decision settlement: {err:?}")))?;
+        self.feed.touch(&row.factory_project_id);
+        Ok(PumpOutcome::Settled)
+    }
+}
+
 impl DecisionEffects for Effects {
     async fn admit(&self, row: &DeferredDecisionRow) -> Result<Admission, AttemptError> {
         admit(
@@ -136,6 +182,9 @@ impl DecisionEffects for Effects {
     }
 
     async fn execute(&self, row: &DeferredDecisionRow, now: i64) -> Result<(), AttemptError> {
+        if authoring::is_follow_up(row) {
+            return authoring::retry(&self.storage, row).await;
+        }
         let status: Option<String> = sqlx::query_scalar(
             "SELECT status FROM factory_pending_starts
              WHERE org_id=$1 AND factory_project_id=$2 AND kickoff_key=$3",

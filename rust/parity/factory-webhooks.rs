@@ -935,12 +935,16 @@ async fn gitlab_comment_requires_original(
             else {
                 return Ok(false);
             };
-            let Some(target) = owner
-                .target(&mut tx, storage, org, project, branch, &role)
-                .await?
+            let Some(target) =
+                authoring::target(&owner.id, &mut tx, storage, org, project, branch, &role).await?
             else {
                 return Ok(true);
             };
+            if matches!(target, authoring::Target::Offline) {
+                sqlx::query("UPDATE factory_deferred_decisions SET status='pending',attempts=0,completed_at=NULL
+                    WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
+                    .bind(&source_id).bind(org).bind(project).execute(&mut *tx).await?;
+            }
             if let authoring::Target::Active(active) = target {
                 let Some(content) = active
                     .deliver(&mut tx, board, &role, &decision, source_id)
@@ -1160,7 +1164,7 @@ async fn gitlab_intake_requires_original(
 }
 
 #[path = "factory-gitlab-authoring.rs"]
-mod authoring;
+pub(super) mod authoring;
 #[path = "factory-gitlab-delivery.rs"]
 mod delivery;
 pub(crate) use delivery::run as run_notifications;
