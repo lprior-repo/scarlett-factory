@@ -18,6 +18,10 @@ path = "src/bin/generate_factory_request_gate_routes.rs"
 name = "worker-service-parity"
 path = "src/bin/worker_service_parity.rs"
 
+[[bin]]
+name = "raw-socket-check"
+path = "src/bin/raw_socket_check.rs"
+
 [dependencies]
 anyhow = "1"
 regex = "1"

@@ -41,4 +41,5 @@ for ((attempt = 0; attempt < 150; attempt++)); do
     sleep .2
 done
 
-python3 "$source_dir/raw-socket-check.py" "$port"
+cargo run --quiet --locked --manifest-path "$source_dir/../parity-harness-rs/Cargo.toml" \
+    --bin raw-socket-check -- "$port" "$source_dir"
