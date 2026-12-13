@@ -28,115 +28,72 @@ pub(super) async fn transcript(
 }
 
 fn format_transcript(rows: &[Message]) -> Option<String> {
-    let mut found_user = false;
-    let mut lines = Vec::new();
-    for row in rows {
-        if row.role == "user" {
-            found_user = true;
-        }
-        lines.extend(format_message(&row.content, &row.role));
+    if !rows.iter().any(|row| row.role == "user") {
+        return None;
     }
-    let transcript = lines.join("\n");
-    (found_user && !transcript.is_empty()).then_some(transcript)
+    let lines: Vec<_> = rows
+        .iter()
+        .flat_map(|row| format_message(&row.content, &row.role))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 fn format_message(raw: &str, role: &str) -> Vec<String> {
     let role = capitalize(role);
-    match serde_json::from_str::<Value>(raw) {
-        Ok(Value::Object(content)) => {
-            let parts = content.get("parts").and_then(Value::as_array);
-            let text = content.get("content").and_then(Value::as_str);
-            let duplicated = text.is_some_and(|text| {
-                !text.is_empty()
-                    && parts.is_some_and(|parts| {
-                        parts.iter().any(|part| {
-                            part.get("type").and_then(Value::as_str) == Some("text")
-                                && part.get("text").and_then(Value::as_str) == Some(text)
-                        })
-                    })
-            });
-            let mut lines = Vec::new();
-            if let Some(text) = text.filter(|text| !text.is_empty())
-                && !duplicated
-            {
-                lines.push(format!("{role}: {text}"));
-            }
-            if let Some(parts) = parts {
-                for part in parts {
-                    match part.get("type").and_then(Value::as_str) {
-                        Some("text") => {
-                            if let Some(text) = part.get("text").and_then(Value::as_str) {
-                                lines.push(format!("{role}: {text}"));
-                            }
-                        }
-                        Some("tool-invocation") => {
-                            if let Some(invocation) = part.get("toolInvocation") {
-                                let name = invocation
-                                    .get("toolName")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("undefined");
-                                if invocation.get("state").and_then(Value::as_str) == Some("result")
-                                {
-                                    let result = invocation.get("result").map_or_else(
-                                        || "undefined".to_owned(),
-                                        |value| match value {
-                                            Value::String(text) => text.clone(),
-                                            _ => value.to_string(),
-                                        },
-                                    );
-                                    lines.push(format!(
-                                        "Tool Result {name}: {}",
-                                        slice_utf16(&result, 200)
-                                    ));
-                                } else {
-                                    let args = invocation
-                                        .get("args")
-                                        .map_or_else(|| "undefined".to_owned(), Value::to_string);
-                                    lines.push(format!(
-                                        "Tool Call {name}: {}",
-                                        slice_utf16(&args, 200)
-                                    ));
-                                }
-                            }
-                        }
-                        Some("reasoning") => {
-                            if let Some(reasoning) = part
-                                .get("reasoning")
-                                .and_then(Value::as_str)
-                                .filter(|text| !text.is_empty())
-                            {
-                                lines.push(format!("Reasoning: {reasoning}"));
-                            }
-                        }
-                        Some("source-url") => {
-                            if let Some(url) = part.get("url").and_then(Value::as_str) {
-                                lines.push(format!(
-                                    "{role}: User added URL: {}",
-                                    slice_utf16(url, 100)
-                                ));
-                            }
-                        }
-                        Some("file") => {
-                            if let (Some(media_type), Some(url)) = (
-                                part.get("mediaType").and_then(Value::as_str),
-                                part.get("url").and_then(Value::as_str),
-                            ) {
-                                lines.push(format!(
-                                    "{role}: User added {media_type} file: {}",
-                                    slice_utf16(url, 100)
-                                ));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            lines
-        }
-        Ok(Value::String(text)) => vec![format!("{role}: {text}")],
-        Err(_) if !raw.is_empty() => vec![format!("{role}: {raw}")],
-        _ => Vec::new(),
+    let content = match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(text)) => return vec![format!("{role}: {text}")],
+        Err(_) if !raw.is_empty() => return vec![format!("{role}: {raw}")],
+        Ok(content) => content,
+        Err(_) => return Vec::new(),
+    };
+    let parts = content["parts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut lines = Vec::new();
+    if let Some(text) = content["content"].as_str().filter(|text| !text.is_empty())
+        && !parts
+            .iter()
+            .any(|part| part["type"] == "text" && part["text"] == text)
+    {
+        lines.push(format!("{role}: {text}"));
     }
+    lines.extend(parts.iter().filter_map(|part| format_part(&role, part)));
+    lines
+}
+
+fn format_part(role: &str, part: &Value) -> Option<String> {
+    let url = || part["url"].as_str().map(|url| slice_utf16(url, 100));
+    let line = match part["type"].as_str()? {
+        "text" => format!("{role}: {}", part["text"].as_str()?),
+        "reasoning" => format!(
+            "Reasoning: {}",
+            part["reasoning"].as_str().filter(|s| !s.is_empty())?
+        ),
+        "source-url" => format!("{role}: User added URL: {}", url()?),
+        "file" => format!(
+            "{role}: User added {} file: {}",
+            part["mediaType"].as_str()?,
+            url()?
+        ),
+        "tool-invocation" => {
+            let call = part.get("toolInvocation")?;
+            let name = call["toolName"].as_str().unwrap_or("undefined");
+            let (kind, field) = if call["state"] == "result" {
+                ("Result", "result")
+            } else {
+                ("Call", "args")
+            };
+            let payload = match call.get(field) {
+                Some(Value::String(text)) if field == "result" => text.clone(),
+                Some(value) => value.to_string(),
+                None => "undefined".to_owned(),
+            };
+            format!("Tool {kind} {name}: {}", slice_utf16(&payload, 200))
+        }
+        _ => return None,
+    };
+    Some(line)
 }
 
 fn capitalize(value: &str) -> String {
