@@ -826,6 +826,19 @@ rust-anything app replay "$lab/project-patch-replay" --build "$candidate" --json
 
 All 22 cases matched with zero fallback. They cover validation and persistence of model scope, pack contents and defaults, legacy fields, and name and description. A separate authorization replay verifies that a requested foreign organization cannot read or modify local project settings.
 
+## OpenAI agent requests with a stored sign-in
+
+Run both modes in the isolated network lab. Each seeds a synthetic personal Codex credential, restarts the server and compares workflow-builder and code-agent requests with the original.
+
+```sh
+for mode in with-key no-key; do
+  STORED_SIGN_IN="$mode" ORACLE_ARTIFACT_DIR="$LAB/$mode" \
+    bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate" || exit 1
+done
+```
+
+The local generic agent route uses the environment key for provider calls. With that key absent, it reports missing credentials and makes no provider calls. Code-agent memory records the personal credential label and owner. This check exercises the local API and a loopback HTTPS relay. Live Codex subscription transport remains unverified.
+
 ## Mistral agent text
 
 Run the keyed Mistral comparison in the isolated loopback lab. The driver sets a synthetic key and routes both apps to the same local provider. It compares outbound requests, generation responses, SSE and record-separated streams. The ordinary generation suite keeps its missing-key cases.

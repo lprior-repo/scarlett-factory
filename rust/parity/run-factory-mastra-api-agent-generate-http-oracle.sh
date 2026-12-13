@@ -17,6 +17,7 @@ run_inner() {
   if [[ ${MISTRAL_ORACLE:-no} == yes ]]; then
     provider_env+=(MISTRAL_API_KEY=oracle MISTRAL_BASE_URL=http://127.0.0.1:4131/v1)
   fi
+  if [[ $STORED_SIGN_IN != no-key ]]; then provider_env+=(OPENAI_API_KEY=oracle); fi
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
@@ -76,7 +77,7 @@ run_inner() {
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only "${provider_env[@]}" "${tls_env[@]}" \
-        OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle \
+        ANTHROPIC_API_KEY=oracle \
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
@@ -84,7 +85,7 @@ run_inner() {
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         SCARLETT_MASTRA_NODE_MAJOR="$NODE_MAJOR" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        "${provider_env[@]}" "${tls_env[@]}" OPENAI_API_KEY=oracle ANTHROPIC_API_KEY=oracle PORT=4127 \
+        "${provider_env[@]}" "${tls_env[@]}" ANTHROPIC_API_KEY=oracle PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
@@ -156,6 +157,15 @@ run_inner() {
     start_fake "$kind"
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"
+    if [[ $STORED_SIGN_IN != no ]]; then
+      stop_app
+      psql "$database_url" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO model_provider_credentials (id,org_id,user_id,provider,type,data,created_at,updated_at)
+VALUES ('00000000-0000-4000-8000-000000000051','local','local','openai-codex','oauth',
+        '{"type":"oauth","access":"synthetic-access-only","refresh":"synthetic-refresh-only","accountId":"synthetic-account","expires":4102444800000}'::json,now(),now());
+SQL
+      start_app "$kind"
+    fi
     if [[ ${STREAM_MEMORY_ORACLE:-no} == yes ]]; then
       psql "$database_url" -Xq -v ON_ERROR_STOP=1 -v thread=stream-long-history-openai <<'SQL'
 SET TIME ZONE 'UTC';
@@ -241,6 +251,11 @@ SQL
     diff -u "$LAB/original.normalized.jsonl" "$LAB/native.normalized.jsonl"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
     provider_calls=$(jq -s length "$LAB/original.provider.jsonl")
+    if [[ $STORED_SIGN_IN == no-key ]]; then
+      (( provider_calls == 0 ))
+    elif [[ $STORED_SIGN_IN == with-key ]]; then
+      jq -es 'length == 7 and all(.[]; .path == "/v1/responses" and .authorization == "Bearer oracle")' "$LAB/native.tls.jsonl" >/dev/null
+    fi
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
       diff -u "$LAB/original.tls.jsonl" "$LAB/native.tls.jsonl"
       if (( provider_calls > 0 )); then
@@ -313,6 +328,24 @@ else
   APP="$LAB/app"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   endpoint_mode=${PROVIDER_ENDPOINTS:-loopback}
+  if [[ ${STORED_SIGN_IN:-no} != no ]]; then
+    [[ $STORED_SIGN_IN == with-key || $STORED_SIGN_IN == no-key ]] || exit 2
+    [[ ${STREAM_MEMORY_ORACLE:-no} == no && ${STREAM_CANCEL_ORACLE:-no} == no && ${MISTRAL_ORACLE:-no} == no && -z ${ORACLE_INPUTS:-} ]] || exit 2
+    endpoint_mode=https-override
+    ORACLE_INPUTS="$LAB/sign-in.jsonl"
+    jq -c '
+      if .name == "generate-workflow-builder" or .name == "stream-workflow-builder" then
+        ., (.body |= (fromjson | .model="openai/gpt-5.4" | tojson) | .name += "-gpt54")
+      else select(.name == "generate-code-agent-memory-local" or .name == "generate-code-agent-memory-local-second"
+        or .name == "generate-code-agent-openai" or .name == "stream-code-agent-openai") end
+    ' "$ROOT/factory-mastra-api-agent-generate-inputs.jsonl" >"$ORACLE_INPUTS"
+    [[ $(wc -l <"$ORACLE_INPUTS") == 8 ]]
+    if [[ $STORED_SIGN_IN == with-key ]]; then
+      jq -c 'select(.name == "stream-memory-openai-first" or .name == "stream-memory-openai-thread"
+        or .name == "stream-memory-openai-first-read")' "$ROOT/factory-mastra-api-agent-stream-memory-inputs.jsonl" >>"$ORACLE_INPUTS"
+      [[ $(wc -l <"$ORACLE_INPUTS") == 11 ]]
+    fi
+  fi
   tls_sandbox=()
   sandbox_devices=(--dev /dev)
   case "$endpoint_mode" in
@@ -346,6 +379,7 @@ else
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     --setenv MISTRAL_ORACLE "${MISTRAL_ORACLE:-no}" \
+    --setenv STORED_SIGN_IN "${STORED_SIGN_IN:-no}" \
     --setenv STREAM_CANCEL_ORACLE "${STREAM_CANCEL_ORACLE:-no}" \
     --setenv STREAM_OBSERVER_ORACLE "${STREAM_OBSERVER_ORACLE:-no}" \
     --setenv STREAM_MEMORY_ORACLE "${STREAM_MEMORY_ORACLE:-no}" \

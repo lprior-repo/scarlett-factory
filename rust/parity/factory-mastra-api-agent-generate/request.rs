@@ -423,6 +423,39 @@ pub(super) fn provider_request_with_key(
     }
 }
 
+pub(super) fn uses_developer_instructions(model: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some(series) = model.strip_prefix('o') {
+        return digits(series.split('-').next().unwrap_or_default());
+    }
+    let Some(gpt) = model.strip_prefix("gpt-") else {
+        return false;
+    };
+    let (version, variant) = gpt
+        .split_once('-')
+        .map_or((gpt, None), |(v, name)| (v, Some(name)));
+    let (major, minor) = version
+        .split_once('.')
+        .map_or((version, None), |(a, b)| (a, Some(b)));
+    digits(major)
+        && major.parse::<u32>().is_ok_and(|n| n >= 5)
+        && minor.is_none_or(digits)
+        && variant
+            .is_none_or(|name| !name.is_empty() && (minor.is_some() || !name.starts_with("chat")))
+}
+
+#[test]
+fn instruction_roles_match_recorded_openai_requests() {
+    for line in include_str!("../../app/tests/fixtures/openai-instruction-roles.jsonl").lines() {
+        let [model, role]: [&str; 2] = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            uses_developer_instructions(model),
+            role == "developer",
+            "{model}"
+        );
+    }
+}
+
 fn speaker(role: &str) -> Speaker {
     match role {
         "system" => Speaker::System,

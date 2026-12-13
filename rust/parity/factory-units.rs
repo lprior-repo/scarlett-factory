@@ -300,8 +300,6 @@ mod factory_model_selection;
 mod factory_models_route;
 #[path = "factory-oauth-complete.rs"]
 mod factory_oauth_complete;
-#[path = "factory-oauth-credential.rs"]
-mod factory_oauth_credential;
 #[path = "factory-oauth-device.rs"]
 mod factory_oauth_device;
 #[path = "factory-oauth-device-copilot.rs"]
@@ -312,6 +310,7 @@ mod factory_oauth_device_openai;
 mod factory_oauth_device_xai;
 #[path = "factory-oauth-random.rs"]
 mod factory_oauth_random;
+#[cfg(test)]
 #[path = "factory-oauth-refresh.rs"]
 mod factory_oauth_refresh;
 #[path = "factory-oauth-routes.rs"]

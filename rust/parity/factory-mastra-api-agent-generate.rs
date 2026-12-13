@@ -2,7 +2,7 @@
 
 use axum::body::{HttpBody, to_bytes};
 
-use axum::extract::{Extension, Request, State};
+use axum::extract::{Extension, Request};
 
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
@@ -10,16 +10,10 @@ use axum::response::{IntoResponse, Response};
 
 use serde_json::{Value, json};
 
-use std::sync::Arc;
-
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
-use super::factory_catalog_routes::CustomProviders;
-use super::factory_oauth_credential;
 use super::factory_request_auth::resolve_request_auth;
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
-};
+use super::{ProjectReads, native_json, native_raw_json};
 
 #[path = "factory-mastra-api-agent-generate/code_agent.rs"]
 mod code_agent;
@@ -113,28 +107,25 @@ fn received_type(value: &Value) -> &'static str {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
-    Extension(custom): Extension<Arc<CustomProviders>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
-    let auth = resolve_request_auth(&request);
-    if !local_mutation_request(&request) {
+    let Ok(auth) = resolve_request_auth(&request) else {
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error":"unauthorized"}),
             &headers,
         );
-    }
+    };
     let Some((agent_id, action, framing)) = parse_path(&path) else {
         return plain_not_found(&headers);
     };
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return plain_not_found(&headers);
     }
-    let (parts, body) = request.into_parts();
+    let body = request.into_body();
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -237,29 +228,6 @@ pub(super) async fn handle(
         );
     };
     let provider_name = provider;
-    if provider == "openai"
-        && let Ok(auth) = &auth
-        && custom.credentials_ready().await
-    {
-        let stored = factory_oauth_credential::refresh_stored_sign_in(
-            &storage.pool,
-            custom.secret_key(),
-            &auth.org_id,
-            &auth.user_id,
-            "openai-codex",
-        )
-        .await;
-        let has_sign_in = match stored {
-            Ok(found) => found,
-            Err(error) => {
-                tracing::warn!(%error, "stored sign-in refresh failed");
-                true
-            }
-        };
-        if has_sign_in {
-            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-        }
-    }
     let provider = match provider {
         "openai" => AgentProvider::Native(WireKind::OpenAi),
         "anthropic" => AgentProvider::Native(WireKind::Anthropic),
@@ -337,7 +305,7 @@ pub(super) async fn handle(
             instructions: &instructions,
             stream: is_stream,
         };
-        match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
+        match memory::prepare(&storage.pool, &auth, &input, &call, &turns, &headers).await {
             Ok(Some(memory)) => Some((memory, call)),
             Ok(None) => return unavailable(&headers),
             Err(response) => return response,
@@ -375,6 +343,16 @@ pub(super) async fn handle(
             );
         }
     };
+    if matches!(provider, AgentProvider::Native(WireKind::OpenAi))
+        && request::uses_developer_instructions(model_id)
+        && let Some(input) = wire.body["input"].as_array_mut()
+    {
+        for item in input {
+            if item["role"] == "system" {
+                item["role"] = json!("developer");
+            }
+        }
+    }
     let endpoint = match provider {
         AgentProvider::Native(kind) => provider_http(kind, &mut wire),
         AgentProvider::Mistral => Some(provider::mistral_http(&mut wire)),
@@ -518,14 +496,6 @@ pub(super) async fn handle(
             native_json(StatusCode::OK, body, &headers)
         }
     }
-}
-
-async fn proxy_with_body(
-    original: Original,
-    parts: axum::http::request::Parts,
-    body: axum::body::Body,
-) -> Response {
-    original::proxy(State(original), Request::from_parts(parts, body)).await
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {

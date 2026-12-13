@@ -5,7 +5,7 @@ use reqwest::StatusCode;
 use serde_json::{Map, Value, json};
 
 use super::factory_oauth_complete as anthropic;
-use super::factory_oauth_device::{f64_field, number, post_form, post_json, send, text};
+use super::factory_oauth_device::{f64_field, number, post_form, post_json, text};
 use super::factory_oauth_device_copilot as copilot;
 use super::factory_oauth_device_openai as openai;
 use super::factory_oauth_device_xai as xai;
@@ -17,7 +17,7 @@ const OPENAI_DEFAULT_EXPIRES_IN_SECONDS: f64 = 3_600.0;
 const XAI_DEFAULT_EXPIRES_IN_SECONDS: f64 = 3_600.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Provider {
+enum Provider {
     OpenAiCodex,
     Anthropic,
     GithubCopilot,
@@ -25,7 +25,7 @@ pub(super) enum Provider {
 }
 
 impl Provider {
-    pub(super) fn of(provider_id: &str) -> Option<Self> {
+    fn of(provider_id: &str) -> Option<Self> {
         match provider_id {
             "openai" => Some(Self::OpenAiCodex),
             "anthropic" => Some(Self::Anthropic),
@@ -34,37 +34,6 @@ impl Provider {
             _ => None,
         }
     }
-
-    pub(super) fn of_auth_id(auth_id: &str) -> Option<Self> {
-        match auth_id {
-            "openai-codex" => Some(Self::OpenAiCodex),
-            other => Self::of(other),
-        }
-    }
-
-    fn transport_error(self, message: String) -> String {
-        match self {
-            Self::OpenAiCodex => OPENAI_REFRESH_FAILED.to_owned(),
-            _ => message,
-        }
-    }
-}
-
-pub(super) async fn refresh(
-    provider: Provider,
-    credential: &Value,
-    now_ms: f64,
-) -> Result<Map<String, Value>, String> {
-    let refresh = text(credential, "refresh").ok_or("Credential has no refresh token")?;
-    let response = send(request(provider, credential, refresh))
-        .await
-        .map_err(|error| provider.transport_error(error))?;
-    let status = response.status();
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| provider.transport_error("fetch failed".to_owned()))?;
-    interpret(provider, credential, refresh, status, &bytes, now_ms)
 }
 
 fn request(provider: Provider, credential: &Value, refresh: &str) -> reqwest::RequestBuilder {

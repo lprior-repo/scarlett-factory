@@ -13,6 +13,7 @@ use factory_gitlab::subscriptions::SubscriptionFields;
 use factory_turn::{
     provider_endpoint::provider_http,
     provider_ids::credential_label,
+    reply_credential::RunCredential,
     reply_source::{ReplySource, Streamed},
     step_observer::StepObserver,
     turn_wire::WireKind,
@@ -251,14 +252,17 @@ impl StepObserver for MessageStart {
 
 impl MessageStart {
     fn content(self, reply: &Reply, model: &str, owner: Option<&str>, at: i64) -> Value {
-        let mut content = assistant_content(reply, model, at, true);
-        if reply.provider == "anthropic" {
-            content["metadata"]["credentialLabel"] =
-                json!(credential_label(reply.provider, "api_key"));
-            if let Some(owner) = owner {
-                content["metadata"]["credentialOwnerId"] = json!(owner);
+        let mut metadata = json!({"modelId":model,"provider":reply.provider});
+        if reply.provider == "anthropic"
+            && let Some(label) = credential_label(reply.provider, "api_key")
+        {
+            RunCredential {
+                label,
+                owner_id: owner.map(str::to_owned),
             }
+            .stamp(&mut metadata);
         }
+        let mut content = assistant_content(reply, &metadata, at, true);
         if let Some(start) = self.0.into_inner()
             && let Some(parts) = content["parts"].as_array_mut()
         {

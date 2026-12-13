@@ -11,6 +11,19 @@ pub struct RunCredential {
     pub owner_id: Option<String>,
 }
 
+impl RunCredential {
+    pub fn stamp(&self, metadata: &mut Value) {
+        if let Some(fields) = metadata.as_object_mut()
+            && !fields.contains_key("credentialLabel")
+        {
+            fields.insert("credentialLabel".to_owned(), json!(self.label));
+            if let Some(owner) = self.owner_id.as_deref().filter(|id| !id.is_empty()) {
+                fields.insert("credentialOwnerId".to_owned(), json!(owner));
+            }
+        }
+    }
+}
+
 pub fn run_credential(
     authority: &impl CredentialAuthority,
     ctx: &RequestContext<'_>,
@@ -45,23 +58,19 @@ pub fn stamp_reply_credentials(
         let Some(metadata) = message
             .get_mut("content")
             .and_then(|content| content.get_mut("metadata"))
-            .and_then(Value::as_object_mut)
         else {
             continue;
         };
         let Some(provider) = metadata.get("provider").and_then(Value::as_str) else {
             continue;
         };
-        if metadata.contains_key("credentialLabel") {
+        if metadata.get("credentialLabel").is_some() {
             continue;
         }
         let Some(credential) = run_credential(authority, ctx, provider)? else {
             continue;
         };
-        metadata.insert("credentialLabel".to_owned(), json!(credential.label));
-        if let Some(owner_id) = credential.owner_id.filter(|id| !id.is_empty()) {
-            metadata.insert("credentialOwnerId".to_owned(), json!(owner_id));
-        }
+        credential.stamp(metadata);
     }
     Ok(())
 }

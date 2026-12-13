@@ -2,12 +2,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
 use factory_turn::provider::WireRequest;
+use factory_turn::provider_ids::{credential_label, get_auth_provider_id};
+use factory_turn::reply_credential::RunCredential;
 use mastra_pg::mastra_memory::{self, NewMessage, Order};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::super::factory_request_auth::RequestAuth;
 use super::super::native_json;
 use super::completion::{invalid_request, provider_headers};
 use super::provider::openai_responses_wire;
@@ -54,6 +57,7 @@ pub(super) enum Memory {
 }
 
 pub(super) struct Run {
+    credential: Option<RunCredential>,
     provider: WireKind,
     model_id: String,
     thread: String,
@@ -84,6 +88,7 @@ struct TaskStep {
 
 pub(super) async fn prepare(
     pool: &PgPool,
+    auth: &RequestAuth,
     input: &Value,
     call: &Call<'_>,
     turns: &[Turn<'_>],
@@ -194,9 +199,29 @@ pub(super) async fn prepare(
             Err(_) => return Err(storage_failure(headers)),
         }
     }
+    let credential = if call.agent_id == "code-agent" {
+        let provider = super::AgentProvider::from(call.provider).name();
+        sqlx::query_scalar::<_, String>(
+            "SELECT type FROM model_provider_credentials WHERE org_id = $1 AND user_id = $2 AND provider = $3",
+        )
+        .bind(&auth.org_id)
+        .bind(&auth.user_id)
+        .bind(get_auth_provider_id(provider))
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| storage_failure(headers))?
+        .and_then(|kind| credential_label(provider, &kind))
+        .map(|label| RunCredential {
+            label,
+            owner_id: Some(auth.user_id.clone()),
+        })
+    } else {
+        None
+    };
     Ok(Some(Memory::Stored {
         wire,
         run: Box::new(Run {
+            credential,
             provider: call.provider,
             model_id: call.model_id.to_owned(),
             thread: thread.to_owned(),
@@ -752,16 +777,21 @@ impl Run {
     }
 
     fn provider_name(&self) -> &'static str {
-        match self.provider {
-            WireKind::OpenAi => "openai",
-            WireKind::Anthropic => "anthropic",
+        super::AgentProvider::from(self.provider).name()
+    }
+
+    fn assistant_metadata(&self) -> Value {
+        let mut metadata = json!({"modelId":self.model_id,"provider":self.provider_name()});
+        if let Some(credential) = &self.credential {
+            credential.stamp(&mut metadata);
         }
+        metadata
     }
 
     fn tool_content(&self) -> Option<StreamAssistant> {
         let first = self.task_steps.first()?;
         let mut parts = Vec::new();
-        let mut metadata = json!({"modelId":self.model_id,"provider":self.provider_name()});
+        let mut metadata = self.assistant_metadata();
         for (index, step) in self.task_steps.iter().enumerate() {
             if !step.lead.is_empty() {
                 parts.push(assistant_text_part(&step.lead, None, step.created_at, true));
@@ -877,10 +907,7 @@ impl Run {
         let content = json!({
             "format":2,
             "content":text,
-            "metadata":{
-                "modelId":self.model_id,
-                "provider":self.provider_name(),
-            },
+            "metadata":self.assistant_metadata(),
             "parts":parts,
         });
         let (id, timestamp, created_at) = match prior {
@@ -1204,7 +1231,11 @@ pub(super) async fn complete(
     let asst_at = run.reply_at(user_at);
     let (asst_ms, asst_iso) = stamp(asst_at);
     let asst_id = Uuid::new_v4().to_string();
-    let asst_content = assistant_content(&reply, model_id, asst_ms, run.estimated);
+    let mut ui_metadata = run.assistant_metadata();
+    let asst_content = assistant_content(&reply, &ui_metadata, asst_ms, run.estimated);
+    ui_metadata["createdAt"] = json!(asst_ms);
+    ui_metadata["resourceId"] = json!(run.resource);
+    ui_metadata["threadId"] = json!(run.thread);
     let stored = run
         .save_and_list(
             pool,
@@ -1245,7 +1276,7 @@ pub(super) async fn complete(
             "uiMessages":[{
                 "id":asst_id,
                 "role":"assistant",
-                "metadata":{"createdAt":asst_ms,"modelId":model_id,"provider":reply.provider,"resourceId":run.resource,"threadId":run.thread},
+                "metadata":ui_metadata,
                 "parts":ui
             }],
             "dbMessages":[{
@@ -1374,11 +1405,11 @@ fn stored_content(text: &str, created_at: i64) -> Value {
     })
 }
 
-fn assistant_content(reply: &Reply, model_id: &str, created_at: i64, estimated: bool) -> Value {
+fn assistant_content(reply: &Reply, metadata: &Value, created_at: i64, estimated: bool) -> Value {
     json!({
         "format":2,
         "content":reply.text,
-        "metadata":{"modelId":model_id,"provider":reply.provider},
+        "metadata":metadata,
         "parts":[assistant_text_part(&reply.text, reply.item_id.as_deref(), created_at, estimated)]
     })
 }
