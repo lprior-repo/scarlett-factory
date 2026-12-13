@@ -124,6 +124,44 @@ struct Connection {
     repositories: Vec<Value>,
 }
 
+pub(super) async fn catalog(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    integrations: &[&str],
+) -> Result<Option<Value>, sqlx::Error> {
+    if !is_uuid(project_id) {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        r#"SELECT json_build_object('installations', COALESCE((
+            SELECT json_agg(json_build_object(
+                'id', i.id, 'integrationId', i.integration_id,
+                'connectionId', c.id, 'accountName', COALESCE(NULLIF(i.account_name, ''), i.external_id),
+                'repositories', COALESCE((
+                    SELECT json_agg(json_build_object(
+                        'id', r.id, 'slug', r.slug, 'defaultBranch', r.default_branch,
+                        'linkId', pr.id
+                    ) ORDER BY r.slug, r.id)
+                    FROM source_control_repositories r
+                    LEFT JOIN factory_project_repositories pr ON pr.repository_id = r.id::text AND pr.connection_id = c.id::text
+                    WHERE r.installation_id = i.id::text
+                ), '[]'::json)
+            ) ORDER BY i.integration_id, i.account_name, i.id)
+            FROM source_control_installations i
+            LEFT JOIN factory_project_source_control_connections c
+              ON c.factory_project_id = p.id::text AND c.integration_id = i.integration_id AND c.installation_id = i.id::text
+            WHERE i.org_id = p.org_id AND i.integration_id = ANY($3::text[])
+        ), '[]'::json))
+        FROM factory_projects p WHERE p.org_id = $1 AND p.id = $2::uuid"#,
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .bind(integrations)
+    .fetch_optional(pool)
+    .await
+}
+
 pub(super) async fn connections(
     pool: &PgPool,
     org_id: &str,

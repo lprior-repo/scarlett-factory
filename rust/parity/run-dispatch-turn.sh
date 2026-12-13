@@ -159,21 +159,45 @@ sql 'ALTER TABLE factory_projects RENAME TO unavailable_projects'
 jq -e '.=={status:"unavailable"}' "$lab/readiness" >/dev/null
 sql 'ALTER TABLE unavailable_projects RENAME TO factory_projects'
 project=$(post /web/factory/projects '{"name":"Dispatch fixture"}' | jq -er '.project.id')
-connection_id=da000000-0000-4000-8000-000000000001
+browser_decision() {
+  env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
+    "$browser" "$port" "$1"
+}
+path="/web/factory/projects/$project"
+installation_id=ba000000-0000-4000-8000-000000000001
 repository_id=ca000000-0000-4000-8000-000000000001
-link_id=ea000000-0000-4000-8000-000000000001
+other_repo=ca000000-0000-4000-8000-000000000002
+long_slug=local/long-repository-name-that-should-not-expand-the-settings-panel-past-the-screen
+catalog="$base$path/source-control-catalog"
+curl -fsS "$catalog" | jq -e '. == {installations:[]}' >/dev/null
+[[ $(curl -sS -o /dev/null -w '%{http_code}' -H 'Origin: https://untrusted.invalid' "$catalog") == 401 ]]
+[[ $(curl -sS -o /dev/null -w '%{http_code}' -X OPTIONS "$catalog") == 204 ]]
+[[ $(curl -sS -o /dev/null -w '%{http_code}' -X POST "$catalog") == 404 ]]
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/web/factory/projects/$repository_id/source-control-catalog") == 404 ]]
 psql -XqAt -v ON_ERROR_STOP=1 "$db" -c "INSERT INTO source_control_installations
   (id,integration_id,org_id,connected_by_user_id,external_id,provider_metadata,created_at)
-  VALUES ('ba000000-0000-4000-8000-000000000001','github','local','local','fixture','{}',now());
+  VALUES ('$installation_id','github','local','local','fixture','{}',now()),
+         ('ba000000-0000-4000-8000-000000000002','github','other','other','hidden','{}',now());
 INSERT INTO source_control_repositories
   (id,installation_id,external_id,slug,default_branch,provider_metadata,created_at,updated_at)
-  VALUES ('$repository_id','ba000000-0000-4000-8000-000000000001','fixture','local/fixture','main','{}',now(),now());
-INSERT INTO factory_project_source_control_connections
-  (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at)
-  VALUES ('$connection_id','$project','github','ba000000-0000-4000-8000-000000000001','local',now());
-INSERT INTO factory_project_repositories
-  (id,connection_id,repository_id,branch,position,in_environment,last_build_status,created_at,updated_at)
-  VALUES ('$link_id','$connection_id','$repository_id','main',1,true,'configured',now(),now());"
+  VALUES ('$repository_id','$installation_id','fixture','local/fixture','main','{}',now(),now()),
+         ('$other_repo','$installation_id','other','$long_slug','trunk','{}',now(),now());"
+curl -fsS "$catalog" | jq -e --arg install "$installation_id" --arg repo "$repository_id" --arg other "$other_repo" --arg slug "$long_slug" '
+  . == {installations:[{id:$install,integrationId:"github",accountName:"fixture",connectionId:null,
+    repositories:[{id:$repo,slug:"local/fixture",defaultBranch:"main",linkId:null},
+                  {id:$other,slug:$slug,defaultBranch:"trunk",linkId:null}]}]}' >/dev/null
+if [[ -n $browser ]]; then
+  jq -cn --args '$ARGS.positional' "$project" "$installation_id" "$repository_id" | browser_decision --link-repository-fixture
+else
+  connection=$(post "$path/source-control-connections" "$(jq -cn --arg installationId "$installation_id" '{integrationId:"github",$installationId}')" | jq -er '.connection.id')
+  post "$path/source-control-connections/$connection/repositories" "$(jq -cn --arg repositoryId "$repository_id" '{$repositoryId,branch:"main",selectIntake:false}')" >/dev/null
+fi
+link_id=$(curl -fsS "$base$path/source-control-connections" | jq -er --arg id "$repository_id" '
+  [.connections[].repositories[] | select(.repositoryId==$id and .inEnvironment and .branch=="main")] | select(length==1) | .[0].id')
+curl -fsS "$catalog" | jq -e --arg link "$link_id" '.installations[0] | .connectionId != null and .repositories[0].linkId==$link' >/dev/null
+sibling=$(post /web/factory/projects '{"name":"Sibling factory"}' | jq -er '.project.id')
+curl -fsS "$base/web/factory/projects/$sibling/source-control-catalog" | jq -e '
+  .installations | length==1 and .[0].connectionId==null and all(.[0].repositories[]; .linkId==null)' >/dev/null
 jq -n --arg org_id local --arg factory_project_id "$project" \
   --arg project_repository_id "$link_id" --arg mirror_path "$lab/trusted-fixture.git" \
   --arg revision "$mirror_revision" \
@@ -185,7 +209,6 @@ if [[ $publish == yes ]]; then
     "$lab/repositories.json" >"$lab/mapped.json"
   mv "$lab/mapped.json" "$lab/repositories.json"
 fi
-path="/web/factory/projects/$project"
 card=$(post "$path/work-items" "$filing" | jq -er '.workItem')
 item=$(jq -er '.id' <<<"$card")
 if [[ $mode == --handoff ]]; then
@@ -210,10 +233,6 @@ fi
 await_sql "SELECT status FROM factory_deferred_decisions WHERE work_item_id='$item'" proposed
 [[ $(sql "SELECT count(*) FROM factory_pending_starts") == 0 ]]
 decision=$(sql "SELECT id FROM factory_deferred_decisions WHERE work_item_id='$item'")
-browser_decision() {
-  env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
-    "$browser" "$port" "$1"
-}
 if [[ -n $browser ]]; then
   jq -cn --args '$ARGS.positional' "$project" "$decision" "$item" | browser_decision --run-decision-fixture
 else

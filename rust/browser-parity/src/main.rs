@@ -151,6 +151,93 @@ fn is_uuid(value: &str) -> bool {
             .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
 }
 
+fn check_stale_selection(
+    s: &Session<'_>,
+    table: &str,
+    id: &str,
+    action: &str,
+    error: &str,
+) -> Res<()> {
+    let replacement = "e1000000-0000-4000-8000-0000000000ee";
+    let replace = |from: &str, to: &str| {
+        load_fixture(&format!("UPDATE {table} SET id='{to}' WHERE id='{from}'"))
+    };
+    replace(id, replacement)?;
+    let stale = s.click(action).and_then(|_| {
+        s.find(&format!(
+            "{action}/ancestor::section[1]//p[@role='alert' and .='{error}']"
+        ))
+    });
+    replace(replacement, id)?;
+    stale?;
+    s.find(action)?;
+    Ok(())
+}
+
+fn verify_repository_link(s: &Session<'_>, base: &str) -> Res<()> {
+    let [project, installation, repository]: [String; 3] =
+        serde_json::from_reader(std::io::stdin().lock())?;
+    if ![&project, &installation, &repository]
+        .into_iter()
+        .all(|id| is_uuid(id))
+    {
+        return Err("invalid repository fixture identifiers".into());
+    }
+    s.navigate(&format!("{base}/factories/{project}/settings/repositories"))?;
+    s.find(&format!(
+        "//select[@id='source-control-installation']/option[@value='{installation}']"
+    ))?;
+    let connect = format!("//button[@data-source-control-connect='{installation}']");
+    check_stale_selection(
+        s,
+        "source_control_installations",
+        &installation,
+        &connect,
+        "Source-control installation not found (404)",
+    )?;
+    s.click(&connect)?;
+    s.find("//*[@data-source-control-connected]")?;
+    let options = "//select[@id='source-control-repository']/option";
+    s.click(&format!("{options}[last()]"))?;
+    s.find(&format!(
+        "//button[@data-source-control-link and @data-source-control-link!='{repository}']"
+    ))?;
+    s.click(&format!("{options}[@value='{repository}']"))?;
+    s.viewport(390, 844)?;
+    s.check_narrow_layout()?;
+    let link = format!("//button[@data-source-control-link='{repository}']");
+    check_stale_selection(
+        s,
+        "source_control_repositories",
+        &repository,
+        &link,
+        "Source-control repository not found (404)",
+    )?;
+    s.click(&link)?;
+    let active = "//li[@data-membership='Active'][.//strong='local/fixture']";
+    s.find(active)?;
+    if s.count(
+        "//section[@aria-labelledby='settings-source-control-repositories']//p[@role='alert']",
+    )? != 0
+    {
+        return Err("stale repository error persisted after retry".into());
+    }
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.find(active)?;
+    let linked = "//code[@data-source-control-link-id=normalize-space(.) and string-length(.)=36]";
+    s.find(linked)?;
+    s.click(&format!("{options}[last()]"))?;
+    s.find("//button[@data-source-control-link]")?;
+    s.click(&format!("{options}[@value='{repository}']"))?;
+    s.find(linked)?;
+    s.check_narrow_layout()?;
+    if s.count("//button[@data-source-control-link or @data-source-control-connect]")? != 0 {
+        return Err("linked repository still offers a duplicate action".into());
+    }
+    println!("PASS: recovered stale installation and repository selections, linked and reloaded membership");
+    Ok(())
+}
+
 fn verify_run_decision(s: &Session<'_>, base: &str) -> Res<()> {
     let ids: [String; 3] = serde_json::from_reader(std::io::stdin().lock())?;
     if !ids.iter().all(|id| is_uuid(id)) {
@@ -1232,20 +1319,13 @@ fn verify_repository_environment_toggle(s: &Session<'_>, base: &str, project: &s
     let excluded = button("Excluded", "Include in environment");
     let unaffected = "//li[@data-membership='Active'][.//strong='acme/alpha']";
     s.find(unaffected)?;
-    let link = "e1000000-0000-4000-8000-000000000005";
-    let replacement = "e1000000-0000-4000-8000-0000000000ee";
-    let replace = |from: &str, to: &str| {
-        load_fixture(&format!(
-            "UPDATE factory_project_repositories SET id='{to}' WHERE id='{from}'"
-        ))
-    };
-    replace(link, replacement)?;
-    let stale = s.click(&active).and_then(|_| {
-        s.find("//section[@aria-labelledby='settings-repository-inventory']//p[@role='alert' and .='Factory returned HTTP 404']")
-    });
-    replace(replacement, link)?;
-    stale?;
-    s.find(&active)?;
+    check_stale_selection(
+        s,
+        "factory_project_repositories",
+        "e1000000-0000-4000-8000-000000000005",
+        &active,
+        "Factory returned HTTP 404",
+    )?;
     for (before, after) in [(&active, &excluded), (&excluded, &active)] {
         s.click(before)?;
         s.find(after)?;
@@ -1730,6 +1810,7 @@ fn main() -> Res<()> {
     };
 
     let result = match shot.as_deref() {
+        Some("--link-repository-fixture") => verify_repository_link(&session, &base),
         Some("--run-decision-fixture") => verify_run_decision(&session, &base),
         Some("--session-title-fixture") => verify_session_title(&session, &base),
         Some("--repositories-fixture") => verify_repository_inventory(&session, &base),

@@ -16,7 +16,7 @@ mod sandbox_envs;
 mod skills;
 use environment_build_history::EnvironmentBuildHistory;
 use factory_details::FactoryDetails;
-use repository_inventory::{EnvironmentRepository, RepositoryInventory};
+use repository_inventory::{EnvironmentRepository, RepositoryInventory, SourceControlRepositories};
 use sandbox_envs::SandboxEnvsBlock;
 
 const AUTH_ME: &str = "/auth/me";
@@ -448,8 +448,8 @@ fn RepositorySettings(project_id: String) -> Element {
     let refresh = move |()| environment.restart();
     match &*environment.read() {
         Some(Ok(loaded)) => rsx! {
+            SourceControlRepositories { project_id: project_id.clone(), on_saved: refresh }
             EnvironmentForm {
-                key: "{project_id}",
                 project_id: project_id.clone(),
                 environment: loaded.clone(),
                 on_saved: refresh,

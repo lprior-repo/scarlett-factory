@@ -218,6 +218,11 @@ button:disabled { opacity: .55; }
 .session-pinned { color: var(--accent); font-weight: 600; }
 .session-updated { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 
+.source-control-setup { display: grid; gap: .6rem; overflow-wrap: anywhere; }
+.source-control-setup select { width: 100%; min-width: 0; }
+.source-control-setup button { justify-self: start; }
+.source-control-setup code { user-select: all; }
+
 .repository-inventory {
   list-style: none;
   display: grid;

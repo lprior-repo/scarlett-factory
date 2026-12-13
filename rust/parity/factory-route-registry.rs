@@ -19,7 +19,9 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     static GITLAB_CONFIGURED: LazyLock<bool> = LazyLock::new(|| {
         std::env::var("GITLAB_ACCESS_TOKEN").is_ok_and(|token| !token.trim().is_empty())
     });
-    (method == Method::GET && path == "/ready")
+    (method == Method::GET
+        && (path == "/ready"
+            || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
         || registered_in(ROUTES, GITLAB_ROUTES, *GITLAB_CONFIGURED, method, path)
 }
 

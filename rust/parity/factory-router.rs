@@ -162,6 +162,40 @@ async fn user_session_or_original(
     }
 }
 
+async fn source_control_catalog(
+    Extension(storage): Extension<ProjectReads>,
+    Path(project_id): Path<String>,
+    request: Request,
+) -> Response {
+    let headers = request.headers();
+    if !plain_loopback_request(&request) {
+        return native_json(StatusCode::FORBIDDEN, json!({"error":"Forbidden"}), headers);
+    }
+    match factory_source_control_reads::catalog(
+        &storage.pool,
+        "local",
+        &project_id,
+        storage.integrations,
+    )
+    .await
+    {
+        Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found"}),
+            headers,
+        ),
+        Err(error) => {
+            eprintln!("Native repository catalog read failed: {error}");
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal server error"}),
+                headers,
+            )
+        }
+    }
+}
+
 async fn source_control_connections_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -1507,6 +1541,10 @@ pub fn router(
         .route(
             "/web/factory/projects/{id}",
             any(project_or_original).delete(factory_project_delete::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/source-control-catalog",
+            any(factory_route_registry::fallback).get(source_control_catalog),
         )
         .route(
             "/web/factory/projects/{id}/source-control-connections",
