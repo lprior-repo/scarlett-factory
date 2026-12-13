@@ -256,10 +256,6 @@ fn parse_body(bytes: &[u8]) -> Option<Value> {
     serde_json::from_str(text).ok()
 }
 
-fn request_from(parts: axum::http::request::Parts, bytes: axum::body::Bytes) -> Request {
-    Request::from_parts(parts, axum::body::Body::from(bytes))
-}
-
 pub(super) async fn delete_connection(
     storage: &ProjectReads,
     project_id: &str,
@@ -343,106 +339,73 @@ async fn unlink(pool: &PgPool, link_id: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-pub(super) enum Outcome {
-    Native(Response),
-    Delegate(Request),
-}
-
 pub(super) async fn link_repository(
     storage: &ProjectReads,
     project_id: &str,
     connection_id: &str,
     request: Request,
-) -> Outcome {
-    let request_headers = request.headers().clone();
+) -> Response {
+    let headers = request.headers();
     if !is_uuid(project_id) || !is_uuid(connection_id) {
-        return Outcome::Native(error(
-            StatusCode::NOT_FOUND,
-            CONNECTION_NOT_FOUND,
-            &request_headers,
-        ));
+        return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers);
     }
-    let found = find_connection(
+    let found = match find_connection(
         &storage.pool,
         storage.integrations,
         project_id,
         connection_id,
     )
-    .await;
-    let found = match found {
+    .await
+    {
         Ok(Some(found)) => found,
-        Ok(None) => {
-            return Outcome::Native(error(
-                StatusCode::NOT_FOUND,
-                CONNECTION_NOT_FOUND,
-                &request_headers,
-            ));
-        }
-        Err(e) => {
-            return Outcome::Native(internal("project repository link", &e, &request_headers));
-        }
+        Ok(None) => return error(StatusCode::NOT_FOUND, CONNECTION_NOT_FOUND, headers),
+        Err(e) => return internal("project repository link", &e, headers),
     };
     let (parts, bytes) = match read_body(request).await {
         Body::Read(parts, bytes) => (parts, bytes),
-        Body::TooLarge(headers) => return Outcome::Native(too_large(&headers)),
+        Body::TooLarge(headers) => return too_large(&headers),
     };
-    let body = parse_body(&bytes);
-    let headers = parts.headers.clone();
-    let Some(input) = parse_repository_link_input(body.as_ref()) else {
-        return Outcome::Native(error(
+    let headers = parts.headers;
+    let Some(input) = parse_repository_link_input(parse_body(&bytes).as_ref()) else {
+        return error(
             StatusCode::BAD_REQUEST,
             "invalid_project_repository",
             &headers,
-        ));
+        );
     };
     let repository = match &input.repository {
-        RepositorySelector::Id(repository_id) => {
-            match get_repository(&storage.pool, found.integration_id, repository_id).await {
-                Ok(Some(repository))
-                    if repository.installation_id == found.connection.installation_id =>
-                {
-                    repository
+        RepositorySelector::Id(id) => {
+            match get_repository(&storage.pool, found.integration_id, id).await {
+                Ok(repository) => {
+                    repository.filter(|row| row.installation_id == found.connection.installation_id)
                 }
-                Ok(_) => {
-                    return Outcome::Native(error(
-                        StatusCode::NOT_FOUND,
-                        "Source-control repository not found",
-                        &headers,
-                    ));
-                }
-                Err(e) => {
-                    return Outcome::Native(internal("project repository link", &e, &headers));
-                }
+                Err(e) => return internal("project repository link", &e, &headers),
             }
         }
-        RepositorySelector::BySlug { external_id, slug } if found.integration_id == "github" => {
-            match resolve_github_repository(storage, &found.connection, external_id, slug).await {
-                Ok(Some(repository)) => repository,
-                Ok(None) => {
-                    return Outcome::Native(error(
-                        StatusCode::NOT_FOUND,
-                        "Source-control repository not found",
-                        &headers,
-                    ));
-                }
+        RepositorySelector::BySlug { external_id, slug } => {
+            match resolve_repository(storage, &found.connection, external_id, slug).await {
+                Ok(repository) => repository,
                 Err(message) => {
-                    eprintln!("Native GitHub repository lookup failed: {message}");
-                    return Outcome::Native(native_json(
+                    return native_json(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"error":"internal_error","message":"Internal Server Error"}),
+                        json!({"error":"internal_error","message":message}),
                         &headers,
-                    ));
+                    );
                 }
             }
         }
-        RepositorySelector::BySlug { .. } => {
-            return Outcome::Delegate(request_from(parts, bytes));
-        }
+    };
+    let Some(repository) = repository else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "Source-control repository not found",
+            &headers,
+        );
     };
     let link = insert_link(&storage.pool, &found.connection, &repository, &input).await;
     let link = match link {
         Ok(link) => link,
-        Err(e) => return Outcome::Native(internal("project repository link", &e, &headers)),
+        Err(e) => return internal("project repository link", &e, &headers),
     };
     if input.select_intake && found.connection.integration_id == "github" {
         let added = run_serializable(|| {
@@ -455,14 +418,14 @@ pub(super) async fn link_repository(
         }
     }
     let payload = repository_payload(&storage.pool, found.integration_id, &link).await;
-    Outcome::Native(match payload {
+    match payload {
         Ok(payload) => native_json(
             StatusCode::CREATED,
             json!({ "projectRepository": payload }),
             &headers,
         ),
         Err(e) => internal("project repository link", &e, &headers),
-    })
+    }
 }
 
 async fn github_response<T: serde::de::DeserializeOwned>(
@@ -480,12 +443,12 @@ async fn github_response<T: serde::de::DeserializeOwned>(
     }
 }
 
-async fn resolve_github_repository(
+async fn github_repository(
     storage: &ProjectReads,
     connection: &ConnectionRow,
     expected_external_id: &str,
     expected_slug: &str,
-) -> Result<Option<RepositoryRow>, String> {
+) -> Result<Option<GithubRepository>, String> {
     let Some(parts) = factory_github::rest::split_repo_full_name(expected_slug) else {
         return Ok(None);
     };
@@ -522,13 +485,57 @@ async fn resolve_github_repository(
     {
         return Ok(None);
     }
-    let default_branch = repository
-        .default_branch
+    Ok(Some(repository))
+}
+
+async fn resolve_repository(
+    storage: &ProjectReads,
+    connection: &ConnectionRow,
+    external_id: &str,
+    slug: &str,
+) -> Result<Option<RepositoryRow>, String> {
+    let (slug, branch, provider_metadata) = match connection.integration_id.as_str() {
+        "github" => {
+            let Some(repo) = github_repository(storage, connection, external_id, slug)
+                .await
+                .map_err(|error| {
+                    eprintln!("Native GitHub repository lookup failed: {error}");
+                    "Internal Server Error"
+                })?
+            else {
+                return Ok(None);
+            };
+            (
+                repo.full_name,
+                repo.default_branch,
+                json!({"private":repo.private,"owner":repo.owner.login}),
+            )
+        }
+        "gitlab" => {
+            let Some(client) = &storage.gitlab else {
+                return Ok(None);
+            };
+            let Some(mut source) = client.list_sources().await?.into_iter().find(|s| {
+                s.get("name").is_some_and(|name| name == slug)
+                    && s["metadata"]["projectId"] == external_id
+                    && s["metadata"]["connectionId"] == connection.installation_external_id
+            }) else {
+                return Ok(None);
+            };
+            let metadata = source["metadata"].take();
+            let slug =
+                factory_gitlab::version_control::normalize_slug(slug).map_err(|e| e.message)?;
+            let branch = metadata["defaultBranch"].as_str().map(str::to_owned);
+            (slug, branch, metadata)
+        }
+        _ => return Ok(None),
+    };
+    let default_branch = branch
+        .as_deref()
         .filter(|branch| {
             super::super::factory_source_control_session_create::is_valid_git_ref(branch)
         })
-        .unwrap_or_else(|| "main".to_owned());
-    let provider_metadata = json!({"private": repository.private, "owner": repository.owner.login});
+        .unwrap_or("main");
     sqlx::query_as::<_, RepositoryRow>(
         "INSERT INTO source_control_repositories \
          (id, installation_id, external_id, slug, default_branch, provider_metadata, created_at, updated_at) \
@@ -542,14 +549,17 @@ async fn resolve_github_repository(
                    provider_metadata, created_at, updated_at",
     )
     .bind(&connection.installation_id)
-    .bind(expected_external_id)
-    .bind(expected_slug)
+    .bind(external_id)
+    .bind(slug)
     .bind(default_branch)
     .bind(provider_metadata)
     .fetch_one(&storage.pool)
     .await
     .map(Some)
-    .map_err(|error| error.to_string())
+    .map_err(|error| {
+        eprintln!("Native repository upsert failed: {error}");
+        "Internal Server Error".to_owned()
+    })
 }
 
 async fn add_intake_source(pool: &PgPool, slug: &str) -> Result<(), sqlx::Error> {

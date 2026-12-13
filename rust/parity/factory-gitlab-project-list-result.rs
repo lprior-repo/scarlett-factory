@@ -39,35 +39,23 @@ impl Projects {
                 continue;
             };
             let project_id = project_id.into_owned();
-            let fields = project.as_object_mut();
-            let (name, branch) = fields.map_or((None, None), |fields| {
-                (
-                    fields.shift_remove("path_with_namespace"),
-                    fields.shift_remove("default_branch"),
-                )
-            });
-            let mut payload = Map::new();
-            payload.insert("id".to_owned(), Value::String(entry.key().clone()));
-            if let Some(name) = &name {
-                payload.insert("name".to_owned(), name.clone());
+            let mut metadata = Map::new();
+            metadata.insert("projectId".into(), Value::String(project_id));
+            if let Some(path) = project.get_mut("path_with_namespace") {
+                metadata.insert("projectPath".into(), path.take());
             }
-            payload.insert("projectId".to_owned(), Value::String(project_id));
-            if let Some(name) = name {
-                payload.insert("projectPath".to_owned(), name);
+            metadata.insert(
+                "defaultBranch".into(),
+                project
+                    .get_mut("default_branch")
+                    .map_or(Value::Null, Value::take),
+            );
+            metadata.insert("connectionId".into(), Value::String("direct".into()));
+            metadata.insert("accountLabel".into(), Value::String(host.into()));
+            if let Some(url) = project.get_mut("web_url") {
+                metadata.insert("url".into(), url.take());
             }
-            payload.insert(
-                "connectionId".to_owned(),
-                Value::String("direct".to_owned()),
-            );
-            payload.insert("accountLabel".to_owned(), Value::String(host.to_owned()));
-            payload.insert(
-                "defaultBranch".to_owned(),
-                match branch {
-                    Some(Value::String(branch)) => Value::String(branch),
-                    _ => Value::String("main".to_owned()),
-                },
-            );
-            entry.insert(Value::Object(payload));
+            entry.insert(Value::Object(metadata));
         }
         Ok(finished)
     }
@@ -77,16 +65,56 @@ impl Projects {
     }
 
     pub(in crate::units::gitlab) fn take_project(mut self, source_id: &str) -> Option<Value> {
-        self.by_id.swap_remove(source_id)
+        self.by_id
+            .swap_remove(source_id)
+            .map(|metadata| project_view(source_id.to_owned(), metadata))
+    }
+
+    pub(super) fn into_sources(self) -> Vec<Map<String, Value>> {
+        self.by_id
+            .into_iter()
+            .map(|(id, metadata)| {
+                let mut source = Map::new();
+                source.insert("id".into(), Value::String(id));
+                if let Some(name) = metadata.get("projectPath") {
+                    source.insert("name".into(), name.clone());
+                }
+                source.insert("type".into(), Value::String("project".into()));
+                source.insert("metadata".into(), metadata);
+                source
+            })
+            .collect()
     }
 
     pub(super) fn into_json(self) -> Value {
-        let projects = self.by_id.into_values().collect();
+        let projects = self
+            .by_id
+            .into_iter()
+            .map(|(id, metadata)| project_view(id, metadata))
+            .collect();
         Value::Object(Map::from_iter([(
             "projects".to_owned(),
             Value::Array(projects),
         )]))
     }
+}
+
+fn project_view(id: String, metadata: Value) -> Value {
+    let mut project = Map::new();
+    project.insert("id".into(), Value::String(id));
+    if let Some(name) = metadata.get("projectPath") {
+        project.insert("name".into(), name.clone());
+    }
+    if let Value::Object(mut fields) = metadata {
+        fields.shift_remove("url");
+        let branch = fields
+            .shift_remove("defaultBranch")
+            .filter(Value::is_string)
+            .unwrap_or_else(|| Value::String("main".into()));
+        project.extend(fields);
+        project.insert("defaultBranch".into(), branch);
+    }
+    Value::Object(project)
 }
 
 fn scalar_string(value: &Value) -> Result<Cow<'_, str>, &'static str> {
@@ -123,6 +151,35 @@ fn scalar_string(value: &Value) -> Result<Cow<'_, str>, &'static str> {
 mod tests {
     use super::{PAGE_SIZE, Projects};
     use serde_json::{Value, json};
+
+    #[test]
+    fn source_metadata_matches_original_repository_links_before_branch_fallback() {
+        let mut original: Value = serde_json::from_str(include_str!(
+            "../app/tests/fixtures/gitlab-repository-link.json"
+        ))
+        .unwrap();
+        let mut projects = Projects::default();
+        assert_eq!(
+            projects.add_page(Some(original["projects"].take()), "127.0.0.1:7733"),
+            Ok(true)
+        );
+        let sources = projects.into_sources();
+        assert_eq!(sources.len(), 3);
+        for source in sources {
+            let link = original["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|case| {
+                    case["status"] == 201 && case["request"]["repository"]["slug"] == source["name"]
+                })
+                .unwrap();
+            assert_eq!(
+                source["metadata"],
+                link["body"]["projectRepository"]["repository"]["providerMetadata"]
+            );
+        }
+    }
 
     #[test]
     fn full_page_requires_continuation_and_first_source_projection_wins() {

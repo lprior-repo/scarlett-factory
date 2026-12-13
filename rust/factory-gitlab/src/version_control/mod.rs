@@ -8,6 +8,7 @@ pub use inputs::{
     RegisterRepositoriesInput, RepositoryInput, RepositoryRef,
 };
 pub use ops::VersionControl;
+pub use validate::normalize_slug;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

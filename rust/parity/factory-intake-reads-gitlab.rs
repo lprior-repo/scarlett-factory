@@ -13,7 +13,6 @@ use url::Url;
 
 use super::{Page, ordered};
 
-const PROJECTS_PAGE_SIZE: usize = 100;
 const ISSUES_PAGE_SIZE: usize = 30;
 
 struct GitLab {
@@ -22,20 +21,8 @@ struct GitLab {
     token: String,
 }
 
-enum GitLabRead {
-    Ok(Option<Value>),
-    Conflict,
-}
-
 impl GitLab {
     fn get(&self, path: &str) -> Result<Option<Value>, String> {
-        match self.read(path)? {
-            GitLabRead::Ok(value) => Ok(value),
-            GitLabRead::Conflict => Err("GitLab API request failed (409)".to_owned()),
-        }
-    }
-
-    fn read(&self, path: &str) -> Result<GitLabRead, String> {
         let client = self.client.clone();
         let url = format!("{}{path}", self.base_url);
         let token = self.token.clone();
@@ -50,17 +37,17 @@ impl GitLab {
             let status = response.status().as_u16();
             let body = response.text().await.map_err(|error| error.to_string())?;
             if status == 409 {
-                return Ok(GitLabRead::Conflict);
+                return Err("GitLab API request failed (409)".to_owned());
             }
             if !(200..300).contains(&status) {
                 let message = extract_error(&body, status);
                 return Err(redact(&message, &token));
             }
             if status == 204 {
-                return Ok(GitLabRead::Ok(None));
+                return Ok(None);
             }
             serde_json::from_str(&body)
-                .map(GitLabRead::Ok)
+                .map(Some)
                 .map_err(|error| error.to_string())
         })
     }
@@ -107,59 +94,6 @@ fn client() -> Result<(GitLab, String), String> {
 
 fn block_on<F: Future>(future: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
-}
-
-pub(super) async fn list_sources() -> Result<Vec<Map<String, Value>>, String> {
-    let (client, host) = client()?;
-    let mut sources: Vec<Map<String, Value>> = Vec::new();
-    let mut page: i64 = 1;
-    loop {
-        let projects = match client.read(&format!(
-            "/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page={page}&per_page={PROJECTS_PAGE_SIZE}"
-        ))? {
-            GitLabRead::Ok(Some(Value::Array(projects))) => projects,
-            GitLabRead::Conflict => break,
-            _ => return Err("Cannot read properties of undefined (reading 'map')".to_owned()),
-        };
-        for project in &projects {
-            let project_id = js_to_string(project.get("id"));
-            let path = js_to_string(project.get("path_with_namespace"));
-            let source_id = encode_canonical_source_id(&host, &project_id);
-            if sources.iter().any(|source| source["id"] == source_id) {
-                continue;
-            }
-            sources.push(ordered(&[
-                ("id", Value::String(source_id)),
-                ("name", Value::String(path.clone())),
-                ("type", json!("project")),
-                (
-                    "metadata",
-                    Value::Object(ordered(&[
-                        ("projectId", Value::String(project_id)),
-                        ("projectPath", Value::String(path)),
-                        (
-                            "defaultBranch",
-                            project
-                                .get("default_branch")
-                                .cloned()
-                                .unwrap_or(Value::Null),
-                        ),
-                        ("connectionId", json!("direct")),
-                        ("accountLabel", Value::String(host.clone())),
-                        (
-                            "url",
-                            project.get("web_url").cloned().unwrap_or(Value::Null),
-                        ),
-                    ])),
-                ),
-            ]));
-        }
-        if projects.len() < PROJECTS_PAGE_SIZE {
-            break;
-        }
-        page += 1;
-    }
-    Ok(sources)
 }
 
 fn js_to_string(value: Option<&Value>) -> String {

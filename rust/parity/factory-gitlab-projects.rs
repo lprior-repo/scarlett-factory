@@ -93,6 +93,22 @@ pub(in crate::units) async fn handle(
     native_json(StatusCode::OK, projects.into_json(), request.headers())
 }
 
+impl DirectGitLab {
+    pub(in crate::units) async fn list_sources(
+        &self,
+    ) -> Result<Vec<serde_json::Map<String, Value>>, String> {
+        list_projects(self)
+            .await
+            .map(Projects::into_sources)
+            .map_err(|error| {
+                error.body["message"]
+                    .as_str()
+                    .unwrap_or("GitLab project lookup failed")
+                    .to_owned()
+            })
+    }
+}
+
 pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, StatusResponse> {
     let mut projects = Projects::default();
     let token = String::from_utf8_lossy(gitlab.token.as_bytes());

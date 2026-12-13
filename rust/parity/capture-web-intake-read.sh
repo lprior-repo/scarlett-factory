@@ -1,31 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-native_password=$(sed -n 's/.*strip_prefix("postgres:\/\/factory:\([^"]*\)@127.0.0.1:").*/\1/p' "$root/../app/src/main.rs")
-[[ -n $native_password ]]
 if [[ ${1:-} == --inner ]]; then
   db="postgres://factory@localhost/scarlett_rust_parity?host=$LAB/pgsock"
-  native_db="postgres://factory:$native_password@127.0.0.1:54339/scarlett_rust_parity"
-  python3 - "$LAB/pgsock" <<'PY' &
-import socket, socketserver, sys
-class Forward(socketserver.BaseRequestHandler):
-    def handle(self):
-        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        upstream.connect(sys.argv[1] + "/.s.PGSQL.5432")
-        def pump(source, target):
-            while True:
-                data = source.recv(65536)
-                if not data:
-                    break
-                target.sendall(data)
-        import threading
-        threading.Thread(target=pump, args=(self.request, upstream), daemon=True).start()
-        pump(upstream, self.request)
-class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-Server(("127.0.0.1", 54339), Forward).serve_forever()
-PY
   server=
   cleanup() {
     if [[ -n $server ]]; then
@@ -55,7 +32,7 @@ PY
         npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" SCARLETT_PARITY_DISPOSABLE_DB=yes \
-        DATABASE_URL="$native_db" SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_GITHUB_CA_FILE="$LAB/ca.pem" \
+        DATABASE_URL="$db" SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_GITHUB_CA_FILE="$LAB/ca.pem" \
         GITHUB_ACCESS_TOKEN=offline-oracle-token GITLAB_ACCESS_TOKEN=offline-gitlab-token GITLAB_BASE_URL=http://127.0.0.1:4128 \
         SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
@@ -208,7 +185,10 @@ printf 'hosts: files dns\n' >"$lab/nsswitch.conf"
 bwrap --unshare-net --die-with-parent --ro-bind / / --bind "$lab" "$lab" --dev /dev --proc /proc -- \
   postgres -D "$lab/pgdata" -k "$lab/pgsock" -c listen_addresses= >"$lab/pg.log" 2>&1 &
 PG=$!
-pg_stop() { kill -INT "$PG" 2>/dev/null || true; wait "$PG" 2>/dev/null || true; }
+pg_stop() {
+  pg_ctl -D "$lab/pgdata" -m fast -w stop >/dev/null 2>&1 || kill -TERM "$PG" 2>/dev/null || true
+  wait "$PG" 2>/dev/null || true
+}
 trap 'pg_stop; [[ -n ${KEEP_LAB:-} ]] || rm -rf -- "$lab"; [[ -z ${KEEP_LAB:-} ]] || echo "LAB=$lab" >${KEEP_LAB}' EXIT
 ready=0
 for _ in $(seq 100); do

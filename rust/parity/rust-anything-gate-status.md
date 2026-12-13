@@ -841,6 +841,6 @@ All three unit definitions passed systemd verification. The temporary install pa
 
 ### Remaining failures
 
-- The source-language check exited 1 with 596 flagged files among 4,511 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
+- The source-language check exited 1 with 596 flagged files among 4,512 scanned. Of these, 464 are in rust/mastra-settings, including 238 vendored files. The original installation remains in use for comparison.
 - In a disposable copy, deleting both root capture scripts and their eight bindings invalidated all six existing attestations. The scripts and bindings remain in place.
-- Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer parity, GitHub App OAuth setup, by-slug GitLab linking, automatic backlog ingestion and full production cutover remain open. The host deployment is unchanged.
+- Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer parity, GitHub App OAuth setup, automatic backlog ingestion and full production cutover remain open. The host deployment is unchanged.

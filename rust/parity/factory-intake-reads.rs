@@ -81,7 +81,10 @@ async fn sources(storage: &ProjectReads, query: &str) -> Result<String, ListedEr
         }
         let listed = match *integration {
             "github" => within_budget(integration, github::list_sources(&storage.pool)).await,
-            "gitlab" => within_budget(integration, gitlab::list_sources()).await,
+            "gitlab" => match storage.gitlab.as_ref() {
+                Some(client) => within_budget(integration, client.list_sources()).await,
+                None => Err("GitLab is not configured".to_owned()),
+            },
             _ => continue,
         };
         match listed {

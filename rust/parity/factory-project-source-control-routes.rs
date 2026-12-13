@@ -59,12 +59,7 @@ async fn link_repository(
     if !native(&storage, &original, &request) {
         return original::proxy(State(original), request).await;
     }
-    match source_control::link_repository(&storage, &project_id, &connection_id, request).await {
-        source_control::Outcome::Native(response) => response,
-        source_control::Outcome::Delegate(request) => {
-            original::proxy(State(original), request).await
-        }
-    }
+    source_control::link_repository(&storage, &project_id, &connection_id, request).await
 }
 
 async fn patch_repository(

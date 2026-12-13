@@ -52,6 +52,9 @@ struct GithubRepository {
 
 impl SourceControlCatalog {
     fn include_github(&mut self, remote: &GithubRepositories) {
+        if !self.github_token_configured {
+            return;
+        }
         for installation in self
             .installations
             .iter_mut()
@@ -79,6 +82,14 @@ impl SourceControlCatalog {
             }
         }
     }
+}
+
+fn github_account<'a>(repositories: &'a [GithubRepository], account: &str) -> Option<&'a str> {
+    repositories
+        .iter()
+        .find(|repository| repository.installation_storage_id == account)
+        .or_else(|| repositories.first())
+        .map(|repository| repository.installation_storage_id.as_str())
 }
 
 async fn connect_github() -> Result<GithubRepositories, String> {
@@ -272,8 +283,11 @@ pub(super) fn SourceControlRepositories(project_id: String, on_saved: EventHandl
                             failure.set(None);
                             match connect_github().await {
                                 Ok(repos) => {
-                                    if account.peek().is_empty() && let Some(first) = repos.repos.first() {
-                                        account.set(first.installation_storage_id.clone());
+                                    let account_id = account.peek().clone();
+                                    if let Some(selected) = github_account(&repos.repos, &account_id)
+                                        && selected != account_id
+                                    {
+                                        account.set(selected.to_owned());
                                         repo.set(String::new());
                                     }
                                     remote.set(Some(repos));
@@ -397,5 +411,29 @@ mod tests {
             installation.repositories[0].link_id.as_deref(),
             Some("link-1")
         );
+    }
+
+    #[test]
+    fn github_refresh_honors_token_and_current_installations() {
+        let mut catalog: SourceControlCatalog = serde_json::from_value(json!({
+            "installations": [{"id":"one","integrationId":"github","accountName":"acme","repositories":[]}]
+        })).unwrap();
+        let remote: GithubRepositories = serde_json::from_value(json!({"repos":[
+            {"id":42,"fullName":"acme/private","installationStorageId":"one"},
+            {"id":43,"fullName":"other/project","installationStorageId":"two"}
+        ]}))
+        .unwrap();
+        catalog.include_github(&remote);
+        assert!(catalog.installations[0].repositories.is_empty());
+        catalog.github_token_configured = true;
+        catalog.include_github(&remote);
+        assert_eq!(catalog.installations[0].repositories.len(), 1);
+        assert_eq!(
+            catalog.installations[0].repositories[0].slug,
+            "acme/private"
+        );
+        assert_eq!(github_account(&remote.repos, "two"), Some("two"));
+        assert_eq!(github_account(&remote.repos, "removed"), Some("one"));
+        assert_eq!(github_account(&[], "removed"), None);
     }
 }
