@@ -83,7 +83,7 @@ impl TurnRuntime {
         &self,
         registry: &Registry,
         storage: &ProjectReads,
-        feed: &Arc<Feed>,
+        feed: (&Arc<Feed>, &str),
         binding: &factory_run_start::session::RunBinding,
         run_id: &str,
         text: &str,
@@ -98,7 +98,7 @@ impl TurnRuntime {
         &self,
         registry: &Registry,
         storage: &ProjectReads,
-        feed: Option<&Arc<Feed>>,
+        feed: Option<(&Arc<Feed>, &str)>,
         binding: &factory_run_start::session::RunBinding,
         run_id: &str,
         text: &str,
@@ -168,7 +168,7 @@ impl TurnRuntime {
             .map(|checkout| &checkout.roots)
             .or(trusted);
         let outcome = match feed {
-            Some(feed) => factory_run_outcome::prepare(storage, binding, run_id)
+            Some((feed, _)) => factory_run_outcome::prepare(storage, binding, run_id)
                 .await
                 .map_err(TurnStartError::Failed)?
                 .map(|tool| (tool, storage.clone(), feed.clone())),
@@ -233,6 +233,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
+        let feed = feed.map(|(feed, project)| (Arc::clone(feed), project.to_owned()));
         Ok(async move {
             let _reservation = reservation;
             let mut cancellation = CancelOnDrop::new(
@@ -246,6 +247,10 @@ impl TurnRuntime {
                 let mut run_guard = run_guard;
                 let mut failure = None;
                 let mut emit = |event: Value| {
+                    let changed = matches!(
+                        event["type"].as_str(),
+                        Some("tool_approval_required" | "tool_end" | "agent_end")
+                    );
                     if event.get("type").and_then(Value::as_str) == Some("agent_end") {
                         let suspended =
                             event.get("reason").and_then(Value::as_str) == Some("suspend");
@@ -261,6 +266,9 @@ impl TurnRuntime {
                         );
                     }
                     stream::publish_model_events(&events, [event]);
+                    if changed && let Some((feed, project)) = &feed {
+                        feed.touch(project);
+                    }
                 };
                 let outcome = run_turn(
                     &config,

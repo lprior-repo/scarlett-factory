@@ -520,6 +520,8 @@ async fn work_item_starters_or_original(
 async fn session_rows_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(registry): Extension<Arc<factory_mastra_api_agent_controller::Registry>>,
+    Extension(live_runs): Extension<Arc<factory_live_sessions::live_runs::LiveRunRegistry>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -540,7 +542,15 @@ async fn session_rows_or_original(
         let Some(query) = query_pairs(&request) else {
             return original::proxy(State(original), request).await;
         };
-        factory_session_rows::get(&storage.pool, &id, &query, integrations).await
+        factory_session_rows::get(
+            &storage.pool,
+            &id,
+            &query,
+            integrations,
+            &live_runs,
+            &registry,
+        )
+        .await
     };
     let headers = request.headers();
     match snapshot {

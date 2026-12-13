@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike as _, SecondsFormat, Utc};
+use factory_live_sessions::live_runs::LiveRunRegistry;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool};
@@ -9,6 +10,7 @@ use sqlx::{PgConnection, PgPool};
 use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_intake_registry::{RegistryError, ready_registry_snapshot};
+use super::factory_mastra_api_agent_controller::Registry;
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work_among_boards};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
@@ -221,6 +223,8 @@ pub(super) async fn get(
     project_id: &str,
     pairs: &[(Cow<'_, str>, Cow<'_, str>)],
     integrations: &[&str],
+    live_runs: &LiveRunRegistry,
+    registry: &Registry,
 ) -> Result<Read, ReadError> {
     if !is_uuid(project_id) {
         return Ok(Read::ProjectNotFound);
@@ -273,7 +277,16 @@ pub(super) async fn get(
     {
         return Ok(Read::Delegate);
     }
-    let Some(entries) = session_entries(&sessions, &cards, &awaiting) else {
+    let running: HashSet<String> = live_runs.active_thread_ids().into_iter().collect();
+    let mut parked = HashSet::new();
+    for session in &sessions {
+        if running.contains(&session.session_id)
+            && registry.waiting_for_approval(&session.session_id).await
+        {
+            parked.insert(session.session_id.as_str());
+        }
+    }
+    let Some(entries) = session_entries(&sessions, &cards, &awaiting, &running, &parked) else {
         return Ok(Read::Delegate);
     };
     tx.commit().await?;
@@ -666,6 +679,7 @@ struct Owner<'a> {
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum GroupKey<'a> {
     Fixed(&'static str),
+    Status(&'static str),
     Owner(&'a str),
 }
 
@@ -673,6 +687,7 @@ impl GroupKey<'_> {
     fn wire(self) -> Cow<'static, str> {
         match self {
             Self::Fixed(key) => Cow::Borrowed(key),
+            Self::Status(status) => Cow::Owned(format!("status:{status}")),
             Self::Owner(id) => Cow::Owned(format!("owner:{id}")),
         }
     }
@@ -706,11 +721,11 @@ impl Query<'_> {
             .then_with(|| b.lead.session.session_id.cmp(&a.lead.session.session_id))
     }
 
-    fn group_key<'a>(&self, session: &'a Session) -> GroupKey<'a> {
+    fn group_key<'a>(&self, session: &'a Session, status: &'static str) -> GroupKey<'a> {
         match self.group_by {
             GroupBy::None => GroupKey::Fixed("all"),
             GroupBy::Board => GroupKey::Fixed(session.source()),
-            GroupBy::Status => GroupKey::Fixed("status:idle"),
+            GroupBy::Status => GroupKey::Status(status),
             GroupBy::Owner => GroupKey::Owner(&session.user_id),
         }
     }
@@ -833,6 +848,8 @@ fn session_entries<'a>(
     sessions: &'a [Session],
     cards: &'a [Value],
     awaiting: &HashSet<String>,
+    running: &HashSet<String>,
+    parked: &HashSet<&str>,
 ) -> Option<Vec<Entry<'a>>> {
     if cards.iter().any(has_change_request) {
         return None;
@@ -854,7 +871,12 @@ fn session_entries<'a>(
         let Some((id, thread_id)) = placed else {
             entries.push(Entry {
                 session,
-                status: IDLE,
+                status: session_status(
+                    running.contains(&session.session_id),
+                    parked.contains(session.session_id.as_str()),
+                    false,
+                    false,
+                ),
                 card: None,
             });
             continue;
@@ -867,13 +889,12 @@ fn session_entries<'a>(
             _ if lead => (-1, None),
             _ => (lane.len as i64, None),
         };
-        let status = if awaiting.contains(id) {
-            "waiting"
-        } else if settled(value) {
-            "done"
-        } else {
-            IDLE
-        };
+        let status = session_status(
+            running.contains(&session.session_id) || running.contains(thread_id),
+            parked.contains(session.session_id.as_str()) || parked.contains(thread_id),
+            awaiting.contains(id),
+            settled(value),
+        );
         entries.push(Entry {
             session,
             status,
@@ -888,6 +909,18 @@ fn session_entries<'a>(
         });
     }
     Some(entries)
+}
+
+fn session_status(running: bool, parked: bool, awaiting: bool, is_settled: bool) -> &'static str {
+    if parked || awaiting {
+        "waiting"
+    } else if running {
+        "working"
+    } else if is_settled {
+        "done"
+    } else {
+        IDLE
+    }
 }
 
 struct Unit<'a> {
@@ -916,11 +949,7 @@ impl<'a> Unit<'a> {
                 )
             })
             .collect();
-        let status = if entries.iter().any(|entry| entry.status == "waiting") {
-            "waiting"
-        } else {
-            lead.status
-        };
+        let status = card_status(lead.status, entries.iter().map(|entry| entry.status));
         let updated = entries
             .iter()
             .find_map(|entry| entry.card.as_ref())
@@ -1013,6 +1042,22 @@ impl<'a> Unit<'a> {
     }
 }
 
+fn card_status(lead: &'static str, statuses: impl Iterator<Item = &'static str>) -> &'static str {
+    let mut waiting = false;
+    let mut working = false;
+    for status in statuses {
+        waiting |= status == "waiting";
+        working |= status == "working";
+    }
+    if waiting {
+        "waiting"
+    } else if working {
+        "working"
+    } else {
+        lead
+    }
+}
+
 fn activity_rank(status: &str) -> u8 {
     match status {
         "waiting" | "working" => 0,
@@ -1059,7 +1104,7 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
     let mut order: Vec<GroupKey<'a>> = Vec::new();
     let mut by_group: HashMap<GroupKey<'a>, Vec<&Unit<'a>>> = HashMap::new();
     for unit in matching {
-        let key = query.group_key(unit.lead.session);
+        let key = query.group_key(unit.lead.session, unit.status);
         by_group
             .entry(key)
             .or_insert_with(|| {
@@ -1363,7 +1408,57 @@ mod card_session_tests {
             json!({"id": "c1", "stages": ["intake"], "sessions": {}}),
             json!({"id": "c2", "stages": ["canceled"], "sessions": {}}),
         ];
-        let entries = session_entries(&[], &cards, &HashSet::new()).expect("entries");
+        let entries = session_entries(
+            &[],
+            &cards,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+        )
+        .expect("entries");
         assert!(entries.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod live_status_tests {
+    use super::*;
+
+    fn session() -> Session {
+        let at = DateTime::from_timestamp(0, 0).expect("timestamp");
+        Session {
+            id: "row".to_owned(),
+            session_id: "session".to_owned(),
+            project_repository_id: "link".to_owned(),
+            user_id: LOCAL.to_owned(),
+            branch: "factory/run".to_owned(),
+            title: None,
+            private: false,
+            created_at: at,
+            updated_at: at,
+            ready: true,
+        }
+    }
+
+    #[test]
+    fn approval_waiting_overrides_running_and_running_overrides_idle_or_done() {
+        assert_eq!(session_status(true, true, false, false), "waiting");
+        assert_eq!(session_status(true, false, true, false), "waiting");
+        assert_eq!(session_status(true, false, false, true), "working");
+        assert_eq!(session_status(false, false, false, false), "idle");
+        assert_eq!(session_status(false, false, false, true), "done");
+    }
+
+    #[test]
+    fn status_filter_and_group_use_the_live_row_status() {
+        let row = session();
+        let pairs = [(Cow::Borrowed("groupBy"), Cow::Borrowed("status"))];
+        let view = query(&pairs).expect("query");
+        assert_eq!(view.group_key(&row, "working").wire(), "status:working");
+        assert_eq!(view.group_key(&row, "waiting").wire(), "status:waiting");
+        let waiting =
+            query(&[(Cow::Borrowed("status"), Cow::Borrowed("waiting"))]).expect("waiting filter");
+        assert!(waiting.matches(&row, "waiting", 0, None));
+        assert!(!waiting.matches(&row, "working", 0, None));
     }
 }

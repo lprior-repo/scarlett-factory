@@ -86,6 +86,16 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
+    pub(in crate::units) async fn waiting_for_approval(&self, session_id: &str) -> bool {
+        let sessions = self.shard(session_id).lock().await;
+        sessions.get(session_id).is_some_and(|session| {
+            session
+                .hub
+                .with_state(|state| state.gate_count() > 0)
+                .unwrap_or(false)
+        })
+    }
+
     pub(super) async fn set_thread(&self, session_id: &str, thread_id: &str) -> Option<String> {
         let mut sessions = self.shard(session_id).lock().await;
         let session = sessions.get_mut(session_id)?;
