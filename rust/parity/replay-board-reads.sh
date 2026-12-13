@@ -55,6 +55,21 @@ SQL
 }
 reset_unseeded_projects
 
+reset_missing_target_project() {
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM factory_board_phases WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000013';
+DELETE FROM factory_boards WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000013';
+DELETE FROM factory_board_definition_versions WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000013';
+DELETE FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000013';
+COMMIT;
+SQL
+}
+reset_missing_target_project
+
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
@@ -110,6 +125,34 @@ DELETE FROM factory_boards WHERE org_id = 'local'
 UPDATE factory_board_phases SET next_phases = '["triage"]'::jsonb
 WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000001'
   AND board_key = 'work' AND phase_key = 'intake';
+INSERT INTO factory_projects
+SELECT (jsonb_populate_record(NULL::factory_projects,
+    to_jsonb(p) || jsonb_build_object('id', 'a1000000-0000-4000-8000-000000000013',
+                                      'name', 'Missing Work target'))).*
+FROM factory_projects p WHERE p.id = 'a1000000-0000-4000-8000-000000000001';
+INSERT INTO factory_board_definition_versions
+    (id, org_id, factory_project_id, version, updated_at, seeded_boards, applied_migrations)
+SELECT gen_random_uuid(), org_id, 'a1000000-0000-4000-8000-000000000013', version,
+       updated_at, seeded_boards, applied_migrations
+FROM factory_board_definition_versions WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000001';
+INSERT INTO factory_boards
+    (id, org_id, factory_project_id, board_key, name, description, position, revision,
+     created_by, created_at, updated_by, updated_at)
+SELECT gen_random_uuid(), org_id, 'a1000000-0000-4000-8000-000000000013', board_key, name,
+       description, position, revision, created_by, created_at, updated_by, updated_at
+FROM factory_boards WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000001';
+INSERT INTO factory_board_phases
+    (id, org_id, factory_project_id, board_key, phase_key, position, name, description,
+     kind, runner, next_phases, auto_start, auto_start_when, exit_tool, tools, outcomes)
+SELECT gen_random_uuid(), org_id, 'a1000000-0000-4000-8000-000000000013', board_key,
+       phase_key, position, name, description, kind, runner,
+       CASE WHEN phase_key = 'intake' AND board_key = 'work'
+            THEN '["missing"]'::jsonb ELSE next_phases END,
+       auto_start, auto_start_when, exit_tool, tools, outcomes
+FROM factory_board_phases WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000001';
 INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
 VALUES ('b3300000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-empty', 'Empty fixture', 1, 1,
         'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
@@ -157,6 +200,10 @@ SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
     --inputs "$source_dir/board-reads-inputs.jsonl" --ready 'GET /health' \
     --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+for case_name in board-detail-work-missing-target boards-list-work-missing-target; do
+    body="$recording/rust/app-cases/http/$case_name.body"
+    jq -c --arg name "$case_name" '{case:$name, status:200, body:(if .boards then {boards:[.boards[]|{id,source,problems,phaseIds:(.phases|map(.id))}],problems} else {board:{key:.board.key,source:.board.source,problems:.board.problems,phaseKeys:(.board.phases|map(.key))}} end)}' "$body"
+done
 reset_unseeded_projects
 "$recorder" app replay "$recording"
 report=$recording/replay.json
@@ -166,8 +213,9 @@ reset_unseeded_projects
     exit 1
 }
 cat -- "$report"
-jq -e '.passed == 29 and .total == 29 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
+jq -e '.passed == 31 and .total == 31 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
 jq -e '.board.key == "work" and .board.source == "builtin" and (.board.problems | length) > 0' \
     "$recording/rust/app-cases/http/board-detail-work-with-problems.body"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c \
     "UPDATE factory_board_phases SET next_phases = '[\"triage\",\"planning\",\"pr-review\",\"done\",\"canceled\"]'::jsonb WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000001' AND board_key = 'work' AND phase_key = 'intake'"
+reset_missing_target_project

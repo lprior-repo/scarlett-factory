@@ -1100,3 +1100,7 @@ The [dispatch lab](parity/run-dispatch-turn.sh) paused Git's branch discovery af
 ## Work board diagnostics on 2026-12-13
 
 [Board reads](parity/replay-board-reads.sh) matched all 29 recorded responses with zero fallback after including a seeded Work board with restricted Intake transitions. The detail route now returns the stored configuration and validation problems for that board. In a disposable Chromium session, restricting Intake to Done exposed the warning on the settings screen at 320 pixels. Resetting to defaults cleared it and the reset survived a reload. The separate missing-target case requires a catalog check.
+
+## Work board load failures on 2026-12-13
+
+The expanded [Work board comparison](parity/replay-board-reads.sh) passed all 31 recorded requests with zero fallback, including both catalog and detail responses for a transition pointing at an undefined phase. The original omits the broken board from the catalog, returns its load error at the project level and retains the stored phases in detail. Rust now follows that contract. Phase lists use the same board lookup as the editor. The dedicated [phase comparison](parity/replay-board-phases.sh) passed with the shared startup wait. The [browser test](browser-parity/src/main.rs) covers the repair flow from the empty catalog through settings, reset and reloading Intake.

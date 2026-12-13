@@ -75,18 +75,6 @@ pub(super) async fn get(
     }
 }
 
-pub(super) async fn get_for_phases(
-    pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
-    board_key: &str,
-) -> Result<BoardRead, BoardCatalogError> {
-    match board_key {
-        WORK_BOARD_KEY => work_detail(pool, org_id, project_id).await,
-        key => get(pool, org_id, project_id, Some(key)).await,
-    }
-}
-
 async fn work_detail(
     pool: &PgPool,
     org_id: &str,
@@ -117,7 +105,11 @@ async fn work_detail(
     if !work_definition_ready(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::WorkNotReady));
     }
-    Ok(BoardRead::Native(detail_response(&board, true)))
+    let mut body = detail_response(&board, true);
+    if let Err(StoredRefusal::Problem(message)) = validate_stored(WORK_BOARD_KEY, &body["board"]) {
+        body["board"]["problems"] = json!([message]);
+    }
+    Ok(BoardRead::Native(body))
 }
 
 pub(super) fn detail_response(board: &BoardProjection, can_edit: bool) -> Value {
@@ -385,6 +377,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
+    let mut problems = Vec::new();
     let work = match snapshot
         .work
         .as_ref()
@@ -392,6 +385,10 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         .transpose()
     {
         Ok(work) => work,
+        Err(StoredRefusal::Problem(message)) => {
+            problems.push(message);
+            None
+        }
         Err(refusal) => return Ok(delegate(refusal.into_delegate())),
     };
     let mut refused = Vec::new();
@@ -408,7 +405,6 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     let exists = |name: &str| skills.local_skill_exists(name);
     let skill_env = skills.env(&exists);
     let mut body = Map::new();
-    let mut problems = Vec::new();
     let retired = snapshot
         .retired_review_in_use
         .then(BoardDefinition::retired_review);
@@ -431,23 +427,27 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     Ok(BoardRead::Native(Value::Object(body)))
 }
 
+fn validate_stored(key: &str, definition: &Value) -> Result<(), StoredRefusal> {
+    let compiled = compile(definition).is_some();
+    if key != REVIEW_BOARD_KEY && (key != WORK_BOARD_KEY || !compiled) {
+        match first_error(definition) {
+            Problem::Valid => {}
+            Problem::Message(message) => {
+                return Err(StoredRefusal::Problem(format!(
+                    "Board '{key}' could not be loaded: {message}"
+                )));
+            }
+            Problem::Unported => return Err(compilation_unsupported(key)),
+        }
+    }
+    compiled
+        .then_some(())
+        .ok_or_else(|| compilation_unsupported(key))
+}
+
 impl BoardDefinition {
     fn from_stored(board: &StoredBoard) -> Result<Self, StoredRefusal> {
-        if board.key != WORK_BOARD_KEY && board.key != REVIEW_BOARD_KEY {
-            match first_error(&board.definition) {
-                Problem::Valid => {}
-                Problem::Message(message) => {
-                    return Err(StoredRefusal::Problem(format!(
-                        "Board '{}' could not be loaded: {message}",
-                        board.key
-                    )));
-                }
-                Problem::Unported => return Err(compilation_unsupported(&board.key)),
-            }
-        }
-        if compile(&board.definition).is_none() {
-            return Err(compilation_unsupported(&board.key));
-        }
+        validate_stored(&board.key, &board.definition)?;
         Self::deserialize(&board.definition).map_err(|error| {
             StoredRefusal::Unsupported(unsupported(format!("board `{}`: {error}", board.key)))
         })
