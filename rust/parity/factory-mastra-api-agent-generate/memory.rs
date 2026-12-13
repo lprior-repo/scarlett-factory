@@ -198,8 +198,12 @@ async fn estimate_history(
             continue;
         };
         let mut updated = (boundary == Some(position)).then(|| {
+            let mut metadata = mastra_settings_core::js::spread(content.get("metadata"));
+            let mut mastra = mastra_settings_core::js::spread(metadata.get("mastra"));
+            mastra.insert("responseBoundary".into(), true.into());
+            metadata.insert("mastra".into(), Value::Object(mastra));
             let mut changed = content.clone();
-            changed["metadata"]["mastra"]["responseBoundary"] = true.into();
+            changed["metadata"] = Value::Object(metadata);
             changed
         });
         for (index, part) in parts.iter().enumerate() {
