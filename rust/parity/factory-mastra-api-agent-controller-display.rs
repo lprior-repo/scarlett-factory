@@ -99,3 +99,26 @@ fn usage(saved: Option<&Value>) -> Value {
     }
     usage
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_lean_reconnect_does_not_start_a_message() {
+        assert!(Snapshot::new(None).bootstrap(SseView::Lean).is_empty());
+        let saved = json!({"tokenUsage":{"totalTokens":13,"promptTokens":8,"completionTokens":5}});
+        let snapshot = Snapshot::new(Some(&saved));
+        assert_eq!(
+            snapshot.bootstrap(SseView::Lean),
+            [wire(json!({
+                "type":"usage_update",
+                "usage":empty_usage(),
+                "total":{
+                    "promptTokens":8,"completionTokens":5,"totalTokens":13,
+                    "cachedInputTokens":0,"cacheCreationInputTokens":0
+                }
+            }))]
+        );
+    }
+}
