@@ -150,7 +150,26 @@ curl --fail http://127.0.0.1:4112/ready
 curl --fail --silent --show-error http://127.0.0.1:4112/web/config/models | jq -e '.models | type == "array"'
 ```
 
-Stop and disable the candidate with `systemctl --user disable --now scarlett-native.service`. The existing installed `scarlett.service` is not changed by these commands.
+Stop and disable the candidate with `systemctl --user disable --now scarlett-native.service`. These commands leave any existing `scarlett.service` unchanged.
+
+### Reverting a native evaluation release
+
+Before upgrading, record `readlink -f ~/.local/lib/scarlett-native/current` and back up the evaluation database. A readiness failure retries the selected release automatically. To revert, stop the native workers and server, then set `previous` to the recorded absolute release path. With the services stopped, restore the files as follows.
+
+```bash
+(
+  set -eu
+  base="$HOME/.local/lib/scarlett-native"
+  test -x "$previous/scarlett-native"
+  test -s "$previous/ui/index.html"
+  ln -sT "$previous" "$base/restore"
+  mv -Tf "$base/restore" "$base/current"
+  install -m 0644 "$previous/systemd/"*.service "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload
+)
+```
+
+Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks before restarting any workers.
 
 The sample environment starts the HTTP server with dispatch disabled. Follow the [provider, working phase and repository setup](rust/parity/README.md#working-phases-and-repository-checkouts) to enable queued work. The same guide describes the isolated intake-to-completion test.
 

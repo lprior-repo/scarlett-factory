@@ -799,7 +799,19 @@ The native release matched all 34 HTTP cases and all 40 provider calls in each s
 
 The locked app suite passed 501 tests with 38 ignored. Clippy and formatting passed. The release matched all 148 application replays without fallback. A separate live Qwen and Chromium run approved the read, patch, locked test and publish steps against a disposable authenticated HTTPS Git remote and verified the published state after restart.
 
+### Native verification through `357a12a0a` on 2026-12-13
+
+The isolated lift of the server at `7e320b5e8` passed all 148 cases with zero skips, blockers or fallback. Later changes removed two observation generators, strengthened an ID comparison and fixed the browser's conflict reload. The browser fix was verified separately. Obligations exited 0 with the six existing attestations and incomplete enumeration. No waivers were added. Only selected scripts in the larger replay suite ran.
+
+The regular agent comparison matched 181 HTTP cases and 88 provider calls on loopback. Stream-memory matched 41 cases and 44 calls per configuration on loopback, default HTTPS and custom HTTPS. These comparisons used synthetic providers. They cover streamed Anthropic task writes and continuation, 102 unobserved messages beyond a timestamp boundary, cached token estimates and literal provider ID retention on readback.
+
+Locked suites passed for app (502 passed, 38 ignored), web (18), factory-turn (230), mastra-memory (81), mastra-embed (20 passed, 1 ignored), mastra-pg (58 passed, 104 ignored) and mastra-om (115). Formatting and Clippy with warnings denied passed, including Wasm Clippy for web. Chromium exercised the browser driver on desktop and at 320×640, 390×844 and 768×1024 with zero fallback. Tests included a blocked save, a stale revision, a failed reload followed by a successful retry, and reordering while editing.
+
+The installed release served the browser with Node unavailable and passed readiness, model catalog, SIGTERM and restart after a PostgreSQL dump and restore of one disposable project with three cards. Both Velvet workers passed bounded checks, including interruption and restart scenarios. Full service cadence was not tested. A separate temporary home verified switching files and unit definitions back to a prior release. No host services were activated.
+
+Live local Qwen completed a pinned checkout and progressed a card to Done. Browser runs exercised both approval and denial of publication against an authenticated disposable HTTPS Git remote, including verification after restart. Hosted repository publication and existing production data remain unverified.
+
 ### Remaining failures
 
-- The language check exited 1 with 617 flagged files among 4,527 scanned. Of these, 469 are in rust/mastra-settings, including 238 vendored files. The original installation is still used for verification.
-- Active GitLab deliveries requiring subscription actions, non-OpenAI observer provider parity and production cutover remain open.
+- The language check exited 1 with 607 flagged files among 4,520 scanned. Of these, 469 are in rust/mastra-settings, including 238 vendored files. The original installation is still used for verification.
+- Code-agent temporal reminders and mixed text with Anthropic tool calls still need parity. Active GitLab deliveries requiring intake or subscription actions, non-OpenAI observer provider parity and production cutover remain open.
