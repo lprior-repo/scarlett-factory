@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+mod approvals;
+
 use crate::api::{PROJECTS, encode};
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -363,11 +365,18 @@ fn session_rows_url(project_id: &str, query: SessionQuery) -> String {
     url
 }
 
-fn messages_url(session_id: &str, thread_id: &str, page: u32) -> String {
+fn session_url(session_id: &str) -> String {
     format!(
-        "/api/agent-controller/{}/sessions/{}/threads/{}/messages?page={page}&perPage={TRANSCRIPT_PAGE_SIZE}",
+        "/api/agent-controller/{}/sessions/{}",
         encode(CONTROLLER_ID),
         encode(session_id),
+    )
+}
+
+fn messages_url(session_id: &str, thread_id: &str, page: u32) -> String {
+    format!(
+        "{}/threads/{}/messages?page={page}&perPage={TRANSCRIPT_PAGE_SIZE}",
+        session_url(session_id),
         encode(thread_id)
     )
 }
@@ -743,8 +752,10 @@ pub(super) fn SessionPage(
 ) -> Element {
     let mut feed = use_signal(|| None::<Result<Feed, String>>);
     let mut generation = use_signal(|| 0_u64);
+    let mut revision = use_signal(|| 0_u64);
 
     use_effect(use_reactive!(|workspace_id, thread_id| {
+        revision.read();
         let token = (*generation.peek()).wrapping_add(1);
         generation.set(token);
         feed.set(None);
@@ -761,6 +772,7 @@ pub(super) fn SessionPage(
     }));
 
     let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
+    let controller = session_id.clone();
     let older_thread = thread_id.clone();
     let on_older = EventHandler::new(move |()| {
         load_older(feed, generation, session_id.clone(), older_thread.clone());
@@ -782,11 +794,16 @@ pub(super) fn SessionPage(
             header { class: "session-page-header",
                 nav { class: "session-page-nav",
                     Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Back to factory" }
-                    ui::SessionSharingPopover { share_url }
+                    ui::SessionSharingPopover { share_url: share_url.clone() }
                 }
             }
             h1 { "Session transcript" }
-            p { class: "muted", "Read-only transcript" }
+            approvals::ToolApprovals {
+                key: "{share_url}",
+                session_id: controller,
+                thread_id,
+                on_end: move |()| revision += 1,
+            }
             {body}
         }
     }

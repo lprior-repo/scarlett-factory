@@ -223,6 +223,8 @@ Omit `publish_branch` for read-only access. Local Work runs with a destination c
 
 Run `bash rust/parity/run-dispatch-turn.sh --publish` and `--deny-publish` with Git, socat and the same lab dependencies as the queued turn. Both use an authenticated disposable Git HTTP backend and a synthetic token. The positive case verifies the exact commit parent, tree, single push and persisted transcript after restart. The denial case requires zero receive-pack requests. Use the loopback provider variables above to exercise a live model.
 
+To make the tool decisions in Chromium, set `SCARLETT_BROWSER_PARITY` to the built browser-parity executable, `MASTRACODE_UI_DIST` to the release web directory and `SCARLETT_REPLAY_PG_PORT=54339` before the same command. Use only the disposable lab with that port free. The runner verifies the displayed arguments and reloads before the publication decision. It still checks the Git remote and persisted transcript after restart.
+
 The scripted cases `--unverified-publish` and `--conflict-publish` deliberately approve a publication without a successful build or after another writer creates the branch. Both require a failed run, unchanged refs and zero push requests.
 
 Run `bash rust/parity/run-dispatch-turn.sh --branch-race` to create a competing branch during the push advertisement, after the absence check. The empty-ref lease must preserve the competing commit and prevent the client from sending a receive-pack payload.

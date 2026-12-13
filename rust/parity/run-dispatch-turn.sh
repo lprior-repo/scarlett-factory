@@ -3,6 +3,13 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 source "$repo/rust/parity/slice-turn-lab.sh"
 slice_lab_init dispatch-turn 4536 55446 live
+browser=${SCARLETT_BROWSER_PARITY:-}
+if [[ -n $browser ]]; then
+  [[ -x $browser && -n $ui_dist && $pg_port == 54339 && ( ${1:-} == --publish || ${1:-} == --deny-publish ) ]] || {
+    echo 'Browser decisions require a browser-parity binary, UI assets, disposable port 54339 and --publish or --deny-publish.' >&2
+    exit 2
+  }
+fi
 slice_lab_setup_sandbox
 setup_trusted_mirror() {
   local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -172,10 +179,12 @@ session=$(sql "SELECT session_id FROM factory_run_bindings WHERE work_item_id='$
 controller="/api/agent-controller/code/sessions/$session"
 await_tool() {
   for ((i=0; i<$1; i++)); do
-    call=$(sed -n 's/^data: *//p' "$lab/events" | jq -Rr --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-null}" 'fromjson? | select(.type=="tool_approval_required" and .toolName==$name and
+    sed -n 's/^data: *//p' "$lab/events" | jq -Rc --arg name "$2" --arg outcome "$outcome" --argjson expected "${3:-null}" 'fromjson? | select(.type=="tool_approval_required" and .toolName==$name and
       (if $name=="factory_report_outcome" then .args.outcome==$outcome and (.args.reason|length)>0
        elif $name=="factory_apply_patch" then (.args | .patch |= rtrimstr("\n"))==$expected
-       else .args==($expected // {package:"approved_tool_fixture"}) end)) | .toolCallId')
+       else .args==($expected // {package:"approved_tool_fixture"}) end)) |
+       {toolCallId,toolName,args,thread:.threadId}' >"$lab/expected.json"
+    call=$(jq -r '.toolCallId' "$lab/expected.json")
     if [[ -n $call ]]; then return; fi
     kill -0 "$stream" 2>/dev/null || break
     sleep .2
@@ -201,6 +210,13 @@ listen() {
   fi
 }
 answer() {
+  if [[ -n $browser ]]; then
+    jq -ce --arg project "$project" --arg session "$session" --argjson approved "${1:-true}" \
+      'select(.thread==$session) + {$project,$session,$approved}' "$lab/expected.json" |
+      env -i PATH=/usr/bin:/bin HOME="$lab/pghome" TMPDIR="$lab" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
+        "$browser" "$port" --tool-decision-fixture
+    return
+  fi
   post "$controller/tool-approval" "$(jq -cn --arg id "$call" --argjson approved "${1:-true}" '{toolCallId:$id,approved:$approved}')" >"$lab/tool.json"
 }
 disconnect() {

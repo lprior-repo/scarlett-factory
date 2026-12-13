@@ -21,66 +21,62 @@ pub(super) fn use_project_feed(
 ) -> (Signal<bool>, Signal<VecDeque<Settlement>>) {
     let mut connected = use_signal(|| false);
     let mut moves = use_signal(VecDeque::new);
-    use_hook(|| {
-        let source = match EventSource::new(&api::feed_path(id)) {
-            Ok(source) => source,
-            Err(error) => {
-                tracing::warn!(?error, "Couldn't subscribe to Factory changes");
-                return None;
-            }
-        };
-        let mut feed = Feed {
-            source,
-            listeners: Vec::with_capacity(4),
-        };
+    use_events(&api::feed_path(id), |feed| {
         let open = refresh.clone();
         let changed = refresh.clone();
-        let result = (|| {
-            feed.listen("open", move |_| {
-                connected.set(true);
-                open();
-            })?;
-            feed.listen("error", move |_| connected.set(false))?;
-            feed.listen("feed", move |_| changed())?;
-            feed.listen("move", move |event| {
-                match read_settlement(event) {
-                    Some(settlement) => {
-                        let mut recent = moves.write();
-                        if recent.len() >= 32 {
-                            recent.pop_front();
-                        }
-                        recent.push_back(settlement);
+        feed.listen("open", move |_| {
+            connected.set(true);
+            open();
+        })?;
+        feed.listen("error", move |_| connected.set(false))?;
+        feed.listen("feed", move |_| changed())?;
+        feed.listen("move", move |event| {
+            match decode(event) {
+                Some(settlement) => {
+                    let mut recent = moves.write();
+                    if recent.len() >= 32 {
+                        recent.pop_front();
                     }
-                    None => tracing::warn!("Invalid Factory card move event"),
+                    recent.push_back(settlement);
                 }
-                refresh();
-            })
-        })();
-        match result {
-            Ok(()) => Some(Rc::new(feed)),
-            Err(error) => {
-                tracing::warn!(?error, "Couldn't listen to Factory changes");
-                None
+                None => tracing::warn!("Invalid Factory card move event"),
             }
-        }
+            refresh();
+        })
     });
     (connected, moves)
 }
 
-fn read_settlement(event: Event) -> Option<Settlement> {
+pub(super) fn use_events(path: &str, setup: impl FnOnce(&mut Feed) -> Result<(), JsValue>) {
+    use_hook(|| {
+        EventSource::new(path)
+            .and_then(|source| {
+                let mut feed = Feed {
+                    source,
+                    listeners: Vec::new(),
+                };
+                setup(&mut feed)?;
+                Ok(Rc::new(feed))
+            })
+            .map_err(|error| tracing::warn!(?error, "Couldn't listen to Factory changes"))
+            .ok()
+    });
+}
+
+pub(super) fn decode<T: serde::de::DeserializeOwned>(event: Event) -> Option<T> {
     let message = event.dyn_into::<MessageEvent>().ok()?.data().as_string()?;
     serde_json::from_str(&message).ok()
 }
 
 type Listener = Closure<dyn FnMut(Event)>;
 
-struct Feed {
+pub(super) struct Feed {
     source: EventSource,
     listeners: Vec<(&'static str, Listener)>,
 }
 
 impl Feed {
-    fn listen(
+    pub(super) fn listen(
         &mut self,
         name: &'static str,
         handle: impl FnMut(Event) + 'static,

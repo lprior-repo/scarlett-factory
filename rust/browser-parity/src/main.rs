@@ -26,6 +26,24 @@ const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
 const WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+const TOOL_DECISION_TOOLS: [&str; 4] = [
+    "factory_read_file",
+    "factory_apply_patch",
+    "run_cargo_test",
+    "factory_publish",
+];
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ToolDecisionFixture {
+    project: String,
+    session: String,
+    thread: String,
+    tool_call_id: String,
+    tool_name: String,
+    args: Value,
+    approved: bool,
+}
 
 fn guard() -> Res<(u16, Option<String>)> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")
@@ -99,6 +117,81 @@ fn until<T>(what: &str, mut probe: impl FnMut() -> Res<Option<T>>) -> Res<T> {
         }
         sleep(POLL);
     }
+}
+
+fn read_tool_decision_fixture() -> Res<ToolDecisionFixture> {
+    let fixture: ToolDecisionFixture = serde_json::from_reader(std::io::stdin().lock())?;
+    if fixture.tool_call_id.is_empty()
+        || fixture.tool_call_id.contains('\'')
+        || !fixture.args.is_object()
+    {
+        return Err("invalid tool call fixture".into());
+    }
+    if !is_uuid(&fixture.project) || !is_uuid(&fixture.session) || !is_uuid(&fixture.thread) {
+        return Err("tool decision fixture requires UUID project, session, and thread ids".into());
+    }
+    if !TOOL_DECISION_TOOLS.contains(&fixture.tool_name.as_str()) {
+        return Err("tool decision fixture tool is not allowed".into());
+    }
+    Ok(fixture)
+}
+
+fn is_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23]
+            .into_iter()
+            .all(|index| bytes[index] == b'-')
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
+}
+
+fn verify_tool_decision(s: &Session<'_>, base: &str, fixture: &ToolDecisionFixture) -> Res<()> {
+    let route = format!(
+        "{base}/factories/{}/workspaces/{}/threads/{}",
+        fixture.project, fixture.session, fixture.thread
+    );
+    let id = lit(&fixture.tool_call_id);
+    let section = format!(
+        "//section[@data-tool-approval and @data-tool-call-id={id} and @data-tool-name={}]",
+        lit(&fixture.tool_name)
+    );
+    let inspect = || -> Res<()> {
+        s.navigate(&route)?;
+        let pre = s.find(&format!("{section}//pre[@data-tool-args]"))?;
+        let text = s.cmd(
+            Method::GET,
+            &format!("/element/{pre}/property/textContent"),
+            None,
+        )?;
+        let args: Value = serde_json::from_str(text.as_str().ok_or("missing tool arguments")?)?;
+        if args != fixture.args {
+            return Err("displayed arguments differed from the expected call".into());
+        }
+        Ok(())
+    };
+    inspect()?;
+    if fixture.tool_name == "factory_publish" {
+        inspect()?;
+        s.check_narrow_layout()?;
+    }
+    let action = if fixture.approved {
+        "Approve once"
+    } else {
+        "Deny"
+    };
+    s.click(&format!(
+        "{section}//button[normalize-space(.)='{}']",
+        action
+    ))?;
+    s.find(&format!("//p[@data-tool-submitted={id}]"))?;
+    if s.count(&section)? != 0 {
+        return Err("answered tool is still awaiting approval".into());
+    }
+    println!("PASS: {} {action}", fixture.tool_name);
+    Ok(())
 }
 
 fn raw(http: &Client, method: Method, url: &str, body: Option<Value>) -> Res<Value> {
@@ -1152,6 +1245,11 @@ fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
 
 fn main() -> Res<()> {
     let (port, shot) = guard()?;
+    let tool_decision = if shot.as_deref() == Some("--tool-decision-fixture") {
+        Some(read_tool_decision_fixture()?)
+    } else {
+        None
+    };
     let base = format!("http://127.0.0.1:{port}");
     let http = Client::builder().no_proxy().timeout(HTTP_TIMEOUT).build()?;
 
@@ -1193,6 +1291,11 @@ fn main() -> Res<()> {
 
     let result = match shot.as_deref() {
         Some("--repositories-fixture") => verify_repository_inventory(&session, &base),
+        Some("--tool-decision-fixture") => verify_tool_decision(
+            &session,
+            &base,
+            tool_decision.as_ref().ok_or("missing tool fixture")?,
+        ),
         Some("--native-settings-fixture") => verify_native_settings(&http, &session, &base),
         Some("--native-provider-settings-fixture") => provider_settings::verify_providers(
             &http,
@@ -1202,7 +1305,7 @@ fn main() -> Res<()> {
         ),
         path => scenario(&http, &session, &base, path),
     };
-    if result.is_err() {
+    if result.is_err() && shot.as_deref() != Some("--tool-decision-fixture") {
         eprintln!("Page URL: {:?}", session.current_url());
         eprintln!(
             "Page view: {:?}",
