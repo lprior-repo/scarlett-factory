@@ -864,6 +864,21 @@ export MASTRACODE_UI_DIST
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browser-parity
 ```
 
+To exercise feed recovery, run the following in the disposable, loopback-only lab after starting the test server on port 4127. Set `BROWSER` to the runner's absolute path. The namespace must allow `ss -K` and have no other service on that port. The command closes the established test connections while leaving the listener running. The browser must show **Connecting…**, return to **Live** and display a card created by a separate HTTP client without a reload.
+
+```bash
+set -euo pipefail
+[[ $(awk -F: 'NR > 2 {gsub(/ /, "", $1); print $1}' /proc/net/dev) == lo ]]
+[[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} == yes ]]
+SCARLETT_PARITY_FEED_RECOVERY=yes "$BROWSER" 4127 card-editor.png |
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ $line == 'READY: interrupt the board feed' ]]; then
+      ss -Knt state established src 127.0.0.1 sport = :4127 dst 127.0.0.1
+    fi
+  done
+```
+
 Keep build output outside the original source copy. Pass the absolute path returned by `scripts/build-web.sh` into the isolated namespace. The script reads the current Dioxus manifest and checks that the HTML, loader and Wasm belong together. Older output directories can still contain a stale bundle. Reset the disposable database and start the native service with `PORT=4127` and `MASTRACODE_UI_DIST` set. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above. The native executable disables delegation. A 501 response signals an unported request path.
 
 For the native-only settings scenario, use the database after the [disconnected local model catalog replay](#disconnected-local-model-catalog) has finished the personal preference cases. The scenario needs the Oracle endpoints and project fixtures with no personal model packs. Stopping just after seeding the catalog leaves a Personal pack that prevents the empty-state check. Start the Rust front door with `SCARLETT_PARITY_NATIVE_ONLY=yes`, `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes`, the same fixture encryption key, and the release UI distribution. Run `browser-parity 4127 --native-settings-fixture` in the lab. Chromium opens the deep link, checks the Wasm resource, and reloads after setting a theme. Under **Models**, it switches between **Factory defaults** and **Personal defaults**, verifies that model pack edits persist independently, and checks that clearing personal defaults leaves the Factory unchanged. It also verifies that Factory details edits persist and saves `native-settings.png` in the working directory.

@@ -703,6 +703,12 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.wait_text("Live")?;
     let cards = format!("{base}/web/factory/projects/{project}/work-items");
 
+    if std::env::var("SCARLETT_PARITY_FEED_RECOVERY").as_deref() == Ok("yes") {
+        println!("READY: interrupt the board feed");
+        s.find("//*[@class='connection' and normalize-space(.)='Connecting…']")?;
+        s.find("//*[@class='connection' and normalize-space(.)='Live']")?;
+    }
+
     let external = http
         .post(&cards)
         .json(&json!({ "title": "External feed card", "board": "work" }))
