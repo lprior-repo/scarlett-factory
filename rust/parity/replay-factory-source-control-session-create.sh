@@ -36,6 +36,27 @@ psql_fixture() { psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/$1" 
 reset_fixture() {
     psql_fixture project-storage-fixtures.sql
     psql_fixture source-control-sessions-fixtures.sql
+    psql "$expected_db" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+DELETE FROM mastra_messages WHERE id='session-migration-message';
+DELETE FROM mastra_threads WHERE id IN ('sess-org','session-migration-pending','session-migration-peer');
+INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt") VALUES
+  ('sess-org','sess-org','Legacy','{"keep":true}',now(),now()),
+  ('session-migration-pending','local','Interrupted','{"factorySessionId":"sess-org","factoryResourceMovePending":true}',now(),now()),
+  ('session-migration-peer','another-user','Peer','{"factorySessionId":"sess-org"}',now(),now());
+INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","resourceId")
+  VALUES ('session-migration-message','sess-org','{}','user','text',now(),'sess-org');
+SQL
+}
+stored_sessions() {
+    psql "$expected_db" -XqAt -v ON_ERROR_STOP=1 -c "
+      SELECT jsonb_build_array(session_id,project_repository_id,factory_project_id,org_id,user_id,
+        branch,title,visibility,base_branch,resources_migrated_at IS NOT NULL,visibility_checked_at IS NOT NULL)
+      FROM source_control_sessions ORDER BY session_id"
+    psql "$expected_db" -XqAt -v ON_ERROR_STOP=1 <<'SQL'
+SELECT jsonb_build_array(id,"resourceId",metadata::jsonb) FROM mastra_threads
+  WHERE id IN ('sess-org','session-migration-pending','session-migration-peer') ORDER BY id;
+SELECT jsonb_build_array(id,"resourceId") FROM mastra_messages WHERE id='session-migration-message';
+SQL
 }
 normalize_inputs() {
     jq -c --arg origin "$origin" '
@@ -100,18 +121,32 @@ run_pass() {
     reset_fixture
     env -i "${env_common[@]}" "${env_pass[@]}" "$recorder" app record "$record_dir" --name source-control-session-create \
         --http --no-traps --port "$port" --inputs "$inputs" --ready 'GET /health' \
-        --ready-timeout 60 --normalize uuids --normalize timestamps --json -- \
+        --ready-timeout 180 --normalize uuids --normalize timestamps --json -- \
         npm --prefix "$lab" run dev >"$root/record-$name.json"
+    if [[ $name == both ]]; then
+        stored_sessions >"$root/original.sessions"
+    fi
     reset_fixture
     env -i "${env_common[@]}" "${env_pass[@]}" "$recorder" app replay "$record_dir" --build "$wrapper" --json \
         >"$root/replay-$name.json" || {
         cat -- "$root/replay-$name.json" >&2
         exit 1
     }
+    if [[ $name == both ]]; then
+        stored_sessions >"$root/native.sessions"
+        diff -u "$root/original.sessions" "$root/native.sessions"
+    fi
     reset_fixture
     jq -e --argjson total "$total" '.total == $total and .passed == $total and .fallback.cases == 0' \
         "$root/replay-$name.json" >/dev/null
     printf 'Source-control session-create replay (%s) passed: %s/%s cases\n' "$name" "$total" "$total"
 }
-run_pass both github,gitlab "$root/inputs-both.jsonl"
+jq -c 'select(.method=="POST")' "$root/inputs-both.jsonl" >"$root/generated.jsonl"
+jq -sc 'sort_by(.name) | to_entries[] | .key as $id | .value
+    | if .method=="POST" and ((try (.body | fromjson | type) catch null) == "object") then
+        .body |= (fromjson | .sessionId //= ("53000000-0000-4000-8000-" + ("000000000000" + ($id|tostring))[-12:]) | tojson)
+      else . end' "$root/inputs-both.jsonl" >"$root/ordered.jsonl"
+[[ $(wc -l <"$root/ordered.jsonl") == $(wc -l <"$root/inputs-both.jsonl") ]]
+run_pass generated github,gitlab "$root/generated.jsonl"
+run_pass both github,gitlab "$root/ordered.jsonl"
 run_pass github-only github "$root/inputs-github.jsonl"

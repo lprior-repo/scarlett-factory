@@ -50,6 +50,35 @@ const CARD: &str = "\
     WHERE b.org_id = $1 AND ($2::text IS NULL OR b.factory_project_id = $2)
         AND b.id = $3::uuid";
 
+pub(super) async fn resource_can_be_shared(
+    conn: &mut PgConnection,
+    org: &str,
+    project: Option<&str>,
+    item: &str,
+) -> sqlx::Result<Option<bool>> {
+    if !is_uuid(item) {
+        return Ok(Some(false));
+    }
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    if !needs_legacy_card(conn, org, item).await? {
+        let card = sqlx::query_as::<_, Card>(CARD)
+            .bind(org)
+            .bind(project)
+            .bind(item)
+            .fetch_optional(conn)
+            .await?;
+        return Ok(Some(card.is_some_and(card_can_be_shared)));
+    }
+    let legacy = load_legacy_card(conn, org, project, item).await?;
+    Ok(Some(legacy.is_some_and(card_can_be_shared)))
+}
+
+fn card_can_be_shared(card: Card) -> bool {
+    card.joined && !card.primary_pull_request && (!card.external_author || card.trusted_author)
+}
+
 const LINKS: &str = "\
     SELECT c.integration_id, ci.id IS NOT NULL AS owned_connection,
            pr.id::text AS id, r.external_id, r.slug,

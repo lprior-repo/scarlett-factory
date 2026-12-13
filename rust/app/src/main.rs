@@ -309,6 +309,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("work item split open pass copied {opened} legacy card(s)");
     }
     units::run_boot_source_migrations(&pool).await;
+    if let Err(error) = units::migrate_sessions(&pool).await {
+        tracing::warn!(%error, "Could not load sessions for resource migration");
+    }
     let listener =
         tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     launch_root::report_fallbacks();
