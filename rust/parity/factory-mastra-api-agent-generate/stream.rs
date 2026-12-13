@@ -374,22 +374,23 @@ impl ProviderDecoder {
 }
 
 impl MistralState {
+    fn finish(&mut self) -> Progress {
+        if self.finish_reason.is_none() && self.text.is_empty() {
+            return invalid();
+        }
+        ControlFlow::Break(End::Complete(Completion::Messages {
+            response: json!({"id":self.id,"usage":self.usage,"choices":[{"finish_reason":self.finish_reason}]}),
+            text: std::mem::take(&mut self.text),
+        }))
+    }
+
     fn event(&mut self, data: String, projection: &mut Projection, out: &mut String) -> Progress {
         if data.trim() == "[DONE]" {
-            let Some(reason) = &self.finish_reason else {
-                return invalid();
-            };
-            return ControlFlow::Break(End::Complete(Completion::Messages {
-                response: json!({"id":self.id,"usage":self.usage,"choices":[{"finish_reason":reason}]}),
-                text: std::mem::take(&mut self.text),
-            }));
+            return self.finish();
         }
         let Ok(mut frame) = serde_json::from_str::<Value>(&data) else {
             return invalid();
         };
-        if frame["object"] != "chat.completion.chunk" {
-            return invalid();
-        }
         if frame["id"].is_string() {
             self.id = frame["id"].take();
         }
@@ -410,12 +411,28 @@ impl MistralState {
         if self.finish_reason.is_some() || !delta.is_object() || !delta["tool_calls"].is_null() {
             return invalid();
         }
-        if !delta["content"].is_null() {
-            let Some(text) = delta["content"].as_str() else {
-                return invalid();
-            };
-            self.text.push_str(text);
-            projection.text(out, STABLE_UUID, text);
+        let offset = self.text.len();
+        match &delta["content"] {
+            Value::Null => {}
+            Value::String(text) => self.text.push_str(text),
+            Value::Array(parts) => {
+                for part in parts {
+                    match part["type"].as_str() {
+                        Some("text") => {
+                            let Some(text) = part["text"].as_str() else {
+                                return invalid();
+                            };
+                            self.text.push_str(text);
+                        }
+                        Some("image_url" | "reference") => {}
+                        _ => return invalid(),
+                    }
+                }
+            }
+            _ => return invalid(),
+        }
+        if self.text.len() > offset {
+            projection.text(out, STABLE_UUID, &self.text[offset..]);
         }
         if !choice["finish_reason"].is_null() {
             let Some(reason) = choice["finish_reason"].as_str() else {
@@ -529,7 +546,10 @@ impl Relay {
             None if self.legacy_anthropic_json => {
                 ControlFlow::Break(End::Complete(Completion::LegacyMessages))
             }
-            None => invalid(),
+            None => match &mut self.decoder {
+                ProviderDecoder::Chat(state) => state.finish(),
+                _ => invalid(),
+            },
             Some(Err(error)) => {
                 tracing::warn!(%error, "native model provider stream read failed");
                 ControlFlow::Break(End::Failure(StreamFailure::Transport))

@@ -192,7 +192,8 @@ pub(super) fn stream_payload(
         "headers":ctx.provider_headers,
         "messages":assistant_messages
     });
-    if terminal.is_none() {
+    let legacy = terminal.is_none() && provider != AgentProvider::Mistral;
+    if legacy {
         response_data["modelVersion"] = json!("v2");
         response_data["modelProvider"] = json!(model_provider);
     }
@@ -212,6 +213,8 @@ pub(super) fn stream_payload(
     if let Some(reason) = terminal {
         step_result["reason"] = json!(stream_finish_reason(provider, reason));
         step_result["rawReason"] = json!(reason);
+    } else if !legacy {
+        step_result["reason"] = json!("other");
     }
     step_result["isContinued"] = false.into();
     if let Some(metadata) = &provider_metadata {
@@ -233,7 +236,7 @@ pub(super) fn stream_payload(
     });
     if let Some(value) = provider_metadata {
         metadata["providerMetadata"] = value;
-    } else if terminal.is_none() {
+    } else if legacy {
         metadata["modelVersion"] = json!("v2");
         metadata["modelProvider"] = json!(model_provider);
     }

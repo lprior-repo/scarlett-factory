@@ -209,18 +209,41 @@ async fn mistral_releases_chat_text_before_finish() -> TestResult {
 }
 
 #[tokio::test]
-async fn mistral_eof_after_text_emits_error_not_finish() -> TestResult {
-    check_truncated(AgentProvider::Mistral, MISTRAL_DELTA).await
+async fn mistral_replays_text_arrays_usage_and_clean_eof() -> TestResult {
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../app/tests/fixtures/mistral-stream-finish.json"
+    ))?;
+    let text = "data: {\"choices\":[{\"delta\":{\"content\":\"oracle:\"}}]}\n\n";
+    let parts = "data: {\"choices\":[{\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"array \"},{\"type\":\"text\",\"text\":\"oracle:\"}]}}]}\n\n";
+    let stop = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+    let usage = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n";
+    for (case, prefix, suffix) in [
+        ("stream-mistral-array", parts, stop),
+        ("stream-mistral-eof", text, stop),
+        ("stream-mistral-usage", text, usage),
+        ("stream-mistral-noreason", text, ""),
+    ] {
+        let (upstream, release, _server) = gated_provider(prefix, suffix, false).await?;
+        release.notify_one();
+        let response = test_relay(AgentProvider::Mistral, upstream).await?;
+        let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
+        let events = events(&bytes)?;
+        let finish = events.last().ok_or("missing finish")?;
+        assert_eq!(finish["type"], "finish", "{case}");
+        let payload = &finish["payload"];
+        assert_eq!(
+            json!({"text":payload["output"]["text"],"usage":payload["output"]["usage"],"stepResult":payload["stepResult"]}),
+            expected[case],
+            "{case}"
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test]
 async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
-    check_truncated(WireKind::OpenAi.into(), OPENAI_DELTA).await
-}
-
-async fn check_truncated(provider: AgentProvider, prefix: &'static str) -> TestResult {
-    let (upstream, release, _server) = gated_provider(prefix, "", false).await?;
-    let response = test_relay(provider, upstream).await?;
+    let (upstream, release, _server) = gated_provider(OPENAI_DELTA, "", false).await?;
+    let response = test_relay(WireKind::OpenAi.into(), upstream).await?;
     assert_eq!(response.status(), StatusCode::OK);
     release.notify_one();
     let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
@@ -240,7 +263,7 @@ async fn openai_eof_before_output_preserves_bad_gateway() -> TestResult {
 }
 
 #[tokio::test]
-async fn mistral_done_without_finish_reason_is_rejected() -> TestResult {
+async fn mistral_done_without_any_content_or_finish_reason_is_rejected() -> TestResult {
     check_invalid(AgentProvider::Mistral, "data: [DONE]\n\n").await
 }
 
