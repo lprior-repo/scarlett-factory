@@ -21,6 +21,9 @@ use factory_turn::turn_wire::WireKind;
 #[path = "memory_observer.rs"]
 pub(super) mod observer;
 
+#[path = "memory_temporal.rs"]
+mod temporal;
+
 const RECALL: &str = include_str!("memory-recall.txt");
 
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
@@ -49,6 +52,7 @@ pub(super) struct Run {
     history: Vec<Value>,
     estimated: bool,
     task_steps: Vec<TaskStep>,
+    incoming: Option<temporal::Input>,
 }
 
 struct TaskStep {
@@ -127,13 +131,21 @@ pub(super) async fn prepare(
             .await
             .map_err(|_| storage_failure(headers))?
     };
+    let incoming = (call.agent_id == "code-agent" && call.stream && single_user_turn)
+        .then(|| temporal::prepare(input, &mut history));
     let Some(wire) = memory_wire(call, &history, turns) else {
         return Ok(None);
     };
     if call.agent_id == "code-agent"
-        && estimate_history(pool, thread, resource, &mut history)
-            .await
-            .is_err()
+        && estimate_history(
+            pool,
+            thread,
+            resource,
+            &mut history,
+            incoming.as_ref().and_then(|i| i.boundary),
+        )
+        .await
+        .is_err()
     {
         return Err(storage_failure(headers));
     }
@@ -165,6 +177,7 @@ pub(super) async fn prepare(
             history,
             estimated: call.agent_id == "code-agent",
             task_steps: Vec::new(),
+            incoming,
         }),
     }))
 }
@@ -174,14 +187,19 @@ async fn estimate_history(
     thread: &str,
     resource: &str,
     history: &mut [Value],
+    boundary: Option<usize>,
 ) -> Result<(), sqlx::Error> {
     let mut changes = Vec::new();
-    for message in history {
+    for (position, message) in history.iter_mut().enumerate() {
         let content = &mut message["content"];
         let Some(parts) = content["parts"].as_array() else {
             continue;
         };
-        let mut updated = None;
+        let mut updated = (boundary == Some(position)).then(|| {
+            let mut changed = content.clone();
+            changed["metadata"]["mastra"]["responseBoundary"] = true.into();
+            changed
+        });
         for (index, part) in parts.iter().enumerate() {
             let metadata = &part["providerMetadata"];
             if part["type"] == "text"
@@ -461,12 +479,25 @@ impl Run {
             })
     }
 
+    fn boundary(&self) -> Option<&Value> {
+        self.history.get(self.incoming.as_ref()?.boundary?)
+    }
+
+    fn reminder(&self) -> Option<&Value> {
+        self.incoming.as_ref().filter(|i| i.inserted)?;
+        self.history.last()
+    }
+
     fn input_content(&self, text: &str, created_at: i64) -> Value {
-        if self.estimated {
-            user_content(text, created_at)
-        } else {
-            stored_content(text, created_at)
+        if !self.estimated {
+            return stored_content(text, created_at);
         }
+        let mut content = user_content(text, created_at);
+        if let Some(ms) = self.incoming.as_ref().and_then(|i| i.part_ms) {
+            content["parts"][0]["createdAt"] = ms.into();
+            content["parts"][0]["providerMetadata"]["mastra"]["createdAt"] = ms.into();
+        }
+        content
     }
 
     fn reply_at(&self, user_at: DateTime<Utc>) -> DateTime<Utc> {
@@ -500,10 +531,21 @@ impl Run {
         let mut rows = Vec::with_capacity(
             plain + usize::from(!self.task_steps.is_empty()) + self.task_steps.len() + 1,
         );
+        if let Some(marker) = self.reminder() {
+            rows.push(Row {
+                id: marker["id"].as_str().unwrap_or_default().to_owned(),
+                role: "signal".to_owned(),
+                content: marker["content"].to_string(),
+                created_at: marker["createdAt"].as_str().unwrap_or_default().to_owned(),
+            });
+        }
         for (index, (role, text)) in self.inputs[..plain].iter().enumerate() {
             let (ms, iso) = stamp(user_at + chrono::Duration::milliseconds(index as i64));
             rows.push(Row {
-                id: Uuid::new_v4().to_string(),
+                id: self
+                    .incoming
+                    .as_ref()
+                    .map_or_else(|| Uuid::new_v4().to_string(), |i| i.id.clone()),
                 role: role.clone(),
                 content: self.input_content(text, ms).to_string(),
                 created_at: iso,
@@ -730,6 +772,16 @@ impl StreamTurn {
         (&self.pool, &self.run.thread)
     }
 
+    pub(super) fn boundary(&self) -> Vec<Value> {
+        self.run.boundary().map_or_else(Vec::new, |msg| {
+            projected_messages("assistant", &msg["content"])
+        })
+    }
+
+    pub(super) fn reminder(&self) -> Option<Value> {
+        signal_value(&self.run.reminder()?["content"])
+    }
+
     pub(super) fn task_history(&self) -> &[Value] {
         &self.run.history
     }
@@ -796,7 +848,20 @@ impl StreamFinish<'_> {
         }
         let mut messages = Vec::new();
         let mut ui_messages = Vec::new();
-        for mut assistant in self.run.tool_content().into_iter().chain(self.assistant) {
+        let previous = self.run.boundary().and_then(|msg| {
+            Some(StreamAssistant {
+                id: msg["id"].as_str()?.to_owned(),
+                timestamp: DateTime::parse_from_rfc3339(msg["createdAt"].as_str()?)
+                    .ok()?
+                    .timestamp_millis(),
+                content: msg["content"].clone(),
+            })
+        });
+        for mut assistant in previous
+            .into_iter()
+            .chain(self.run.tool_content())
+            .chain(self.assistant)
+        {
             messages.extend(
                 projected_messages("assistant", &assistant.content)
                     .into_iter()
@@ -820,7 +885,9 @@ impl StreamFinish<'_> {
                 }
             }
             let mut meta = assistant.content["metadata"].take();
-            meta["provider"] = metadata["modelMetadata"]["modelProvider"].clone();
+            if !meta["modelId"].is_null() {
+                meta["provider"] = metadata["modelMetadata"]["modelProvider"].clone();
+            }
             meta["createdAt"] = assistant.timestamp.into();
             meta["threadId"] = json!(self.run.thread);
             meta["resourceId"] = json!(self.run.resource);

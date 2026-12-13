@@ -295,6 +295,7 @@ impl Relay {
         );
         step["stepResult"]["isContinued"] = more.into();
         if more {
+            super::prepend_boundary(&mut step, &self.projection.boundary);
             emit(out, "step-finish", &step);
             if let Some(status) = &mut self.projection.status {
                 if !lead.is_empty() {

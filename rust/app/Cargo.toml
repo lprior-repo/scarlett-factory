@@ -39,6 +39,7 @@ factory-turn-pg = { path = "../factory-turn-pg" }
 mastra-agent = { path = "../mastra-agent" }
 mastra-harness = { path = "../mastra-harness" }
 mastra-memory = { path = "../mastra-memory" }
+mastra-om = { path = "../mastra-om" }
 mastra-pg = { path = "../mastra-pg" }
 mastra-workspace = { path = "../mastra-workspace" }
 mastra-sessions = { path = "../mastra-sessions" }

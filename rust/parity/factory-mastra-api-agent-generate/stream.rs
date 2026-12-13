@@ -77,7 +77,27 @@ struct Projection {
     text_id: Option<String>,
     step_started: bool,
     status: Option<Value>,
+    reminder: Option<Value>,
+    boundary: Vec<Value>,
     tasks: Option<Box<tasks::Turn>>,
+}
+
+fn prepend_boundary(payload: &mut Value, boundary: &[Value]) {
+    if boundary.is_empty() {
+        return;
+    }
+    if let Some(non_user) = payload["messages"]["nonUser"].as_array_mut() {
+        non_user.splice(..0, boundary.iter().cloned());
+    }
+    for step in payload["output"]["steps"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(messages) = step["response"]["messages"].as_array_mut() {
+            messages.splice(..0, boundary.iter().cloned());
+        }
+    }
 }
 
 impl Projection {
@@ -91,6 +111,12 @@ impl Projection {
         }
         if self.step_started {
             return;
+        }
+        if let Some(signal) = self.reminder.take() {
+            event(
+                out,
+                json!({"type":"data-signal","data":signal,"transient":true}),
+            );
         }
         if let Some(status) = &self.status {
             event_ref(out, status);
@@ -181,10 +207,11 @@ impl Projection {
     fn finish_run(
         &self,
         out: &mut String,
-        step: Value,
+        mut step: Value,
         memory: Option<StreamFinish<'_>>,
         cause: &str,
     ) {
+        prepend_boundary(&mut step, &self.boundary);
         event(
             out,
             json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":step}),
@@ -708,6 +735,8 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             text_id: None,
             step_started: false,
             status,
+            reminder: memory.as_ref().and_then(StreamTurn::reminder),
+            boundary: memory.as_ref().map_or_else(Vec::new, StreamTurn::boundary),
             tasks: retry
                 .as_ref()
                 .zip(memory.as_ref())

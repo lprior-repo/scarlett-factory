@@ -155,6 +155,13 @@ SELECT marker, :'thread', json_build_object('format',2,'content',marker,'parts',
         WHEN 'history-2' THEN '{"providerMetadata":{"openai":{"itemId":"fixture-item-id"}}}'::jsonb
         ELSE '{}'::jsonb END))::text, role, 'v2', at, at, 'local'
 FROM history;
+INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
+SELECT id, 'local', id, now(), now() FROM (VALUES ('temporal-edge'), ('temporal-below')) AS t(id);
+INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+SELECT id || '-previous', id,
+    '{"format":2,"content":"Task started.","parts":[{"type":"text","text":"Task started.","createdAt":1796126400000}]}',
+    'assistant', 'v2', '2026-12-01 11:55:00', '2026-12-01 11:55:00+00', 'local'
+FROM mastra_threads WHERE id IN ('temporal-edge', 'temporal-below');
 SQL
     fi
     replay >"$LAB/$kind.jsonl"

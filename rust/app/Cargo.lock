@@ -640,6 +640,7 @@ dependencies = [
  "mastra-contracts",
  "mastra-harness",
  "mastra-memory",
+ "mastra-om",
  "mastra-pg",
  "mastra-sessions",
  "mastra-settings-core",
@@ -1890,6 +1891,25 @@ dependencies = [
  "mastra-contracts",
  "regex",
  "serde_json",
+]
+
+[[package]]
+name = "mastra-om"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "futures-util",
+ "iana-time-zone",
+ "mastra-memory",
+ "mastra-pg",
+ "mastra-settings-core",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "url",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -4076,6 +4096,12 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke"
