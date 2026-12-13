@@ -10,6 +10,7 @@ while IFS=: read -r interface _; do
     [[ $interface != *'|'* ]] || continue
     [[ ${interface//[[:space:]]/} == lo ]] || { printf 'Refusing non-loopback network.\n' >&2; exit 2; }
 done </proc/net/dev
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath -e -- "$3")
 for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
@@ -112,7 +113,7 @@ jq -cn --arg p "$path" --arg card "${ids}1" --arg id "${requests}1" '
   post("long-unicode-cause";$url;($valid+{cause:("😀"*257)}|tojson))
 ' >"$root/refusals.jsonl"
 PORT="$record_port" "$recorder" app record "$root/recording" --name resting-move-refusals --http --no-traps \
-    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout "${WAIT_READY_TIMEOUT_S:-120}" -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json >"$root/tool-replay.json" || { cat "$root/tool-replay.json"; exit 1; }
 jq -e '.total==10 and .passed==.total and .fallback.names==[]' "$root/tool-replay.json"
 
@@ -120,11 +121,7 @@ start() {
     local mode=$1; shift
     setsid env PORT="$port" RUST_ANYTHING_FALLBACK_JOURNAL="$root/$mode.journal" "$@" >"$root/$mode.log" 2>&1 &
     pid=$!
-    for ((i=0; i<300; i++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$pid" 2>/dev/null || break
-        sleep .1
-    done
+    wait_ready "$base/health" "$pid" && return
     cat "$root/$mode.log" >&2; return 1
 }
 post() {
