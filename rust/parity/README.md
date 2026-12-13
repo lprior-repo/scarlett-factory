@@ -881,7 +881,7 @@ export MASTRACODE_UI_DIST
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browser-parity
 ```
 
-To exercise feed recovery, run the following in the disposable, loopback-only lab after starting the test server on port 4127. Set `BROWSER` to the runner's absolute path. The namespace must allow `ss -K` and have no other service on that port. The command closes the established test connections while leaving the listener running. The browser must show **Connecting…**, return to **Live** and display a card created by a separate HTTP client without a reload.
+To exercise feed recovery, run the following in the disposable, loopback-only lab after starting the test server on port 4127. Set `BROWSER` to the runner's absolute path. The namespace must allow `ss -K` and have no other service on that port. The command closes the established test connections while leaving the listener running. A separate HTTP client creates a card while the board shows **Connecting…**. After the board returns to **Live**, that card must appear without a reload or another write. The client then creates a second card to check that live updates continue.
 
 ```bash
 set -euo pipefail

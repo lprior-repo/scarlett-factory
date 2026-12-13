@@ -703,20 +703,34 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.wait_text("Live")?;
     let cards = format!("{base}/web/factory/projects/{project}/work-items");
 
-    if std::env::var("SCARLETT_PARITY_FEED_RECOVERY").as_deref() == Ok("yes") {
+    let create_card = |title: &str| -> Res<()> {
+        let status = http
+            .post(&cards)
+            .json(&json!({ "title": title, "board": "work" }))
+            .send()?
+            .status();
+        if status.as_u16() != 200 {
+            return Err(format!("creating {title} returned {status}").into());
+        }
+        Ok(())
+    };
+    let intake = INTAKE;
+    let recovery = std::env::var("SCARLETT_PARITY_FEED_RECOVERY").as_deref() == Ok("yes");
+    if recovery {
+        let connecting = "//*[@class='connection' and normalize-space(.)='Connecting…']";
+        let missed = "Created during feed outage";
         println!("READY: interrupt the board feed");
-        s.find("//*[@class='connection' and normalize-space(.)='Connecting…']")?;
+        s.find(connecting)?;
+        create_card(missed)?;
+        if s.count(connecting)? != 1 {
+            return Err("feed reconnected before the outage write was verified".into());
+        }
         s.find("//*[@class='connection' and normalize-space(.)='Live']")?;
+        s.find(&link(intake, missed))?;
+        println!("PASS: recovered the missed card before any subsequent board update");
     }
 
-    let external = http
-        .post(&cards)
-        .json(&json!({ "title": "External feed card", "board": "work" }))
-        .send()?;
-    if external.status().as_u16() != 200 {
-        return Err(format!("external create returned {}", external.status()).into());
-    }
-    let intake = INTAKE;
+    create_card("External feed card")?;
     s.find(&link(intake, "External feed card"))?;
 
     s.click(&button("New work item"))?;
@@ -730,7 +744,11 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.find(&link(intake, "Governed browser move"))?;
     s.fill(&field("Search work items"), "Governed browser")?;
     s.click(&button("Search"))?;
-    s.wait_text("1 of 2 work items")?;
+    s.wait_text(if recovery {
+        "1 of 3 work items"
+    } else {
+        "1 of 2 work items"
+    })?;
     if s.count(&link(intake, "External feed card"))? != 0 {
         return Err("search left the non-matching card visible".into());
     }
