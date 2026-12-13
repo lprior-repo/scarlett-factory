@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -68,24 +67,31 @@ impl Checkout {
                 "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
             );
         }
-        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
+        let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         if !git
             .local(&["status", "--porcelain", "--untracked-files=all"])?
             .is_empty()
         {
             return Err("checkout changed before patch application".into());
         }
-        let mut input = tempfile::tempfile_in(self.workspace.path()).map_err(|e| e.to_string())?;
-        writeln!(input, "{}", patch.strip_suffix('\n').unwrap_or(patch))
-            .and_then(|_| input.rewind())
-            .map_err(|e| e.to_string())?;
-        git.run(
-            &["apply", "--index", "--whitespace=error", "-"],
-            None,
-            Some(input),
-        )?;
+        let scratch = tempfile::tempdir_in(self.workspace.path()).map_err(|e| e.to_string())?;
+        let input = scratch.path().join("change.patch");
+        fs::write(
+            &input,
+            format!("{}\n", patch.strip_suffix('\n').unwrap_or(patch)),
+        )
+        .map_err(|e| e.to_string())?;
+        let input = input.to_str().ok_or("patch path is not UTF-8")?;
+        git.index = Some(scratch.path().join("index"));
+        git.local(&["read-tree", "HEAD"])?;
+        git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
         validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z"])?)?;
         let tree = git.local(&["write-tree"])?;
+        git.index = None;
+        git.local(&["apply", "--index", "--whitespace=error", "--", input])?;
+        if git.local(&["write-tree"])? != tree {
+            return Err("applied patch differs from the validated tree".into());
+        }
         self.applied_tree = Some(tree.clone());
         Ok(tree)
     }
@@ -120,7 +126,7 @@ impl Checkout {
             return Err("staged tree changed after verification".into());
         }
         let target = format!("refs/heads/{branch}");
-        let remote = |args: &[&str]| git.run(args, Some((&self.mapping, remote_url)), None);
+        let remote = |args: &[&str]| git.run(args, Some((&self.mapping, remote_url)));
         let refs = remote(&["ls-remote", "--symref", remote_url, "HEAD", &target])?;
         if !refs
             .lines()
@@ -329,7 +335,6 @@ fn provision_workspace(mapping: Mapping, temp_root: PathBuf) -> Result<Checkout,
             &mapping.revision,
         ],
         remote,
-        None,
     )?;
     if git.local(&["cat-file", "-t", &mapping.revision])? != "commit" {
         return Err("repository revision must identify a commit object".into());
@@ -482,6 +487,7 @@ fn git_executable() -> Result<PathBuf, String> {
 }
 
 struct Git<'a> {
+    index: Option<PathBuf>,
     executable: PathBuf,
     home: &'a Path,
     cwd: &'a Path,
@@ -491,19 +497,15 @@ impl<'a> Git<'a> {
     fn new(home: &'a Path, cwd: &'a Path) -> Result<Self, String> {
         Ok(Self {
             executable: git_executable()?,
+            index: None,
             home,
             cwd,
         })
     }
     fn local(&self, args: &[&str]) -> Result<String, String> {
-        self.run(args, None, None)
+        self.run(args, None)
     }
-    fn run(
-        &self,
-        args: &[&str],
-        remote: Option<(&Mapping, &str)>,
-        input: Option<fs::File>,
-    ) -> Result<String, String> {
+    fn run(&self, args: &[&str], remote: Option<(&Mapping, &str)>) -> Result<String, String> {
         let mut command = Command::new("/usr/bin/timeout");
         command
             .current_dir(self.cwd)
@@ -522,7 +524,11 @@ impl<'a> Git<'a> {
                 } else {
                     "file"
                 },
-            )
+            );
+        if let Some(index) = &self.index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        command
             .args(["--kill-after=5s", "120s"])
             .arg(&self.executable)
             .args([
@@ -544,9 +550,6 @@ impl<'a> Git<'a> {
                 .env("GIT_CONFIG_COUNT", "1")
                 .env("GIT_CONFIG_KEY_0", auth.key)
                 .env("GIT_CONFIG_VALUE_0", auth.header);
-        }
-        if let Some(file) = input {
-            command.stdin(file);
         }
         let output = command
             .args(args)
@@ -634,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn local_clone_is_pinned_to_the_configured_commit() -> Result<(), Box<dyn Error>> {
+    fn local_clone_retries_after_rejected_patch() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let seed = temp.path().join("seed");
         let mirror = temp.path().join("trusted.git");
@@ -681,6 +684,17 @@ mod tests {
         assert_eq!(
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "pinned\n"
+        );
+        let rejected_patch = "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100644\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n";
+        assert_eq!(
+            checkout.apply_patch(rejected_patch),
+            Err("patch may modify tracked regular files only".into())
+        );
+        assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
+        let git = Git::new(temp.path(), &checkout.roots.worktree)?;
+        assert!(
+            git.local(&["status", "--porcelain", "--untracked-files=all"])?
+                .is_empty()
         );
         let patch = "diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+patched\n";
         let tree = checkout.apply_patch(patch.trim_end())?;

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use reqwest::Url;
 use serde_json::{Map, Value, json};
+use url::Url;
 
 use super::factory_oauth_device::{
     Started, Step, f64_field, number, post_form, read_json, send, text,

@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;

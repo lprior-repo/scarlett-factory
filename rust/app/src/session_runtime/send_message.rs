@@ -144,7 +144,6 @@ mod tests {
                 thread_id: Some(thread.to_owned()),
                 project_id: None,
                 initial_state: Map::new(),
-                repo: None,
             })
             .unwrap_or_else(|e| panic!("{e}"))
     }
@@ -206,7 +205,6 @@ mod tests {
                 thread_id: Some("t2".to_owned()),
                 project_id: None,
                 initial_state: Map::new(),
-                repo: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(std::sync::Arc::ptr_eq(&session, &switched));

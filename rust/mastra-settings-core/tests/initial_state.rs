@@ -1,4 +1,4 @@
-use mastra_settings::initial_state::{
+use mastra_settings_core::initial_state::{
     Obj, PluginState, ProjectInfo, build_initial_state, subagent_model_seed,
 };
 use serde_json::{Value, json};

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use rig_reqwest::reqwest;
 
 use std::time::Duration;
 

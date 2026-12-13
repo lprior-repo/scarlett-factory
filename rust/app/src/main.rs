@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 mod catalog_environment;
 mod health_mode;
 mod launch_environment;
@@ -36,7 +37,7 @@ use dev::environment;
 use factory_spa::UiDist;
 use hyper::body::Incoming;
 use launch_root::shutdown_signal;
-use mastra_sandbox::local_sandbox::{LocalFactorySandbox, SandboxEnv};
+use mastra_workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
@@ -108,7 +109,7 @@ fn local_ui_request(request: &Request) -> bool {
             && origin
                 .to_str()
                 .ok()
-                .and_then(|origin| reqwest::Url::parse(origin).ok())
+                .and_then(|origin| url::Url::parse(origin).ok())
                 .is_some_and(|origin| origin.host_str().is_some_and(loopback))
     })
 }
@@ -232,14 +233,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     if let Some(app_dir) = catalog_environment::app_data_dir() {
         let settings_path = app_dir.join("settings.json");
-        let settings = match mastra_settings::load_settings(&app_dir, &settings_path) {
+        let settings = match mastra_settings_core::load_settings(&app_dir, &settings_path) {
             Ok(settings) => settings,
             Err(error) => {
                 eprintln!("Error: loadSettings failed at startup: {error}");
                 std::process::exit(1);
             }
         };
-        if let Err(error) = mastra_settings::load::check_boot_mode_defaults(&settings) {
+        if let Err(error) = mastra_settings_core::load::check_boot_mode_defaults(&settings) {
             eprintln!("Error: applyModeDefaultsToModes failed at startup: {error}");
             std::process::exit(1);
         }
@@ -579,15 +580,16 @@ async fn drain_dispatch_worker(
 }
 
 fn sandbox_factory() -> Result<LocalFactorySandbox, Box<dyn Error>> {
-    let host = mastra_sandbox::local_sandbox::host_env(launch_environment::var);
+    let host = mastra_workspace::local_sandbox::host_env(launch_environment::var);
     let home = host.get("HOME").cloned().unwrap_or_default();
-    let env_root = launch_environment::var(mastra_sandbox::local_sandbox::ROOT_ENV_KEY);
-    let root = mastra_sandbox::local_sandbox::resolve_root(None, env_root.as_deref(), &home);
+    let env_root = launch_environment::var(mastra_workspace::local_sandbox::ROOT_ENV_KEY);
+    let root = mastra_workspace::local_sandbox::resolve_root(None, env_root.as_deref(), &home);
     let session_root = root.clone();
     Ok(LocalFactorySandbox::new(
         root,
         SandboxEnv::PerSession(Box::new(move |session_id| {
-            mastra_sandbox::local_sandbox::scarlett_session_env(&host, &session_root, session_id).1
+            mastra_workspace::local_sandbox::scarlett_session_env(&host, &session_root, session_id)
+                .1
         })),
     ))
 }

@@ -1,3 +1,4 @@
+use super::super::test_support::{registry, storage_at};
 use super::*;
 
 fn db_url() -> String {
@@ -185,49 +186,8 @@ fn normalize(value: &Value) -> Value {
     }
 }
 
-fn registry() -> Registry {
-    let (_shutdown, receiver) = tokio::sync::watch::channel(false);
-    Registry::new(receiver)
-}
-
 fn storage() -> ProjectReads {
-    ProjectReads {
-        pool: sqlx::PgPool::connect_lazy(&db_url()).expect("lazy pool"),
-        split_window: crate::units::SplitWindow::default(),
-        integrations: &[],
-        session_repository_registered: false,
-        version_control_configured: false,
-        sessions: std::sync::Arc::new(dev::session_runtime::test_registry()),
-        native_features: false,
-        mcp_configuration: None,
-        absent_integration_status: false,
-        cold_session_integrations: None,
-        cold_run_queue: false,
-        sandbox_env_key: crate::units::SandboxEnvKey::from_config(
-            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-        )
-        .expect("synthetic key"),
-        cold_model_catalog: false,
-        catalog_state: crate::catalog_environment::CatalogState::Unavailable,
-        provider_check_client: reqwest::Client::new(),
-        gitlab: None,
-        github_webhook_secret: String::new(),
-        github_app: None,
-        gitlab_webhook_secret: String::new(),
-        local_factory_settings: false,
-        integrations_readiness: crate::units::IntegrationReadiness::new(
-            sqlx::PgPool::connect_lazy(&db_url()).expect("lazy pool"),
-            crate::units::SandboxEnvKey::from_config(
-                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-            )
-            .expect("synthetic key"),
-        ),
-        run_slots: factory_dispatcher::slots::SlotsLedger::new(),
-        dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
-            Some(8.0),
-            Some(2.0),
-        ),
-    }
+    storage_at(&db_url())
 }
 
 const ROWS_SQL: &str = r#"

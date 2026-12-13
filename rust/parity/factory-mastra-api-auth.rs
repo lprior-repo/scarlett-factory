@@ -420,12 +420,12 @@ fn callback(request: Request) -> Response {
             },
         );
     let redirect_target = if redirect.starts_with("http") {
-        reqwest::Url::parse(&redirect)
+        url::Url::parse(&redirect)
             .ok()
             .filter(|url| url.scheme() == "http" || url.scheme() == "https")
             .filter(|url| {
                 let target_origin = url.origin().ascii_serialization();
-                let base_origin = reqwest::Url::parse(&origin)
+                let base_origin = url::Url::parse(&origin)
                     .ok()
                     .map_or_else(String::new, |base| base.origin().ascii_serialization());
                 target_origin == base_origin

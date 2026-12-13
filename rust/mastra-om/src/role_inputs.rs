@@ -1,6 +1,6 @@
 use mastra_memory::om::config::StoredOmRecord;
 use mastra_memory::om::config_routes::OmSettingsStore;
-use mastra_settings::Settings;
+use mastra_settings_core::Settings;
 use serde_json::{Map, Value};
 
 const ROUTE_ENTRY_CAP: usize = 32;

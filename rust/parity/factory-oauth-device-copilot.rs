@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};

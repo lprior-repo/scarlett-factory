@@ -1,5 +1,5 @@
-use mastra_settings::initial_state::{BootSnapshot, ProjectInfo};
-use mastra_settings::model::Settings;
+use mastra_settings_core::initial_state::{BootSnapshot, ProjectInfo};
+use mastra_settings_core::model::Settings;
 use serde_json::json;
 
 fn project() -> ProjectInfo {

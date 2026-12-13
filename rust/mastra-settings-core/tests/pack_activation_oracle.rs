@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use mastra_settings::model::{Settings, SettingsError};
-use mastra_settings::pack_activation::{
+use mastra_settings_core::model::{Settings, SettingsError};
+use mastra_settings_core::pack_activation::{
     ModePackArg, activate_mode_pack_in_settings, list_resolvable_mode_packs,
     list_valid_mode_pack_ids, resolve_mode_pack_arg, resolve_pack_selection,
 };

@@ -1,4 +1,5 @@
 use axum::http::{StatusCode, header};
+use rig_reqwest::reqwest;
 use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agent_generate::{output_text, post_responses};

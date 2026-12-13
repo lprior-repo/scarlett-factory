@@ -433,7 +433,7 @@ pub(super) fn local_host(request: &Request) -> bool {
                 .map(str::to_owned)
         });
     authority
-        .and_then(|authority| reqwest::Url::parse(&format!("http://{authority}")).ok())
+        .and_then(|authority| url::Url::parse(&format!("http://{authority}")).ok())
         .and_then(|url| url.host_str().map(str::to_owned))
         .is_some_and(|host| loopback(&host))
 }
@@ -452,7 +452,7 @@ pub(super) fn local_request(request: &Request) -> bool {
     origin
         .to_str()
         .ok()
-        .and_then(|origin| reqwest::Url::parse(origin).ok())
+        .and_then(|origin| url::Url::parse(origin).ok())
         .and_then(|origin| origin.host_str().map(str::to_owned))
         .is_some_and(|origin| loopback(&origin))
 }

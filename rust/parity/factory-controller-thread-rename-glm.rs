@@ -215,6 +215,7 @@ fn integrations(storage: &ProjectReads) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::super::BODY_LIMIT;
+    use super::super::test_support::{registry, storage_at};
     use super::*;
     use axum::{
         body::{Body, to_bytes},
@@ -228,52 +229,10 @@ mod tests {
         pin["requests"].as_array().expect("requests").clone()
     }
 
-    fn registry() -> Registry {
-        let (_shutdown, receiver) = tokio::sync::watch::channel(false);
-        Registry::new(receiver)
-    }
-
     fn storage() -> ProjectReads {
-        let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+        storage_at(&std::env::var("DATABASE_URL").unwrap_or_else(|_| {
             "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity".to_owned()
-        });
-        ProjectReads {
-            pool: sqlx::PgPool::connect_lazy(&database_url).expect("lazy pool"),
-            split_window: crate::units::SplitWindow::default(),
-            integrations: &[],
-            session_repository_registered: false,
-            version_control_configured: false,
-            sessions: std::sync::Arc::new(dev::session_runtime::test_registry()),
-            native_features: false,
-            mcp_configuration: None,
-            absent_integration_status: false,
-            cold_session_integrations: None,
-            cold_run_queue: false,
-            sandbox_env_key: crate::units::SandboxEnvKey::from_config(
-                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-            )
-            .expect("synthetic key"),
-            cold_model_catalog: false,
-            catalog_state: crate::catalog_environment::CatalogState::Unavailable,
-            provider_check_client: reqwest::Client::new(),
-            gitlab: None,
-            github_webhook_secret: String::new(),
-            github_app: None,
-            gitlab_webhook_secret: String::new(),
-            local_factory_settings: false,
-            integrations_readiness: crate::units::IntegrationReadiness::new(
-                sqlx::PgPool::connect_lazy(&database_url).expect("lazy pool"),
-                crate::units::SandboxEnvKey::from_config(
-                    "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-                )
-                .expect("synthetic key"),
-            ),
-            run_slots: factory_dispatcher::slots::SlotsLedger::new(),
-            dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
-                Some(8.0),
-                Some(2.0),
-            ),
-        }
+        }))
     }
 
     async fn seed(pool: &PgPool) {

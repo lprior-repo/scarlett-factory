@@ -6,6 +6,7 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+base64 = "0.22"
 mastra-workspace = { path = "../mastra-workspace" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
@@ -16,3 +17,6 @@ unsafe_code = "forbid"
 expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
+
+[dev-dependencies]
+tempfile = "3"

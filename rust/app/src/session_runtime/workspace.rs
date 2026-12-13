@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use factory_live_sessions::sandbox_lifecycle::{
     Hooks, Lifecycle, LifecycleError, Outcome, Provider, Status,
 };
-use mastra_sandbox::local_sandbox::LocalSandboxSpec;
+use mastra_workspace::local_sandbox::LocalSandboxSpec;
 
 #[derive(Debug)]
 struct LocalProvider {

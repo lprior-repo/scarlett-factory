@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::time::Duration;
 
 use factory_github::js::js_number_string;
@@ -7,8 +8,8 @@ use mastra_contracts::gitlab_reference::{
     SourceReference, decode_source_id, encode_canonical_source_id, encode_issue_reference,
     normalize_gitlab_host,
 };
-use reqwest::Url;
 use serde_json::{Map, Value, json};
+use url::Url;
 
 use super::{Page, ordered};
 

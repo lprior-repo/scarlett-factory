@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use crate::local_command::{self, CommandOptions, CommandResult};
+use crate::local_sandbox::LocalSandboxSpec;
 use base64::Engine as _;
-use factory_live_sessions::sandbox_lifecycle::{Hooks, Outcome, Status};
-use mastra_sandbox::local_command::{self, CommandOptions, CommandResult};
-use mastra_sandbox::local_sandbox::LocalSandboxSpec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoPlan {
@@ -204,21 +203,11 @@ impl RepoStartHooks {
             ))
         }
     }
-}
 
-impl Hooks for RepoStartHooks {
-    fn on_start(&mut self, _status: Status, _outcome: Outcome) -> Result<(), String> {
+    pub fn start(&self) -> Result<(), String> {
         self.materialize()?;
         self.checkout_branch()?;
         self.setup()
-    }
-
-    fn on_stop(&mut self, _status: Status) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn on_destroy(&mut self, _status: Status) -> Result<(), String> {
-        Ok(())
     }
 }
 
@@ -257,18 +246,24 @@ fn detail(result: &CommandResult) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::process::Command;
+    use std::{
+        error::Error,
+        io,
+        path::{Path, PathBuf},
+        process::{Command, Output},
+    };
 
     use super::*;
+
+    type TestResult = Result<(), Box<dyn Error>>;
 
     struct Fixture {
         root: tempfile::TempDir,
         clone_url: String,
     }
 
-    fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
+    fn git(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+        let output = Command::new("git")
             .args(args)
             .current_dir(dir)
             .env("GIT_AUTHOR_NAME", "t")
@@ -276,35 +271,38 @@ mod tests {
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .status()
-            .expect("git");
-        assert!(status.success(), "git {args:?}");
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+            .into());
+        }
+        Ok(output)
     }
 
     impl Fixture {
-        fn new() -> Self {
-            let root = tempfile::tempdir().expect("tempdir");
+        fn new() -> Result<Self, Box<dyn Error>> {
+            let root = tempfile::tempdir()?;
             let origin = root.path().join("origin.git");
             let seed = root.path().join("seed");
-            fs::create_dir_all(&seed).expect("seed");
-            git(&seed, &["init", "-q", "-b", "main"]);
-            fs::write(seed.join("readme.txt"), "main\n").expect("write");
-            git(&seed, &["add", "."]);
-            git(&seed, &["commit", "-q", "-m", "main"]);
-            git(&seed, &["checkout", "-q", "-b", "base"]);
-            fs::write(seed.join("readme.txt"), "base\n").expect("write");
-            git(&seed, &["commit", "-qam", "base"]);
-            git(&seed, &["checkout", "-q", "main"]);
-            git(
-                root.path(),
-                &[
-                    "clone",
-                    "-q",
-                    "--bare",
-                    seed.to_str().expect("utf8"),
-                    origin.to_str().expect("utf8"),
-                ],
-            );
+            fs::create_dir_all(&seed)?;
+            git(&seed, &["init", "-q", "-b", "main"])?;
+            fs::write(seed.join("readme.txt"), "main\n")?;
+            git(&seed, &["add", "."])?;
+            git(&seed, &["commit", "-q", "-m", "main"])?;
+            git(&seed, &["checkout", "-q", "-b", "base"])?;
+            fs::write(seed.join("readme.txt"), "base\n")?;
+            git(&seed, &["commit", "-qam", "base"])?;
+            git(&seed, &["checkout", "-q", "main"])?;
+            let seed = seed
+                .to_str()
+                .ok_or_else(|| io::Error::other("seed path is not UTF-8"))?;
+            let origin_path = origin
+                .to_str()
+                .ok_or_else(|| io::Error::other("origin path is not UTF-8"))?;
+            git(root.path(), &["clone", "-q", "--bare", seed, origin_path])?;
             let rewrite = root.path().join("gitconfig");
             fs::write(
                 &rewrite,
@@ -312,13 +310,12 @@ mod tests {
                     "[url \"{}\"]\n\tinsteadOf = https://github.example.invalid/acme/app\n",
                     origin.display()
                 ),
-            )
-            .expect("gitconfig");
+            )?;
 
-            Self {
+            Ok(Self {
                 clone_url: "https://github.example.invalid/acme/app".to_owned(),
                 root,
-            }
+            })
         }
 
         fn spec(&self) -> LocalSandboxSpec {
@@ -345,113 +342,111 @@ mod tests {
                 setup_command: setup.map(str::to_owned),
             }
         }
+
+        fn hooks(&self, branch: &str, setup: Option<&str>) -> (RepoStartHooks, PathBuf) {
+            let spec = self.spec();
+            let workdir = PathBuf::from(&spec.working_directory);
+            (RepoStartHooks::new(spec, self.plan(branch, setup)), workdir)
+        }
     }
 
     fn start(hooks: &mut RepoStartHooks) -> Result<(), String> {
         fs::create_dir_all(&hooks.spec.working_directory).map_err(|error| error.to_string())?;
-        hooks.on_start(Status::Running, Outcome::Created)
+        hooks.start()
     }
 
-    fn read_head(dir: &Path) -> String {
-        fs::read_to_string(dir.join("readme.txt")).expect("readme")
+    fn read_head(dir: &Path) -> Result<String, io::Error> {
+        fs::read_to_string(dir.join("readme.txt"))
     }
 
     #[test]
-    fn start_clones_default_branch_then_creates_session_branch_from_base() {
-        let fixture = Fixture::new();
-        let spec = fixture.spec();
-        let workdir = PathBuf::from(&spec.working_directory);
-        let mut hooks = RepoStartHooks::new(spec, fixture.plan("session/one", None));
+    fn start_clones_default_branch_then_creates_session_branch_from_base() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/one", None);
 
-        start(&mut hooks).expect("start");
+        start(&mut hooks).map_err(io::Error::other)?;
 
-        let branch = Command::new("git")
-            .args(["branch", "--show-current"])
-            .current_dir(&workdir)
-            .output()
-            .expect("branch");
+        let branch = git(&workdir, &["branch", "--show-current"])?;
         assert_eq!(
             String::from_utf8_lossy(&branch.stdout).trim(),
             "session/one"
         );
-        assert_eq!(read_head(&workdir), "base\n");
+        assert_eq!(read_head(&workdir)?, "base\n");
+        Ok(())
     }
 
     #[test]
-    fn restart_keeps_the_checkout_and_uncommitted_work() {
-        let fixture = Fixture::new();
-        let spec = fixture.spec();
-        let workdir = PathBuf::from(&spec.working_directory);
-        let mut hooks = RepoStartHooks::new(spec, fixture.plan("session/one", None));
-        start(&mut hooks).expect("first start");
-        fs::write(workdir.join("draft.txt"), "keep").expect("write");
+    fn restart_keeps_the_checkout_and_uncommitted_work() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/one", None);
+        start(&mut hooks).map_err(io::Error::other)?;
+        fs::write(workdir.join("draft.txt"), "keep")?;
 
-        start(&mut hooks).expect("second start");
+        start(&mut hooks).map_err(io::Error::other)?;
 
-        assert_eq!(
-            fs::read_to_string(workdir.join("draft.txt")).expect("draft"),
-            "keep"
-        );
+        assert_eq!(fs::read_to_string(workdir.join("draft.txt"))?, "keep");
+        Ok(())
     }
 
     #[test]
-    fn start_runs_the_setup_command_in_the_working_directory() {
-        let fixture = Fixture::new();
-        let spec = fixture.spec();
-        let workdir = PathBuf::from(&spec.working_directory);
-        let mut hooks =
-            RepoStartHooks::new(spec, fixture.plan("session/one", Some("touch setup-ran")));
+    fn start_runs_the_setup_command_in_the_working_directory() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/one", Some("touch setup-ran"));
 
-        start(&mut hooks).expect("start");
+        start(&mut hooks).map_err(io::Error::other)?;
 
         assert!(workdir.join("setup-ran").exists());
+        Ok(())
     }
 
     #[test]
-    fn failing_setup_command_fails_the_start() {
-        let fixture = Fixture::new();
-        let spec = fixture.spec();
-        let mut hooks = RepoStartHooks::new(spec, fixture.plan("session/one", Some("exit 3")));
+    fn failing_setup_command_fails_the_start() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, _) = fixture.hooks("session/one", Some("exit 3"));
 
-        let error = start(&mut hooks).expect_err("setup failure");
+        let error = start(&mut hooks)
+            .err()
+            .ok_or_else(|| io::Error::other("setup command unexpectedly succeeded"))?;
 
         assert!(
             error.starts_with("setup command failed (exit 3)"),
             "{error}"
         );
+        Ok(())
     }
 
     #[test]
-    fn non_https_clone_url_is_refused_before_any_clone() {
-        let fixture = Fixture::new();
-        let spec = fixture.spec();
-        let workdir = PathBuf::from(&spec.working_directory);
-        let mut plan = fixture.plan("session/one", None);
-        plan.clone_url = format!(
+    fn non_https_clone_url_is_refused_before_any_clone() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/one", None);
+        hooks.plan.clone_url = format!(
             "file://{}",
             fixture.root.path().join("origin.git").display()
         );
-        let mut hooks = RepoStartHooks::new(spec, plan);
 
-        let error = start(&mut hooks).expect_err("non-https");
+        let error = start(&mut hooks)
+            .err()
+            .ok_or_else(|| io::Error::other("non-https clone unexpectedly succeeded"))?;
 
         assert_eq!(error, "Repository clone URL must be https.");
         assert!(!workdir.join(".git").exists());
+        Ok(())
     }
 
     #[test]
-    fn missing_token_is_refused_with_the_original_message() {
-        let fixture = Fixture::new();
-        let spec = fixture.spec();
-        let mut plan = fixture.plan("session/one", None);
-        plan.token.clear();
-        let mut hooks = RepoStartHooks::new(spec, plan);
+    fn missing_token_is_refused_with_the_original_message() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, _) = fixture.hooks("session/one", None);
+        hooks.plan.token.clear();
 
-        let error = start(&mut hooks).expect_err("no token");
+        let error = start(&mut hooks)
+            .err()
+            .ok_or_else(|| io::Error::other("missing token unexpectedly succeeded"))?;
 
         assert_eq!(
             error,
             "Repository access did not include usable credentials."
         );
+        Ok(())
     }
 }

@@ -139,7 +139,7 @@ fn local_loopback_origin(request: &Request) -> bool {
         && origin
             .to_str()
             .ok()
-            .and_then(|value| reqwest::Url::parse(value).ok())
+            .and_then(|value| url::Url::parse(value).ok())
             .and_then(|url| url.host_str().map(str::to_owned))
             .is_some_and(|host| crate::loopback(&host))
 }

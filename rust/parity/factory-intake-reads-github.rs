@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -366,7 +366,7 @@ async fn thread_resource(pool: &PgPool, thread_id: &str) -> Result<Option<String
 }
 
 fn initial_thread_metadata() -> Option<Value> {
-    let (_, pack) = mastra_settings::packs::get_builtin_mode_pack("openai")?;
+    let (_, pack) = mastra_settings_core::packs::get_builtin_mode_pack("openai")?;
     let model = pack.models.get("build")?.as_str()?;
     Some(json!({
         "currentModeId":"build",
@@ -1230,5 +1230,56 @@ mod state_write_replay_tests {
             Ok::<(), Box<dyn std::error::Error>>(())
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::{ProjectReads, Registry};
+
+    pub(super) fn registry() -> Registry {
+        let (_shutdown, receiver) = tokio::sync::watch::channel(false);
+        Registry::new(receiver)
+    }
+
+    pub(super) fn storage() -> ProjectReads {
+        storage_at("postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity")
+    }
+
+    pub(super) fn storage_at(url: &str) -> ProjectReads {
+        let pool = sqlx::PgPool::connect_lazy(url).expect("lazy pool");
+        let sandbox_key = crate::units::SandboxEnvKey::from_config(
+            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        )
+        .expect("synthetic key");
+        let readiness = crate::units::IntegrationReadiness::new(pool.clone(), sandbox_key.clone());
+        ProjectReads {
+            pool,
+            split_window: crate::units::SplitWindow::default(),
+            integrations: &[],
+            session_repository_registered: false,
+            version_control_configured: false,
+            sessions: std::sync::Arc::new(dev::session_runtime::test_registry()),
+            native_features: false,
+            mcp_configuration: None,
+            absent_integration_status: false,
+            cold_session_integrations: None,
+            cold_run_queue: false,
+            sandbox_env_key: sandbox_key,
+            cold_model_catalog: false,
+            catalog_state: crate::catalog_environment::CatalogState::Unavailable,
+            provider_check_client: Default::default(),
+            gitlab: None,
+            github_webhook_secret: String::new(),
+            github_app: None,
+            gitlab_webhook_secret: String::new(),
+            local_factory_settings: false,
+            integrations_readiness: readiness,
+            run_slots: factory_dispatcher::slots::SlotsLedger::new(),
+            dispatch_limits: mastra_contracts::factory_dispatch_policy::DispatchLimits::new(
+                Some(8.0),
+                Some(2.0),
+            ),
+        }
     }
 }

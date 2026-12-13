@@ -200,7 +200,7 @@ fn local_request(headers: &HeaderMap) -> bool {
         && origin
             .to_str()
             .ok()
-            .and_then(|value| reqwest::Url::parse(value).ok())
+            .and_then(|value| url::Url::parse(value).ok())
             .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
 }
 

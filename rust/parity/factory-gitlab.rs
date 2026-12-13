@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 #[path = "factory-gitlab-config.rs"]
 mod configuration;
 #[path = "factory-gitlab-installation-store.rs"]

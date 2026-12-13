@@ -26,7 +26,7 @@ pub(in super::super) fn parse_test(value: &Value) -> Result<Test<'_>, String> {
             return None;
         };
         let text = text.trim_matches(is_whitespace);
-        if reqwest::Url::parse(text).is_err() {
+        if url::Url::parse(text).is_err() {
             issues.add("url", "Invalid URL", false);
         }
         string_limit(text, 2_000, "url", &mut issues);

@@ -1,6 +1,6 @@
-use reqwest::Url;
 use serde::Serialize;
 use serde_json::{Value, json};
+use url::Url;
 
 const MAX_HEADERS: usize = 20;
 const MAX_HEADER_VALUE: usize = 4096;

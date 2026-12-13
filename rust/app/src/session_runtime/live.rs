@@ -5,10 +5,9 @@ use factory_live_sessions::live_sessions::PendingSuspension;
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
 use factory_live_sessions::session_conversation::ConversationLive;
 use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
-use mastra_sandbox::local_sandbox::LocalSandboxSpec;
+use mastra_workspace::local_sandbox::LocalSandboxSpec;
 use serde_json::{Map, Value};
 
-use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
 use super::workspace::{LocalWorkspace, NoStartHooks};
 
@@ -22,13 +21,7 @@ pub struct LiveSession {
     active_turns: AtomicUsize,
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
-    workspace: Mutex<Option<Attached>>,
-}
-
-#[derive(Debug)]
-struct Attached {
-    workspace: LocalWorkspace,
-    repo: Option<RepoStartHooks>,
+    workspace: Mutex<Option<LocalWorkspace>>,
 }
 
 impl LiveSession {
@@ -83,17 +76,14 @@ impl LiveSession {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn workspace_slot(&self) -> MutexGuard<'_, Option<Attached>> {
+    fn workspace_slot(&self) -> MutexGuard<'_, Option<LocalWorkspace>> {
         self.workspace
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn attach_workspace(&self, spec: &LocalSandboxSpec, repo: Option<RepoPlan>) {
-        *self.workspace_slot() = Some(Attached {
-            workspace: LocalWorkspace::new(spec),
-            repo: repo.map(|plan| RepoStartHooks::new(spec.clone(), plan)),
-        });
+    pub(super) fn attach_workspace(&self, spec: &LocalSandboxSpec) {
+        *self.workspace_slot() = Some(LocalWorkspace::new(spec));
     }
 
     pub(super) fn switch_thread(&self, thread_id: &str) {
@@ -229,11 +219,8 @@ impl StartLive for LiveSession {
         let attached = slot
             .as_mut()
             .ok_or_else(|| HostError("This session has no sandbox to start.".to_owned()))?;
-        let started = match attached.repo.as_mut() {
-            Some(hooks) => attached.workspace.start(hooks),
-            None => attached.workspace.start(&mut NoStartHooks),
-        };
-        started
+        attached
+            .start(&mut NoStartHooks)
             .map(|_| ())
             .map_err(|error| HostError(error.to_string()))
     }

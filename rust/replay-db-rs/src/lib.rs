@@ -11,16 +11,17 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use bootstrap::{
-    DB_NAME, DB_USER, HOST, allocate_port, run_initdb, run_pg_ctl_start, run_pg_ctl_stop,
-    wait_for_ready,
+    DB_NAME, DB_USER, HOST, allocate_port, pg_ctl_stop_command, run_initdb, run_pg_ctl_start,
+    run_pg_ctl_stop, wait_for_ready,
 };
+use tools::ValidatedToolPaths;
 
 const DATA_SUBDIR: &str = "data";
 const SOCKET_SUBDIR: &str = "socket";
 const LOG_FILE: &str = "server.log";
 
 pub struct ReplayDb {
-    tools: ToolPaths,
+    tools: ValidatedToolPaths,
     root: PathBuf,
     data_dir: PathBuf,
     socket_dir: PathBuf,
@@ -33,15 +34,7 @@ impl Drop for ReplayDb {
         if self.tempdir.is_none() {
             return;
         }
-        let _ = std::process::Command::new(&self.tools.pg_ctl)
-            .arg("-D")
-            .arg(&self.data_dir)
-            .arg("-w")
-            .arg("-t")
-            .arg("30")
-            .arg("-m")
-            .arg("fast")
-            .arg("stop")
+        let _ = pg_ctl_stop_command(self.tools.pg_ctl_path(), &self.data_dir)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -50,7 +43,7 @@ impl Drop for ReplayDb {
 
 impl ReplayDb {
     pub async fn start(tools: ToolPaths) -> Result<Self, ReplayDbError> {
-        tools.validate()?;
+        let tools = tools.validate()?;
         let tempdir = TempDir::new()?;
         let root = tempdir.path().to_path_buf();
         let data_dir = root.join(DATA_SUBDIR);
@@ -58,10 +51,10 @@ impl ReplayDb {
         let log_path = root.join(LOG_FILE);
         fs::create_dir_all(&socket_dir)?;
         let port = allocate_port()?;
-        run_initdb(&tools.initdb, &data_dir).await?;
-        run_pg_ctl_start(&tools.pg_ctl, &data_dir, &log_path, &socket_dir, port).await?;
+        run_initdb(&tools, &data_dir).await?;
+        run_pg_ctl_start(&tools, &data_dir, &log_path, &socket_dir, port).await?;
         if let Err(error) = wait_for_ready(port, &log_path).await {
-            let _ = run_pg_ctl_stop(&tools.pg_ctl, &data_dir).await;
+            let _ = run_pg_ctl_stop(&tools, &data_dir).await;
             return Err(error);
         }
         Ok(Self {
@@ -105,7 +98,7 @@ impl ReplayDb {
     }
 
     pub async fn stop(mut self) -> Result<(), ReplayDbError> {
-        run_pg_ctl_stop(&self.tools.pg_ctl, &self.data_dir).await?;
+        run_pg_ctl_stop(&self.tools, &self.data_dir).await?;
         if let Some(mut tempdir) = self.tempdir.take() {
             tempdir.disable_cleanup(true);
         }

@@ -1,18 +1,16 @@
+use std::ffi::OsString;
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;
 use std::time::Duration;
 
-use tokio::net::TcpStream;
-use tokio::process::Command;
-
 use crate::error::ReplayDbError;
+use crate::tools::ValidatedToolPaths;
+use tokio::net::TcpStream;
 
 pub(crate) const HOST: &str = "127.0.0.1";
 pub(crate) const DB_USER: &str = "factory";
 pub(crate) const DB_NAME: &str = "postgres";
-pub(crate) const INITDB: &str = "initdb";
-pub(crate) const PG_CTL: &str = "pg_ctl";
 pub(crate) const TOOL_TIMEOUT: Duration = Duration::from_secs(180);
 pub(crate) const PG_STOP_TIMEOUT_SECS: &str = "30";
 pub(crate) const READINESS_ATTEMPTS: u32 = 400;
@@ -27,27 +25,32 @@ pub(crate) fn allocate_port() -> Result<u16, ReplayDbError> {
     Ok(port)
 }
 
-pub(crate) async fn run_initdb(initdb: &Path, data_dir: &Path) -> Result<(), ReplayDbError> {
-    let mut command = Command::new(initdb);
+pub(crate) async fn run_initdb(
+    tools: &ValidatedToolPaths,
+    data_dir: &Path,
+) -> Result<(), ReplayDbError> {
+    let mut command = tokio::process::Command::new("initdb");
     command
+        .env("PATH", tools.initdb_path())
         .arg("-D")
         .arg(data_dir)
         .arg("--auth=trust")
         .arg("--username")
         .arg(DB_USER)
         .arg("--no-locale");
-    run_tool(INITDB, command).await
+    run_tool("initdb", command).await
 }
 
 pub(crate) async fn run_pg_ctl_start(
-    pg_ctl: &Path,
+    tools: &ValidatedToolPaths,
     data_dir: &Path,
     log_path: &Path,
     socket_dir: &Path,
     port: u16,
 ) -> Result<(), ReplayDbError> {
-    let mut command = Command::new(pg_ctl);
+    let mut command = tokio::process::Command::new("pg_ctl");
     command
+        .env("PATH", tools.pg_ctl_path())
         .arg("-D")
         .arg(data_dir)
         .arg("-l")
@@ -55,21 +58,28 @@ pub(crate) async fn run_pg_ctl_start(
         .arg("-o")
         .arg(format!("-h {HOST} -p {port} -k {}", socket_dir.display()))
         .arg("start");
-    run_tool(PG_CTL, command).await
+    run_tool("pg_ctl", command).await
 }
 
-pub(crate) async fn run_pg_ctl_stop(pg_ctl: &Path, data_dir: &Path) -> Result<(), ReplayDbError> {
-    let mut command = Command::new(pg_ctl);
+pub(crate) async fn run_pg_ctl_stop(
+    tools: &ValidatedToolPaths,
+    data_dir: &Path,
+) -> Result<(), ReplayDbError> {
+    let command = pg_ctl_stop_command(tools.pg_ctl_path(), data_dir);
+    run_tool("pg_ctl", command.into()).await
+}
+
+pub(crate) fn pg_ctl_stop_command(path: &OsString, data_dir: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("pg_ctl");
+    command.env("PATH", path).arg("-D").arg(data_dir).args([
+        "-w",
+        "-t",
+        PG_STOP_TIMEOUT_SECS,
+        "-m",
+        "fast",
+        "stop",
+    ]);
     command
-        .arg("-D")
-        .arg(data_dir)
-        .arg("-w")
-        .arg("-t")
-        .arg(PG_STOP_TIMEOUT_SECS)
-        .arg("-m")
-        .arg("fast")
-        .arg("stop");
-    run_tool(PG_CTL, command).await
 }
 
 pub(crate) async fn wait_for_ready(port: u16, log_path: &Path) -> Result<(), ReplayDbError> {
@@ -93,7 +103,10 @@ pub(crate) async fn wait_for_ready(port: u16, log_path: &Path) -> Result<(), Rep
     }
 }
 
-async fn run_tool(tool: &'static str, mut command: Command) -> Result<(), ReplayDbError> {
+async fn run_tool(
+    tool: &'static str,
+    mut command: tokio::process::Command,
+) -> Result<(), ReplayDbError> {
     command.kill_on_drop(true);
     let output = tokio::time::timeout(TOOL_TIMEOUT, command.output())
         .await

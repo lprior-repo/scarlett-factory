@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

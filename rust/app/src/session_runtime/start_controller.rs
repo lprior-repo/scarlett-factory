@@ -120,7 +120,6 @@ impl ConversationController for RegistryStartController<'_> {
             thread_id: Some(session.session_id.clone()),
             project_id: session.factory_project_id.clone(),
             initial_state: Map::new(),
-            repo: None,
         };
         self.registry
             .create_session(spec)

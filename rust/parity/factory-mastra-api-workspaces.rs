@@ -2,6 +2,7 @@ use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
+use rig_reqwest::reqwest;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;

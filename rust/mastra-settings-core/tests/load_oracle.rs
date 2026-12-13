@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use mastra_settings::load_settings;
+use mastra_settings_core::load_settings;
 use serde_json::Value;
 
 fn fixture_root() -> PathBuf {

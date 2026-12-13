@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 pub mod fetch;
 pub mod load;
 pub mod write;

@@ -1,4 +1,5 @@
 use reqwest::Response;
+use rig_reqwest::reqwest;
 use serde_json::Value;
 
 use super::{Check, Failure, MAX_BYTES, Reply};

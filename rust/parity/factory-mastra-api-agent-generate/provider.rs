@@ -85,7 +85,7 @@ impl WireEndpoint for WireKind {
 }
 
 fn is_safe_root(base: &str) -> bool {
-    reqwest::Url::parse(base).is_ok_and(|url| {
+    url::Url::parse(base).is_ok_and(|url| {
         url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()

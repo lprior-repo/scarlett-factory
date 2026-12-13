@@ -3,12 +3,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::org_seed::seed_session_org;
 use factory_live_sessions::session_sandbox_start::HostError;
-use mastra_sandbox::local_sandbox::LocalFactorySandbox;
-use mastra_sandbox::local_sandbox::SandboxEnv;
+use mastra_workspace::local_sandbox::LocalFactorySandbox;
+use mastra_workspace::local_sandbox::SandboxEnv;
 use serde_json::{Map, Value};
 
 use super::live::LiveSession;
-use super::start_hook::RepoPlan;
 
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
@@ -20,7 +19,6 @@ pub struct SessionSpec {
     pub thread_id: Option<String>,
     pub project_id: Option<String>,
     pub initial_state: Map<String, Value>,
-    pub repo: Option<RepoPlan>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -65,7 +63,7 @@ impl SessionRegistry {
             spec.project_id.clone(),
             spec.initial_state.clone(),
         );
-        session.attach_workspace(&self.sandboxes.create(&spec.id), spec.repo.clone());
+        session.attach_workspace(&self.sandboxes.create(&spec.id));
         seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
         let mut sessions = self.lock();
         if let Some(existing) = sessions.get(&spec.id).cloned() {
@@ -130,7 +128,6 @@ mod tests {
             thread_id: None,
             project_id: None,
             initial_state: Map::new(),
-            repo: None,
         }
     }
 
@@ -194,7 +191,6 @@ mod tests {
         let session = registry
             .create_session(SessionSpec {
                 initial_state,
-                repo: None,
                 ..spec("s1", "r1", Some("org-1"))
             })
             .unwrap_or_else(|e| panic!("{e}"));
@@ -211,7 +207,6 @@ mod tests {
         let session = registry
             .create_session(SessionSpec {
                 initial_state,
-                repo: None,
                 ..spec("s1", "r1", Some("org-1"))
             })
             .unwrap_or_else(|e| panic!("{e}"));

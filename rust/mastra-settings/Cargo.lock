@@ -475,6 +475,7 @@ version = "0.1.0"
 dependencies = [
  "icu_collator",
  "icu_provider",
+ "mastra-settings-core",
  "oxc_allocator",
  "oxc_ast",
  "oxc_codegen",
@@ -486,6 +487,13 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "sha1",
+]
+
+[[package]]
+name = "mastra-settings-core"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

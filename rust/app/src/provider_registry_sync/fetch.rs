@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::future::Future;
 
 use mastra_contracts::gateway_catalog::{

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use mastra_workspace::path;
+use crate::path;
 
 pub const LOCAL_SANDBOX_TIMEOUT_MS: u64 = 30_000;
 

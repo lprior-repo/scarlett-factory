@@ -1,4 +1,4 @@
-use reqwest::Url;
+use url::Url;
 
 use super::factory_js_text;
 

@@ -7,13 +7,13 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     response::Response,
 };
-use reqwest::Url;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::{
     sync::{Mutex, watch},
     task::{JoinError, JoinHandle},
 };
+use url::Url;
 
 use super::{
     Original, SandboxEnvKey, factory_catalog_custom_reads as reads,

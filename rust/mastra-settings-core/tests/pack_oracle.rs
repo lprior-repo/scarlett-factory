@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::Path;
 
-use mastra_settings::model::SettingsError;
-use mastra_settings::om_packs::{
+use mastra_settings_core::model::SettingsError;
+use mastra_settings_core::om_packs::{
     get_available_om_packs, resolve_auto_om_model_id, resolve_provider_om_default,
     select_preferred_om_pack, to_memory_model_id,
 };
-use mastra_settings::packs::{
+use mastra_settings_core::packs::{
     ModePack, get_available_mode_packs, get_builtin_mode_pack, is_known_mode_pack_id,
     list_builtin_mode_packs, prune_unknown_mode_pack_fallbacks,
     prune_unknown_pack_account_preferences, resolve_mode_pack_fallback_chain,

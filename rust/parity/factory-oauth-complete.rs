@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ pub(super) fn parse_authorization_input(input: &str) -> AuthorizationInput {
     if value.is_empty() {
         return AuthorizationInput::default();
     }
-    if let Ok(url) = reqwest::Url::parse(value) {
+    if let Ok(url) = url::Url::parse(value) {
         return from_query(url.query().unwrap_or_default());
     }
     if value.contains('#') {
@@ -56,7 +57,7 @@ fn from_query(query: &str) -> AuthorizationInput {
 pub(super) fn token_endpoint() -> String {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
         && let Ok(raw) = std::env::var("SCARLETT_PARITY_ANTHROPIC_TOKEN_URL")
-        && reqwest::Url::parse(&raw)
+        && url::Url::parse(&raw)
             .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
     {
         return raw;

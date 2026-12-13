@@ -1,10 +1,10 @@
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
+use url::Url;
 
 use super::factory_sandbox_env_input::{
     SecretKey,

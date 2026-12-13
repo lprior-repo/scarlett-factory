@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use rig_reqwest::reqwest;
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
 

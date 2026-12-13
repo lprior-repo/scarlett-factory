@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -243,7 +244,7 @@ fn xai_credentials(
 mod tests {
     use std::time::Duration;
 
-    use reqwest::StatusCode;
+    use super::StatusCode;
     use serde_json::Value;
 
     use super::{Provider, interpret, request};

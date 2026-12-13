@@ -1,3 +1,4 @@
+use rig_reqwest::reqwest;
 use std::error::Error;
 use std::time::{Duration, Instant};
 

@@ -1,4 +1,4 @@
-use mastra_settings::thread_create::{
+use mastra_settings_core::thread_create::{
     CreateThreadInput, MissingResourceId, normalize_create_thread,
 };
 use serde_json::{Value, json};

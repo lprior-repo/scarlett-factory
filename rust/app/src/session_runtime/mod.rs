@@ -2,7 +2,6 @@ mod live;
 mod registry;
 mod send_message;
 mod start_controller;
-mod start_hook;
 mod state;
 mod workspace;
 

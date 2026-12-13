@@ -4,6 +4,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use reqwest::Client;
+use rig_reqwest::reqwest;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
