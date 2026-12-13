@@ -72,7 +72,7 @@ const RULE_INGRESS_SQL: &str = "INSERT INTO factory_rule_ingress \
     ON CONFLICT (org_id, factory_project_id, identity) DO NOTHING RETURNING id::text";
 const RULE_EVALUATION_SQL: &str = "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
     VALUES (gen_random_uuid(), $1, $2) RETURNING id::text";
-const GITLAB_OWN_MR_CARD_SQL: &str = r#"SELECT b.work_item_id, b.revision
+const GITLAB_OWN_MR_CARD_SQL: &str = r#"SELECT b.id::text, b.revision
     FROM factory_work_item_sources s
     JOIN factory_board_items b ON b.work_item_id=s.work_item_id AND b.org_id=s.org_id
       AND b.factory_project_id=s.factory_project_id
@@ -88,8 +88,8 @@ const GITLAB_OWN_MR_CARD_SQL: &str = r#"SELECT b.work_item_id, b.revision
              AND attached.external_id IN ($3, 'pull-request:' || $3)
              AND (attached.source_type <> 'pull-request' OR attached.role='attached'))
     LIMIT 2"#;
-const GITLAB_BRANCH_OWNERS_SQL: &str = r#"SELECT
-    CASE WHEN src.integration_id='gitlab' AND src.source_type='issue' THEN src.external_id END
+const GITLAB_BRANCH_OWNERS_SQL: &str = r#"SELECT b.id::text, b.revision, b.board,
+    CASE WHEN src.integration_id='gitlab' AND src.source_type='issue' THEN src.external_id END AS issue
     FROM factory_board_items b
     LEFT JOIN LATERAL (
         SELECT s.integration_id, s.source_type, s.external_id FROM factory_work_item_sources s
@@ -100,7 +100,7 @@ const GITLAB_BRANCH_OWNERS_SQL: &str = r#"SELECT
     WHERE b.org_id=$1 AND b.factory_project_id=$2 AND src.source_type IS DISTINCT FROM 'pull-request'
       AND EXISTS (SELECT FROM jsonb_each(
         CASE WHEN jsonb_typeof(b.sessions)='object' THEN b.sessions ELSE '{}'::jsonb END
-      ) session WHERE session.value->>'branch'=$3)"#;
+      ) session WHERE session.value->>'branch'=$3) FOR UPDATE OF b"#;
 const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
     FROM integration_subscriptions
     WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
@@ -478,14 +478,14 @@ async fn record_evaluation(
     org: &str,
     project: &str,
     identity: &str,
-    decision: Option<&Value>,
+    effect: Option<(&Value, &Value)>,
     item: Option<(&str, i32)>,
     now: chrono::DateTime<Utc>,
-) -> sqlx::Result<Option<String>> {
+) -> sqlx::Result<bool> {
     let (item_id, revision) = item.unzip();
     let result = json!({
         "status":"accepted","itemId":item_id,"revision":revision,"code":null,"reason":null,
-        "decisions":decision.as_slice()
+        "decisions":effect.map(|(_, decision)| decision).as_slice()
     });
     let Some(ingress) = sqlx::query_scalar::<_, String>(RULE_INGRESS_SQL)
         .bind(org)
@@ -496,14 +496,33 @@ async fn record_evaluation(
         .fetch_optional(&mut *conn)
         .await?
     else {
-        return Ok(None);
+        return Ok(false);
     };
-    sqlx::query_scalar(RULE_EVALUATION_SQL)
+    let evaluation: String = sqlx::query_scalar(RULE_EVALUATION_SQL)
         .bind(ingress)
         .bind(now)
-        .fetch_one(conn)
-        .await
-        .map(Some)
+        .fetch_one(&mut *conn)
+        .await?;
+    if let Some((actor, decision)) = effect {
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions
+             (id,org_id,factory_project_id,evaluation_id,work_item_id,source_key,idempotency_key,
+              causal_chain,actor,decision,status,attempts,delivery_generation,failure_occurrence,
+              available_at,completed_at,created_at,updated_at)
+             VALUES(gen_random_uuid(),$1,$2,$3,$4,$6::jsonb->>'sourceKey',$6::jsonb->>'idempotencyKey',
+                '[]'::jsonb,$5,$6,'succeeded',1,0,0,$7,$7,$7,$7)",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(evaluation)
+        .bind(item_id)
+        .bind(actor)
+        .bind(decision)
+        .bind(now)
+        .execute(conn)
+        .await?;
+    }
+    Ok(true)
 }
 
 struct LinkedIngest {
@@ -818,6 +837,178 @@ fn owns_gitlab_branch(issue: Option<&str>, host: &str, project: &str) -> bool {
             .is_none_or(|source| normalize_subscription_host(source) == host)
 }
 
+#[derive(sqlx::FromRow)]
+struct BranchOwner {
+    id: String,
+    revision: i32,
+    board: String,
+    issue: Option<String>,
+}
+
+impl BranchOwner {
+    async fn inactive_build_role(
+        &self,
+        conn: &mut PgConnection,
+        org: &str,
+        project: &str,
+        key: &str,
+    ) -> Result<Option<String>, OrderError> {
+        if self.board != "work" {
+            return Ok(None);
+        }
+        let Some(board) = super::factory_intake_registry::load_work_board(conn, org, project)
+            .await?
+            .and_then(|stored| super::factory_intake_board_compile::compile(&stored.definition))
+            .filter(|board| board.pr_review_phase.is_some())
+        else {
+            return Ok(None);
+        };
+        let Some((_, role)) = board
+            .roles
+            .into_iter()
+            .find(|(phase, _)| Some(phase) == board.build_phase.as_ref())
+        else {
+            return Ok(None);
+        };
+        let active_or_attached = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM factory_run_bindings WHERE org_id=$1
+                AND factory_project_id=$2 AND work_item_id=$3 AND role=$4 AND status='active')
+             OR EXISTS (SELECT FROM factory_work_item_sources s JOIN factory_board_items b
+                ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id AND b.work_item_id=s.work_item_id
+                WHERE s.org_id=$1 AND s.factory_project_id=$2 AND b.id::text=$3
+                AND s.integration_id='gitlab' AND s.source_type='pull-request'
+                AND s.external_id IN ($5, 'pull-request:' || $5))",
+        )
+        .bind(org).bind(project).bind(&self.id).bind(&role).bind(key)
+        .fetch_one(conn).await?;
+        Ok((!active_or_attached).then_some(role))
+    }
+}
+
+fn gitlab_note_decision(payload: &Value, role: &str, identity: &str, host: &str) -> Option<Value> {
+    let mr = &payload["merge_request"];
+    let note = &payload["object_attributes"];
+    note["id"].as_u64().filter(|id| *id > 0)?;
+    nonempty_string(&mr["title"])?;
+    let iid = mr["iid"].as_u64().filter(|iid| *iid > 0)?;
+    if mr["state"] == "closed" || mr["state"] == "merged" {
+        return None;
+    }
+    let author = nonempty_string(&payload["user"]["username"]).unwrap_or("Someone");
+    let path = nonempty_string(&payload["project"]["path_with_namespace"])?;
+    let url = [&note["url"], &mr["url"], &mr["web_url"]]
+        .into_iter()
+        .find_map(nonempty_string)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("https://{host}/{path}/-/merge_requests/{iid}"));
+    Some(json!({
+        "type":"sendMessage","role":role,"priority":"high",
+        "idempotencyKey":format!("{identity}:address-merge-request-comment"),
+        "message":format!("{author} commented on GitLab merge request !{iid} ({url}). Read the comment, address it if you agree, and push the fixes to the merge-request branch. Reply in GitLab to anything you are deliberately not changing.")
+    }))
+}
+
+async fn gitlab_comment_requires_original(
+    storage: &ProjectReads,
+    event: &ParsedGitLabWebhook,
+    targets: &[(String, String)],
+    identity: &str,
+    host: &str,
+    repository: &str,
+    username: &str,
+) -> Result<bool, OrderError> {
+    let Some(id) = event.payload["project"]["id"].as_number() else {
+        return Ok(true);
+    };
+    let Ok((_, Some(key))) = route_source_keys(host, id, event) else {
+        return Ok(true);
+    };
+    let mr = &event.payload["merge_request"];
+    let branch = mr["source_branch"].as_str().filter(|branch| {
+        !branch.is_empty()
+            && mr["source_project_id"]
+                .as_number()
+                .is_none_or(|source| source == id)
+    });
+    let note = &event.payload["object_attributes"];
+    let (trusted, factory_authored) = match (branch, storage.gitlab.as_ref()) {
+        (Some(_), Some(client)) if client.serves(host) => {
+            client.webhook_actor(host, repository, username).await
+        }
+        _ => (false, false),
+    };
+    let mut tx = storage.pool.begin().await?;
+    if let Some(branch) = branch {
+        for (org, project) in targets {
+            let owners = sqlx::query_as::<_, BranchOwner>(GITLAB_BRANCH_OWNERS_SQL)
+                .bind(org)
+                .bind(project)
+                .bind(branch)
+                .fetch_all(&mut *tx)
+                .await?;
+            let mut owners = owners
+                .into_iter()
+                .filter(|owner| owns_gitlab_branch(owner.issue.as_deref(), host, repository));
+            let Some(owner) = owners.next() else { continue };
+            if targets.len() != 1 || owners.next().is_some() || !trusted || factory_authored {
+                return Ok(true);
+            }
+            let Some(role) = owner
+                .inactive_build_role(&mut tx, org, project, &key)
+                .await?
+            else {
+                return Ok(true);
+            };
+            let Some(decision) = gitlab_note_decision(&event.payload, &role, identity, host) else {
+                return Ok(true);
+            };
+            let actor = json!({"type":"gitlab","username":username,"trusted":trusted,"factoryAuthored":factory_authored});
+            let now = Utc::now().trunc_subsecs(3);
+            record_evaluation(
+                &mut tx,
+                org,
+                project,
+                identity,
+                Some((&actor, &decision)),
+                Some((&owner.id, owner.revision)),
+                now,
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(false);
+        }
+    }
+    let card = if let [(org, project)] = targets
+        && branch.is_some()
+        && note["note"].is_string()
+        && note["url"].is_string()
+        && note["id"].is_number()
+    {
+        let mut cards: Vec<(String, i32)> = sqlx::query_as(GITLAB_OWN_MR_CARD_SQL)
+            .bind(org)
+            .bind(project)
+            .bind(&key)
+            .fetch_all(&mut *tx)
+            .await?;
+        if cards.len() > 1 {
+            return Ok(true);
+        }
+        cards.pop()
+    } else {
+        None
+    };
+    if card.is_none() && related_work_item_exists(&mut tx, targets, &[key]).await? {
+        return Ok(true);
+    }
+    let now = Utc::now().trunc_subsecs(3);
+    let item = card.as_ref().map(|(id, revision)| (id.as_str(), *revision));
+    for (org, project) in targets {
+        record_evaluation(&mut tx, org, project, identity, None, item, now).await?;
+    }
+    tx.commit().await?;
+    Ok(false)
+}
+
 async fn gitlab_intake_requires_original(
     storage: &ProjectReads,
     feed: &Feed,
@@ -861,68 +1052,20 @@ async fn gitlab_intake_requires_original(
     if storage.split_window.pending() {
         return Ok(true);
     }
+    targets.sort_unstable();
+    targets.dedup();
     let identity = format!("gitlab:{repository}:{}", event.delivery_id);
     if event_name(event) == Some("mergeRequestCommented") {
-        let Some(id) = event.payload["project"]["id"].as_number() else {
-            return Ok(true);
-        };
-        let Ok((_, Some(key))) = route_source_keys(&host, id, event) else {
-            return Ok(true);
-        };
-        let mut tx = pool.begin().await?;
-        let mr = &event.payload["merge_request"];
-        let branch = mr["source_branch"].as_str().filter(|branch| {
-            !branch.is_empty()
-                && mr["source_project_id"]
-                    .as_number()
-                    .is_none_or(|source| source == id)
-        });
-        if let Some(branch) = branch {
-            for (org, project) in &targets {
-                let owners = sqlx::query_scalar::<_, Option<String>>(GITLAB_BRANCH_OWNERS_SQL)
-                    .bind(org)
-                    .bind(project)
-                    .bind(branch)
-                    .fetch_all(&mut *tx)
-                    .await?;
-                if owners
-                    .iter()
-                    .any(|issue| owns_gitlab_branch(issue.as_deref(), &host, &repository))
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        let note = &event.payload["object_attributes"];
-        let card = if let [(org, project)] = targets.as_slice()
-            && branch.is_some()
-            && note["note"].is_string()
-            && note["url"].is_string()
-            && note["id"].is_number()
-        {
-            let mut cards: Vec<(String, i32)> = sqlx::query_as(GITLAB_OWN_MR_CARD_SQL)
-                .bind(org)
-                .bind(project)
-                .bind(&key)
-                .fetch_all(&mut *tx)
-                .await?;
-            if cards.len() > 1 {
-                return Ok(true);
-            }
-            cards.pop()
-        } else {
-            None
-        };
-        if card.is_none() && related_work_item_exists(&mut tx, &targets, &[key]).await? {
-            return Ok(true);
-        }
-        let now = Utc::now().trunc_subsecs(3);
-        let item = card.as_ref().map(|(id, revision)| (id.as_str(), *revision));
-        for (org, project) in &targets {
-            record_evaluation(&mut tx, org, project, &identity, None, item, now).await?;
-        }
-        tx.commit().await?;
-        return Ok(false);
+        return gitlab_comment_requires_original(
+            storage,
+            event,
+            &targets,
+            &identity,
+            &host,
+            &repository,
+            username,
+        )
+        .await;
     }
     let Some(mut decision) = untrusted_arrival(event, &host, username, &identity) else {
         return Ok(true);
@@ -946,8 +1089,6 @@ async fn gitlab_intake_requires_original(
     {
         return Ok(true);
     }
-    targets.sort_unstable();
-    targets.dedup();
     let mut plans = Vec::new();
     for (org, project) in &targets {
         let Some(plan) = gitlab_plan(pool, org, project, arrival, actor["trusted"] == true).await?
@@ -969,9 +1110,17 @@ async fn gitlab_intake_requires_original(
             evaluator,
         } = plan;
         key.lock(&mut tx, org, project).await?;
-        let Some(evaluation) =
-            record_evaluation(&mut tx, org, project, &identity, Some(arrival), None, now).await?
-        else {
+        if !record_evaluation(
+            &mut tx,
+            org,
+            project,
+            &identity,
+            Some((&actor, arrival)),
+            None,
+            now,
+        )
+        .await?
+        {
             let replay: bool = sqlx::query_scalar(
                 "SELECT result->>'status'='accepted' AND result->'decisions'->0->>'sourceKey'=$4
                  FROM factory_rule_ingress WHERE org_id=$1 AND factory_project_id=$2 AND identity=$3",
@@ -981,7 +1130,7 @@ async fn gitlab_intake_requires_original(
                 return Ok(true);
             }
             continue;
-        };
+        }
         if key.ownership(&mut tx, org, project).await? != SourceOwnership::Unlinked {
             return Ok(true);
         }
@@ -999,12 +1148,6 @@ async fn gitlab_intake_requires_original(
                 return Ok(true);
             }
         }
-        sqlx::query(
-            "INSERT INTO factory_deferred_decisions
-            (id,org_id,factory_project_id,evaluation_id,source_key,idempotency_key,causal_chain,actor,decision,status,attempts,delivery_generation,failure_occurrence,available_at,completed_at,created_at,updated_at)
-            VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,'succeeded',1,0,0,$8,$8,$8,$8)",
-        )
-            .bind(org).bind(project).bind(evaluation).bind(key.key).bind(attempt).bind(&actor).bind(arrival).bind(now).execute(&mut *tx).await?;
         history(&mut tx, org, project, arrival, evaluator, Ok(site), now).await?;
         let filed = file(
             &mut tx,
@@ -1168,7 +1311,31 @@ mod tests {
 
     use crate::original::Original;
 
-    use super::{owns_gitlab_branch, proxy_or_unavailable};
+    use super::{gitlab_note_decision, owns_gitlab_branch, proxy_or_unavailable};
+
+    #[test]
+    fn gitlab_authoring_note_matches_recorded_rule() -> serde_json::Result<()> {
+        let mut capture: Value = serde_json::from_str(include_str!(
+            "../app/tests/fixtures/gitlab-authoring-note.json"
+        ))?;
+        let decide = |payload: &Value| {
+            gitlab_note_decision(
+                payload,
+                "work",
+                "gitlab:99:note-authoring",
+                "127.0.0.1:44123",
+            )
+        };
+        assert_eq!(
+            decide(&capture["payload"]).as_ref(),
+            Some(&capture["decision"])
+        );
+        for state in ["merged", "closed"] {
+            capture["payload"]["merge_request"]["state"] = json!(state);
+            assert_eq!(decide(&capture["payload"]), None);
+        }
+        Ok(())
+    }
 
     #[test]
     fn gitlab_issue_ownership_excludes_foreign_branches() {

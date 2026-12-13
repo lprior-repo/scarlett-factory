@@ -1,0 +1,36 @@
+{
+  "payload": {
+    "object_kind": "note",
+    "user_username": "alice",
+    "project": {
+      "id": 99,
+      "path": "repo",
+      "path_with_namespace": "octo/repo",
+      "web_url": "https://127.0.0.1:44123/octo/repo"
+    },
+    "object_attributes": {
+      "id": 15,
+      "noteable_type": "MergeRequest",
+      "note": "looks good to me",
+      "url": "https://127.0.0.1:44123/octo/repo/-/merge_requests/7#note_15"
+    },
+    "merge_request": {
+      "id": 7,
+      "iid": 7,
+      "title": "oracle mr",
+      "state": "opened",
+      "source_branch": "parity-authoring-branch",
+      "source_project_id": 99
+    },
+    "user": {
+      "username": "alice"
+    }
+  },
+  "decision": {
+    "role": "work",
+    "type": "sendMessage",
+    "message": "alice commented on GitLab merge request !7 (https://127.0.0.1:44123/octo/repo/-/merge_requests/7#note_15). Read the comment, address it if you agree, and push the fixes to the merge-request branch. Reply in GitLab to anything you are deliberately not changing.",
+    "priority": "high",
+    "idempotencyKey": "gitlab:99:note-authoring:address-merge-request-comment"
+  }
+}

@@ -14,7 +14,8 @@ gitlab_body() {
   case $kind in
     push) jq -nc --arg sender "$sender" --argjson project "$project" '{object_kind:"push",ref:"refs/heads/main",user_username:$sender,project:$project}' ;;
     note) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:5,noteable_type:"MergeRequest",note:$note,url:"https://gitlab.example/octo/repo/-/merge_requests/7#note_5"},merge_request:{id:7,iid:7,title:"oracle mr"}}' ;;
-    note-nonauthoring) gitlab_body note "$sender" "$note" "$action" | jq -c '.object_attributes += {id:15,url:"https://gitlab.example/octo/repo/-/merge_requests/7#note_15"} | .merge_request += {state:"opened",source_branch:"parity-nonauthoring-branch",source_project_id:99}' ;;
+    note-nonauthoring|note-authoring) gitlab_body note "$sender" "$note" "$action" | jq -c --arg branch "parity-${kind#note-}-branch" '.object_attributes += {id:15,url:"https://gitlab.example/octo/repo/-/merge_requests/7#note_15"} | .user={username:.user_username} | .merge_request += {state:"opened",source_branch:$branch,source_project_id:99}' ;;
+    note-plain) gitlab_body note-authoring "$sender" "$note" "$action" | jq -c 'del(.user, .object_attributes.url) | .object_attributes.id=16' ;;
     note-issue) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:6,noteable_type:"Issue",note:$note,url:"https://gitlab.example/octo/repo/-/issues/7#note_6"},issue:{id:3,iid:7,title:"oracle issue"}}' ;;
     note-commit) jq -nc --arg sender "$sender" --arg note "$note" --argjson project "$project" '{object_kind:"note",user_username:$sender,project:$project,object_attributes:{id:7,noteable_type:"Commit",note:$note,url:"https://gitlab.example/octo/repo/-/commit/abc#note_7"},commit:{id:"abc",message:"oracle"}}' ;;
     merge_request) jq -nc --arg sender "$sender" --argjson project "$project" '{object_kind:"merge_request",user:{username:$sender},project:$project,object_attributes:{iid:7,action:"open",state:"opened",url:"https://gitlab.example/octo/repo/-/merge_requests/7",source_branch:"feat",target_branch:"main"}}' ;;
@@ -280,9 +281,20 @@ SQL
         curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:44123/health >/dev/null
       fi
       gitlab_link_seed "${glink:-0}"
+      if [[ $gname == gl-note-mr-authoring ]]; then
+        psql_q "UPDATE factory_board_items b SET sessions=jsonb_build_object('work',jsonb_build_object(
+          'sessionId','gl-author','threadId','gl-author','branch','parity-authoring-branch','startedBy','user_oracle'))
+          FROM factory_work_item_sources s WHERE b.org_id='org_gl_oracle' AND s.org_id=b.org_id
+          AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+          AND s.url='https://127.0.0.1:44123/octo/repo/-/issues/7';
+          UPDATE factory_board_versions SET version=gen_random_uuid()::text WHERE org_id='org_gl_oracle'" >/dev/null
+      fi
       gbody=$(gitlab_body "$gkind" "${gsender:-octocat}" "${gnote:-}" "${gaction:-}")
       if [[ $glink == 3 ]]; then gbody=${gbody//gitlab.example/127.0.0.1:44123}; fi
       local -a gheaders=(-H "content-type: application/json")
+      if [[ $gkind == @(note-authoring|note-nonauthoring|note-plain) ]]; then
+        gheaders+=(-H "x-gitlab-webhook-uuid: $gkind")
+      fi
       [[ $gevent == - ]] || gheaders+=(-H "x-gitlab-event: $gevent")
       case $gtoken in
         valid) gheaders+=(-H "x-gitlab-token: $GITLAB_SECRET") ;;
@@ -296,6 +308,19 @@ SQL
           [[ $(psql_q "SELECT count(*) FROM factory_deferred_decisions WHERE org_id='org_gl_oracle' AND status IN ('leased','pending')") == 0 ]] && break
           sleep .1
         done
+      fi
+      if [[ $gkind == @(note-authoring|note-nonauthoring|note-plain) ]]; then
+        [[ $gstatus == 202 ]]
+        local expected_type=issue
+        [[ $gkind != note-nonauthoring ]] || expected_type=pull-request
+        [[ $(psql_q "SELECT count(*) FROM factory_rule_ingress i
+          JOIN factory_board_items b ON b.org_id=i.org_id AND b.factory_project_id=i.factory_project_id AND b.id::text=i.result->>'itemId'
+          JOIN factory_work_item_sources s ON s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id AND s.work_item_id=b.work_item_id
+          LEFT JOIN factory_deferred_decisions d ON d.org_id=i.org_id AND d.factory_project_id=i.factory_project_id
+            AND d.idempotency_key=i.identity||':address-merge-request-comment'
+          WHERE i.org_id='org_gl_oracle' AND i.identity='gitlab:99:$gkind' AND s.source_type='$expected_type'
+            AND CASE WHEN s.source_type='issue' THEN d.work_item_id=b.id::text AND d.status='succeeded'
+                AND d.decision=i.result->'decisions'->0 ELSE d.id IS NULL END") == 1 ]]
       fi
       snapshot >"$gafter"
       { printf '== %s status=%s\n' "$gname" "$gstatus"; cat "$LAB/$kind.$gname.body"; printf '\n'; diff "$gbefore" "$gafter" || true; } >>"$LAB/$kind.out"
