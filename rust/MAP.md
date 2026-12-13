@@ -4,6 +4,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
+| Processor message lists and task signals | Initialize omitted lists and task state for input and output steps. Share task rendering, diffs, notice and stable keys with `factory-turn`. Explicit invalid lists still fail. | Both fixtures compare the recorded result and every step. All 99 workflow requests and stored snapshots matched, as did the agent generation replay. The release app passed 516 tests with 38 ignored. |
 | Provider-free replay startup | Use the shared readiness probe and allow the original process enough time to bind. Both sides of the HTTP comparison use the same synthetic integration settings. | Passed intake catalog, history, ordering, edit, delete and route again, both work-item deletes, native HTTP and provider capability source. |
 | Manual run with a dangling board link | Return the captured missing-work-item error using the identifier from the scoped board read. Cross-project and unresolved links still delegate. | All three recorded requests passed with zero fallback. |
 | Mastra request and score routes | Share the empty HEAD body with the router, decode route components and return the shipped 404 for missing workflows. The observability runner issues real HEAD requests. | Paired comparisons matched 14 API access cases, 51 score cases and 84 observability cases. The release app passed 516 tests, 38 ignored. |

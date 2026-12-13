@@ -724,6 +724,44 @@ fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
+fn default_message_list(input: &Value) -> Value {
+    let versions = json!({"aiV4": {}, "aiV5": {}, "aiV6": {}});
+    json!({
+        "_agentNetworkAppend": false,
+        "all": {"aiV4": {}, "aiV5": {}, "aiV6": {}, "aiV7": {}},
+        "assetDownloads": {},
+        "filterIncompleteToolCalls": true,
+        "input": versions,
+        "inputPersisted": versions,
+        "isRecording": false,
+        "liveArrivals": 0,
+        "livePlacement": {},
+        "memoryInfo": null,
+        "messages": input["messages"],
+        "recordedEvents": [],
+        "remembered": versions,
+        "rememberedPersisted": versions,
+        "response": versions,
+        "responseMessageSplits": {},
+        "responsePersisted": versions,
+        "seenAsStored": {},
+        "spanRecordings": {},
+        "stateManager": {
+            "memoryMessages": {},
+            "memoryMessagesPersisted": {},
+            "newResponseMessages": {},
+            "newResponseMessagesPersisted": {},
+            "newUserMessages": {},
+            "newUserMessagesPersisted": {},
+            "userContextMessages": {},
+            "userContextMessagesPersisted": {}
+        },
+        "systemMessages": input["systemMessages"],
+        "taggedSystemMessages": {},
+        "unavailableAttachmentUpdates": {}
+    })
+}
+
 pub(super) fn processor_output(
     workflow_id: &str,
     step_id: &str,
@@ -766,6 +804,24 @@ pub(super) fn processor_output(
     };
     if let Some(message) = message {
         return Err(json!({"message": message, "name": "TypeError"}));
+    }
+    if matches!(input.get("messageList"), None | Some(Value::Null)) {
+        let mut output = input.clone();
+        let mut system = input["systemMessages"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if workflow_id == "code-agent-input-processor" {
+            system.push(
+                json!({"role":"system", "content":super::factory_mastra_task_state::INPUT_NOTICE}),
+            );
+        }
+        output["systemMessages"] = Value::Array(system);
+        if output["state"].is_null() {
+            output["state"] = json!({});
+        }
+        output["messageList"] = default_message_list(&output);
+        return Ok(output);
     }
     Err(json!({
         "message": "checkedMessageList.makeMessageSourceChecker is not a function",
@@ -1328,5 +1384,49 @@ pub(super) async fn handle(
             plain_not_found(headers)
         }
         _ => plain_not_found(headers),
+    }
+}
+
+#[cfg(test)]
+mod processor_tests {
+    use serde_json::json;
+
+    use super::{processor_output, processor_run};
+
+    #[test]
+    fn implicit_message_list_matches_recorded_processors() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../app/tests/fixtures/workflow-processors.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let run = processor_run(
+                case["workflow"].as_str().unwrap(),
+                "run",
+                Some(case["input"].clone()),
+            );
+            assert_eq!(run["status"], "success");
+            assert_eq!(run["result"], case["result"]);
+            for (key, step) in run["steps"].as_object().unwrap() {
+                if key != "input" {
+                    assert_eq!(step["output"], case["result"], "{key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn supplied_invalid_message_list_keeps_original_failure() {
+        let input = json!({"phase":"input","messages":[],"messageList":{}});
+        let error = processor_output(
+            "code-agent-input-processor",
+            "processor:task-state",
+            Some(&input),
+        )
+        .expect_err("an invalid supplied MessageList must still fail");
+        assert_eq!(
+            error["message"],
+            "checkedMessageList.makeMessageSourceChecker is not a function"
+        );
     }
 }

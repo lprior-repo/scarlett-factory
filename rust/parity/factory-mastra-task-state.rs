@@ -1,39 +1,36 @@
 use serde_json::{Value, json};
 
-use super::factory_mastra_task_list::{Status, Task};
+use super::factory_mastra_task_list::Task;
 
-pub(super) const INPUT_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
-
-const DELTA_SNAPSHOT_CAP: usize = 10;
-
-#[derive(Debug, PartialEq, Eq)]
-enum Op<'a> {
-    Add(&'a Task),
-    Update(&'a Task),
-    Remove(&'a str),
-}
+pub(super) use factory_turn::task_state::TASK_STATE_NOTICE as INPUT_NOTICE;
+use factory_turn::task_state::{
+    DELTA_SNAPSHOT_CAP, Task as CoreTask, TaskOp, diff_tasks, render_delta, render_task_list,
+    stable_tasks_cache_key,
+};
 
 fn signal(prior: &[Task], current: &[Task], has_base: bool, delta_count: usize) -> Option<Value> {
     if current.is_empty() && prior.is_empty() {
         return None;
     }
-    let ops = diff(prior, current);
+    let prior = core_tasks(prior);
+    let current = core_tasks(current);
+    let ops = diff_tasks(&prior, &current);
     if ops.is_empty() && has_base {
         return None;
     }
-    let cache_key = stable_cache_key(current);
-    let tasks_json: Vec<Value> = current.iter().map(Task::to_json).collect();
+    let cache_key = stable_tasks_cache_key(&current);
+    let tasks_json: Vec<Value> = current.iter().map(core_task_json).collect();
     if !has_base || delta_count >= DELTA_SNAPSHOT_CAP {
         return Some(json!({
             "cacheKey": cache_key,
             "mode": "snapshot",
             "tagName": "current-task-list",
-            "contents": render_list(current),
+            "contents": render_task_list(&current),
             "attributes": {"count": current.len()},
             "metadata": {"value": {"tasks": tasks_json}},
         }));
     }
-    let op_json: Vec<Value> = ops.iter().map(op_to_json).collect();
+    let op_json: Vec<Value> = ops.iter().map(task_op_json).collect();
     Some(json!({
         "cacheKey": cache_key,
         "mode": "delta",
@@ -42,6 +39,35 @@ fn signal(prior: &[Task], current: &[Task], has_base: bool, delta_count: usize) 
         "attributes": {"changes": ops.len()},
         "metadata": {"value": {"tasks": tasks_json}, "delta": {"ops": op_json}},
     }))
+}
+
+fn core_tasks(tasks: &[Task]) -> Vec<CoreTask> {
+    tasks
+        .iter()
+        .map(|task| CoreTask {
+            id: task.id.clone(),
+            content: task.content.clone(),
+            status: task.status.as_str().to_owned(),
+            active_form: task.active_form.clone(),
+        })
+        .collect()
+}
+
+fn core_task_json(task: &CoreTask) -> Value {
+    json!({
+        "id": task.id,
+        "content": task.content,
+        "status": task.status,
+        "activeForm": task.active_form,
+    })
+}
+
+fn task_op_json(op: &TaskOp) -> Value {
+    match op {
+        TaskOp::Add(task) => json!({"op":"add","task":core_task_json(task)}),
+        TaskOp::Update(task) => json!({"op":"update","task":core_task_json(task)}),
+        TaskOp::Remove(id) => json!({"op":"remove","id":id}),
+    }
 }
 
 #[derive(Default)]
@@ -100,99 +126,6 @@ impl Snapshot {
             "metadata":change["metadata"]
         }))
     }
-}
-
-fn diff<'a>(prior: &'a [Task], current: &'a [Task]) -> Vec<Op<'a>> {
-    let mut ops = Vec::new();
-    for task in current {
-        match prior.iter().find(|before| before.id == task.id) {
-            None => ops.push(Op::Add(task)),
-            Some(before) if before != task => ops.push(Op::Update(task)),
-            Some(_) => {}
-        }
-    }
-    for task in prior {
-        if !current.iter().any(|now| now.id == task.id) {
-            ops.push(Op::Remove(&task.id));
-        }
-    }
-    ops
-}
-
-fn icon(status: Status) -> char {
-    match status {
-        Status::Completed => '\u{2713}',
-        Status::InProgress => '\u{25B8}',
-        Status::Pending => '\u{25CB}',
-    }
-}
-
-fn render_list(tasks: &[Task]) -> String {
-    if tasks.is_empty() {
-        return String::new();
-    }
-    let lines: Vec<String> = tasks
-        .iter()
-        .map(|task| {
-            format!(
-                "  {} [{}] {{id: {}}} {}",
-                icon(task.status),
-                task.status.as_str(),
-                task.id,
-                task.content
-            )
-        })
-        .collect();
-    format!("\n{}\n", lines.join("\n"))
-}
-
-fn render_delta(ops: &[Op<'_>]) -> String {
-    let lines: Vec<String> = ops
-        .iter()
-        .map(|op| match op {
-            Op::Remove(id) => format!("  \u{2212} removed {{id: {id}}}"),
-            Op::Add(task) => format!(
-                "  + {{id: {}}} [{}] {}",
-                task.id,
-                task.status.as_str(),
-                task.content
-            ),
-            Op::Update(task) => format!(
-                "  {} {{id: {}}} [{}] {}",
-                icon(task.status),
-                task.id,
-                task.status.as_str(),
-                task.content
-            ),
-        })
-        .collect();
-    format!("\n{}\n", lines.join("\n"))
-}
-
-fn op_to_json(op: &Op<'_>) -> Value {
-    match op {
-        Op::Add(task) => json!({"op": "add", "task": task.to_json()}),
-        Op::Update(task) => json!({"op": "update", "task": task.to_json()}),
-        Op::Remove(id) => json!({"op": "remove", "id": id}),
-    }
-}
-
-fn stable_cache_key(tasks: &[Task]) -> String {
-    let fingerprints: Vec<String> = tasks
-        .iter()
-        .map(|task| {
-            [
-                task.id.as_str(),
-                task.status.as_str(),
-                task.content.as_str(),
-                task.active_form.as_str(),
-            ]
-            .iter()
-            .map(|field| format!("{}:{field}", field.encode_utf16().count()))
-            .collect::<String>()
-        })
-        .collect();
-    format!("tasks:{}", fingerprints.join("|"))
 }
 
 pub(super) fn to_llm_message(signal: &Value) -> Value {
@@ -268,6 +201,7 @@ fn escape_xml_attribute(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::factory_mastra_task_list::Status;
     use super::*;
 
     fn task(id: &str, status: Status, content: &str) -> Task {
