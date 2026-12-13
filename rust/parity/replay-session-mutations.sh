@@ -197,7 +197,7 @@ troot=$(mktemp -d "$lab/session-transfer.XXXXXX")
 mkdir -p "$troot/home"
 thttp="$troot/rust/app-cases/http"
 PORT=$original_port "$recorder" app record "$troot" --name session-transfer --http --no-traps \
-  --inputs "$root/transfer-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
+  --inputs "$root/transfer-inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 transfer_state >"$root/original-transfer-after.tsv"
 grep -Fxq "status = 200" "$thttp/owner-transfer-bare.toml"
@@ -314,7 +314,7 @@ mhttp="$mroot/rust/app-cases/http"
 load_thread_move_fixtures
 thread_move_state >"$root/thread-move-before.tsv"
 PORT=$original_port "$recorder" app record "$mroot" --name session-thread-move --http --no-traps \
-  --inputs "$root/thread-move-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
+  --inputs "$root/thread-move-inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 thread_move_state >"$root/original-thread-move-after.tsv"
 grep -Fxq "status = 200" "$mhttp/thread-move-private.toml"

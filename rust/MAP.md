@@ -1155,3 +1155,5 @@ The [dispatch lab](parity/run-dispatch-turn.sh) now accepts Chromium for a scrip
 ### Session and embedding fixture provenance on 2026-12-13
 
 Retired four one-time embedding capture drivers and two first-turn capture drivers. Their source remains available at `c822b1fee`. The Rust tests still read the original chunk, embedding text, observation index, remote embedding, first message and first execution fixtures directly. The separate SQL generator remains. The session crate passed 55 tests and the embedding crate passed 20 with one ignored.
+
+[Session mutations](parity/replay-session-mutations.sh) passed with the new migration. The original server missed the 30-second cold startup limit during the thread move capture. Both transfer and thread move now use the same 120-second readiness budget as the title capture. The 21 request cases and the separate transfer, delete and resource movement comparisons retained their response and database assertions.
