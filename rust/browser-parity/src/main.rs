@@ -159,6 +159,45 @@ impl Session<'_> {
         raw(self.http, method, &url, body)
     }
 
+    fn viewport(&self, width: u32, height: u32) -> Res<()> {
+        self.cmd(Method::POST, "/goog/cdp/execute", Some(json!({
+            "cmd": "Emulation.setDeviceMetricsOverride",
+            "params": {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}
+        })))?;
+        Ok(())
+    }
+
+    fn check_narrow_layout(&self) -> Res<()> {
+        self.viewport(320, 640)?;
+        let metrics = self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({
+                "cmd": "Page.getLayoutMetrics", "params": {}
+            })),
+        )?;
+        let viewport = metrics["cssLayoutViewport"]["clientWidth"]
+            .as_u64()
+            .ok_or("missing viewport")?;
+        let content = metrics["cssContentSize"]["width"]
+            .as_u64()
+            .ok_or("missing content width")?;
+        if viewport > 320 || content > viewport {
+            return Err(format!(
+                "narrow layout has {content}px of content in a {viewport}px viewport"
+            )
+            .into());
+        }
+        self.cmd(
+            Method::POST,
+            "/goog/cdp/execute",
+            Some(json!({
+                "cmd": "Emulation.clearDeviceMetricsOverride", "params": {}
+            })),
+        )?;
+        Ok(())
+    }
+
     fn navigate(&self, url: &str) -> Res<()> {
         self.cmd(Method::POST, "/url", Some(json!({ "url": url })))?;
         Ok(())
@@ -703,14 +742,7 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
     if layout != json!({"columns": 2, "excluded": "dashed"}) {
         return Err(format!("unexpected desktop inventory layout: {layout}").into());
     }
-    s.cmd(
-        Method::POST,
-        "/goog/cdp/execute",
-        Some(json!({
-            "cmd": "Emulation.setDeviceMetricsOverride",
-            "params": {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false}
-        })),
-    )?;
+    s.viewport(390, 844)?;
     let width = s.exec("const root = document.documentElement; const info = document.querySelector('.repository-inventory dl'); return {viewport: window.innerWidth, overflow: root.scrollWidth > root.clientWidth, columns: getComputedStyle(info).gridTemplateColumns.split(' ').length};")?;
     if width != json!({"viewport": 390, "overflow": false, "columns": 1}) {
         return Err(format!("unexpected narrow inventory layout: {width}").into());
@@ -765,6 +797,7 @@ fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
         "Parity Done",
     )?;
     s.click(&format!("{row}//option[@value='terminal']"))?;
+    s.check_narrow_layout()?;
     s.click(&button("Create board"))?;
     let route = format!("{base}/factories/{project}/boards/parity-order");
     until("new custom board route", || {
@@ -795,6 +828,7 @@ fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &st
 
     s.navigate(&work)?;
     s.find("//*[@data-testid='board-settings-page']")?;
+    s.check_narrow_layout()?;
     if s.count(delete)? != 0 {
         return Err("built-in Work offered a delete control".into());
     }

@@ -37,3 +37,9 @@ The automated [browser scenario](../browser-parity/src/main.rs) checks the WASM 
 With a custom board in the same project, the Rust UI created a Work card and a custom card. The custom card advanced from `start` to `finish` and retained both history entries at revision 2 after reload. Renaming Work, cancelling reset and then confirming reset preserved the existing cards. The session sidebar showed the empty state. A title of 500 emoji also saved successfully.
 
 Ten parallel manual creates in a fresh project initially returned success with just two distinct display numbers. Repeating this after the transaction fix produced ten cards numbered 1 through 10. The native smoke run recorded 68 requests, no failures and no fallback calls. The release Chromium scenario also finished without fallback.
+
+### Release browser retest on 2026-12-13
+
+The lifecycle scenario passed at 1200, 768, 390 and 320 CSS pixels in disposable Chromium sessions. The three smaller widths used a temporary Chrome DevTools viewport override. The checked-in scenario now measures the document width at 320 × 640 on the two-phase creation form and Work board settings. It fails on horizontal overflow. The scenario passed again with these assertions and no fallback.
+
+Separate runs passed for linked repository inventory and Factory switching, model pack editing, and custom endpoints. The repository fixture needs both GitHub and GitLab enabled. The model pack scenario needs the personal preferences cleared by the catalog replay. With synthetic credentials the provider fixture logged eight requests covering model discovery, a chat reply, edits and diagnostic failures. The browser also checked secret retention, scoped deletion and picker refresh. Each run reported zero fallback calls.
