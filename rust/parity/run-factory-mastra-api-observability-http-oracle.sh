@@ -27,11 +27,12 @@ run_inner() {
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       name=$(jq -r '.name' <<<"$line"); method=$(jq -r '.method' <<<"$line"); path=$(jq -r '.path' <<<"$line"); body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      if [[ $method == HEAD ]]; then args+=(--head); else args+=(-X "$method"); fi
       while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
-      jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '{name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+      jq -nc --arg name "$name" --arg method "$method" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '{name:$name,status:$status,body:(if $method == "HEAD" or $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$ROOT/factory-mastra-api-observability-inputs.jsonl"
   }
   for kind in original native; do

@@ -36,7 +36,7 @@ async fn native_route_registry_guard(
     next.run(request).await
 }
 
-fn head_body() -> Body {
+pub(super) fn head_body() -> Body {
     Body::from_stream(futures_util::stream::empty::<
         Result<axum::body::Bytes, std::convert::Infallible>,
     >())
@@ -45,11 +45,7 @@ fn head_body() -> Body {
 async fn request_gate(mut request: Request, next: Next) -> Response {
     let is_head = request.method() == Method::HEAD;
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
-        let mut response = super::factory_mastra_api_gate::handle(request, next).await;
-        if is_head {
-            *response.body_mut() = Body::empty();
-        }
-        return response;
+        return super::factory_mastra_api_gate::handle(request, next).await;
     }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {

@@ -15,7 +15,7 @@ use super::factory_mastra_api_agents;
 use super::factory_mastra_api_scores_json::{JsObject, JsValue, Malformed, parse};
 use super::factory_mastra_api_stored_agents::{get_resolved, invalid_body};
 use super::factory_mastra_api_workflows::workflow_map;
-use super::{Original, ProjectReads, native_json, native_raw_json};
+use super::{Original, ProjectReads, hono_decode_component, native_json, native_raw_json};
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -57,7 +57,8 @@ pub(super) async fn handle(
         return registry(request.headers(), None);
     }
     if let Some(id) = path.strip_prefix("/api/scores/scorers/") {
-        return registry(request.headers(), Some(id));
+        let id = hono_decode_component(id);
+        return registry(request.headers(), Some(&id));
     }
     let Some(listing) = listing(path) else {
         return not_found();
@@ -71,7 +72,9 @@ pub(super) async fn handle(
         entity_id,
     } = listing
     {
-        match entity_error(&storage.pool, entity_type, entity_id).await {
+        let entity_type = hono_decode_component(entity_type);
+        let entity_id = hono_decode_component(entity_id);
+        match entity_error(&storage.pool, &entity_type, &entity_id).await {
             Ok(None) => {}
             Ok(Some((status, message))) => {
                 return native_json(status, json!({"error": message}), request.headers());
@@ -222,7 +225,7 @@ async fn entity_error(
                 Ok(None)
             } else {
                 Ok(Some((
-                    StatusCode::INTERNAL_SERVER_ERROR,
+                    StatusCode::NOT_FOUND,
                     format!("Workflow with id {entity_id} not found"),
                 )))
             }

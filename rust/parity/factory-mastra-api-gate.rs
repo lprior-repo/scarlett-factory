@@ -49,22 +49,20 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
         }
     };
     if is_head {
-        let (mut parts, body) = response.into_parts();
-        match body.size_hint().exact() {
-            Some(length) => {
-                parts
-                    .headers
-                    .insert(header::CONTENT_LENGTH, HeaderValue::from(length));
-            }
-            None => {
-                parts
-                    .headers
-                    .insert(header::CONNECTION, HeaderValue::from_static("close"));
-            }
-        }
-        response = Response::from_parts(parts, Body::empty());
+        response = head_response(response);
     }
     apply_cors(&headers, response, is_options)
+}
+
+fn head_response(response: Response) -> Response {
+    let (mut parts, body) = response.into_parts();
+    if body.size_hint().exact().is_none() {
+        parts
+            .headers
+            .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    }
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, super::factory_router::head_body())
 }
 
 async fn dispatch(request: Request, next: Next) -> Response {
@@ -213,5 +211,34 @@ fn append_vary_origin(headers: &mut HeaderMap) {
     }
     if let Ok(value) = HeaderValue::from_str(&format!("{joined}, Origin")) {
         headers.insert(header::VARY, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::{Body, HttpBody},
+        http::{HeaderValue, header},
+        response::Response,
+    };
+
+    use super::head_response;
+
+    #[tokio::test]
+    async fn head_response_does_not_add_or_retain_content_length() {
+        let mut response = Response::new(Body::from("vector response"));
+        response
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from_static("15"));
+        let response = head_response(response);
+        assert_eq!(response.body().size_hint().exact(), None);
+        assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 64)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
     }
 }
