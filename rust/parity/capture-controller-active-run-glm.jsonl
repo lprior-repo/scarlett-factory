@@ -1,0 +1,20 @@
+{"name":"active_setup_live","method":"POST","path":"/api/agent-controller/code/sessions","headers":{"content-type":"application/json"},"body":"{\"resourceId\":\"local\",\"sessionId\":\"active-run-glm-live\",\"threadId\":\"active-run-glm-live\"}"}
+{"name":"active_live","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-live/active"}
+{"name":"run_setup_message","method":"POST","path":"/api/agent-controller/code/sessions/active-run-glm-live/messages","headers":{"content-type":"application/json"},"body":"{\"message\":\"active run probe\"}"}
+{"name":"run_setup_state","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-live"}
+{"name":"active_recorded_run","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-live/active"}
+{"name":"active_cold","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-cold/active"}
+{"name":"active_never","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-never/active"}
+{"name":"active_unknown_controller","method":"GET","path":"/api/agent-controller/unknown/sessions/active-run-glm-never/active"}
+{"name":"active_empty_session","method":"GET","path":"/api/agent-controller/code/sessions//active"}
+{"name":"active_removed_scope","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-live/active?sessionScope=retired"}
+{"name":"active_removed_scope_write","method":"POST","path":"/api/agent-controller/code/sessions/active-run-glm-live/active?sessionScope=retired","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"active_remote_origin","method":"GET","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"origin":"http://evil.example","content-type":"application/json"}}
+{"name":"active_remote_origin_write","method":"POST","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"origin":"http://evil.example","content-type":"application/json"},"body":"{}"}
+{"name":"active_write_invalid_body_post","method":"POST","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"active_write_invalid_body_put","method":"PUT","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"active_write_invalid_body_delete","method":"DELETE","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"active_write_invalid_body_patch","method":"PATCH","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"active_write_valid_body","method":"POST","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"content-type":"application/json"},"body":"{\"note\":\"ignored\"}"}
+{"name":"active_write_empty_body","method":"POST","path":"/api/agent-controller/code/sessions/active-run-glm-live/active","headers":{"content-type":"application/json"},"body":""}
+{"name":"active_write_unknown_controller","method":"POST","path":"/api/agent-controller/unknown/sessions/active-run-glm-never/active","headers":{"content-type":"application/json"},"body":"{}"}

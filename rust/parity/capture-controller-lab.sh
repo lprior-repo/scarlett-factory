@@ -2,10 +2,11 @@
 set -euo pipefail
 suite=$1
 shift
-case "$suite" in abort|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch) ;; *) exit 2 ;; esac
+case "$suite" in abort|active-run|goal-view|resource-view|om-read|om-overview|thread-owner|thread-switch) ;; *) exit 2 ;; esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ ${1:-} == --inner ]]; then
-  db=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  [[ $CAPTURE_PG_PORT =~ ^[0-9]+$ && $CAPTURE_HTTP_PORT =~ ^[0-9]+$ ]] || exit 2
+  db=postgres://factory@127.0.0.1:${CAPTURE_PG_PORT}/scarlett_rust_parity
   server=
   cleanup() {
     if [[ -n $server ]]; then
@@ -15,25 +16,25 @@ if [[ ${1:-} == --inner ]]; then
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${CAPTURE_PG_PORT} -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   start() {
     local kind=$1 timeout=55 log="$LAB/$1.log"
     if [[ $kind == original ]]; then
       timeout=120
       setsid env -i PATH="$PATH" HOME="$LAB/home" DATABASE_URL="$db" SCARLETT_PARITY_DISPOSABLE_DB=yes \
         MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
+        FACTORY_STATE_SECRET=oracle-local-only PORT="$CAPTURE_HTTP_PORT" HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false \
         npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" SCARLETT_PARITY_DISPOSABLE_DB=yes \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity SCARLETT_PARITY_NATIVE_ONLY=yes \
-        FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${CAPTURE_PG_PORT}/scarlett_rust_parity SCARLETT_PARITY_NATIVE_ONLY=yes \
+        FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT="$CAPTURE_HTTP_PORT" \
         "$BINARY" >"$log" 2>&1 &
     fi
     server=$!
     local deadline=$((SECONDS + timeout))
     while (( SECONDS < deadline )); do
-      curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && return
+      curl -fsS --max-time 1 "http://127.0.0.1:$CAPTURE_HTTP_PORT/health" >/dev/null 2>&1 && return
       kill -0 "$server" 2>/dev/null || break
       sleep .2
     done
@@ -48,7 +49,7 @@ if [[ ${1:-} == --inner ]]; then
   }
   capture() {
     local kind=$1 driver="$root/capture-controller-$suite-glm"
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    createdb -h 127.0.0.1 -p "$CAPTURE_PG_PORT" -U factory scarlett_rust_parity
     start "$kind"
     stop
     "$root/sql/factory-controller-$suite-glm-fixtures.sh" "$db"
@@ -66,6 +67,14 @@ if [[ ${1:-} == --inner ]]; then
     bash "$root/capture-controller-http.sh" "$driver.jsonl" >"$LAB/http.json"
     stop
     bash "$driver.sh" --rows "$db" >"$LAB/rows.json"
+    if [[ $suite == active-run ]]; then
+      jq -e --slurpfile rows "$LAB/rows.json" '
+        {requests:map(select(.name != "run_setup_message" and .name != "run_setup_state")),
+         run_setup:{message:.[] | select(.name == "run_setup_message"),
+                    state:.[] | select(.name == "run_setup_state")},
+         after:$rows[0]}' "$LAB/http.json" >"$LAB/$kind.json"
+      return
+    fi
     jq --slurpfile http "$LAB/http.json" --slurpfile rows "$LAB/rows.json" \
       '{requests:$http[0]} as $requests |
        (if has("setup") then . + $requests else $requests + . end) + {after:$rows[0]}' \
@@ -73,9 +82,11 @@ if [[ ${1:-} == --inner ]]; then
   }
   capture original
   if [[ -n $BINARY ]]; then
-    dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p "$CAPTURE_PG_PORT" -U factory scarlett_rust_parity
     capture native
-    diff -u <(jq -cS . "$LAB/original.json") <(jq -cS . "$LAB/native.json")
+    compare=.
+    if [[ $suite == active-run ]]; then compare='del(.run_setup)'; fi
+    diff -u <(jq -cS "$compare" "$LAB/original.json") <(jq -cS "$compare" "$LAB/native.json")
     printf 'Matched %s controller %s cases against the original.\n' "$(jq '.requests | length' "$LAB/native.json")" "$suite"
   fi
   exit
@@ -103,5 +114,6 @@ initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --tmpfs /run --bind "$lab" "$lab" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$lab/app" \
   --setenv LAB "$lab" --setenv BINARY "$binary" \
+  --setenv CAPTURE_HTTP_PORT "${CAPTURE_HTTP_PORT:-4127}" --setenv CAPTURE_PG_PORT "${CAPTURE_PG_PORT:-54339}" \
   /bin/bash "$root/capture-controller-lab.sh" "$suite" --inner
 cp "$lab/original.json" "$root/rust-controller-$suite-glm-original.json"

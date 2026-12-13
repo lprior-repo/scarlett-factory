@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 requests=${1:?request JSONL is required}
-base=http://127.0.0.1:4127
+base=http://127.0.0.1:${CAPTURE_HTTP_PORT:-4127}
 work=$(mktemp -d "${LAB:?}/capture-http.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 while IFS= read -r request; do
