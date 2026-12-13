@@ -1,0 +1,108 @@
+[
+  {
+    "event": "Issue Hook",
+    "payload": {
+      "object_kind": "issue",
+      "user": {
+        "username": "alice"
+      },
+      "project": {
+        "id": 99,
+        "path": "repo",
+        "path_with_namespace": "octo/repo",
+        "web_url": "https://gitlab.example/octo/repo"
+      },
+      "object_attributes": {
+        "id": 3,
+        "iid": 7,
+        "action": "open",
+        "state": "opened",
+        "title": "oracle issue",
+        "description": "fixture issue",
+        "url": "https://gitlab.example/octo/repo/-/issues/7",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z"
+      }
+    },
+    "identity": "gitlab:99:20d9b0a5a81836bd008a51f35dba285653d22206650db8912c86a93e0e585932",
+    "decision": {
+      "url": "https://gitlab.example/octo/repo/-/issues/7",
+      "type": "upsertLinkedWorkItem",
+      "board": "work",
+      "stage": "intake",
+      "title": "oracle issue",
+      "source": "gitlab-issue",
+      "metadata": {
+        "author": "alice",
+        "labels": [],
+        "assignees": [],
+        "gitlabHost": "gitlab.example",
+        "identifier": "octo/repo#7",
+        "labelColors": {},
+        "authorTrusted": false,
+        "gitlabIssueIid": 7,
+        "gitlabProjectId": 99,
+        "sourceCreatedAt": "2026-01-01T00:00:00Z",
+        "autoStartCandidate": false
+      },
+      "sourceKey": "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUiLCJwcm9qZWN0SWQiOiI5OSIsImlzc3VlSWlkIjo3fQ",
+      "idempotencyKey": "gitlab:99:20d9b0a5a81836bd008a51f35dba285653d22206650db8912c86a93e0e585932:issue-intake"
+    }
+  },
+  {
+    "event": "Merge Request Hook",
+    "payload": {
+      "object_kind": "merge_request",
+      "user": {
+        "username": "alice"
+      },
+      "project": {
+        "id": 99,
+        "path": "repo",
+        "path_with_namespace": "octo/repo",
+        "web_url": "https://gitlab.example/octo/repo"
+      },
+      "object_attributes": {
+        "id": 8,
+        "iid": 7,
+        "action": "reopen",
+        "state": "opened",
+        "title": "oracle mr",
+        "url": "https://gitlab.example/octo/repo/-/merge_requests/7",
+        "source_branch": "feat",
+        "target_branch": "main",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z"
+      }
+    },
+    "identity": "gitlab:99:91254f7081f3775e196202dc4d7af3f17c1b1537761f140bdad179cf20f84215",
+    "decision": {
+      "url": "https://gitlab.example/octo/repo/-/merge_requests/7",
+      "type": "upsertLinkedWorkItem",
+      "board": "work",
+      "stage": "intake",
+      "title": "oracle mr",
+      "source": "gitlab-pr",
+      "metadata": {
+        "draft": false,
+        "state": "open",
+        "labels": [],
+        "merged": false,
+        "assignees": [],
+        "baseBranch": "main",
+        "gitlabHost": "gitlab.example",
+        "headBranch": "feat",
+        "labelColors": {},
+        "authorTrusted": false,
+        "factoryAuthored": false,
+        "gitlabProjectId": 99,
+        "sourceCreatedAt": "2026-01-01T00:00:00Z",
+        "autoStartCandidate": false,
+        "requestedReviewers": [],
+        "gitlabMergeRequestIid": 7
+      },
+      "sourceKey": "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUiLCJwcm9qZWN0SWQiOjk5LCJtZXJnZVJlcXVlc3RJaWQiOjd9",
+      "idempotencyKey": "gitlab:99:91254f7081f3775e196202dc4d7af3f17c1b1537761f140bdad179cf20f84215:merge-request-intake"
+    }
+  }
+]

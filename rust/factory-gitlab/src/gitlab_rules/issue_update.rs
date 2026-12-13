@@ -288,7 +288,7 @@ fn current_lists(card: &Value, payload: &Value) -> Option<Value> {
     (!metadata.is_empty()).then(|| Value::Object(metadata))
 }
 
-fn label_names(list: Option<&Value>) -> Vec<String> {
+pub(super) fn label_names(list: Option<&Value>) -> Vec<String> {
     list.and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -299,7 +299,7 @@ fn label_names(list: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn usernames(list: Option<&Value>) -> Vec<String> {
+pub(super) fn usernames(list: Option<&Value>) -> Vec<String> {
     list.and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -311,7 +311,7 @@ fn nonempty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn nonempty_field(value: &Value, key: &str) -> Option<String> {
+pub(super) fn nonempty_field(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).and_then(nonempty)
 }
 

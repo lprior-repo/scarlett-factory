@@ -1,3 +1,4 @@
+mod arrival;
 mod event;
 mod issue_update;
 mod keys;
@@ -10,6 +11,7 @@ use serde_json::{Number, Value};
 use url::Url;
 
 use crate::routed_sources::{Binding, GitLabSelection};
+pub use arrival::untrusted_arrival;
 pub use event::event_name;
 pub use issue_update::{IssueCards, IssueUpdate, IssueUpdateOutcome, apply_issue_update};
 pub use target::Route;
