@@ -1,0 +1,48 @@
+sig-window-301 @@@ src/signature.rs @@@ MAX_SKEW_SECS: f64 = 300\.0 @@@ MAX_SKEW_SECS: f64 = 301.0
+sig-window-299 @@@ src/signature.rs @@@ MAX_SKEW_SECS: f64 = 300\.0 @@@ MAX_SKEW_SECS: f64 = 299.0
+sig-window-inclusive @@@ src/signature.rs @@@ abs\(\) > MAX_SKEW_SECS @@@ abs() >= MAX_SKEW_SECS
+sig-no-abs-future-passes @@@ src/signature.rs @@@ \(now_secs - js_parse_int10\(timestamp\)\)\.abs\(\) > MAX_SKEW_SECS @@@ (now_secs - js_parse_int10(timestamp)) > MAX_SKEW_SECS
+sig-nan-refused @@@ src/signature.rs @@@ abs\(\) > MAX_SKEW_SECS \{ @@@ abs() > MAX_SKEW_SECS || js_parse_int10(timestamp).is_nan() {
+sig-nan-accepted-as-fresh @@@ src/signature.rs @@@ abs\(\) > MAX_SKEW_SECS \{ @@@ abs() > MAX_SKEW_SECS && js_parse_int10(timestamp).is_finite() {
+sig-base-version-prefix @@@ src/signature.rs @@@ format!\("v0:\{timestamp\}:\{body\}"\) @@@ format!("v1:{timestamp}:{body}")
+sig-output-version-prefix @@@ src/signature.rs @@@ format!\("v0=\{\}", hex\(&digest\)\) @@@ format!("v1={}", hex(&digest))
+sig-base-order @@@ src/signature.rs @@@ format!\("v0:\{timestamp\}:\{body\}"\) @@@ format!("v0:{body}:{timestamp}")
+sig-base-separator @@@ src/signature.rs @@@ format!\("v0:\{timestamp\}:\{body\}"\) @@@ format!("v0:{timestamp}{body}")
+sig-hex-upper @@@ src/signature.rs @@@ format!\("\{byte:02x\}"\) @@@ format!("{byte:02X}")
+sig-no-length-check @@@ src/signature.rs @@@ if left\.len\(\) != right\.len\(\) \{\n        return false;\n    \}\n @@@
+sig-compare-inverted @@@ src/signature.rs @@@ acc \| \(a \^ b\)\)\n        == 0 @@@ acc | (a ^ b))\n        != 0
+sig-compare-and-fold @@@ src/signature.rs @@@ acc \| \(a \^ b\)\) @@@ acc & (a ^ b))
+sig-compare-first-byte @@@ src/signature.rs @@@ \.zip\(right\) @@@ .zip(right).take(1)
+sig-empty-timestamp-allowed @@@ src/signature.rs @@@ timestamp\.filter\(\|value\| !value\.is_empty\(\)\) @@@ timestamp.filter(|_| true)
+sig-empty-signature-allowed @@@ src/signature.rs @@@ signature\.filter\(\|value\| !value\.is_empty\(\)\) @@@ signature.filter(|_| true)
+sig-refusal-kind-swapped @@@ src/signature.rs @@@ Err\(SignatureRefusal::Invalid\) @@@ Err(SignatureRefusal::MissingHeaders)
+sig-secret-trimmed @@@ src/signature.rs @@@ new_from_slice\(signing_secret\.as_bytes\(\)\) @@@ new_from_slice(signing_secret.trim().as_bytes())
+conn-window-short @@@ src/connect.rs @@@ STATE_REPLAY_WINDOW_MS: f64 = 600_000\.0 @@@ STATE_REPLAY_WINDOW_MS: f64 = 599_999.0
+conn-window-long @@@ src/connect.rs @@@ STATE_REPLAY_WINDOW_MS: f64 = 600_000\.0 @@@ STATE_REPLAY_WINDOW_MS: f64 = 600_001.0
+conn-prune-inclusive @@@ src/connect.rs @@@ \*expires_at > now_ms\); @@@ *expires_at >= now_ms);
+conn-no-prune @@@ src/connect.rs @@@ seen\.retain\(\|_, expires_at\| \*expires_at > now_ms\); @@@
+conn-no-replay-check @@@ src/connect.rs @@@ if seen\.contains_key\(nonce\) \{ @@@ if false {
+conn-no-window @@@ src/connect.rs @@@ now_ms \+ STATE_REPLAY_WINDOW_MS @@@ now_ms
+conn-ignores-response-ok @@@ src/connect.rs @@@ response\.ok && is_truthy\(body\.get\("ok"\)\) @@@ is_truthy(body.get("ok"))
+conn-can-connect-always @@@ src/connect.rs @@@ "canConnect": self\.oidc_enabled\(\)\.is_some\(\) @@@ "canConnect": true
+conn-iss-trailing-slash @@@ src/connect.rs @@@ Some\("https://slack\.com"\) @@@ Some("https://slack.com/")
+conn-aud-unchecked @@@ src/connect.rs @@@ claim_str\(&claims, "aud"\) == Some\(oidc\.client_id\.as_str\(\)\) @@@ claim_str(&claims, "aud").is_some()
+conn-exp-inclusive @@@ src/connect.rs @@@             && expires_at_ms\.is_some_and\(\|expires_at\| expires_at > now_ms\) @@@             && expires_at_ms.is_some_and(|expires_at| expires_at >= now_ms)
+conn-exp-unscaled @@@ src/connect.rs @@@ exp \* 1000\.0 @@@ exp * 1.0
+conn-start-path-unencoded @@@ src/connect.rs @@@ encode_uri_component\(&start_path\) @@@ start_path.clone()
+conn-factory-unencoded-start @@@ src/connect.rs @@@                 "/connect/slack/oidc/start\?factoryId=\{\}",\n                encode_uri_component\(id\) @@@                 "/connect/slack/oidc/start?factoryId={}",\n                id.to_owned()
+conn-factory-unencoded-callback @@@ src/connect.rs @@@                 "/factories/\{\}/settings/connections/slack",\n                encode_uri_component\(id\) @@@                 "/factories/{}/settings/connections/slack",\n                id.to_owned()
+conn-code-empty-allowed @@@ src/connect.rs @@@ query\.get\("code"\)\.filter\(\|code\| !code\.is_empty\(\)\) @@@ query.get("code")
+conn-iss-unchecked @@@ src/connect.rs @@@ claim_str\(&claims, "iss"\) == Some\("https://slack\.com"\) @@@ claim_str(&claims, "iss").is_some()
+conn-projects-get-ignored @@@ src/connect.rs @@@ if !projects\.get\(org_id, &factory_project_id\)\? \{ @@@ if false {
+conn-projects-get-null-key @@@ src/connect.rs @@@ projects\.get\(org_id, &Value::String\(id\.to_owned\(\)\)\)\? @@@ projects.get(org_id, &Value::Null)?
+conn-ui-origin-slash-kept @@@ src/connect.rs @@@ trim_one_trailing_slash\(raw\) @@@ raw
+evt-typing-status @@@ src/event.rs @@@ "is thinking\.\.\." @@@ "is thinking"
+evt-muted-key @@@ src/event.rs @@@ "factory_muted" @@@ "factory_mute"
+evt-team-id-empty-kept @@@ src/event.rs @@@         \.get\("team_id"\)\n        \.and_then\(Value::as_str\)\n        \.filter\(\|id\| !id\.is_empty\(\)\) @@@         .get("team_id")\n        .and_then(Value::as_str)\n        .filter(|_| true)
+evt-mute-trailing-kept @@@ src/event.rs @@@ \.trim_end_matches\(\['\.', '!'\]\) @@@ .trim_end_matches(['!'])
+evt-thread-branch-trailing @@@ src/event.rs @@@ \.find\(\|segment\| !segment\.is_empty\(\)\) @@@ .find(|_| true)
+evt-error-message-empty-kept @@@ src/event.rs @@@ message\.clone\(\)\.filter\(\|text\| !text\.is_empty\(\)\) @@@ message.clone()
+evt-unknown-error-text @@@ src/event.rs @@@ "Unknown error"\.to_owned\(\) @@@ "Error".to_owned()
+evt-token-channel-dropped @@@ src/event.rs @@@ "here", "channel", "everyone" @@@ "here", "everyone"
+evt-handle-after-word-stripped @@@ src/event.rs @@@ let preceded_by_word = index > 0 && is_ascii_word\(bytes\[index - 1\]\); @@@ let preceded_by_word = false;
