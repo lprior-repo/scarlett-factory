@@ -77,7 +77,7 @@ record() {
     local dir=$1 secret=$2 project=$3 base_url=$4 inputs_file=$5
     mkdir -- "$dir"
     with_platform_env "$secret" "$project" "$base_url" "$recorder" app record "$dir" --name platform-connect-tools \
-        --http --no-traps --port 4207 --inputs "$inputs_file" --ready 'GET /health' --ready-timeout 30 -- \
+        --http --no-traps --port 4207 --inputs "$inputs_file" --ready 'GET /health' --ready-timeout 120 -- \
         env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 

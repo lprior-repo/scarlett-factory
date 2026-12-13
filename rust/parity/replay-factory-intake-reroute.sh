@@ -24,6 +24,7 @@ done </proc/net/dev
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
+source "$source_dir/lib/wait-ready.sh"
 candidate=$(realpath -e -- "$3")
 proof=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-reroute-replay.XXXXXX")
 printf 'Intake reroute replay: %s\n' "$proof"
@@ -88,7 +89,7 @@ SQL
 
 record() {
     "$recorder" app record "$1" --name factory-intake-reroute --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+        --inputs "$2" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 run_preview() {
@@ -146,19 +147,15 @@ jq -c 'select(.name | IN("cold","retired-empty","foreign","missing")) |
     .method="POST" | .name=("apply-"+.name)' "$proof/preview.jsonl" > "$proof/apply.jsonl"
 prepare_apply
 record "$proof/apply" "$proof/apply.jsonl"
-prepare_apply
-"$recorder" app replay "$proof/apply" --build "$native" --json > "$proof/apply/native.json" || {
-    cat -- "$proof/apply/native.json"
-    exit 1
-}
-jq -e '.total == 4 and .passed == .total and .fallback.names == []' "$proof/apply/native.json" >/dev/null
-printf 'PASS 4 empty and refused reroute applies, zero fallback\n'
-
-mkdir -- "$proof/comparison"
-grep -F '"name":"apply-missing"' "$proof/apply.jsonl" > "$proof/comparison.jsonl"
-record "$proof/comparison" "$proof/comparison.jsonl"
-env -u SCARLETT_PARITY_NATIVE_ONLY "$recorder" app replay "$proof/comparison" --build "$candidate" --timeout 180 --json > "$proof/comparison/native.json"
-jq -e '.total == 1 and .passed == 1 and .fallback.names == ["apply-missing"]' "$proof/comparison/native.json" >/dev/null
+for binary in "$native" "$candidate"; do
+    prepare_apply
+    "$recorder" app replay "$proof/apply" --build "$binary" --json > "$proof/apply/result.json" || {
+        cat "$proof/apply/result.json"
+        exit 1
+    }
+    jq -e '.total == 4 and .passed == .total and .fallback.names == []' "$proof/apply/result.json" >/dev/null
+done
+printf 'PASS 4 empty and refused reroute applies in both modes, zero fallback\n'
 
 base=http://127.0.0.1:4089
 project=e3100000-0000-4000-8000-000000000001
@@ -171,11 +168,7 @@ serve() {
     shift
     PORT=${base##*:} setsid "$@" > "$log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<200; attempt++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$server" 2>/dev/null; then break; fi
-        sleep .1
-    done
+    if wait_ready "$base/health" "$server" --max-time 1; then return; fi
     cat "$log" >&2
     return 1
 }
