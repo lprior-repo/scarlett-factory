@@ -112,6 +112,14 @@ run_inner() {
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary @-)
       status=$(printf '%s' "$body" | curl "${args[@]}" "http://127.0.0.1:4127$path")
+      if [[ $name == memory-multi-turn || $name == memory-anthropic-multi-turn ]]; then
+        jq -e --argjson request "$body" '
+          [.messages[].id] as $ids |
+          all($ids[]; type == "string" and length > 0) and
+          ($ids | length) == (($request.messages | length) + 1) and
+          ($ids | unique | length) == ($ids | length)
+        ' "$LAB/body" >/dev/null || { echo "$kind $name returned missing or duplicate message IDs" >&2; return 1; }
+      fi
       if grep -q '"key":"part-error:' "$LAB/body"; then
         node "$ROOT/factory-oracle-normalize-sse.mjs" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
         mv -- "$LAB/verified-body" "$LAB/body"
