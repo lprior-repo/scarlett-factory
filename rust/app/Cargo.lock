@@ -613,6 +613,7 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-board-engine",
+ "factory-boards",
  "factory-catalog",
  "factory-decisions",
  "factory-dispatcher",
@@ -621,6 +622,7 @@ dependencies = [
  "factory-gitlab",
  "factory-integration-core",
  "factory-live-sessions",
+ "factory-processors",
  "factory-rig",
  "factory-run-start",
  "factory-sandbox",
@@ -816,6 +818,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-boards"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "factory-catalog"
 version = "0.1.0"
 dependencies = [
@@ -909,6 +920,21 @@ dependencies = [
  "mastra-workspace",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "factory-processors"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "factory-board-engine",
+ "factory-boards",
+ "factory-integration-core",
+ "mastra-agent",
+ "mastra-sessions",
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

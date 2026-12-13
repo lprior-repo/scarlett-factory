@@ -113,7 +113,17 @@ async fn receive(
     )
     .await?;
     let wake = if !summary && owner(&mut tx, scope).await? {
-        Some(deliver(&mut tx, scope, &signal, &receipt.id, Some(reason)).await?)
+        Some(
+            deliver(
+                &mut tx,
+                &scope.thread_id,
+                &scope.resource_id,
+                &signal,
+                &receipt.id,
+                Some(reason),
+            )
+            .await?,
+        )
     } else {
         if !summary {
             failed(&mut tx, &scope.thread_id, &receipt.id).await?;
@@ -139,14 +149,15 @@ async fn receive(
 
 async fn deliver(
     tx: &mut Transaction<'_, Postgres>,
-    scope: &SubscriptionFields,
+    thread: &str,
+    resource: &str,
     signal: &Value,
     receipt: &str,
     reason: Option<&str>,
 ) -> sqlx::Result<Value> {
     let id = Uuid::new_v4().to_string();
     let content = notification::content(signal, receipt, &id);
-    append(tx, scope, &id, "signal", &content).await?;
+    append_message(tx, thread, resource, &id, "signal", &content).await?;
     sqlx::query(
         r#"UPDATE mastra_notifications SET status='delivered', "deliveredSignalId"=$3,
              "deliveredAt"=now(), "deliveredAtZ"=now(), "deliveryReason"=COALESCE($4,"deliveryReason"),
@@ -155,7 +166,7 @@ async fn deliver(
              "updatedAt"=now(), "updatedAtZ"=now()
            WHERE "threadId"=$1 AND id=$2"#,
     )
-    .bind(&scope.thread_id)
+    .bind(thread)
     .bind(receipt)
     .bind(id)
     .bind(reason)
@@ -163,6 +174,75 @@ async fn deliver(
     .await?;
 
     Ok(content)
+}
+
+pub(super) async fn deliver_rule(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    resource: &str,
+    signal: &Value,
+) -> sqlx::Result<Value> {
+    let receipt =
+        mastra_pg::notifications::receive(tx, thread, resource, "code-agent", signal).await?;
+    deliver(tx, thread, resource, signal, &receipt.id, Some("idle-high")).await
+}
+
+pub(super) async fn append_state(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    resource: &str,
+    state: &factory_processors::signal::StateSnapshot,
+) -> sqlx::Result<()> {
+    let previous: Option<Value> = sqlx::query_scalar(
+        r#"SELECT metadata::jsonb->'mastra'->'stateSignals'->$3::text
+           FROM mastra_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
+    )
+    .bind(thread)
+    .bind(resource)
+    .bind(state.id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let tracking = previous.unwrap_or_default();
+    let unchanged =
+        tracking["currentCacheKey"] == state.cache_key && tracking["currentMode"] == "snapshot";
+    if unchanged
+        && let Some(id) = tracking["lastSnapshotSignalId"].as_str()
+        && sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(SELECT FROM mastra_messages WHERE thread_id=$1 AND "resourceId"=$2
+               AND id=$3 AND role='signal' AND type=$4)"#,
+        )
+        .bind(thread)
+        .bind(resource)
+        .bind(id)
+        .bind(state.id)
+        .fetch_one(&mut **tx)
+        .await?
+    {
+        return Ok(());
+    }
+    let version = tracking["version"]
+        .as_u64()
+        .unwrap_or_default()
+        .saturating_add(u64::from(!unchanged))
+        .max(1);
+    let id = Uuid::new_v4().to_string();
+    let content = notification::state_content(state, version, thread, &id);
+    append_message(tx, thread, resource, &id, "signal", &content).await?;
+    let mut copies = tracking["activeCopies"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    copies.push(json!({"id":id,"mode":"snapshot","version":version,"cacheKey":state.cache_key}));
+    let next = json!({"currentCacheKey":state.cache_key,"currentMode":"snapshot","version":version,
+        "lastSignalId":id,"lastSnapshotSignalId":id,"updatedAt":content["metadata"]["signal"]["createdAt"],
+        "activeCopies":copies});
+    sqlx::query(
+        r#"UPDATE mastra_threads SET metadata=metadata::jsonb || jsonb_build_object('mastra',
+           COALESCE(metadata::jsonb->'mastra','{}') || jsonb_build_object('stateSignals',
+              COALESCE(metadata::jsonb->'mastra'->'stateSignals','{}') || jsonb_build_object($3::text,$4::jsonb)))
+           WHERE id=$1 AND "resourceId"=$2"#
+    ).bind(thread).bind(resource).bind(state.id).bind(next).execute(&mut **tx).await?;
+    Ok(())
 }
 
 async fn failed(
@@ -195,33 +275,102 @@ async fn respond(
     scope: &SubscriptionFields,
     content: &Value,
 ) -> sqlx::Result<()> {
-    let (answer, usage) = notification::respond(storage, scope, content).await;
+    let (answer, usage) = notification::respond(storage, &scope.into(), content).await;
     let mut tx = storage.pool.begin().await?;
     if owner(&mut tx, scope).await? {
-        append(
+        append_answer(
             &mut tx,
-            scope,
-            &Uuid::new_v4().to_string(),
-            "assistant",
+            &scope.thread_id,
+            &scope.resource_id,
             &answer,
+            usage.as_ref(),
         )
         .await?;
-        if let Some(usage) = usage.filter(|usage| usage["totalTokens"].is_number()) {
-            let prior: Option<Value> = sqlx::query_scalar(
-                r#"SELECT metadata->'tokenUsage' FROM mastra_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
-            )
-            .bind(&scope.thread_id)
-            .bind(&scope.resource_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            let usage = notification::sum_usage(&prior.unwrap_or_default(), &usage);
-            sqlx::query(r#"UPDATE mastra_threads SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('tokenUsage',$3::jsonb)
-                WHERE id=$1 AND "resourceId"=$2"#)
-                .bind(&scope.thread_id).bind(&scope.resource_id).bind(Json(usage)).execute(&mut *tx).await?;
-        }
         tx.commit().await?;
     }
 
+    Ok(())
+}
+
+pub(super) async fn respond_rule(
+    storage: &ProjectReads,
+    binding: &factory_processors::work_item::WorkItemRunBinding,
+    owner: &str,
+    resource: &str,
+    content: &Value,
+) -> sqlx::Result<()> {
+    let thread = &binding.thread_id;
+    let scope = notification::NotificationContext {
+        org_id: &binding.org_id,
+        owner_id: Some(owner),
+        session_id: Some(&binding.session_id),
+        thread_id: thread,
+        resource_id: resource,
+    };
+    let (answer, usage) = notification::respond(storage, &scope, content).await;
+    let mut tx = storage.pool.begin().await?;
+    let current = sqlx::query_scalar::<_, bool>(
+        r#"SELECT true FROM source_control_sessions s
+           JOIN mastra_threads t ON t.id=$4 AND t."resourceId"=$5
+           JOIN factory_run_bindings b ON b.org_id=s.org_id
+             AND b.factory_project_id=s.factory_project_id AND b.session_id=s.session_id
+             AND b.thread_id=t.id AND b.status='active' AND b.stop_requested_at IS NULL
+           WHERE s.session_id=$1 AND s.org_id=$2 AND s.user_id=$3
+             AND t.metadata->>'factorySessionId'=s.session_id
+             AND b.id=$6::uuid AND b.resource_id=$5 AND b.factory_project_id=$7
+             AND b.branch=$8 AND s.branch=$8 AND b.revoked_at IS NULL
+           FOR SHARE OF s,b FOR UPDATE OF t"#,
+    )
+    .bind(&binding.session_id)
+    .bind(&binding.org_id)
+    .bind(owner)
+    .bind(thread)
+    .bind(resource)
+    .bind(&binding.id)
+    .bind(&binding.factory_project_id)
+    .bind(&binding.branch)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if current.is_some() {
+        append_answer(&mut tx, thread, resource, &answer, usage.as_ref()).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn append_answer(
+    tx: &mut Transaction<'_, Postgres>,
+    thread: &str,
+    resource: &str,
+    answer: &Value,
+    usage: Option<&Value>,
+) -> sqlx::Result<()> {
+    append_message(
+        tx,
+        thread,
+        resource,
+        &Uuid::new_v4().to_string(),
+        "assistant",
+        answer,
+    )
+    .await?;
+    if let Some(usage) = usage.filter(|usage| usage["totalTokens"].is_number()) {
+        let prior: Option<Value> = sqlx::query_scalar(
+            r#"SELECT metadata->'tokenUsage' FROM mastra_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
+        )
+        .bind(thread)
+        .bind(resource)
+        .fetch_one(&mut **tx)
+        .await?;
+        let usage = notification::sum_usage(&prior.unwrap_or_default(), usage);
+        sqlx::query(r#"UPDATE mastra_threads SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('tokenUsage',$3::jsonb)
+            WHERE id=$1 AND "resourceId"=$2"#)
+            .bind(thread)
+            .bind(resource)
+            .bind(Json(usage))
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 
@@ -251,9 +400,10 @@ async fn owner(
     .map(|row| row.is_some())
 }
 
-async fn append(
+async fn append_message(
     tx: &mut Transaction<'_, Postgres>,
-    scope: &SubscriptionFields,
+    thread: &str,
+    resource: &str,
     id: &str,
     role: &str,
     content: &Value,
@@ -263,10 +413,10 @@ async fn append(
         &[NewMessage {
             id,
             role,
-            thread_id: &scope.thread_id,
-            resource_id: &scope.resource_id,
+            thread_id: thread,
+            resource_id: resource,
             content: &content.to_string(),
-            created_at: None,
+            created_at: Some(&chrono::Utc::now().to_rfc3339()),
         }],
         None,
     )

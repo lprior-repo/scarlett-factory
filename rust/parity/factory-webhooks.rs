@@ -481,7 +481,7 @@ async fn record_evaluation(
     effect: Option<(&Value, &Value)>,
     item: Option<(&str, i32)>,
     now: chrono::DateTime<Utc>,
-) -> sqlx::Result<bool> {
+) -> sqlx::Result<Option<String>> {
     let (item_id, revision) = item.unzip();
     let result = json!({
         "status":"accepted","itemId":item_id,"revision":revision,"code":null,"reason":null,
@@ -496,7 +496,7 @@ async fn record_evaluation(
         .fetch_optional(&mut *conn)
         .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let evaluation: String = sqlx::query_scalar(RULE_EVALUATION_SQL)
         .bind(ingress)
@@ -504,13 +504,13 @@ async fn record_evaluation(
         .fetch_one(&mut *conn)
         .await?;
     if let Some((actor, decision)) = effect {
-        sqlx::query(
+        let id = sqlx::query_scalar(
             "INSERT INTO factory_deferred_decisions
              (id,org_id,factory_project_id,evaluation_id,work_item_id,source_key,idempotency_key,
               causal_chain,actor,decision,status,attempts,delivery_generation,failure_occurrence,
               available_at,completed_at,created_at,updated_at)
              VALUES(gen_random_uuid(),$1,$2,$3,$4,$6::jsonb->>'sourceKey',$6::jsonb->>'idempotencyKey',
-                '[]'::jsonb,$5,$6,'succeeded',1,0,0,$7,$7,$7,$7)",
+                '[]'::jsonb,$5,$6,'succeeded',1,0,0,$7,$7,$7,$7) RETURNING id::text",
         )
         .bind(org)
         .bind(project)
@@ -519,10 +519,11 @@ async fn record_evaluation(
         .bind(actor)
         .bind(decision)
         .bind(now)
-        .execute(conn)
+        .fetch_one(conn)
         .await?;
+        return Ok(Some(id));
     }
-    Ok(true)
+    Ok(None)
 }
 
 struct LinkedIngest {
@@ -845,46 +846,6 @@ struct BranchOwner {
     issue: Option<String>,
 }
 
-impl BranchOwner {
-    async fn inactive_build_role(
-        &self,
-        conn: &mut PgConnection,
-        org: &str,
-        project: &str,
-        key: &str,
-    ) -> Result<Option<String>, OrderError> {
-        if self.board != "work" {
-            return Ok(None);
-        }
-        let Some(board) = super::factory_intake_registry::load_work_board(conn, org, project)
-            .await?
-            .and_then(|stored| super::factory_intake_board_compile::compile(&stored.definition))
-            .filter(|board| board.pr_review_phase.is_some())
-        else {
-            return Ok(None);
-        };
-        let Some((_, role)) = board
-            .roles
-            .into_iter()
-            .find(|(phase, _)| Some(phase) == board.build_phase.as_ref())
-        else {
-            return Ok(None);
-        };
-        let active_or_attached = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT FROM factory_run_bindings WHERE org_id=$1
-                AND factory_project_id=$2 AND work_item_id=$3 AND role=$4 AND status='active')
-             OR EXISTS (SELECT FROM factory_work_item_sources s JOIN factory_board_items b
-                ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id AND b.work_item_id=s.work_item_id
-                WHERE s.org_id=$1 AND s.factory_project_id=$2 AND b.id::text=$3
-                AND s.integration_id='gitlab' AND s.source_type='pull-request'
-                AND s.external_id IN ($5, 'pull-request:' || $5))",
-        )
-        .bind(org).bind(project).bind(&self.id).bind(&role).bind(key)
-        .fetch_one(conn).await?;
-        Ok((!active_or_attached).then_some(role))
-    }
-}
-
 fn gitlab_note_decision(payload: &Value, role: &str, identity: &str, host: &str) -> Option<Value> {
     let mr = &payload["merge_request"];
     let note = &payload["object_attributes"];
@@ -953,10 +914,7 @@ async fn gitlab_comment_requires_original(
             if targets.len() != 1 || owners.next().is_some() || !trusted || factory_authored {
                 return Ok(true);
             }
-            let Some(role) = owner
-                .inactive_build_role(&mut tx, org, project, &key)
-                .await?
-            else {
+            let Some((board, role)) = owner.build_role(&mut tx, org, project, &key).await? else {
                 return Ok(true);
             };
             let Some(decision) = gitlab_note_decision(&event.payload, &role, identity, host) else {
@@ -964,7 +922,7 @@ async fn gitlab_comment_requires_original(
             };
             let actor = json!({"type":"gitlab","username":username,"trusted":trusted,"factoryAuthored":factory_authored});
             let now = Utc::now().trunc_subsecs(3);
-            record_evaluation(
+            let Some(source_id) = record_evaluation(
                 &mut tx,
                 org,
                 project,
@@ -973,8 +931,28 @@ async fn gitlab_comment_requires_original(
                 Some((&owner.id, owner.revision)),
                 now,
             )
-            .await?;
-            tx.commit().await?;
+            .await?
+            else {
+                return Ok(false);
+            };
+            let Some(target) = owner
+                .target(&mut tx, storage, org, project, branch, &role)
+                .await?
+            else {
+                return Ok(true);
+            };
+            if let authoring::Target::Active(active) = target {
+                let Some(content) = active
+                    .deliver(&mut tx, board, &role, &decision, source_id)
+                    .await?
+                else {
+                    return Ok(true);
+                };
+                tx.commit().await?;
+                active.respond(storage, &content).await?;
+            } else {
+                tx.commit().await?;
+            }
             return Ok(false);
         }
     }
@@ -1110,7 +1088,7 @@ async fn gitlab_intake_requires_original(
             evaluator,
         } = plan;
         key.lock(&mut tx, org, project).await?;
-        if !record_evaluation(
+        if record_evaluation(
             &mut tx,
             org,
             project,
@@ -1120,6 +1098,7 @@ async fn gitlab_intake_requires_original(
             now,
         )
         .await?
+        .is_none()
         {
             let replay: bool = sqlx::query_scalar(
                 "SELECT result->>'status'='accepted' AND result->'decisions'->0->>'sourceKey'=$4
@@ -1180,6 +1159,8 @@ async fn gitlab_intake_requires_original(
     Ok(false)
 }
 
+#[path = "factory-gitlab-authoring.rs"]
+mod authoring;
 #[path = "factory-gitlab-delivery.rs"]
 mod delivery;
 pub(crate) use delivery::run as run_notifications;

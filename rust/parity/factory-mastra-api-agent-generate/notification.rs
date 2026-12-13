@@ -38,6 +38,26 @@ pub(in crate::units) fn content(signal: &Value, record: &str, id: &str) -> Value
     )
 }
 
+pub(in crate::units) struct NotificationContext<'a> {
+    pub org_id: &'a str,
+    pub owner_id: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub thread_id: &'a str,
+    pub resource_id: &'a str,
+}
+
+impl<'a> From<&'a SubscriptionFields> for NotificationContext<'a> {
+    fn from(scope: &'a SubscriptionFields) -> Self {
+        Self {
+            org_id: &scope.org_id,
+            owner_id: Some(&scope.data.owner_id),
+            session_id: scope.session_id.as_deref(),
+            thread_id: &scope.thread_id,
+            resource_id: &scope.resource_id,
+        }
+    }
+}
+
 pub(in crate::units) fn signal_content(
     id: &str,
     tag: &str,
@@ -58,9 +78,41 @@ pub(in crate::units) fn signal_content(
     })
 }
 
+pub(in crate::units) fn state_content(
+    state: &factory_processors::signal::StateSnapshot,
+    version: u64,
+    thread: &str,
+    id: &str,
+) -> Value {
+    let now = Utc::now();
+    let timestamp = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let mut signal = json!({
+        "id":id,
+        "type":"state",
+        "tagName":state.tag_name,
+        "createdAt":timestamp,
+        "acceptedAt":timestamp,
+        "metadata":{
+            "value":state.value,
+            "state":{"id":state.id,"cacheKey":state.cache_key,"mode":"snapshot","threadId":thread,"version":version}
+        }
+    });
+    if let Some(attributes) = &state.attributes {
+        signal["attributes"] = Value::Object(attributes.clone());
+    }
+    json!({
+        "format":2,
+        "parts":[super::estimated_part(
+            json!({"type":"text","text":state.contents,"createdAt":now.timestamp_millis()}),
+            "text"
+        )],
+        "metadata":{"signal":signal}
+    })
+}
+
 pub(in crate::units) async fn respond(
     storage: &ProjectReads,
-    scope: &SubscriptionFields,
+    scope: &NotificationContext<'_>,
     message: &Value,
 ) -> (Value, Option<Value>) {
     let mut signal = message["metadata"]["signal"].clone();
@@ -87,34 +139,34 @@ pub(in crate::units) async fn respond(
 
 async fn generate(
     storage: &ProjectReads,
-    scope: &SubscriptionFields,
+    scope: &NotificationContext<'_>,
     input: &str,
 ) -> Result<(Value, Value), Value> {
     let failed = || json!({"name":"Error","message":"Notification generation failed."});
     let pool = &storage.pool;
-    let owner = &scope.data.owner_id;
+    let owner = scope.owner_id.ok_or_else(failed)?;
     let address = Address {
-        session: scope.session_id.as_deref().ok_or_else(failed)?,
-        thread: &scope.thread_id,
-        resource: &scope.resource_id,
+        session: scope.session_id.ok_or_else(failed)?,
+        thread: scope.thread_id,
+        resource: scope.resource_id,
     };
-    let policy = resolve_for(pool, &scope.org_id, owner, address, &["gitlab"])
+    let policy = resolve_for(pool, scope.org_id, owner, address, &["gitlab"])
         .await
         .map_err(|_| failed())?
         .ok_or_else(failed)?;
     let credential_owner = match policy.scope() {
-        CredentialScope::User if policy.owner() == owner => Some(owner.as_str()),
+        CredentialScope::User if policy.owner() == owner => Some(owner),
         CredentialScope::Factory if policy.owner() == scope.org_id => None,
         _ => return Err(failed()),
     };
-    observer::notification_pending_tokens(pool, &scope.thread_id, &scope.resource_id)
+    observer::notification_pending_tokens(pool, scope.thread_id, scope.resource_id)
         .await
         .map_err(|_| failed())?;
     let selected = sqlx::query_scalar::<_, Option<String>>(
         r#"SELECT metadata->>'currentModelId' FROM mastra_threads WHERE id=$1 AND "resourceId"=$2"#,
     )
-    .bind(&scope.thread_id)
-    .bind(&scope.resource_id)
+    .bind(scope.thread_id)
+    .bind(scope.resource_id)
     .fetch_one(pool)
     .await
     .map_err(|_| failed())?
@@ -122,7 +174,7 @@ async fn generate(
     .or_else(|| policy.default_model_id().map(str::to_owned))
     .unwrap_or_else(build_model);
     let (provider, model) = selected.split_once('/').ok_or_else(failed)?;
-    let key=provider_key(storage,&scope.org_id,credential_owner,provider).await.map_err(|_|failed())?
+    let key=provider_key(storage,scope.org_id,credential_owner,provider).await.map_err(|_|failed())?
         .ok_or_else(|| json!({"name":"ProviderAuthRequiredError","message":missing_key(credential_owner,provider,model)}))?;
     let kind = match provider {
         "openai" => WireKind::OpenAi,

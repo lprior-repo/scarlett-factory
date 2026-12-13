@@ -1,5 +1,5 @@
 use super::{
-    ProjectReads, SubscriptionFields, append, deliver, failed, notification, owner, respond,
+    ProjectReads, SubscriptionFields, append_message, deliver, failed, notification, owner, respond,
 };
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -129,7 +129,17 @@ async fn flush(
     let mut ids = Vec::new();
     for (id, signal) in items {
         if signal["summaryAt"].is_null() {
-            wake.push(deliver(&mut tx, &scope, &signal, &id, None).await?);
+            wake.push(
+                deliver(
+                    &mut tx,
+                    &scope.thread_id,
+                    &scope.resource_id,
+                    &signal,
+                    &id,
+                    None,
+                )
+                .await?,
+            );
         } else {
             ids.push((id, signal["priority"].as_str().unwrap_or("low").to_owned()));
         }
@@ -163,7 +173,15 @@ async fn flush(
             json!({"pending":pending,"priority":highest}),
             metadata,
         );
-        append(&mut tx, &scope, &id, "signal", &message).await?;
+        append_message(
+            &mut tx,
+            &scope.thread_id,
+            &scope.resource_id,
+            &id,
+            "signal",
+            &message,
+        )
+        .await?;
         sqlx::query(
             r#"UPDATE mastra_notifications SET "summaryAt"=NULL,"summaryAtZ"=NULL,
              "summarySignalId"=$3,"lastDeliveryAttemptAt"=now(),"lastDeliveryAttemptAtZ"=now(),

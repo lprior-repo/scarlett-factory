@@ -24,6 +24,7 @@ chrono = "0.4"
 chrono-tz = "=0.10.4"
 cron = "=0.15.0"
 factory-board-engine = { path = "../factory-board-engine" }
+factory-boards = { path = "../factory-boards" }
 factory-decisions = { path = "../factory-decisions" }
 factory-dispatcher = { path = "../factory-dispatcher" }
 factory-feed = { path = "../factory-feed" }
@@ -31,6 +32,7 @@ factory-github = { path = "../factory-github" }
 factory-gitlab = { path = "../factory-gitlab" }
 factory-integration-core = { path = "../factory-integration-core" }
 factory-live-sessions = { path = "../factory-live-sessions" }
+factory-processors = { path = "../factory-processors" }
 factory-rig = { path = "../factory-rig" }
 factory-run-start = { path = "../factory-run-start" }
 factory-sandbox = { path = "../factory-sandbox" }

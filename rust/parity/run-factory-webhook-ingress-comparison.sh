@@ -238,6 +238,157 @@ SQL
     cat "$log" >&2; return 1
   }
   stop_app() { kill -TERM -- -"$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=''; }
+  active_authoring_session() {
+    local project=a9000000-0000-4000-8000-000000000001
+    local installation=b9000000-0000-4000-8000-000000000001
+    local repository=c9000000-0000-4000-8000-000000000001
+    local connection=d9000000-0000-4000-8000-000000000001
+    local project_repository=e9000000-0000-4000-8000-000000000001
+    local work_item=a9100000-0000-4000-8000-000000000001
+    local board_item=a9200000-0000-4000-8000-000000000001
+    local source=a9300000-0000-4000-8000-000000000001
+    local binding=a9400000-0000-4000-8000-000000000001
+    local session=a9500000-0000-4000-8000-000000000001
+    local host=127.0.0.1:44123 source_id bootstrap_status body status state
+    source_id="gitlab-project:$(printf '{\"version\":2,\"host\":\"%s\",\"projectId\":\"99\"}' "$host" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+    gitlab_link_seed 0
+    psql -Xq -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<SQL
+INSERT INTO factory_projects (id,org_id,created_by,name,created_at,updated_at)
+VALUES ('$project','local','local','Active GitLab webhook fixture',now(),now());
+INSERT INTO source_control_installations (id,integration_id,org_id,connected_by_user_id,external_id,provider_metadata,created_at)
+VALUES ('$installation','gitlab','local','local','direct',jsonb_build_object('host','$host'),now());
+INSERT INTO source_control_repositories (id,installation_id,external_id,slug,default_branch,provider_metadata,created_at,updated_at)
+VALUES ('$repository','$installation','99','octo/repo','main','{}',now(),now());
+INSERT INTO factory_project_source_control_connections (id,factory_project_id,integration_id,installation_id,created_by_user_id,created_at)
+VALUES ('$connection','$project','gitlab','$installation','local',now());
+INSERT INTO factory_project_repositories (id,connection_id,repository_id,in_environment,position,created_at,updated_at)
+VALUES ('$project_repository','$connection','$repository',true,0,now(),now());
+INSERT INTO intake_org_settings (id,org_id,config,created_at,updated_at)
+VALUES (gen_random_uuid(),'local',jsonb_build_object('gitlab',jsonb_build_object('enabled',true,'sourceIds',jsonb_build_array('$source_id'))),now(),now())
+ON CONFLICT (org_id) DO UPDATE SET config=EXCLUDED.config,updated_at=now();
+INSERT INTO intake_source_subscriptions (id,org_id,integration_id,source_id,factory_project_id,created_at,updated_at)
+VALUES (gen_random_uuid(),'local','gitlab','$source_id','$project',now(),now());
+INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at)
+VALUES ('$work_item','local','$project','GitLab authoring card',now(),now());
+INSERT INTO factory_board_items (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,created_by,created_at,updated_at)
+VALUES ('$board_item','local','$project','$work_item','work','["execute"]','[]',
+  jsonb_build_object('work',jsonb_build_object('sessionId','$session','threadId','$session','branch','parity-authoring-branch','startedBy','local')),
+  'local',now(),now());
+INSERT INTO factory_work_item_sources (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,external_id,url,labels,role,created_at,updated_at)
+VALUES ('$source','local','$project','$work_item','gitlab','gitlab','issue','fixture-authoring-issue',
+  'https://127.0.0.1:44123/octo/repo/-/issues/11','[]','origin',now(),now());
+INSERT INTO factory_run_bindings (id,org_id,factory_project_id,work_item_id,role,thread_id,resource_id,session_id,branch,status,created_at)
+VALUES ('$binding','local','$project','$board_item','work','$session','local','$session','parity-authoring-branch','active',now());
+INSERT INTO source_control_sessions (id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,title,visibility,created_at,updated_at)
+VALUES (gen_random_uuid(),'$session','$project_repository','$project','local','local','parity-authoring-branch','main','Authoring fixture','private',now(),now());
+INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+VALUES ('$session','local','Authoring fixture',jsonb_build_object('factorySessionId','$session'),now(),now());
+SQL
+    local session_body
+    session_body=$(jq -cn --arg session "$session" '{sessionId:$session,branch:"parity-authoring-branch"}')
+    bootstrap_status=$(curl -sS --max-time 20 -o "$LAB/$kind.active-session.body" -w '%{http_code}' -X POST \
+      -H 'content-type: application/json' --data-binary "$session_body" \
+      "http://127.0.0.1:4127/web/source-control/projects/$project_repository/sessions" 2>/dev/null || true)
+    [[ $bootstrap_status == 200 ]]
+    jq -e --arg session "$session" --arg project "$project" --arg repository "$project_repository" '
+      .session.sessionId==$session and .session.orgId=="local" and .session.userId=="local" and
+      .session.factoryProjectId==$project and .session.projectRepositoryId==$repository and
+      .session.branch=="parity-authoring-branch" and .session.visibility=="private"
+    ' "$LAB/$kind.active-session.body" >/dev/null
+    body=$(gitlab_body note-authoring alice 'looks good to me' '')
+    body=${body//gitlab.example/$host}
+    local suffix deadline
+    for suffix in first duplicate; do
+      status=$(curl -sS --max-time 60 -X POST -o "$LAB/$kind.active-$suffix.body" -w '%{http_code}' \
+        -H 'content-type: application/json' -H 'x-gitlab-event: Note Hook' -H "x-gitlab-token: $GITLAB_SECRET" \
+        --data-binary "$body" http://127.0.0.1:4127/web/gitlab/webhook)
+      [[ $status == 202 ]]
+      jq -e '.=={"ok":true}' "$LAB/$kind.active-$suffix.body" >/dev/null
+      deadline=$((SECONDS+30))
+      until [[ $(psql_q "SELECT count(*) FROM mastra_messages WHERE thread_id='$session'") == 4 &&
+               $(psql_q "SELECT status FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id='$project' AND work_item_id='$board_item'") == succeeded ]]; do
+        ((SECONDS < deadline)) || { echo "$kind active authoring did not settle" >&2; return 1; }
+        sleep .1
+      done
+      snapshot >"$LAB/$kind.active-$suffix.after"
+    done
+    diff -u "$LAB/$kind.active-first.after" "$LAB/$kind.active-duplicate.after"
+    state="$LAB/$kind.active-authoring.state.json"
+    psql -XqAt -v ON_ERROR_STOP=1 -h "$LAB/pgsock" -U factory -d "$DB" <<SQL >"$state"
+SELECT jsonb_build_object(
+ 'ingress',(SELECT jsonb_agg(jsonb_build_object('identity',i.identity,'result',i.result)) FROM factory_rule_ingress i
+   WHERE i.org_id='local' AND i.factory_project_id='$project' AND i.result->>'itemId'='$board_item'),
+ 'decisions',(SELECT jsonb_agg(jsonb_build_object('id',d.id,'status',d.status,'attempts',d.attempts,'workItemId',d.work_item_id,
+   'decision',d.decision,'idempotencyKey',d.idempotency_key,'failureCode',d.failure_code)) FROM factory_deferred_decisions d
+   WHERE d.org_id='local' AND d.factory_project_id='$project' AND d.work_item_id='$board_item'),
+ 'notifications',(SELECT jsonb_agg(jsonb_build_object('id',n.id,'sourceId',n."sourceId",'source',n.source,'kind',n.kind,'priority',n.priority,'status',n.status,
+   'deliveryReason',n."deliveryReason",'deliveryAttempts',n."deliveryAttempts",'coalescedCount',n."coalescedCount",
+   'summary',n.summary,'payloadMessage',n.payload->>'message','resourceId',n."resourceId",'agentId',n."agentId",
+   'dedupeKey',n."dedupeKey",'deliveredSignalId',n."deliveredSignalId")) FROM mastra_notifications n
+   WHERE n."threadId"='$session' AND n.source='factory' AND n.kind='rule-message'),
+ 'messages',(SELECT jsonb_agg(jsonb_build_object('role',m.role,'type',m.type,
+   'text',m.content::jsonb#>>'{parts,0,text}',
+   'errorName',m.content::jsonb#>>'{parts,0,error,name}',
+   'errorMessage',m.content::jsonb#>>'{parts,0,error,message}',
+   'signal',m.content::jsonb#>'{metadata,signal}') ORDER BY m."createdAt",m.id)
+   FROM mastra_messages m WHERE m.thread_id='$session'),
+ 'threadSignals',(SELECT metadata#>'{mastra,stateSignals}' FROM mastra_threads WHERE id='$session'))::text;
+SQL
+    jq -e --arg board "$board_item" --arg binding "$binding" --arg note 'alice commented on GitLab merge request !7 (https://127.0.0.1:44123/octo/repo/-/merge_requests/7#note_15). Read the comment, address it if you agree, and push the fixes to the merge-request branch. Reply in GitLab to anything you are deliberately not changing.' '
+      (.ingress|length)==1 and .ingress[0].result.status=="accepted" and .ingress[0].result.itemId==$board and
+      (.ingress[0].result.decisions|length)==1 and
+      (.decisions|length)==1 and .decisions[0].status=="succeeded" and .decisions[0].attempts==1 and
+      .decisions[0].workItemId==$board and .decisions[0].decision.type=="sendMessage" and
+      .decisions[0].decision.priority=="high" and .decisions[0].failureCode==null and
+      (.notifications|length)==1 and .notifications[0].source=="factory" and .notifications[0].kind=="rule-message" and
+      .notifications[0].priority=="high" and .notifications[0].status=="delivered" and
+      .notifications[0].deliveryReason=="idle-high" and .notifications[0].deliveryAttempts==0 and
+      .notifications[0].coalescedCount==1 and .notifications[0].summary==$note and
+      .notifications[0].payloadMessage==$note and .notifications[0].resourceId=="local" and
+      .notifications[0].agentId=="code-agent" and
+      .notifications[0].dedupeKey==.decisions[0].decision.idempotencyKey and
+      .notifications[0].sourceId==.decisions[0].id and
+      .notifications[0].dedupeKey==.decisions[0].idempotencyKey and
+      (.messages|length)==4 and
+      ([.messages[].role]==["signal","signal","signal","assistant"]) and
+      ([.messages[].type]==["notification","factory-phase","factory-work-item","v2"]) and
+      .messages[0].text==$note and
+      .messages[0].signal.attributes.source=="factory" and .messages[0].signal.attributes.type=="rule-message" and
+      .messages[0].signal.attributes.kind=="rule-message" and .messages[0].signal.attributes.priority=="high" and
+      .messages[0].signal.attributes.status=="delivered" and
+      .messages[0].signal.metadata.notification.recordId==.notifications[0].id and
+      .messages[0].signal.id==.notifications[0].deliveredSignalId and
+      (.messages[1].text|contains("Factory work phase: Building (execute)")) and
+      .messages[1].signal.attributes.status=="active" and .messages[1].signal.attributes.stage=="execute" and
+      .messages[1].signal.attributes.role=="work" and .messages[1].signal.attributes.revision==1 and
+      .messages[1].signal.metadata.value.phase.bindingId==$binding and
+      .messages[1].signal.metadata.value.phase.itemId==$board and
+      .threadSignals["factory-phase"].lastSignalId==.messages[1].signal.id and
+      .threadSignals["factory-phase"].currentCacheKey==.messages[1].signal.metadata.state.cacheKey and
+      (.messages[2].text|contains("Work item: \"GitLab authoring card\"")) and
+      (.messages[2].text|contains("Your branch: parity-authoring-branch")) and
+      .messages[2].signal.attributes.id==$board and .messages[2].signal.attributes.stage=="execute" and
+      .messages[2].signal.metadata.value.workItem.id==$board and
+      .threadSignals["factory-work-item"].lastSignalId==.messages[2].signal.id and
+      .threadSignals["factory-work-item"].currentCacheKey==.messages[2].signal.metadata.state.cacheKey and
+      .messages[3].errorName=="ProviderAuthRequiredError" and
+      .messages[3].errorMessage=="No usable openai credential is available for openai/gpt-5.6-sol. This Factory uses organization credentials only, so personal provider sign-ins don\u0027t apply. Add an organization credential, then try again."
+    ' "$state" >/dev/null
+    {
+      printf '== active-authoring-session-bootstrap status=%s\n' "$bootstrap_status"
+      jq -cS 'del(.session.id,.session.createdAt,.session.updatedAt)' "$LAB/$kind.active-session.body"
+      for suffix in first duplicate; do
+        printf '== active-authoring-%s status=202\n' "$suffix"
+        jq -cS . "$LAB/$kind.active-$suffix.body"
+      done
+      jq -cS '
+        [.decisions[0].id,.notifications[0].id,.messages[].signal.id | select(type=="string")] as $ids |
+        walk(if type=="string" then . as $v | ($ids|index($v)) as $i |
+          if $i==null then . else "generated-\($i)" end else . end) |
+        del(.messages[].signal.createdAt,.messages[].signal.acceptedAt,.threadSignals[].updatedAt)
+      ' "$state"
+    } >>"$LAB/$kind.out"
+  }
   start_fixture
   for kind in original native; do
     dropdb -h "$LAB/pgsock" -U factory --if-exists "$DB"
@@ -275,10 +426,14 @@ SQL
       { printf '== %s status=%s\n' "$name" "$status"; cat "$LAB/$kind.$name.body"; printf '\n'; tail -n +$((mark+1)) "$LAB/fixture.log" | sed -n 's/^[0-9.]* fixture \([A-Z]*\) \(.*\)$/github \1 \2/p'; diff "$before" "$after" || true; } >>"$LAB/$kind.out"
     done <"$CASES"
     while IFS='|' read -r gname gkind gevent gtoken glink gsender gaction gnote; do
-      if [[ $glink == 3 && -z $gitlab_fixture ]]; then
+      if [[ $glink == 3 || $glink == 4 ]] && [[ -z $gitlab_fixture ]]; then
         "$LAB/gitlab-api" 44123 "$LAB/$kind.gitlab.log" &
         gitlab_fixture=$!
         curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:44123/health >/dev/null
+      fi
+      if [[ $glink == 4 ]]; then
+        active_authoring_session
+        continue
       fi
       gitlab_link_seed "${glink:-0}"
       if [[ $gname == gl-note-mr-authoring ]]; then

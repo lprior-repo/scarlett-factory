@@ -39,3 +39,4 @@ gl-note-mr-nonauthoring-duplicate|note-nonauthoring|Note Hook|valid|3|alice||loo
 gl-note-mr-authoring|note-authoring|Note Hook|valid|3|alice||looks good to me
 gl-note-mr-authoring-duplicate|note-authoring|Note Hook|valid|3|alice||looks good to me
 gl-note-mr-plain|note-plain|Note Hook|valid|3|alice||second comment
+gl-note-mr-authoring-active-session|note-authoring|Note Hook|valid|4|alice||looks good to me
