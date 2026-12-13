@@ -14,9 +14,16 @@ pub enum LinearError {
     InvalidCursor,
     NoData,
     ReauthRequired,
-    TokenRequest { label: &'static str, status: u16 },
-    TokenNoAccessToken { label: &'static str },
-    NoConnection { org_id: String },
+    TokenRequest {
+        label: &'static str,
+        status: u16,
+    },
+    TokenNoAccessToken {
+        label: &'static str,
+    },
+    NoConnection {
+        org_id: String,
+    },
     NotOAuthConnection,
     OutsideSelectedTeams,
     DidNotAcceptComment,
