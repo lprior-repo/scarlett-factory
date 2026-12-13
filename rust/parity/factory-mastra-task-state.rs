@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use serde_json::{Value, json};
 
 use super::factory_mastra_task_list::{Status, Task};
@@ -8,18 +7,13 @@ pub(super) const INPUT_NOTICE: &str = "Task list state may appear in the convers
 const DELTA_SNAPSHOT_CAP: usize = 10;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Op<'a> {
+enum Op<'a> {
     Add(&'a Task),
     Update(&'a Task),
     Remove(&'a str),
 }
 
-pub(super) fn signal(
-    prior: &[Task],
-    current: &[Task],
-    has_base: bool,
-    delta_count: usize,
-) -> Option<Value> {
+fn signal(prior: &[Task], current: &[Task], has_base: bool, delta_count: usize) -> Option<Value> {
     if current.is_empty() && prior.is_empty() {
         return None;
     }
@@ -31,28 +25,81 @@ pub(super) fn signal(
     let tasks_json: Vec<Value> = current.iter().map(Task::to_json).collect();
     if !has_base || delta_count >= DELTA_SNAPSHOT_CAP {
         return Some(json!({
-            "id": "tasks",
             "cacheKey": cache_key,
             "mode": "snapshot",
             "tagName": "current-task-list",
             "contents": render_list(current),
-            "value": {"tasks": tasks_json},
             "attributes": {"count": current.len()},
             "metadata": {"value": {"tasks": tasks_json}},
         }));
     }
     let op_json: Vec<Value> = ops.iter().map(op_to_json).collect();
     Some(json!({
-        "id": "tasks",
         "cacheKey": cache_key,
         "mode": "delta",
         "tagName": "task-list-update",
         "contents": render_delta(&ops),
-        "value": {"tasks": tasks_json},
-        "delta": {"ops": op_json},
         "attributes": {"changes": ops.len()},
         "metadata": {"value": {"tasks": tasks_json}, "delta": {"ops": op_json}},
     }))
+}
+
+#[derive(Default)]
+pub(super) struct Snapshot {
+    tasks: Vec<Task>,
+    version: u64,
+    deltas: usize,
+}
+
+fn tasks(value: &Value) -> Option<Vec<Task>> {
+    value["tasks"]
+        .as_array()?
+        .iter()
+        .map(Task::from_json)
+        .collect()
+}
+
+impl Snapshot {
+    pub(super) fn recall(history: &[Value]) -> Self {
+        let mut signals = history
+            .iter()
+            .rev()
+            .filter(|message| message["role"] == "signal")
+            .filter_map(|message| message.pointer("/content/metadata/signal/metadata"))
+            .filter(|meta| meta["state"]["id"] == "tasks");
+        let Some(last) = signals.next() else {
+            return Self::default();
+        };
+        Self {
+            tasks: tasks(&last["value"]).unwrap_or_default(),
+            version: last["state"]["version"].as_u64().unwrap_or_default(),
+            deltas: std::iter::once(last)
+                .chain(signals)
+                .take_while(|meta| meta["state"]["mode"] == "delta")
+                .count(),
+        }
+    }
+
+    pub(super) fn update(&mut self, thread: &str, result: &Value) -> Option<Value> {
+        let next = tasks(result)?;
+        let mut change = signal(&self.tasks, &next, self.version != 0, self.deltas)?;
+        self.tasks = next;
+        self.version += 1;
+        self.deltas = if change["mode"] == "delta" {
+            self.deltas + 1
+        } else {
+            0
+        };
+        change["metadata"]["state"] = json!({
+            "id":"tasks", "cacheKey":change["cacheKey"], "mode":change["mode"],
+            "threadId":thread, "version":self.version
+        });
+        Some(json!({
+            "id":uuid::Uuid::new_v4().to_string(),"type":"state","createdAt":chrono::Utc::now().timestamp_millis(),
+            "tagName":change["tagName"],"attributes":change["attributes"],"contents":change["contents"],
+            "metadata":change["metadata"]
+        }))
+    }
 }
 
 fn diff<'a>(prior: &'a [Task], current: &'a [Task]) -> Vec<Op<'a>> {
@@ -230,6 +277,25 @@ mod tests {
             status,
             active_form: format!("{content}ing"),
         }
+    }
+
+    #[test]
+    fn replayed_signal_preserves_version_and_skips_unchanged_tasks() {
+        let mut state = Snapshot::default();
+        let first = json!({"tasks":[task("a",Status::Pending,"Read").to_json()]});
+        let snapshot = state.update("thread", &first).expect("snapshot");
+        let mut recalled = Snapshot::recall(&[
+            json!({"role":"signal","content":{"metadata":{"signal":snapshot}}}),
+        ]);
+        assert!(recalled.update("thread", &first).is_none());
+        let change = recalled
+            .update("thread", &json!({"tasks":[]}))
+            .expect("delta");
+        assert_eq!(change["metadata"]["state"]["version"], 2);
+        assert_eq!(
+            change["metadata"]["delta"]["ops"],
+            json!([{"op":"remove","id":"a"}])
+        );
     }
 
     #[test]

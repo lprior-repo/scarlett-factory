@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use chrono::{DateTime, Utc};
 use mastra_memory::om::{
     error::OmError,
-    message::{OmMessage, count_messages, get_unobserved_messages},
+    message::{OmMessage, count_message, count_messages, get_unobserved_messages},
     record::ObservationalMemoryRecord,
     status::{StatusInput, om_status_part},
     thresholds::{Threshold, calculate_dynamic_threshold, get_max_threshold},
@@ -41,13 +41,32 @@ pub(in super::super) enum Error {
     Memory(#[from] mastra_pg::mastra_memory::MemoryError),
 }
 
-pub(super) struct Prepared {
+pub(in super::super) struct Prepared {
     pub(super) status: Option<Value>,
     record_id: String,
     pending_tokens: i64,
 }
 
 impl Prepared {
+    pub(in super::super) fn advance(
+        &mut self,
+        status: &mut Value,
+        parts: &[Value],
+    ) -> Result<(), Error> {
+        let message = OmMessage {
+            id: String::new(),
+            role: "assistant".into(),
+            message_type: None,
+            created_at_ms: None,
+            content: serde_json::json!({"parts":parts}),
+        };
+        let tokens = self.pending_tokens + count_message(&message)?;
+        status["data"]["windows"]["active"]["messages"]["tokens"] = tokens.into();
+        status["data"]["stepNumber"] =
+            (status["data"]["stepNumber"].as_u64().unwrap_or_default() + 1).into();
+        Ok(())
+    }
+
     pub(super) async fn commit(&self, pool: &PgPool) -> Result<(), Error> {
         set_pending_message_tokens(
             pool,

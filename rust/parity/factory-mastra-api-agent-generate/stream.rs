@@ -26,6 +26,9 @@ use super::usage::js_numbers;
 use super::{STABLE_UUID, native_json, native_raw_json};
 use factory_turn::turn_wire::WireKind;
 
+#[path = "task_stream.rs"]
+mod tasks;
+
 const DONE: &str = "data: [DONE]\n\n";
 
 pub(super) struct StreamContext {
@@ -74,6 +77,7 @@ struct Projection {
     text_id: Option<String>,
     step_started: bool,
     status: Option<Value>,
+    tasks: Option<Box<tasks::Turn>>,
 }
 
 impl Projection {
@@ -90,6 +94,12 @@ impl Projection {
         }
         if let Some(status) = &self.status {
             event_ref(out, status);
+        }
+        if let Some(signal) = self.tasks.as_mut().and_then(|t| t.signal.take()) {
+            event(
+                out,
+                json!({"type":"data-signal","data":signal,"transient":true}),
+            );
         }
         self.step_started = true;
         let provider = match self.provider {
@@ -146,7 +156,7 @@ impl Projection {
             }
         };
         self.end_text(out);
-        Self::finish_step(out, step, memory);
+        self.finish_step(out, step, memory);
     }
 
     fn end_text(&mut self, out: &mut String) {
@@ -161,13 +171,29 @@ impl Projection {
         }
     }
 
-    fn finish_step(out: &mut String, step: Value, memory: Option<StreamFinish<'_>>) {
+    fn finish_step(&self, out: &mut String, mut step: Value, memory: Option<StreamFinish<'_>>) {
+        if let Some(tasks) = &self.tasks {
+            tasks.steps.text(&self.ctx, &mut step);
+        }
+        self.finish_run(out, step, memory, "model_finished");
+    }
+
+    fn finish_run(
+        &self,
+        out: &mut String,
+        step: Value,
+        memory: Option<StreamFinish<'_>>,
+        cause: &str,
+    ) {
         event(
             out,
             json!({"type":"step-finish","runId":STABLE_UUID,"from":"AGENT","payload":step}),
         );
         let mut finish = step;
-        finish["stopCause"] = json!("model_finished");
+        if let Some(tasks) = &self.tasks {
+            tasks.steps.finish(&mut finish);
+        }
+        finish["stopCause"] = json!(cause);
         if let Some(memory) = memory {
             finish["response"] = memory.response(&finish["metadata"]);
         }
@@ -295,36 +321,44 @@ impl ResponsesState {
         match event {
             WireEvent::Known(ResponsesEvent::Frame {
                 kind, mut frame, ..
-            }) => match kind.as_str() {
-                "response.created" => {
-                    if let Some(Value::String(id)) =
-                        frame.pointer_mut("/response/id").map(Value::take)
-                    {
-                        self.response_id = id;
-                    }
-                }
-                "response.output_text.delta" => {
-                    if let Some((id, text)) = frame["item_id"].as_str().zip(frame["delta"].as_str())
-                        && projection
-                            .text_id
-                            .as_deref()
-                            .is_none_or(|current| current == id)
-                    {
-                        self.text.push_str(text);
-                        projection.text(out, id, text);
-                    }
-                }
-                "response.completed" | "response.incomplete" if frame["response"].is_object() => {
-                    return ControlFlow::Break(End::Complete(Completion::Responses(
-                        frame["response"].take(),
-                    )));
-                }
-                "response.failed" => return Self::terminal(projection, out, frame),
-                "response.completed" | "response.incomplete" => {
+            }) => {
+                if projection.tool_frame(&frame, out).is_err() {
                     return invalid();
                 }
-                _ => {}
-            },
+                match kind.as_str() {
+                    "response.created" => {
+                        if let Some(Value::String(id)) =
+                            frame.pointer_mut("/response/id").map(Value::take)
+                        {
+                            self.response_id = id;
+                        }
+                    }
+                    "response.output_text.delta" => {
+                        if let Some((id, text)) =
+                            frame["item_id"].as_str().zip(frame["delta"].as_str())
+                            && projection
+                                .text_id
+                                .as_deref()
+                                .is_none_or(|current| current == id)
+                        {
+                            self.text.push_str(text);
+                            projection.text(out, id, text);
+                        }
+                    }
+                    "response.completed" | "response.incomplete"
+                        if frame["response"].is_object() =>
+                    {
+                        return ControlFlow::Break(End::Complete(Completion::Responses(
+                            frame["response"].take(),
+                        )));
+                    }
+                    "response.failed" => return Self::terminal(projection, out, frame),
+                    "response.completed" | "response.incomplete" => {
+                        return invalid();
+                    }
+                    _ => {}
+                }
+            }
             WireEvent::Known(ResponsesEvent::Failure(data)) => {
                 let Ok(frame) = serde_json::from_str::<Value>(&data) else {
                     return invalid();
@@ -454,6 +488,18 @@ impl Relay {
         };
         match progress {
             ControlFlow::Continue(()) => (Ok(out), Some(self)),
+            ControlFlow::Break(End::Complete(Completion::Responses(response)))
+                if self
+                    .projection
+                    .tasks
+                    .as_ref()
+                    .is_some_and(|tasks| !tasks.calls.is_empty()) =>
+            {
+                match self.run_tasks(response, &mut out).await {
+                    Ok(more) => (Ok(out), more.then_some(self)),
+                    Err(error) => (self.projection.failure(out, error), None),
+                }
+            }
             ControlFlow::Break(End::Complete(completion)) => {
                 let memory = match Self::persist(self.memory.as_ref(), completion.outcome()).await {
                     Ok(memory) => memory,
@@ -503,6 +549,9 @@ impl Relay {
                 || (self.memory.is_some() && failure.payload["error"]["statusCode"].is_number())
         }) && let Some(retry) = self.retry.as_mut().filter(|retry| retry.remaining > 0)
         {
+            if let Some(tasks) = &mut self.projection.tasks {
+                tasks.clear_pending();
+            }
             retry.remaining -= 1;
             retry.pending = true;
             return true;
@@ -543,7 +592,7 @@ impl Relay {
                     json!({"type":"error","runId":STABLE_UUID,"from":"AGENT","payload":failure.payload}),
                 );
             }
-            Projection::finish_step(
+            self.projection.finish_step(
                 out,
                 failed_stream_payload(&self.projection.ctx, &state.response_id, &state.text),
                 memory,
@@ -650,6 +699,10 @@ fn start_relay(input: RelayInput<'_>) -> Relay {
             text_id: None,
             step_started: false,
             status,
+            tasks: retry
+                .as_ref()
+                .zip(memory.as_ref())
+                .and_then(|((_, wire), memory)| tasks::Turn::new(wire, memory)),
         },
         legacy_anthropic_json,
         retry: retry.map(|(http, wire)| Retry {

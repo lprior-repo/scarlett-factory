@@ -793,8 +793,13 @@ The release passed Chromium on desktop and at 320, 390 and 768 pixels wide. The 
 
 A live local Qwen run reached Done after intake, planning, pinned checkout and a locked Cargo check. Separate browser runs approved and denied publishing through an authenticated disposable HTTPS Git server and verified the result after restart. These tests did not publish to a hosted customer repository or activate host services.
 
+### Task stream verification on 2026-12-13
+
+The native release matched all 34 HTTP cases and all 40 provider calls in each stream-memory replay, covering loopback, default HTTPS and overridden HTTPS. All three used synthetic providers and fresh databases. The 13 previously different cases now match. The OpenAI Responses cases cover actual task execution and subsequent memory reads. The Anthropic fixtures only exercise the request and JSON reply path. They do not establish streamed Anthropic tool execution.
+
+The locked app suite passed 501 tests with 38 ignored. Clippy and formatting passed. The release matched all 148 application replays without fallback. A separate live Qwen and Chromium run approved the read, patch, locked test and publish steps against a disposable authenticated HTTPS Git remote and verified the published state after restart.
+
 ### Remaining failures
 
-- The 34-case agent stream-memory replay had 13 different responses. Nine task operations returned 501, and four associated list or readback results differed. The regular 181-case generation and streaming replay passed separately, including both HTTPS profiles with 88 synthetic provider requests apiece.
 - The language check exited 1 with 617 flagged files among 4,527 scanned. Of these, 469 are in rust/mastra-settings, including 238 vendored files. The original installation is still used for verification.
 - Active GitLab deliveries requiring subscription actions, non-OpenAI observer provider parity and production cutover remain open.

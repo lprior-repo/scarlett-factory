@@ -43,6 +43,10 @@ mod request;
 mod stream;
 #[path = "factory-mastra-api-agent-generate/stream_events.rs"]
 mod stream_events;
+#[path = "factory-mastra-api-agent-generate/task_events.rs"]
+mod task_events;
+#[path = "factory-mastra-api-agent-generate/task_wire.rs"]
+mod task_wire;
 #[path = "factory-mastra-api-agent-generate/tokenx.rs"]
 mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
@@ -300,7 +304,18 @@ pub(super) async fn handle(
         return unavailable(&headers);
     };
     let is_stream = action == "stream";
-    if !tools.is_empty()
+    let task_stream = is_stream
+        && agent_id == "code-agent"
+        && input.get("memory").is_some()
+        && !tools.is_empty()
+        && tools.iter().all(|tool| {
+            tool["name"]
+                .as_str()
+                .and_then(task_wire::task_name)
+                .is_some()
+        });
+    if !task_stream
+        && !tools.is_empty()
         && (is_stream || input.get("memory").is_some() || !matches!(provider, WireKind::OpenAi))
     {
         return unavailable(&headers);
@@ -337,7 +352,7 @@ pub(super) async fn handle(
     let request_wire =
         || provider_request(provider, model_id, &instructions, &turns, is_stream, &tools);
     let (wire, stored, ephemeral) = match memory {
-        Some(Memory::Stored { run, wire }) => (Ok(wire), Some(run), None),
+        Some(Memory::Stored { run, wire }) => (Ok(wire), Some(*run), None),
         Some(Memory::Ephemeral { thread, resource }) => {
             (request_wire(), None, Some((thread, resource)))
         }
@@ -354,6 +369,9 @@ pub(super) async fn handle(
             );
         }
     };
+    if task_stream {
+        task_wire::attach(&mut wire, &tools, provider);
+    }
     let http = match provider_http(provider, &mut wire) {
         None => {
             return missing_key_response(

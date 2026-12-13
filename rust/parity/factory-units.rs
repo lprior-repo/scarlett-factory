@@ -269,8 +269,6 @@ mod factory_mastra_task_state;
 mod factory_mastra_task_store;
 #[path = "factory-mastra-task-tools.rs"]
 mod factory_mastra_task_tools;
-#[path = "factory-mastra-task-turn.rs"]
-mod factory_mastra_task_turn;
 #[path = "factory-mastra-tool-input.rs"]
 mod factory_mastra_tool_input;
 #[path = "factory-metrics.rs"]

@@ -30,36 +30,27 @@ pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Ve
         if active.as_ref().is_some_and(|names| !names.contains(&id)) {
             continue;
         }
-        definitions.push(empty_tool_definition(tool)?);
+        let mut schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
+        let mut parameters = schema.get_mut("json")?.take();
+        if super::task_wire::task_name(id).is_none()
+            && !(parameters["type"] == "object"
+                && parameters["properties"]
+                    .as_object()
+                    .is_some_and(|p| p.is_empty())
+                && parameters.get("required").is_none())
+        {
+            return None;
+        }
+        parameters["$schema"] = json!("http://json-schema.org/draft-07/schema#");
+        if parameters.get("required").is_none() {
+            parameters["required"] = json!([]);
+        }
+        definitions.push(json!({
+            "type":"function", "name":id, "description":tool.get("description")?.as_str()?,
+            "parameters":parameters,"strict":false
+        }));
     }
     Some(definitions)
-}
-
-fn empty_tool_definition(tool: &Value) -> Option<Value> {
-    let schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
-    let schema = schema.get("json")?;
-    let empty_object = schema.get("type").and_then(Value::as_str) == Some("object")
-        && schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .is_some_and(|p| p.is_empty())
-        && schema.get("required").is_none();
-    if !empty_object {
-        return None;
-    }
-    Some(json!({
-        "type": "function",
-        "name": tool.get("id")?.as_str()?,
-        "description": tool.get("description")?.as_str()?,
-        "parameters": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": false,
-            "properties": {},
-            "required": [],
-            "type": "object",
-        },
-        "strict": false,
-    }))
 }
 
 pub(super) fn integer_content_error(message: &Value) -> Option<String> {

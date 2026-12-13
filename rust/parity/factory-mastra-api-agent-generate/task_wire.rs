@@ -1,0 +1,173 @@
+use factory_turn::provider::WireRequest;
+use factory_turn::turn_task_tools::TaskToolName;
+use factory_turn::turn_wire::WireKind;
+use serde_json::{Value, json};
+
+pub(super) fn task_name(name: &str) -> Option<TaskToolName> {
+    match name {
+        "task_write" => Some(TaskToolName::Write),
+        "task_update" => Some(TaskToolName::Update),
+        "task_complete" => Some(TaskToolName::Complete),
+        "task_check" => Some(TaskToolName::Check),
+        _ => None,
+    }
+}
+
+fn adapt(schema: &mut Value, openai: bool) {
+    if let Some(items) = schema.get_mut("items") {
+        adapt(items, openai);
+    }
+    if schema.get("minLength") == Some(&json!(1)) {
+        if let Some(text) = schema["description"].as_str() {
+            schema["description"] = json!(format!("{text}\nconstraints: minimum length 1"));
+        }
+        if let Some(fields) = schema.as_object_mut() {
+            fields.shift_remove("minLength");
+        }
+    }
+    let mut required = schema["required"].as_array().cloned().unwrap_or_default();
+    let Some(fields) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let mut optional = Vec::new();
+    for (key, field) in fields {
+        adapt(field, openai);
+        if openai && !required.iter().any(|name| name == key) {
+            optional.push(json!(key));
+            *field = json!({"description":field["description"],"anyOf":[field,{"type":"null"}]});
+        }
+    }
+    if !optional.is_empty() {
+        required.extend_from_slice(&optional);
+        schema["required"] = Value::Array(required);
+        schema["x-optional"] = Value::Array(optional);
+    }
+}
+
+pub(super) fn attach(wire: &mut WireRequest, tools: &[Value], provider: WireKind) {
+    let openai = matches!(provider, WireKind::OpenAi);
+    let definitions = tools.iter().cloned().map(|mut tool| {
+        adapt(&mut tool["parameters"], openai);
+        if openai {
+            return tool;
+        }
+        json!({
+            "name":tool["name"], "description":tool["description"],
+            "input_schema":tool["parameters"], "eager_input_streaming":true
+        })
+    });
+    wire.body["tools"] = Value::Array(definitions.collect());
+    wire.body["tool_choice"] = if openai {
+        json!("auto")
+    } else {
+        json!({"type":"auto"})
+    };
+}
+
+pub(super) fn append(input: &mut Vec<Value>, invocation: &Value) {
+    let (Some(id), Some(name), Some(args), Some(result)) = (
+        invocation["toolCallId"].as_str(),
+        invocation["toolName"].as_str(),
+        invocation.get("args"),
+        invocation.get("result"),
+    ) else {
+        return;
+    };
+    if task_name(name).is_none()
+        || invocation
+            .get("state")
+            .is_some_and(|state| state != "result")
+    {
+        return;
+    }
+    input.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":sorted(args)}));
+    input.push(json!({"type":"function_call_output","call_id":id,"output":sorted(result)}));
+}
+
+fn sorted(value: &Value) -> String {
+    let mut value = value.clone();
+    value.sort_all_objects();
+    value.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append, attach, task_name};
+    use factory_turn::provider::WireRequest;
+    use factory_turn::turn_wire::WireKind;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn wire() -> WireRequest {
+        WireRequest {
+            path: String::new(),
+            headers: BTreeMap::new(),
+            body: json!({}),
+        }
+    }
+
+    #[test]
+    fn attaches_openai_and_anthropic_tools() {
+        let tools = vec![json!({
+            "type": "function",
+            "name": "task_write",
+            "description": "write",
+            "parameters": {
+                "required":["tasks"],"properties": {"tasks": {"items": {
+                    "properties": {"id": {"type": "string","description":"stable","minLength":1}},
+                    "required": ["content"]
+                }}}
+            },
+            "strict": false
+        })];
+        let mut openai = wire();
+        attach(&mut openai, &tools, WireKind::OpenAi);
+        assert_eq!(
+            openai.body["tools"][0]["parameters"]["properties"]["tasks"]["items"]["x-optional"],
+            json!(["id"])
+        );
+        assert_eq!(openai.body["tool_choice"], "auto");
+
+        let mut anthropic = wire();
+        attach(&mut anthropic, &tools, WireKind::Anthropic);
+        assert_eq!(anthropic.body["tool_choice"], json!({"type": "auto"}));
+        assert_eq!(anthropic.body["tools"][0]["name"], "task_write");
+        assert_eq!(anthropic.body["tools"][0]["eager_input_streaming"], true);
+        assert!(
+            anthropic.body["tools"][0]["input_schema"]["properties"]["tasks"]["items"]["properties"]
+                ["id"]["type"]
+                == "string"
+        );
+        assert_eq!(
+            anthropic.body["tools"][0]["input_schema"]["properties"]["tasks"]["items"]["required"],
+            json!(["content"])
+        );
+    }
+
+    #[test]
+    fn appends_only_completed_task_invocations_as_responses_history() {
+        assert!(task_name("task_check").is_some());
+        assert!(task_name("other_tool").is_none());
+        let invocation = json!({
+            "toolCallId": "call_abc",
+            "toolName": "task_check",
+            "args": {"z": 1, "a": {"y": 2, "b": [1, true]}},
+            "result": {"z": true, "a": false},
+            "state": "result"
+        });
+        let mut input = Vec::new();
+        append(&mut input, &invocation);
+        assert_eq!(
+            input,
+            vec![
+                json!({"type": "function_call", "call_id": "call_abc", "name": "task_check", "arguments": "{\"a\":{\"b\":[1,true],\"y\":2},\"z\":1}"}),
+                json!({"type": "function_call_output", "call_id": "call_abc", "output": "{\"a\":false,\"z\":true}"})
+            ]
+        );
+        append(
+            &mut input,
+            &json!({"toolCallId":"x", "toolName":"task_check", "args":{}, "result":{}, "state":"call"}),
+        );
+        assert_eq!(input.len(), 2);
+    }
+}

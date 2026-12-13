@@ -19,14 +19,14 @@ use super::{STABLE_UUID, output_text, tokenx};
 use factory_turn::turn_wire::WireKind;
 
 #[path = "memory_observer.rs"]
-mod observer;
+pub(super) mod observer;
 
-const TASKLIST: &str = include_str!("memory-tasklist.txt");
 const RECALL: &str = include_str!("memory-recall.txt");
 
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 
 const HISTORY_LIMIT: i64 = 10;
+const CODE_AGENT_HISTORY_LIMIT: i64 = 100;
 
 pub(super) struct Call<'a> {
     pub(super) provider: WireKind,
@@ -37,7 +37,7 @@ pub(super) struct Call<'a> {
 }
 
 pub(super) enum Memory {
-    Stored { run: Run, wire: WireRequest },
+    Stored { run: Box<Run>, wire: WireRequest },
     Ephemeral { thread: String, resource: String },
 }
 
@@ -49,6 +49,14 @@ pub(super) struct Run {
     inputs: Vec<(String, String)>,
     history: Vec<Value>,
     estimated: bool,
+    task_steps: Vec<TaskStep>,
+}
+
+struct TaskStep {
+    id: String,
+    invocations: Vec<Value>,
+    signal: Option<Value>,
+    created_at: i64,
 }
 
 pub(super) async fn prepare(
@@ -109,7 +117,18 @@ pub(super) async fn prepare(
         return Err(storage_failure(headers));
     };
     let history = if exists {
-        match last_messages(pool, thread, resource).await {
+        match last_messages(
+            pool,
+            thread,
+            resource,
+            if call.agent_id == "code-agent" {
+                CODE_AGENT_HISTORY_LIMIT
+            } else {
+                HISTORY_LIMIT
+            },
+        )
+        .await
+        {
             Ok(history) => history,
             Err(_) => return Err(storage_failure(headers)),
         }
@@ -134,7 +153,7 @@ pub(super) async fn prepare(
     }
     Ok(Some(Memory::Stored {
         wire,
-        run: Run {
+        run: Box::new(Run {
             provider: call.provider,
             model_id: call.model_id.to_owned(),
             thread: thread.to_owned(),
@@ -146,13 +165,17 @@ pub(super) async fn prepare(
                 .collect(),
             history,
             estimated: call.agent_id == "code-agent",
-        },
+            task_steps: Vec::new(),
+        }),
     }))
 }
 
 fn scaffolding(call: &Call<'_>) -> &'static [&'static str] {
     if call.agent_id == "code-agent" {
-        &[TASKLIST, RECALL]
+        &[
+            super::super::factory_mastra_task_state::INPUT_NOTICE,
+            RECALL,
+        ]
     } else {
         &[]
     }
@@ -215,15 +238,30 @@ fn openai_input(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Optio
         let content = &message["content"];
         match message["role"].as_str()? {
             "user" => input.push(openai_user(content["content"].as_str()?)),
+            "signal" => {
+                let signal = signal_value(content)?;
+                let text =
+                    super::super::factory_mastra_task_state::to_llm_message(&signal)["content"]
+                        .as_str()?
+                        .to_owned();
+                input.push(openai_user(&text));
+            }
             "assistant" => {
-                let item_id = content["parts"]
-                    .as_array()?
-                    .iter()
-                    .find_map(|part| part["providerMetadata"]["openai"]["itemId"].as_str());
-                match item_id {
-                    Some(item_id) => input.push(json!({"type":"item_reference","id":item_id})),
-                    None => input
-                        .push(json!({"role":"assistant","content":content["content"].as_str()?})),
+                for part in content["parts"].as_array()? {
+                    if part["type"] == "tool-invocation" {
+                        super::task_wire::append(&mut input, &part["toolInvocation"]);
+                    } else if part["type"] == "text" {
+                        let item_id = part["providerMetadata"]["openai"]["itemId"].as_str();
+                        match item_id {
+                            Some(item_id) => {
+                                input.push(json!({"type":"item_reference","id":item_id}))
+                            }
+                            None => input.push(json!({
+                                "role":"assistant",
+                                "content":part["text"].as_str()?
+                            })),
+                        }
+                    }
                 }
             }
             _ => return None,
@@ -241,6 +279,23 @@ fn openai_input(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Optio
 
 fn openai_user(text: &str) -> Value {
     json!({"role":"user","content":[{"type":"input_text","text":text}]})
+}
+
+fn signal_value(content: &Value) -> Option<Value> {
+    let mut signal = content["metadata"]["signal"].clone();
+    signal["contents"] = content["parts"].as_array()?.first()?.get("text")?.clone();
+    Some(signal)
+}
+
+fn tool_part(call: &Value, at: i64) -> Value {
+    let mut invocation = call.clone();
+    let mut options = invocation
+        .as_object_mut()
+        .and_then(|m| m.shift_remove("providerMetadata"))
+        .unwrap_or_default();
+    options["mastra"] = super::task_events::call_token_estimates(call);
+    invocation["state"] = json!("result");
+    json!({"type":"tool-invocation","toolInvocation":invocation,"providerMetadata":options,"updatedAt":at})
 }
 
 struct Reply {
@@ -315,7 +370,10 @@ impl Run {
     }
 
     fn reply_at(&self, user_at: DateTime<Utc>) -> DateTime<Utc> {
-        user_at + chrono::Duration::milliseconds(self.inputs.len().max(1) as i64)
+        user_at
+            + chrono::Duration::milliseconds(
+                (self.inputs.len() + self.task_steps.len() * 2).max(1) as i64
+            )
     }
 
     fn trailing_assistant(&self, user_at: DateTime<Utc>) -> Option<(&str, i64)> {
@@ -339,7 +397,9 @@ impl Run {
                 .last()
                 .is_some_and(|(role, _)| role == "assistant");
         let plain = self.inputs.len() - usize::from(merge);
-        let mut rows = Vec::with_capacity(plain + 1);
+        let mut rows = Vec::with_capacity(
+            plain + usize::from(!self.task_steps.is_empty()) + self.task_steps.len() + 1,
+        );
         for (index, (role, text)) in self.inputs[..plain].iter().enumerate() {
             let (ms, iso) = stamp(user_at + chrono::Duration::milliseconds(index as i64));
             rows.push(Row {
@@ -348,6 +408,43 @@ impl Run {
                 content: self.input_content(text, ms).to_string(),
                 created_at: iso,
             });
+        }
+        if let Some(tools) = self.tool_content() {
+            rows.push(Row {
+                id: tools.id,
+                role: "assistant".to_owned(),
+                content: tools.content.to_string(),
+                created_at: stamp(user_at + chrono::Duration::milliseconds(plain as i64)).1,
+            });
+        }
+        for (index, step) in self.task_steps.iter().enumerate() {
+            if let Some(signal) = &step.signal {
+                let (created_at, created_at_iso) =
+                    stamp(user_at + chrono::Duration::milliseconds((plain + index + 1) as i64));
+                let mut stored_signal = signal.clone();
+                if let Some(object) = stored_signal.as_object_mut() {
+                    object.shift_remove("contents");
+                }
+                stored_signal["acceptedAt"] = json!(created_at_iso);
+                stored_signal["createdAt"] = json!(created_at);
+                let mut signal_content = json!({
+                    "format": 2,
+                    "metadata": {"signal": stored_signal},
+                    "parts": [{"type":"text","text":signal["contents"],"createdAt":created_at}]
+                });
+                if self.estimated {
+                    signal_content["parts"][0]["providerMetadata"]["mastra"]["tokenEstimate"] =
+                        token_estimate("text", signal["contents"].as_str().unwrap_or_default());
+                }
+                rows.push(Row {
+                    id: signal["id"]
+                        .as_str()
+                        .map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
+                    role: "signal".to_owned(),
+                    content: signal_content.to_string(),
+                    created_at: created_at_iso,
+                });
+            }
         }
         if let Some(assistant) = assistant {
             let mut content = assistant.content.clone();
@@ -378,12 +475,37 @@ impl Run {
             .collect();
         mastra_memory::save_messages(pool, &messages).await
     }
+
+    fn tool_content(&self) -> Option<StreamAssistant> {
+        let first = self.task_steps.first()?;
+        let mut parts = Vec::new();
+        let mut metadata = json!({"modelId":self.model_id,"provider":"openai"});
+        for (index, step) in self.task_steps.iter().enumerate() {
+            parts.extend(
+                step.invocations
+                    .iter()
+                    .map(|call| tool_part(call, step.created_at)),
+            );
+            if step.signal.is_some() {
+                metadata["mastra"] = json!({"responseBoundary":true});
+                parts.push(json!({"type":"step-start","createdAt":step.created_at}));
+            } else if index + 1 < self.task_steps.len() {
+                parts.push(json!({"type":"step-start","createdAt":step.created_at,"model":format!("openai/{}",self.model_id)}));
+            }
+        }
+        Some(StreamAssistant {
+            id: first.id.clone(),
+            timestamp: first.created_at,
+            content: json!({"format":2,"metadata":metadata,"parts":parts}),
+        })
+    }
 }
 
 pub(super) enum StreamOutcome<'a> {
     Reply { response: &'a Value, text: &'a str },
     Failure { text: &'a str, error: &'a Value },
     NoReply,
+    Tools,
 }
 
 impl Run {
@@ -391,9 +513,11 @@ impl Run {
         let history = self
             .history
             .iter()
-            .filter_map(|message| {
-                let role = message["role"].as_str()?;
-                Some(stream_message(role, &message["content"]))
+            .flat_map(|message| {
+                projected_messages(
+                    message["role"].as_str().unwrap_or_default(),
+                    &message["content"],
+                )
             })
             .collect();
         let input = self
@@ -411,7 +535,7 @@ impl Run {
     ) -> Result<Option<StreamAssistant>, mastra_memory::MemoryError> {
         let (assistant_ms, created_at) = stamp(self.reply_at(user_at));
         let (text, item_id, error) = match outcome {
-            StreamOutcome::NoReply => {
+            StreamOutcome::Tools | StreamOutcome::NoReply => {
                 self.save(pool, user_at, None).await?;
                 return Ok(None);
             }
@@ -490,6 +614,31 @@ impl StreamTurn {
         self.started_at
     }
 
+    pub(super) fn task_scope(&self) -> (&PgPool, &str) {
+        (&self.pool, &self.run.thread)
+    }
+
+    pub(super) fn task_history(&self) -> &[Value] {
+        &self.run.history
+    }
+
+    pub(super) fn observation(&mut self) -> &mut observer::Prepared {
+        &mut self.observation
+    }
+
+    pub(super) fn record_tools(&mut self, invocations: &[Value], signal: Option<&Value>) {
+        let created_at = (self.started_at.timestamp_millis()
+            + self.run.inputs.len() as i64
+            + self.run.task_steps.len() as i64 * 2)
+            .max(Utc::now().timestamp_millis());
+        self.run.task_steps.push(TaskStep {
+            id: Uuid::new_v4().to_string(),
+            invocations: invocations.to_vec(),
+            signal: signal.cloned(),
+            created_at,
+        });
+    }
+
     pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
         let (history, input) = self.run.stream_messages(self.started_at.timestamp_millis());
         (history, input, self.observation.status.take())
@@ -527,45 +676,76 @@ impl StreamFinish<'_> {
         if let Some(metadata) = response.as_object_mut() {
             metadata.shift_remove("providerMetadata");
         }
-        let (messages, ui_messages) = self.assistant.map_or_else(
-            || (vec![], vec![]),
-            |mut assistant| {
-                let message = stream_message("assistant", &assistant.content);
-                let messages = if message["content"].as_array().is_some_and(Vec::is_empty) {
-                    vec![]
-                } else {
-                    vec![message]
-                };
-                let mut parts = assistant.content["parts"].take();
-                if let Some(parts) = parts.as_array_mut() {
-                    for part in parts.iter_mut().filter(|part| part["type"] == "text") {
-                        if let Some(created_at) = part
-                            .as_object_mut()
-                            .and_then(|part| part.shift_remove("createdAt"))
-                        {
-                            part["providerMetadata"]["mastra"]["createdAt"] = created_at;
-                        }
+        let mut messages = Vec::new();
+        let mut ui_messages = Vec::new();
+        for mut assistant in self.run.tool_content().into_iter().chain(self.assistant) {
+            messages.extend(
+                projected_messages("assistant", &assistant.content)
+                    .into_iter()
+                    .filter(|m| {
+                        m["content"]
+                            .as_array()
+                            .is_some_and(|parts| !parts.is_empty())
+                    }),
+            );
+            let mut parts = assistant.content["parts"].take();
+            for part in parts.as_array_mut().into_iter().flatten() {
+                if part["type"] == "text" {
+                    if let Some(at) = part
+                        .as_object_mut()
+                        .and_then(|p| p.shift_remove("createdAt"))
+                    {
+                        part["providerMetadata"]["mastra"]["createdAt"] = at;
                     }
+                } else if let Some(call) = part.get("toolInvocation") {
+                    *part = json!({"type":format!("tool-{}",call["toolName"].as_str().unwrap_or_default()),"toolCallId":call["toolCallId"],"state":"output-available","input":call["args"],"output":call["result"],"callProviderMetadata":part["providerMetadata"]});
                 }
-                let ui = json!({
-                    "id": assistant.id,
-                    "role": "assistant",
-                    "metadata": {
-                        "modelId": self.run.model_id,
-                        "provider": metadata["modelMetadata"]["modelProvider"],
-                        "createdAt": assistant.timestamp,
-                        "threadId": self.run.thread,
-                        "resourceId": self.run.resource
-                    },
-                    "parts": parts
-                });
-                (messages, vec![ui])
-            },
-        );
-        response["messages"] = json!(messages);
-        response["uiMessages"] = json!(ui_messages);
+            }
+            let mut meta = assistant.content["metadata"].take();
+            meta["provider"] = metadata["modelMetadata"]["modelProvider"].clone();
+            meta["createdAt"] = assistant.timestamp.into();
+            meta["threadId"] = json!(self.run.thread);
+            meta["resourceId"] = json!(self.run.resource);
+            ui_messages
+                .push(json!({"id":assistant.id,"role":"assistant","metadata":meta,"parts":parts}));
+        }
+        response["messages"] = Value::Array(messages);
+        response["uiMessages"] = Value::Array(ui_messages);
         response
     }
+}
+
+fn projected_messages(role: &str, content: &Value) -> Vec<Value> {
+    if role == "signal"
+        && let Some(signal) = signal_value(content)
+    {
+        let mut message = stream_message("user", content);
+        message["content"][0]["text"] =
+            super::super::factory_mastra_task_state::to_llm_message(&signal)["content"].take();
+        return vec![message];
+    }
+    let mut messages = Vec::new();
+    for group in content["parts"]
+        .as_array()
+        .into_iter()
+        .flat_map(|parts| parts.split(|p| p["type"] == "step-start"))
+    {
+        let calls = group
+            .iter()
+            .filter_map(|part| {
+                let mut call = part.get("toolInvocation")?.clone();
+                call["providerMetadata"] = part["providerMetadata"].clone();
+                Some(call)
+            })
+            .collect::<Vec<_>>();
+        if !calls.is_empty() {
+            messages.extend(super::task_events::pair(&calls));
+        }
+    }
+    if messages.is_empty() {
+        messages.push(stream_message(role, content));
+    }
+    messages
 }
 
 fn stream_message(role: &str, content: &Value) -> Value {
@@ -617,7 +797,7 @@ pub(super) async fn complete(
     if saved.is_err() {
         return storage_failure(headers);
     }
-    let stored = match last_messages(pool, &run.thread, &run.resource).await {
+    let stored = match last_messages(pool, &run.thread, &run.resource, HISTORY_LIMIT).await {
         Ok(stored) => stored,
         Err(_) => return storage_failure(headers),
     };
@@ -703,9 +883,10 @@ async fn last_messages(
     pool: &PgPool,
     thread: &str,
     resource: &str,
+    limit: i64,
 ) -> Result<Vec<Value>, mastra_memory::MemoryError> {
     let mut messages =
-        mastra_memory::list_messages(pool, thread, resource, 0, HISTORY_LIMIT, Order::Desc).await?;
+        mastra_memory::list_messages(pool, thread, resource, 0, limit, Order::Desc).await?;
     messages.reverse();
     Ok(messages)
 }
@@ -721,7 +902,7 @@ fn sha256_hex(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-fn token_estimate(kind: &str, text: &str) -> Value {
+pub(super) fn token_estimate(kind: &str, text: &str) -> Value {
     json!({
         "v":8,
         "source":"v8:tokenx",

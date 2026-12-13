@@ -167,6 +167,7 @@ pub(super) fn check(tasks: &[Task]) -> Value {
             has_tasks, tasks.len(), completed, &in_progress, &pending, all_completed,
         ),
         "tasks": tasks.iter().map(Task::to_json).collect::<Vec<_>>(),
+        "isError": false,
         "summary": {
             "total": tasks.len(),
             "completed": completed,
@@ -177,7 +178,6 @@ pub(super) fn check(tasks: &[Task]) -> Value {
             "allCompleted": all_completed,
         },
         "incompleteTasks": incomplete.iter().map(|t| t.to_json()).collect::<Vec<_>>(),
-        "isError": false,
     })
 }
 
