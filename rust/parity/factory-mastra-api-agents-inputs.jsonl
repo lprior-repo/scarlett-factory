@@ -183,3 +183,7 @@
 {"name":"voice-speak-deprecated-method-put-remote","method":"PUT","path":"/api/agents/code-agent/speak","headers":{"Host":"example.invalid"}}
 {"name":"unknown-path-remote-get","method":"GET","path":"/api/does-not-exist","headers":{"Host":"example.invalid"}}
 {"name":"unknown-path-local-get","method":"GET","path":"/api/does-not-exist"}
+{"name":"execute-unknown-tool","method":"POST","path":"/api/tools/unknown-tool/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"execute-unknown-no-data","method":"POST","path":"/api/tools/unknown-tool/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"execute-missing-body","method":"POST","path":"/api/tools/unknown-tool/execute"}
+{"name":"execute-negative-overflow","method":"POST","path":"/api/tools/task_check/execute","headers":{"Content-Type":"application/json"},"body":"-1e400"}

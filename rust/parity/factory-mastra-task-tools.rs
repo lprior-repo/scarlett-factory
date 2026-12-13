@@ -1,4 +1,6 @@
-use super::factory_mastra_tool_input::{Field, Js, Refine, Schema, Ty, validation_error};
+use super::factory_mastra_tool_input::{
+    Field, Js, Refine, Schema, Ty, validation_error, validation_error_json,
+};
 use serde_json::{Value, json};
 
 const NO_MEMORY_MESSAGE: &str = "Task tools require agent memory (a memory-backed thread). No task was recorded. Configure the agent with Memory to use the task list.";
@@ -127,9 +129,9 @@ impl TaskTool {
         validation_error(self.id(), self.schema(), data)
     }
 
-    pub(super) fn answer(self, data: &Value) -> Value {
-        self.validation_error(data)
-            .unwrap_or_else(|| self.no_memory())
+    pub(super) fn http_answer(self, data: &Value) -> String {
+        validation_error_json(self.id(), self.schema(), data)
+            .unwrap_or_else(|| self.no_memory().to_string())
     }
 
     fn no_memory(self) -> Value {
@@ -161,7 +163,7 @@ mod tests {
     use serde_json::{Value, json};
 
     fn answer(tool: &str, data: &Value) -> Value {
-        TaskTool::parse(tool).map_or(Value::Null, |tool| tool.answer(data))
+        serde_json::from_str(&TaskTool::parse(tool).unwrap().http_answer(data)).unwrap()
     }
 
     #[test]

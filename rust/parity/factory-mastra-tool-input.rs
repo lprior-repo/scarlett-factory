@@ -6,7 +6,7 @@ pub(super) enum Js {
     Undefined,
     Null,
     Bool,
-    Number,
+    Number(f64),
     String(String),
     Array(Vec<Js>),
     Object(Vec<(String, Js)>),
@@ -68,7 +68,12 @@ impl Js {
         match value {
             Value::Null => Js::Null,
             Value::Bool(_) => Js::Bool,
-            Value::Number(_) => Js::Number,
+            Value::Number(number) => Js::Number(
+                number
+                    .as_f64()
+                    .or_else(|| number.to_string().parse::<f64>().ok())
+                    .unwrap_or(f64::NAN),
+            ),
             Value::String(text) => Js::String(text.clone()),
             Value::Array(items) => Js::Array(items.iter().map(Js::from_value).collect()),
             Value::Object(map) => Js::Object(
@@ -84,7 +89,14 @@ impl Js {
             Js::Undefined => "undefined",
             Js::Null => "null",
             Js::Bool => "boolean",
-            Js::Number => "number",
+            Js::Number(number) if number.is_infinite() => {
+                if *number > 0.0 {
+                    "Infinity"
+                } else {
+                    "-Infinity"
+                }
+            }
+            Js::Number(_) => "number",
             Js::String(_) => "string",
             Js::Array(_) => "array",
             Js::Object(_) => "object",
@@ -411,20 +423,7 @@ fn js_key_order(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
 }
 
 fn js_number(number: f64) -> String {
-    if number == 0.0 {
-        return "0".to_owned();
-    }
-    let magnitude = number.abs();
-    if (1e-6..1e21).contains(&magnitude) {
-        return format!("{number}");
-    }
-    let scientific = format!("{number:e}");
-    match scientific.split_once('e') {
-        Some((mantissa, exponent)) if !exponent.starts_with('-') => {
-            format!("{mantissa}e+{exponent}")
-        }
-        _ => scientific,
-    }
+    super::factory_js_text::js_number_string(number)
 }
 
 fn js_string(text: &str, out: &mut String) {
@@ -456,9 +455,10 @@ fn js_json_pretty(value: &Value, depth: usize, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(number) => {
-            out.push_str(&number.as_f64().map_or_else(|| "null".to_owned(), js_number))
-        }
+        Value::Number(number) => match number.as_f64() {
+            Some(number) if number.is_finite() => out.push_str(&js_number(number)),
+            _ => out.push_str("null"),
+        },
         Value::String(text) => js_string(text, out),
         Value::Array(items) => {
             if items.is_empty() {
@@ -498,35 +498,36 @@ fn js_json_pretty(value: &Value, depth: usize, out: &mut String) {
     }
 }
 
-fn truncate_for_logging(raw: &Value) -> String {
+fn truncate_for_logging(raw: &Value) -> Vec<u16> {
     let mut text = String::new();
     js_json_pretty(raw, 0, &mut text);
-    let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() <= 200 {
-        return text;
+    let mut units: Vec<u16> = text.encode_utf16().take(201).collect();
+    if units.len() > 200 {
+        units.truncate(200);
+        units.extend("... (truncated)".encode_utf16());
     }
-    let head = units.get(..200).unwrap_or(&units);
-    format!("{}... (truncated)", String::from_utf16_lossy(head))
+    units
 }
 
-fn validation_error_body(tool_id: &str, issues: &[Issue], raw: &Value) -> Value {
+fn validation_error_body(tool_id: &str, issues: &[Issue], raw: &Value) -> (Value, Vec<u16>) {
     let lines: Vec<String> = issues
         .iter()
         .map(|issue| format!("- {}: {}", path_label(&issue.path), issue.message))
         .collect();
-    let message = format!(
-        "Tool input validation failed for {tool_id}. Please fix the following errors and try again:\n{}\n\nProvided arguments: {}",
-        lines.join("\n"),
-        truncate_for_logging(raw)
+    let prefix = format!(
+        "Tool input validation failed for {tool_id}. Please fix the following errors and try again:\n{}\n\nProvided arguments: ",
+        lines.join("\n")
     );
+    let mut message_units: Vec<u16> = prefix.encode_utf16().collect();
+    message_units.extend(truncate_for_logging(raw));
     let mut formatted = Formatted::default();
     for issue in issues {
         formatted.insert(&issue.path, &issue.message);
     }
-    json!({"error": true, "message": message, "validationErrors": formatted.to_value()})
+    (formatted.to_value(), message_units)
 }
 
-pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &Value) -> Option<Value> {
+fn validation_issues(schema: &Schema, raw: &Value) -> Option<Vec<Issue>> {
     let raw_js = Js::from_value(raw);
     let normalized = normalize_object(raw_js.clone());
     let mut issues = validate(schema, &normalized);
@@ -557,8 +558,24 @@ pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &Value) -> O
     if retry.is_empty() {
         return None;
     }
-    let final_issues = if failing.is_empty() { issues } else { retry };
-    Some(validation_error_body(tool_id, &final_issues, raw))
+    Some(if failing.is_empty() { issues } else { retry })
+}
+
+pub(super) fn validation_error(tool_id: &str, schema: &Schema, raw: &Value) -> Option<Value> {
+    let issues = validation_issues(schema, raw)?;
+    let (errors, message) = validation_error_body(tool_id, &issues, raw);
+    Some(
+        json!({"error": true,"message": String::from_utf16_lossy(&message), "validationErrors": errors}),
+    )
+}
+
+pub(super) fn validation_error_json(tool_id: &str, schema: &Schema, raw: &Value) -> Option<String> {
+    let issues = validation_issues(schema, raw)?;
+    let (validation_errors, message) = validation_error_body(tool_id, &issues, raw);
+    Some(format!(
+        "{{\"error\":true,\"message\":{},\"validationErrors\":{validation_errors}}}",
+        super::factory_js_text::json_string_literal(&message)
+    ))
 }
 
 #[cfg(test)]
@@ -614,7 +631,15 @@ mod tests {
     #[test]
     fn truncation_counts_utf16_units_and_marks_the_cut() {
         let long = json!({"text": "x".repeat(300)});
-        assert!(truncate_for_logging(&long).ends_with("... (truncated)"));
-        assert_eq!(truncate_for_logging(&json!({})), "{}");
+        assert!(
+            String::from_utf16_lossy(&truncate_for_logging(&long)).ends_with("... (truncated)")
+        );
+        assert_eq!(
+            String::from_utf16_lossy(&truncate_for_logging(&json!({}))),
+            "{}"
+        );
+        let emoji = json!(["😀".repeat(100)]);
+        let body = super::validation_error_json("t", &NAME_SCHEMA, &emoji).unwrap();
+        assert!(body.contains("😀\\ud83d... (truncated)"));
     }
 }

@@ -218,6 +218,16 @@ pub(crate) async fn handle(
     }
     let query = request.uri().query().unwrap_or_default();
     let segments = path.split('/').collect::<Vec<_>>();
+    if method == "POST"
+        && body_bytes.is_empty()
+        && matches!(
+            segments.as_slice(),
+            ["", "api", "editor", "builder", "registries", _, "install"]
+                | ["", "api", "editor", "workflow-builder", "stream"]
+        )
+    {
+        return super::factory_mastra_api_agents::root_not_expected("undefined", request.headers());
+    }
     if method == "GET"
         && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
         && ACTIONS.contains(&decode_segment(action).as_str())
@@ -265,9 +275,8 @@ pub(crate) async fn handle(
             ),
         };
     }
-    let headers: HeaderMap = request.headers().clone();
     match response_for(method, path, query) {
-        Some((status, body)) => native_json(status, body, &headers),
+        Some((status, body)) => native_json(status, body, request.headers()),
         None => not_found(),
     }
 }

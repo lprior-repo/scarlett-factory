@@ -147,15 +147,10 @@ pub(super) fn route_gate_failure(request: &Request) -> Option<Response> {
 }
 
 pub(super) fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
-    let received = match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => return None,
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
-    };
+    if value.is_some_and(Value::is_string) {
+        return None;
+    }
+    let received = json_type_name(value);
     Some(json!({
         "field": field,
         "message": format!("Invalid input: expected string, received {received}")
@@ -171,6 +166,13 @@ pub(super) fn json_type_name(value: Option<&Value>) -> &'static str {
         None => "undefined",
         Some(Value::Null) => "null",
         Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(number)) if number.as_f64().is_none() => {
+            if number.as_str().starts_with('-') {
+                "-Infinity"
+            } else {
+                "Infinity"
+            }
+        }
         Some(Value::Number(_)) => "number",
         Some(Value::String(_)) => "string",
         Some(Value::Array(_)) => "array",
@@ -864,18 +866,10 @@ pub(super) fn malformed_json(
 }
 
 pub(super) fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
-    let received = match payload {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    };
-    root_not_expected(received, headers)
+    root_not_expected(json_type_name(Some(payload)), headers)
 }
 
-fn root_not_expected(received: &str, headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn root_not_expected(received: &str, headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::BAD_REQUEST,
         json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
@@ -909,14 +903,13 @@ pub(super) async fn enhance_instructions(
             );
         }
     };
+    if bytes.is_empty() {
+        return root_not_expected("undefined", &parts.headers);
+    }
     let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
-    let payload = if bytes.is_empty() {
-        json!({})
-    } else {
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(payload) => payload,
-            Err(error) => return malformed_json(&bytes, &error, request.headers()),
-        }
+    let payload = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(payload) => payload,
+        Err(error) => return malformed_json(&bytes, &error, request.headers()),
     };
     let Some(object) = payload.as_object() else {
         return root_not_object(&payload, request.headers());
@@ -961,15 +954,25 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
-    if request.method() != Method::POST || !is_native_tool(&tool_id) {
+    if request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
     let (data, request) = match read_tool_call(request).await {
         Ok(call) => call,
         Err(response) => return response,
     };
+    if !is_native_tool(&tool_id) {
+        if REGISTRY_SNAPSHOT["toolDetails"].get(&tool_id).is_none() {
+            return not_found("Tool not found".to_owned(), &request);
+        }
+        return original::proxy(State(original), request).await;
+    }
     if let Some(task_tool) = factory_mastra_task_tools::TaskTool::parse(&tool_id) {
-        return native_json(StatusCode::OK, task_tool.answer(&data), request.headers());
+        return super::native_raw_json(
+            StatusCode::OK,
+            task_tool.http_answer(&data),
+            request.headers(),
+        );
     }
     if tool_id == "list-available-agents" {
         return native_json(
@@ -1185,6 +1188,16 @@ pub(super) async fn get_agent_plan(
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
         return response;
+    }
+    if request.method() == Method::GET {
+        let query = normalized_query(&request);
+        let issues =
+            required_execution_type_issue("path", query.get("path"), "string", Value::is_string)
+                .into_iter()
+                .collect();
+        if let Some(response) = invalid_query(issues, &request) {
+            return response;
+        }
     }
     let registry = registry();
     let Some(agent) = registry

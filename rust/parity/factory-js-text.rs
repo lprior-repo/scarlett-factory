@@ -475,76 +475,8 @@ fn write_js_string(units: &[u16], out: &mut String) {
     out.push('"');
 }
 
-fn ties_to_even(abs: f64, shortest: &str, exponent: i64) -> Option<(String, i64)> {
-    let k = shortest.len();
-    let exact = format!("{abs:.1100e}");
-    let (mantissa, exact_exponent) = exact.split_once('e')?;
-    if exact_exponent.parse::<i64>().ok()? != exponent {
-        return None;
-    }
-    let exact_digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let (lower, rest) = exact_digits.split_at(k);
-    let tied = rest
-        .strip_prefix('5')
-        .is_some_and(|zeros| zeros.bytes().all(|b| b == b'0'));
-    if !tied {
-        return None;
-    }
-    let scale = exponent - k as i64 + 1;
-    let lower: u64 = lower.parse().ok()?;
-    let chosen = [lower, lower + 1]
-        .into_iter()
-        .filter(|candidate| format!("{candidate}e{scale}").parse::<f64>() == Ok(abs))
-        .min_by_key(|candidate| candidate % 2)?;
-    let digits = chosen.to_string();
-    if digits.len() > k {
-        Some(("1".to_owned(), exponent + 1))
-    } else {
-        Some((digits.trim_end_matches('0').to_owned(), exponent))
-    }
-}
-
 pub(super) fn js_number_string(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    if value.is_infinite() {
-        return String::from(if value > 0.0 { "Infinity" } else { "-Infinity" });
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let sign = if value < 0.0 { "-" } else { "" };
-    let scientific = format!("{:e}", value.abs());
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("`{:e}` always prints an exponent");
-    let shortest: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let exponent = exponent
-        .parse::<i64>()
-        .expect("`{:e}` exponent is an integer");
-    let (digits, exponent) =
-        ties_to_even(value.abs(), &shortest, exponent).unwrap_or((shortest, exponent));
-    let k = digits.len() as i64;
-    let n = exponent + 1;
-    let body = if (k..=21).contains(&n) {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if (1..=21).contains(&n) {
-        let (int, frac) = digits.split_at(n as usize);
-        format!("{int}.{frac}")
-    } else if (-5..=0).contains(&n) {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let exp = n - 1;
-        let exp_sign = if exp < 0 { '-' } else { '+' };
-        let (head, tail) = digits.split_at(1);
-        if tail.is_empty() {
-            format!("{head}e{exp_sign}{}", exp.abs())
-        } else {
-            format!("{head}.{tail}e{exp_sign}{}", exp.abs())
-        }
-    };
-    format!("{sign}{body}")
+    ryu_js::Buffer::new().format(value).to_owned()
 }
 
 fn positioned(prefix: &str, at: usize, units: &[u16]) -> String {

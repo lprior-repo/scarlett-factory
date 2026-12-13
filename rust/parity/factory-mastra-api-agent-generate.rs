@@ -103,17 +103,6 @@ pub(super) async fn handle(
     let Some((agent_id, action, framing)) = parse_path(&path) else {
         return plain_not_found(&headers);
     };
-    let Some(agent) = super::factory_mastra_api_agents::registry()
-        .get("agents")
-        .and_then(|agents| agents.get(agent_id))
-        .cloned()
-    else {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":format!("Agent with id {agent_id} not found")}),
-            &headers,
-        );
-    };
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return plain_not_found(&headers);
     }
@@ -135,6 +124,20 @@ pub(super) async fn handle(
     let bytes = match to_bytes(body, BODY_LIMIT).await {
         Ok(bytes) => bytes,
         Err(_) => return invalid_body(),
+    };
+    if bytes.is_empty() {
+        return super::factory_mastra_api_agents::root_not_expected("undefined", &headers);
+    }
+    let Some(agent) = super::factory_mastra_api_agents::registry()
+        .get("agents")
+        .and_then(|agents| agents.get(agent_id))
+        .cloned()
+    else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Agent with id {agent_id} not found")}),
+            &headers,
+        );
     };
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(input) => input,

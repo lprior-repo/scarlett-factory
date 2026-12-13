@@ -421,6 +421,9 @@ async fn execute_processor(request: Request, processor_id: &str) -> Response {
     let Ok(bytes) = to_bytes(body, 4_718_592).await else {
         return invalid("Invalid request body");
     };
+    if bytes.is_empty() {
+        return super::factory_mastra_api_agents::root_not_expected("undefined", &parts.headers);
+    }
     let Ok(body) = serde_json::from_slice::<Value>(&bytes) else {
         return invalid("Invalid request body");
     };

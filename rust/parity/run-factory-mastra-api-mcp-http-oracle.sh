@@ -52,10 +52,16 @@ run_inner() {
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
       body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      local -a args=(-sS --max-time 60 -X "$method" -D "$LAB/headers" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
+      if [[ $method == HEAD ]]; then
+        : >"$LAB/body"
+        args+=(--head -o /dev/null)
+      else
+        args+=(-o "$LAB/body")
+      fi
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'

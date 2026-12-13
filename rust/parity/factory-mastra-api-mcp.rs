@@ -229,7 +229,11 @@ fn tasks_query_error(request: &Request) -> Option<Value> {
 fn transport_not_found(path: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
     let id = path
         .strip_prefix("/api/mcp/")
-        .and_then(|suffix| suffix.strip_suffix("/mcp"))
+        .and_then(|suffix| {
+            suffix
+                .strip_suffix("/mcp")
+                .or_else(|| suffix.strip_suffix("/sse"))
+        })
         .filter(|id| !id.is_empty() && !id.contains('/'))?;
     Some(native_json(
         StatusCode::NOT_FOUND,
@@ -244,7 +248,6 @@ fn server_scoped_not_found(path: &str, headers: &axum::http::HeaderMap) -> Optio
         return None;
     }
     let message = match route {
-        "sse" => format!("MCP server '{id}' not found"),
         "resources" | "events" | "tasks" | "tools" => {
             format!("MCP server with ID '{id}' not found")
         }
@@ -398,6 +401,17 @@ async fn post_server_not_found(request: Request) -> Response {
             );
         }
     };
+    if bytes.is_empty()
+        && matches!(
+            schema,
+            PostSchema::Emit
+                | PostSchema::FindTask
+                | PostSchema::TaskInput
+                | PostSchema::ResourceRead
+        )
+    {
+        return super::factory_mastra_api_agents::root_not_expected("undefined", &parts.headers);
+    }
     let body = if bytes.is_empty() {
         json!({})
     } else if let Some(message) = factory_js_text::json_parse_error(&bytes) {
