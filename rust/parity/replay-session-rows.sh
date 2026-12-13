@@ -121,7 +121,7 @@ stop_server
 
 "$recorder" app record "$recording" --name session-rows --http --no-traps \
     --inputs "$source_dir/session-rows-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
+    --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
 cases=$recording/rust/app-cases/http
 jq -e '.total == 0 and .matching == 0 and .groups == [] and .boards == [] and .owners == []' \
     "$cases/rows-empty-project.body" >/dev/null

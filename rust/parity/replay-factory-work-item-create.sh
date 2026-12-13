@@ -48,7 +48,7 @@ jq -cn --arg path "$projects/$fixture/work-items" --arg projects "$projects" '
   post("noninitial-stage";$path;({title:"New",board:"work",stages:["execute"]}|tojson))
 ' > "$root/refusals.jsonl"
 PORT=${base##*:} "$recorder" app record "$root/recording" --name work-item-create-refusals --http --no-traps \
-    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 120 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusal-replay.json" || {
     jq '{total,passed,fallback,groups}' "$root/refusal-replay.json"; exit 1;
 }

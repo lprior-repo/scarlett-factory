@@ -4,6 +4,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/wait-ready.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 4)); then
     printf 'usage: %s <lab-repo> <native-rust-anything-bin> <candidate-bin> <factory-feed-checks-bin>\n' "$0" >&2
@@ -72,13 +73,7 @@ start() {
         setsid env PORT=$port "$native" > "$root/$1.log" 2>&1 &
     fi
     pid=$!
-    for ((i = 0; i < 150; i++)); do
-        if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then return; fi
-        kill -0 "$pid" 2>/dev/null || break
-        sleep .2
-    done
-    cat "$root/$1.log" >&2
-    return 1
+    wait_ready "http://127.0.0.1:$port/health" "$pid" || { cat "$root/$1.log" >&2; return 1; }
 }
 
 native=$root/run-without-node
@@ -90,7 +85,7 @@ cd "$lab"
 sql -f "$fixtures"
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name factory-work-item-patch-refusals --http --no-traps \
-    --inputs "$refusals" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$refusals" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusals.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusals.json"
     exit 1
