@@ -5,8 +5,8 @@ source "$repo/rust/parity/slice-turn-lab.sh"
 slice_lab_init dispatch-turn 4536 55446 live
 browser=${SCARLETT_BROWSER_PARITY:-}
 if [[ -n $browser ]]; then
-  [[ -x $browser && -n $ui_dist && $pg_port == 54339 && ( ${1:-} == --publish || ${1:-} == --deny-publish ) ]] || {
-    echo 'Browser decisions require a browser-parity binary, UI assets, disposable port 54339 and --publish or --deny-publish.' >&2
+  [[ -x $browser && -n $ui_dist && $pg_port == 54339 && ( ${1:-} == --publish || ${1:-} == --deny-publish || ${1:-} == --handoff ) ]] || {
+    echo 'Browser decisions require a browser-parity binary, UI assets, disposable port 54339 and --publish, --deny-publish or --handoff.' >&2
     exit 2
   }
 fi

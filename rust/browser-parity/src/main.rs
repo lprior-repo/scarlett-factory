@@ -26,10 +26,12 @@ const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
 const WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
-const TOOL_DECISION_TOOLS: [&str; 4] = [
+const TOOL_DECISION_TOOLS: [&str; 6] = [
     "factory_read_file",
     "factory_apply_patch",
     "run_cargo_test",
+    "run_cargo_check",
+    "factory_report_outcome",
     "factory_publish",
 ];
 
@@ -394,14 +396,12 @@ impl Session<'_> {
         )?;
         self.cmd(
             Method::POST,
-            &format!("/element/{id}/clear"),
-            Some(json!({})),
-        )?;
-        self.cmd(
-            Method::POST,
             &format!("/element/{id}/value"),
-            Some(json!({ "text": text })),
+            Some(json!({ "text": format!("\u{e009}a\u{e000}\u{e003}{text}") })),
         )?;
+        if self.cmd(Method::GET, &format!("/element/{id}/property/value"), None)? != text {
+            return Err(format!("field did not accept replacement input: {xpath}").into());
+        }
         Ok(())
     }
 
@@ -545,6 +545,7 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     s.click(&button("New work item"))?;
     s.check_draft("Governed browser move", "Created by the WASM client.")?;
     s.click(&button("Create work item"))?;
+    s.find("//p[@role='status']/a[normalize-space(.)='Open new work item']")?;
     s.find(&link(intake, "Governed browser move"))?;
     s.fill(&field("Search work items"), "Governed browser")?;
     s.click(&button("Search"))?;
@@ -554,6 +555,9 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
     }
     s.click(&link(intake, "Governed browser move"))?;
     s.wait_text("Created by the WASM client.")?;
+    if s.count("//a[normalize-space(.)='Open new work item']")? != 0 {
+        return Err("creation notice still points to the open work item".into());
+    }
     let item = work_item(http, &cards, "Governed browser move")?;
     let item_id = item["id"].as_str().ok_or("created work item id missing")?;
     let history = "//*[@data-testid='card-timeline']/ol";

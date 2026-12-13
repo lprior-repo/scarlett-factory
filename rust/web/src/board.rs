@@ -108,7 +108,7 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
             }
             if let Some(description) = &board.description { p { class: "muted", "{description}" } }
             for problem in &board.problems { p { class: "warning", "{problem}" } }
-            CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(), open: create_open(),
+            CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(), open: create_open(), current_item: item.clone(),
                 on_done: move |_| { create_open.set(false); view.restart(); } }
             BoardToolbar { options }
             match &*view.read() {
@@ -265,6 +265,7 @@ fn CreateCardForm(
     project_id: String,
     board_id: String,
     open: bool,
+    current_item: Option<String>,
     on_done: EventHandler<()>,
 ) -> Element {
     let mut busy = use_signal(|| false);
@@ -272,6 +273,11 @@ fn CreateCardForm(
     let mut title = use_signal(String::new);
     let mut description = use_signal(String::new);
     let mut created = use_signal(|| None::<String>);
+    use_effect(use_reactive!(|current_item| {
+        if current_item.is_some() && current_item == *created.peek() {
+            created.set(None);
+        }
+    }));
     if !open {
         return rsx! {
             if let Some(id) = created() {
