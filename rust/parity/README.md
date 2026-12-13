@@ -852,6 +852,8 @@ STREAM_OBSERVER_ORACLE=yes \
 
 The replay submits 85,000 repetitions of a word to each provider, then restarts the app and PostgreSQL. It compares eight HTTP responses and six scripted provider calls across OpenAI and Anthropic. Each run must retain the source ID, cursor and timestamp, report the stored observation token count and reuse the saved OpenAI item on the follow-up. The replay compares generated group IDs against the database before normalizing them. It does not check vector search.
 
+Repeat with `STREAM_OBSERVER_ORACLE=tools` to seed an earlier lookup. The observer must see its arguments and result. The next provider request and the UI stream must omit the observed tool exchange while the database retains both source IDs.
+
 ## Stateful Factory lifecycle
 
 The stateful scenario is separate from the one-request-at-a-time HTTP recording. It follows the project's and card's server-assigned IDs and advances the revision rather than comparing generated UUIDs. On a fresh reset in the same isolated lab, start the selected server on a free local port:

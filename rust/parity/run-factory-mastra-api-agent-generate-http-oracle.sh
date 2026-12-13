@@ -104,7 +104,7 @@ run_inner() {
       [[ -n $line ]] || continue
       local name method path body status
       name=$(jq -r '.name' <<<"$line")
-      if [[ $name == observer-restart && ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then
+      if [[ $name == observer-restart && ${STREAM_OBSERVER_ORACLE:-no} != no ]]; then
         stop_app
         pg_ctl -D "$LAB/pgdata" -w -t 30 -m fast restart -l "$LAB/pg.log" >/dev/null
         start_app "$kind"
@@ -139,7 +139,7 @@ run_inner() {
         {name:$name,status:$status,body:(try ($body|fromjson|norm) catch ($body|normalize_string)),headers:($headers|split("\n")|map(sub("\r$";"")|select(test("^[^:]+:"))|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done < "${ORACLE_INPUTS:-$fixtures}"
   }
-  if [[ ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then
+  if [[ ${STREAM_OBSERVER_ORACLE:-no} != no ]]; then
     source "$ROOT/factory-observer-replay.sh"
     observer_inputs
   fi
@@ -199,11 +199,12 @@ SELECT id || '-previous', id,
 FROM mastra_threads WHERE id IN ('temporal-edge', 'temporal-below', 'temporal-legacy', 'temporal-reuse-user', 'temporal-reuse-assistant');
 SQL
     fi
+    if [[ ${STREAM_OBSERVER_ORACLE:-no} == tools ]]; then observer_seed_tools; fi
     if [[ ${STREAM_CANCEL_ORACLE:-no} == yes ]]; then
       node "$ROOT/factory-oracle-stream-cancel.mjs" "$kind" "$database_url" | tee "$LAB/$kind.cancel.jsonl"
     else
       replay >"$LAB/$kind.jsonl"
-      if [[ ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then observer_check "$kind"; fi
+      if [[ ${STREAM_OBSERVER_ORACLE:-no} != no ]]; then observer_check "$kind"; fi
     fi
     stop_app
     if [[ -n $tls ]]; then stop_tls; fi
@@ -226,7 +227,7 @@ SQL
     node "$ROOT/factory-oracle-normalize-sse.mjs" <"$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
     for kind in original native; do
       local requests="$LAB/$kind.provider.jsonl"
-      if [[ ${STREAM_OBSERVER_ORACLE:-no} == yes ]]; then
+      if [[ ${STREAM_OBSERVER_ORACLE:-no} != no ]]; then
         observer_compare "$kind"
         requests="$LAB/$kind.compared.jsonl"
       fi

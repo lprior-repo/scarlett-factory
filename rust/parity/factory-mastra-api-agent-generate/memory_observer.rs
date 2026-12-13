@@ -181,7 +181,22 @@ pub(super) async fn prepare(
         .await?;
         run.observation_parts = cycle_parts(&result, &run.thread, started, &status);
         record = result.record;
-        pending_tokens = pending_tokens_for_record(&messages, &record)?;
+        let remaining = get_unobserved_messages(&messages, &record, false);
+        pending_tokens = count_messages(&remaining)?;
+        let ids: std::collections::HashSet<_> = remaining.iter().map(|m| m.id.as_str()).collect();
+        run.history
+            .retain(|row| row["id"].as_str().is_some_and(|id| ids.contains(id)));
+        if let Some(input) = &mut run.incoming {
+            input.inserted &= run.history.last().is_some_and(|m| {
+                m["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("__temporal_"))
+            });
+            input.boundary = input
+                .inserted
+                .then(|| run.history.iter().rposition(|m| m["role"] == "assistant"))
+                .flatten();
+        }
         status = status_input(config, &record, pending_tokens)?;
     }
     let part = om_status_part(&record, Some(&run.thread), 0, &status)?;
