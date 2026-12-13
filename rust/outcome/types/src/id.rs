@@ -1,14 +1,10 @@
-//! Bead ids (SPEC-001).
-
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// Longest allowed id, in characters.
 const MAX_LEN: usize = 64;
 
-/// Why a string is not a valid id.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdError {
     #[error("id is empty")]
@@ -21,8 +17,6 @@ pub enum IdError {
     EdgeHyphen,
 }
 
-/// The single place the id rule lives: 1 to 64 characters from `a-z`, `0-9`
-/// and `-`, not starting or ending with `-`.
 pub fn check_id(s: &str) -> Result<(), IdError> {
     if s.is_empty() {
         return Err(IdError::Empty);
@@ -44,7 +38,6 @@ pub fn check_id(s: &str) -> Result<(), IdError> {
     }
 }
 
-/// A validated bead id.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct BeadId(String);

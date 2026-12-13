@@ -1,5 +1,3 @@
-//! Shared vocabulary for Scarlett: ids, stations, event kinds and failure classes.
-
 mod bead;
 mod codes;
 mod event;

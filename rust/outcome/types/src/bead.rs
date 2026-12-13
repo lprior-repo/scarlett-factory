@@ -1,8 +1,5 @@
-//! Beads: the unit of work.
-
 use crate::{BeadId, Domain, FlowItem, PlanType, Tier};
 
-/// A bead not yet stored.
 #[derive(Debug, Clone, PartialEq, bon::Builder)]
 pub struct NewBead {
     pub id: BeadId,
