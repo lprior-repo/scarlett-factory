@@ -634,7 +634,7 @@ if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
   exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
     run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
-LAB=$(mktemp -d /tmp/wh.XXXXXX); chmod 700 "$LAB"
+LAB=$(mktemp -d "${TMPDIR:-/tmp}/wh.XXXXXX"); chmod 700 "$LAB"
 unset PGPORT
 mkdir -p "$LAB/home" "$LAB/mc" "$LAB/pgsock" "$LAB/mastra"
 CARGO_TARGET_DIR="$LAB/driver" cargo build --quiet --locked --manifest-path "$(dirname "$SCRIPT")/../parity-harness-rs/Cargo.toml" --bin github_api_fixture

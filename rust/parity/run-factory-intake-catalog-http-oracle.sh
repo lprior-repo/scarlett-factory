@@ -237,7 +237,7 @@ else
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
       run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
-  PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
+  PGSOCK=$(mktemp -d "${TMPDIR:-/tmp}/pgs.XXXXXX"); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-intake-oracle.XXXXXX")
   printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"

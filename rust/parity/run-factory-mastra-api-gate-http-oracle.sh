@@ -78,7 +78,7 @@ if [[ ${1:-} == --inner ]]; then APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} RO
     exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
       run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
-  PGSOCK=$(mktemp -d /tmp/pgs.XXXXXX); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
+  PGSOCK=$(mktemp -d "${TMPDIR:-/tmp}/pgs.XXXXXX"); chmod 700 "$PGSOCK"; trap 'rm -rf "$PGSOCK"' EXIT
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-gate.XXXXXX"); chmod 700 "$LAB"; mkdir -p "$LAB/home" "$LAB/mastra" "$LAB/tmp"; initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "$LAB/tmp" --ro-bind / / --bind "$LAB" "$LAB" --bind "$PGSOCK" "$PGSOCK" --bind "$LAB/mastra" "$app/.mastra" --proc /proc --dev /dev --setenv PATH "$PATH" --setenv PG_PORT "$PG_PORT" --setenv PGSOCK "$PGSOCK" --setenv HOME "$LAB/home" --setenv APP "$app" --setenv BINARY "$binary" --setenv LAB "$LAB" --setenv ROOT "$ROOT" /bin/bash "$ROOT/run-factory-mastra-api-gate-http-oracle.sh" --inner
 fi

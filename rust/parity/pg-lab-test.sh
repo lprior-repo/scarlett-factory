@@ -18,7 +18,7 @@ toolchain=${PG_LAB_TOOLCHAIN:-$HOME/.rustup/toolchains/1.97.1-x86_64-unknown-lin
 [[ -x $toolchain/cargo && -x $toolchain/rustc ]] || { printf 'toolchain not found: %s\n' "$toolchain" >&2; exit 2; }
 
 port=55432
-work=$(mktemp -d /tmp/pg-lab-test-XXXXXX)
+work=$(mktemp -d "${TMPDIR:-/tmp}/pg-lab-test-XXXXXX")
 sock="$work/sock"
 data="$work/data"
 mkdir -p "$sock"

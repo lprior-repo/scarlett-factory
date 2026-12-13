@@ -23,7 +23,8 @@ Load the `mastra` skill BEFORE any Mastra work. Never rely on cached knowledge �
 - Use the `dev` and `build` scripts from `package.json` instead of running `mastra dev` / `mastra build` directly.
 - Do not add code comments.
 - A registered route is not a port. Any `original::proxy` / `Original::Disabled` branch left on a request path is a gap; record it, never claim the surface as native.
-- Every port needs a replay against captured original output (fixture in that crate's `tests/fixtures/`), or a written reason capture is impossible. Capture drivers stay throwaway in `/tmp` unless a committed driver already exists.
+- Every port needs a replay against captured original output (fixture in that crate's `tests/fixtures/`), or a written reason capture is impossible. Capture drivers stay throwaway in `$TMPDIR` unless a committed driver already exists.
+- Put scratch labs, capture output, and `CARGO_TARGET_DIR` under `$TMPDIR` (disk-backed), or run heavy jobs through `target-reaper-scratch run`; never hardcode `/tmp`. Here `/tmp` is RAM-backed tmpfs that can only spill to swap, and filling it gets running apps killed by systemd-oomd.
 - The migration target is Node-free Rust. Do not add JavaScript, TypeScript, or Python sources; `bash rust/parity/check-source-languages.sh` is the policy check, and its current offenders (vendored C headers, root capture scripts) are not precedent. Never edit `node_modules/`, `vendor/*.tgz`, or vendored crates (`rust/mastra-settings/vendor/`) to make a gate pass.
 - Front-door routes live in `rust/parity/factory-router.rs` and `rust/parity/factory-board-routes.rs`; add recorded cases with them.
 - Gate a touched crate with `cargo test --locked --manifest-path …`, `cargo clippy --locked --all-targets --manifest-path … -- -D warnings`, and `cargo fmt --manifest-path … --check`.
