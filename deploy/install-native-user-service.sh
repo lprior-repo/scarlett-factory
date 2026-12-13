@@ -17,6 +17,15 @@ fi
 cd "$repo_root"
 export CARGO_TARGET_DIR="$target_dir"
 cargo build --locked --release --manifest-path "$repo_root/rust/app/Cargo.toml"
-install -D -m 0755 "$target_dir/release/dev" "$HOME/.local/lib/scarlett-native/scarlett-native"
+ui=$(cd rust/web && dx build --platform web --release --locked --json-output |
+  jq -Rer 'fromjson? | .json? | fromjson? | .BuildsFinished.client.path // empty')
+test -s "$ui/index.html"
+root="$HOME/.local/lib/scarlett-native"
+mkdir -p "$root"
+release=$(mktemp -d "$root/release.XXXXXXXX")
+install -m 0755 "$target_dir/release/dev" "$release/scarlett-native"
+cp -R "$ui" "$release/ui"
+ln -s "$release" "$release.next"
+mv -Tf "$release.next" "$root/current"
 install -D -m 0644 "$repo_root/deploy/systemd/scarlett-native.service" "$HOME/.config/systemd/user/scarlett-native.service"
-printf 'Installed the native binary and scarlett-native.service. The service is not enabled or started.\n'
+printf 'Installed Scarlett and the Dioxus UI in %s. Service state unchanged.\n' "$release"

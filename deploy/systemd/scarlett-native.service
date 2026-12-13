@@ -4,11 +4,14 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/.local/lib/scarlett-native
+WorkingDirectory=%h/.local/lib/scarlett-native/current
 EnvironmentFile=%h/.config/scarlett/native.env
 Environment=MASTRA_SKIP_DOTENV=true
+Environment=MASTRA_AUTO_REFRESH_PROVIDERS=false
 Environment=PORT=4112
-ExecStart=%h/.local/lib/scarlett-native/scarlett-native
+Environment=MASTRACODE_UI_DIST=ui
+UMask=0077
+ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60
